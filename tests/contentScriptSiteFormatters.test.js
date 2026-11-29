@@ -1,14 +1,153 @@
+/**
+ * @fileoverview Site extractor formatters as shipped: the classic content
+ * script is loaded directly so these assertions cover the production copy.
+ * @module contentScriptSiteFormattersTests
+ */
+
+import fs from 'node:fs';
+import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import {
+
+const rootDir = new URL('../', import.meta.url);
+const formatterSource = fs.readFileSync(
+  new URL('content_script_site_formatters.js', rootDir),
+  'utf8'
+);
+const unifiedSource = fs.readFileSync(new URL('content_script_unified.js', rootDir), 'utf8');
+const backgroundSource = fs.readFileSync(new URL('background.js', rootDir), 'utf8');
+
+const context = vm.createContext({});
+vm.runInContext(formatterSource, context);
+const {
   SITE_EXTRACTOR_CAPS,
   clampExtractorText,
   formatFeedXml,
   formatGitHubMetadata,
   formatRedditThread,
   parseFeedXml,
-} from '../src/utils/siteExtractors.js';
+} = context.PromptPaulSiteFormatters;
 
-describe('siteExtractors caps', () => {
+describe('content script site formatters: single shipped copy', () => {
+  it('renders through the shared formatters instead of a private copy', () => {
+    expect(unifiedSource).toContain('globalThis.PromptPaulSiteFormatters');
+    expect(unifiedSource).not.toMatch(/function\s+formatRedditThreadMirror\b/);
+    expect(unifiedSource).not.toMatch(/function\s+formatGitHubMetadataMirror\b/);
+    expect(unifiedSource).not.toMatch(/function\s+formatFeedMarkdown\b/);
+  });
+
+  it('is declared before the extraction runtime in the manifest', () => {
+    const manifest = JSON.parse(fs.readFileSync(new URL('manifest.json', rootDir), 'utf8'));
+    const entry = (manifest.content_scripts || []).find((script) =>
+      (script.js || []).includes('content_script_unified.js')
+    );
+    expect(entry).toBeTruthy();
+    expect(entry.js.indexOf('content_script_site_formatters.js')).toBeGreaterThanOrEqual(0);
+    expect(entry.js.indexOf('content_script_site_formatters.js')).toBeLessThan(
+      entry.js.indexOf('content_script_unified.js')
+    );
+  });
+
+  it('is injected before the extraction runtime in every background path', () => {
+    const injections = [...backgroundSource.matchAll(/files:\s*\[([^\]]*)\]/g)]
+      .map((match) => match[1])
+      .filter((body) => body.includes('content_script_unified.js'));
+    expect(injections.length).toBeGreaterThan(0);
+    for (const body of injections) {
+      const formatters = body.indexOf('content_script_site_formatters.js');
+      const unified = body.indexOf('content_script_unified.js');
+      expect(formatters).toBeGreaterThanOrEqual(0);
+      expect(formatters).toBeLessThan(unified);
+    }
+  });
+});
+
+describe('shipped extraction wiring', () => {
+  function createRedditDocument() {
+    const element = (attributes, slotText = '') => ({
+      getAttribute: (name) => (name in attributes ? attributes[name] : null),
+      querySelector: (selector) =>
+        selector === slotText.selector ? { innerText: slotText.text } : null,
+      innerText: '',
+      textContent: '',
+    });
+    return {
+      title: 'Fallback title',
+      querySelector(selector) {
+        if (selector === 'shreddit-post') {
+          return element(
+            {
+              'post-title': 'Big thread',
+              author: 'op',
+              'subreddit-prefixed-name': 'r/test',
+              score: '99',
+            },
+            { selector: '[slot="text-body"]', text: 'Post body' }
+          );
+        }
+        if (selector === 'h1') return { textContent: 'Big thread' };
+        return null;
+      },
+      querySelectorAll(selector) {
+        if (selector !== 'shreddit-comment') return [];
+        return [
+          element(
+            { author: 'bob', score: '5', depth: '1' },
+            { selector: '[slot="comment"]', text: `${'x'.repeat(400)}\n\n${'y'.repeat(400)}` }
+          ),
+          element(
+            { author: 'carol', score: '2', depth: '9' },
+            { selector: '[slot="comment"]', text: 'short reply' }
+          ),
+        ];
+      },
+    };
+  }
+
+  /**
+   * Run the shipped site-adapter section verbatim: its own destructuring of
+   * `PromptPaulSiteFormatters`, `isFeedDocument`, and both collectors. Inventing
+   * a private destructure here would hide a broken production binding.
+   */
+  function collectWithShippedRuntime(document) {
+    const start = unifiedSource.indexOf('  // --- 4b-2. SITE ADAPTERS');
+    const end = unifiedSource.indexOf('  // --- 4c. SCREENSHOT NEED DETECTION');
+    if (start < 0 || end < 0) {
+      throw new Error('The site-adapter section moved; update this slice in the test.');
+    }
+    const context = vm.createContext({ document });
+    vm.runInContext(formatterSource, context);
+    vm.runInContext(
+      `${unifiedSource.slice(start, end)}\nglobalThis.collectRedditThread = collectRedditThread;`,
+      context
+    );
+    return context.collectRedditThread;
+  }
+
+  it('collects a Reddit thread and renders it through the shared formatter', () => {
+    const collect = collectWithShippedRuntime(createRedditDocument());
+    const result = collect({ subreddit: null });
+
+    expect(result.type).toBe('adapter-reddit');
+    expect(result.title).toBe('Big thread');
+    expect(result.data).toContain('## Reddit thread: Big thread');
+    expect(result.data).toContain('r/r/test · u/op · Score: 99');
+    expect(result.data).toContain('- u/bob (5):');
+    // The collector clamps each comment body to the item cap and flattens it.
+    expect(result.data).toContain('… [truncated]');
+    expect(result.data).toContain('- u/carol (2): short reply');
+    expect(result.data.split('\n').filter((line) => line.startsWith('y')).length).toBe(0);
+  });
+
+  it('fails open when the page has no shreddit-post element', () => {
+    const collect = collectWithShippedRuntime({
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    });
+    expect(collect({ subreddit: null })).toBeNull();
+  });
+});
+
+describe('site extractor caps', () => {
   it('clamps long text with an explicit truncation marker', () => {
     const out = clampExtractorText('a'.repeat(1000), 50);
     expect(out.length).toBe(50);
@@ -26,7 +165,7 @@ describe('siteExtractors caps', () => {
   });
 });
 
-describe('siteExtractors reddit formatter', () => {
+describe('reddit formatter', () => {
   it('renders post metadata, body, and a flattened comment tree', () => {
     const out = formatRedditThread({
       post: {
@@ -64,6 +203,23 @@ describe('siteExtractors reddit formatter', () => {
     expect(rendered[0].startsWith('      - ')).toBe(false);
   });
 
+  it('clamps and flattens long comment bodies', () => {
+    // The retired in-page copy did neither, and the collector clamped the body
+    // first, so the two copies agreed by luck. Assert the surviving copy keeps
+    // the cap on its own input.
+    const out = formatRedditThread({
+      comments: [{ author: 'bob', body: `${'x'.repeat(400)}\n\n${'y'.repeat(400)}` }],
+    });
+    const lines = out.split('\n').filter(Boolean);
+    const commentLines = lines.filter((line) => !line.startsWith('#'));
+    const strayLines = commentLines.filter((line) => !line.startsWith('- u/bob: '));
+    expect(strayLines).toEqual([]);
+    expect(commentLines).toHaveLength(1);
+    const rendered = commentLines[0].slice('- u/bob: '.length);
+    expect(rendered.length).toBeLessThanOrEqual(SITE_EXTRACTOR_CAPS.itemText);
+    expect(rendered).toContain('… [truncated]');
+  });
+
   it('returns empty string when nothing usable was provided', () => {
     expect(formatRedditThread({})).toBe('');
     expect(formatRedditThread({ comments: [{ body: '' }] })).toBe('');
@@ -78,7 +234,7 @@ describe('siteExtractors reddit formatter', () => {
   });
 });
 
-describe('siteExtractors github formatter', () => {
+describe('github formatter', () => {
   it('renders repository metadata fields and skips empty values', () => {
     const out = formatGitHubMetadata({
       kind: 'repo',
@@ -109,7 +265,7 @@ describe('siteExtractors github formatter', () => {
   });
 });
 
-describe('siteExtractors feed parser', () => {
+describe('feed parser', () => {
   const rss = `<?xml version="1.0"?>
 <rss version="2.0"><channel>
 <title>Sample Feed &amp; News</title>

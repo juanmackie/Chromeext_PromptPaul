@@ -22,6 +22,7 @@ Run `npm run build:dev`, then load `dist-dev/` from `chrome://extensions/`. Brow
 - `chat.js` - side panel entry point
 - `options.js` - settings and library management
 - `content_script_unified.js` - page extraction plus opt-in semantic page snapshot/action handling
+- `content_script_site_formatters.js` - Reddit/GitHub/feed formatters shared by page extraction (classic content script; loads before `content_script_unified.js`)
 - `content_script_notch.js` - optional isolated browser-page quick-action notch
 - `pdfContentScript.js` - PDF extraction
 - `src/chat/` - chat UI, API, media, skills, and streaming modules

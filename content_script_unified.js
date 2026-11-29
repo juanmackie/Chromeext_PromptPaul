@@ -720,34 +720,19 @@
     return scored[0] || null;
   }
 
-  // --- 4b-2. SITE ADAPTERS (mirrors src/utils/siteExtractors.js) ---
+  // --- 4b-2. SITE ADAPTERS (shared formatters) ---
 
-  // Classic content scripts have no module loader, so the pure formatters in
-  // src/utils/siteExtractors.js are mirrored here. Keep caps and behavior
-  // aligned with SITE_EXTRACTOR_CAPS when changing either side.
-  const ADAPTER_ITEM_TEXT_CAP = 600;
-  const ADAPTER_TOTAL_CHARS = 24000;
-  const REDDIT_MAX_COMMENTS = 60;
-  const REDDIT_MAX_DEPTH = 8;
-  const FEED_MAX_ITEMS = 20;
-  const FEED_SNIPPET_CAP = 300;
-
-  function clampAdapterText(text, cap) {
-    const clean = String(text || '')
-      .replace(/\u0000/gu, '') // eslint-disable-line no-control-regex
-      .replace(/\r\n/gu, '\n')
-      .trim();
-    if (!clean) return '';
-    if (cap <= 0) return '';
-    if (clean.length <= cap) return clean;
-    return `${clean.slice(0, Math.max(0, cap - 13))}… [truncated]`;
-  }
-
-  function clampAdapterInline(text, cap) {
-    return clampAdapterText(text, cap)
-      .replace(/\s*\n+\s*/g, ' ')
-      .trim();
-  }
+  // Classic content scripts have no module loader. The pure formatters live in
+  // content_script_site_formatters.js, which the manifest loads first; this
+  // runtime collects page data and renders it through that single shipped copy.
+  const {
+    SITE_EXTRACTOR_CAPS: ADAPTER_CAPS,
+    clampExtractorText,
+    clampInlineText,
+    formatRedditThread,
+    formatGitHubMetadata,
+    formatFeedXml,
+  } = globalThis.PromptPaulSiteFormatters;
 
   function isFeedDocument() {
     const contentType = String(document.contentType || '').toLowerCase();
@@ -756,120 +741,26 @@
     return Boolean(root && /^(rss|feed)$/i.test(root.nodeName || ''));
   }
 
-  function decodeAdapterXmlEntities(text) {
-    return String(text || '')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/&apos;/g, "'")
-      .replace(/&amp;/g, '&');
-  }
-
-  function adapterXmlTextToPlainText(raw) {
-    let text = String(raw || '');
-    const cdata = text.match(/<!\[CDATA\[([\s\S]*?)]]>/);
-    if (cdata) {
-      return String(cdata[1])
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-    }
-    return decodeAdapterXmlEntities(
-      String(text)
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-    );
-  }
-
-  function extractAdapterXmlTag(block, tag) {
-    const match = block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'i'));
-    return match ? match[1] : '';
-  }
-
-  function formatFeedMarkdown(xmlText) {
-    try {
-      const source = String(xmlText || '');
-      const isRss = /<rss[\s>]/i.test(source);
-      const isAtom = /<feed[\s>]/i.test(source);
-      if (!isRss && !isAtom) return '';
-
-      const itemTag = isRss ? 'item' : 'entry';
-      const headEnd = source.search(new RegExp(`<${itemTag}[\\s>]`, 'i'));
-      const head = headEnd === -1 ? source : source.slice(0, headEnd);
-      const feedTitle = clampAdapterInline(
-        adapterXmlTextToPlainText(extractAdapterXmlTag(head, 'title')),
-        ADAPTER_ITEM_TEXT_CAP
-      );
-
-      const itemBlocks = source.match(new RegExp(`<${itemTag}[\\s\\S]*?</${itemTag}>`, 'gi')) || [];
-      const lines = [feedTitle ? `## Feed: ${feedTitle}` : '## Feed', ''];
-      let rendered = 0;
-      for (const block of itemBlocks) {
-        if (rendered >= FEED_MAX_ITEMS) break;
-        const itemTitle = clampAdapterInline(
-          adapterXmlTextToPlainText(extractAdapterXmlTag(block, 'title')),
-          ADAPTER_ITEM_TEXT_CAP
-        );
-        const hrefMatch = block.match(/<link\b[^>]*\bhref=["']([^"']+)["']/i);
-        const link = hrefMatch
-          ? clampAdapterInline(hrefMatch[1], 500)
-          : clampAdapterInline(adapterXmlTextToPlainText(extractAdapterXmlTag(block, 'link')), 500);
-        const dateRaw =
-          extractAdapterXmlTag(block, 'pubDate') ||
-          extractAdapterXmlTag(block, 'updated') ||
-          extractAdapterXmlTag(block, 'published');
-        const date = clampAdapterInline(adapterXmlTextToPlainText(dateRaw), 60);
-        const snippetSource =
-          extractAdapterXmlTag(block, 'description') ||
-          extractAdapterXmlTag(block, 'summary') ||
-          extractAdapterXmlTag(block, 'content:encoded') ||
-          extractAdapterXmlTag(block, 'content');
-        const snippet = clampAdapterText(
-          adapterXmlTextToPlainText(snippetSource),
-          FEED_SNIPPET_CAP
-        );
-        if (!itemTitle && !link && !snippet) continue;
-        lines.push(`### ${itemTitle || link || '(untitled entry)'}`, '');
-        const meta = [];
-        if (date) meta.push(date);
-        if (link) meta.push(link);
-        if (meta.length) lines.push(meta.join(' · '), '');
-        if (snippet) lines.push(snippet, '');
-        rendered++;
-      }
-      if (rendered === 0) return '';
-      const out = lines.join('\n').trim();
-      if (out.length > ADAPTER_TOTAL_CHARS) {
-        return `${out.slice(0, ADAPTER_TOTAL_CHARS - 13)}… [truncated]`;
-      }
-      return out;
-    } catch (_) {
-      return ''; // Fail open to the normal extraction path.
-    }
-  }
-
   function collectRedditThread(platformInfo) {
     const postEl = document.querySelector('shreddit-post');
     if (!postEl) return null; // Unknown Reddit DOM; fail open.
 
-    const postTitle = clampAdapterInline(
+    const postTitle = clampInlineText(
       postEl.getAttribute('post-title') || document.querySelector('h1')?.textContent || '',
-      ADAPTER_ITEM_TEXT_CAP
+      ADAPTER_CAPS.itemText
     );
-    const postBody = clampAdapterText(
+    const postBody = clampExtractorText(
       postEl.querySelector('[slot="text-body"]')?.innerText || '',
-      ADAPTER_ITEM_TEXT_CAP
+      ADAPTER_CAPS.itemText
     );
     const scoreRaw = parseInt(postEl.getAttribute('score'), 10);
     const thread = {
       post: {
         title: postTitle,
-        author: clampAdapterInline(postEl.getAttribute('author'), 100),
+        author: clampInlineText(postEl.getAttribute('author'), 100),
         subreddit:
           platformInfo?.subreddit ||
-          clampAdapterInline(postEl.getAttribute('subreddit-prefixed-name'), 100),
+          clampInlineText(postEl.getAttribute('subreddit-prefixed-name'), 100),
         score: Number.isFinite(scoreRaw) ? scoreRaw : undefined,
         body: postBody,
       },
@@ -878,80 +769,32 @@
 
     const seenBodies = new Set();
     for (const el of document.querySelectorAll('shreddit-comment')) {
-      if (thread.comments.length >= REDDIT_MAX_COMMENTS) break;
-      const text = clampAdapterText(
+      if (thread.comments.length >= ADAPTER_CAPS.redditComments) break;
+      const text = clampExtractorText(
         el.querySelector('[slot="comment"]')?.innerText || '',
-        ADAPTER_ITEM_TEXT_CAP
+        ADAPTER_CAPS.itemText
       ).replace(/\s*\n+\s*/g, ' ');
       if (!text || seenBodies.has(text)) continue;
       seenBodies.add(text);
       const depthRaw = parseInt(el.getAttribute('depth'), 10);
       const scoreValue = parseInt(el.getAttribute('score'), 10);
       thread.comments.push({
-        author: clampAdapterInline(el.getAttribute('author'), 100),
+        author: clampInlineText(el.getAttribute('author'), 100),
         score: Number.isFinite(scoreValue) ? scoreValue : undefined,
         depth: Number.isFinite(depthRaw) ? depthRaw : 0,
         body: text,
       });
     }
 
-    const mirroredFormat = formatRedditThreadMirror(thread);
-    return mirroredFormat
+    const formattedText = formatRedditThread(thread);
+    return formattedText
       ? {
           type: 'adapter-reddit',
           title: thread.post.title || document.title,
           siteName: 'Reddit',
-          data: mirroredFormat,
+          data: formattedText,
         }
       : null;
-  }
-
-  function formatRedditThreadMirror(thread, caps = {}) {
-    const limits = {
-      itemText: ADAPTER_ITEM_TEXT_CAP,
-      redditComments: REDDIT_MAX_COMMENTS,
-      redditDepth: REDDIT_MAX_DEPTH,
-      totalChars: ADAPTER_TOTAL_CHARS,
-      ...caps,
-    };
-    const post = thread?.post || {};
-    const rawComments = Array.isArray(thread?.comments) ? thread.comments : [];
-    const title = clampAdapterInline(post.title, limits.itemText);
-    const body = clampAdapterText(post.body, limits.itemText);
-    if (!title && !body && rawComments.length === 0) return '';
-
-    const lines = [];
-    if (title) lines.push(`## Reddit thread: ${title}`, '');
-    const meta = [];
-    if (post.subreddit) meta.push(`r/${clampAdapterInline(post.subreddit, 100)}`);
-    if (post.author) meta.push(`u/${clampAdapterInline(post.author, 100)}`);
-    if (Number.isFinite(post.score)) meta.push(`Score: ${post.score}`);
-    if (meta.length) lines.push(`- ${meta.join(' · ')}`, '');
-    if (body) lines.push(body, '');
-
-    const renderedComments = [];
-    for (const comment of rawComments.slice(0, limits.redditComments)) {
-      if (renderedComments.length >= limits.redditComments) break;
-      if (!comment) continue;
-      const depth = Number.isFinite(comment.depth)
-        ? Math.max(0, Math.min(limits.redditDepth, comment.depth))
-        : 0;
-      const indent = '  '.repeat(depth);
-      const who = comment.author ? `u/${clampAdapterInline(comment.author, 100)}` : 'unknown';
-      const score = Number.isFinite(comment.score) ? ` (${comment.score})` : '';
-      const text = String(comment.body || '').trim();
-      if (!text) continue;
-      renderedComments.push(`${indent}- ${who}${score}: ${text}`);
-    }
-    if (renderedComments.length > 0) {
-      lines.push('### Comments', '', ...renderedComments);
-    }
-
-    const out = lines.join('\n').trim();
-    if (out.length > limits.totalChars) {
-      return `${out.slice(0, limits.totalChars - 13)}… [truncated]`;
-    }
-    return out;
   }
 
   function collectGitHubMetadataFields(platformInfo) {
@@ -965,18 +808,18 @@
           `#${platformInfo.githubNumber || '?'} in ${platformInfo.githubOwner}/${platformInfo.githubRepo}`,
         ]);
       }
-      const issueTitle = clampAdapterInline(
+      const issueTitle = clampInlineText(
         document.querySelector('bdi.js-issue-title, .js-issue-title, h1 .markdown-title')
           ?.textContent || '',
-        ADAPTER_ITEM_TEXT_CAP
+        ADAPTER_CAPS.itemText
       );
       if (issueTitle) fields.push(['Title', issueTitle]);
-      const state = clampAdapterInline(
+      const state = clampInlineText(
         document.querySelector('.State, span.State')?.textContent || '',
         40
       );
       if (state) fields.push(['State', state]);
-      const author = clampAdapterInline(document.querySelector('a.author')?.textContent || '', 100);
+      const author = clampInlineText(document.querySelector('a.author')?.textContent || '', 100);
       if (author) fields.push(['Author', author]);
       const labels = Array.from(document.querySelectorAll('.IssueLabel'))
         .slice(0, 8)
@@ -989,25 +832,25 @@
     if (platformInfo.githubOwner && platformInfo.githubRepo) {
       fields.push(['Repository', `${platformInfo.githubOwner}/${platformInfo.githubRepo}`]);
     }
-    const description = clampAdapterInline(
+    const description = clampInlineText(
       document.querySelector('[itemprop="about"], .repo-description p, p.f4.my-3')?.textContent ||
         '',
-      ADAPTER_ITEM_TEXT_CAP
+      ADAPTER_CAPS.itemText
     );
     if (description) fields.push(['Description', description]);
-    const visibility = clampAdapterInline(
+    const visibility = clampInlineText(
       Array.from(document.querySelectorAll('span.Label'))
         .map((el) => (el.textContent || '').trim())
         .find((label) => /^(public|private)$/i.test(label)) || '',
       20
     );
     if (visibility) fields.push(['Visibility', visibility]);
-    const language = clampAdapterInline(
+    const language = clampInlineText(
       document.querySelector('[itemprop="programmingLanguage"]')?.textContent || '',
       60
     );
     if (language) fields.push(['Language', language]);
-    const stars = clampAdapterInline(
+    const stars = clampInlineText(
       document.querySelector('#repo-stars-counter-star, #repo-stars-counter')?.textContent || '',
       20
     );
@@ -1018,29 +861,6 @@
       .filter(Boolean);
     if (topics.length) fields.push(['Topics', topics.join(', ')]);
     return { kind: 'repo', fields };
-  }
-
-  function formatGitHubMetadataMirror(meta, caps = {}) {
-    const limits = { itemText: ADAPTER_ITEM_TEXT_CAP, ...caps };
-    const kind = meta?.kind === 'issues' || meta?.kind === 'pull' ? meta.kind : 'repo';
-    const heading =
-      kind === 'repo'
-        ? 'Repository metadata'
-        : kind === 'pull'
-          ? 'Pull request metadata'
-          : 'Issue metadata';
-    const lines = [`### ${heading}`, ''];
-    let used = 0;
-    for (const field of Array.isArray(meta?.fields) ? meta.fields : []) {
-      if (!Array.isArray(field)) continue;
-      const label = clampAdapterInline(field[0] || '', 40);
-      const value = clampAdapterInline(field[1] || '', limits.itemText);
-      if (!label || !value) continue;
-      lines.push(`- ${label}: ${value}`);
-      used++;
-      if (used >= 12) break;
-    }
-    return used === 0 ? '' : lines.join('\n');
   }
 
   // --- 4c. SCREENSHOT NEED DETECTION ---
@@ -1064,7 +884,7 @@
   async function extractPlatformAdapter(_url, platformInfo) {
     try {
       if (isFeedDocument()) {
-        const feedMarkdown = formatFeedMarkdown(document.documentElement.outerHTML);
+        const feedMarkdown = formatFeedXml(document.documentElement.outerHTML);
         return feedMarkdown
           ? {
               type: 'adapter-feed',
@@ -1173,7 +993,7 @@
     // metadata header so repository/issue context survives weak extraction.
     let finalCandidate = chosen.candidate;
     if (platformInfo?.platform === 'github' && finalCandidate?.data) {
-      const metaBlock = formatGitHubMetadataMirror(collectGitHubMetadataFields(platformInfo));
+      const metaBlock = formatGitHubMetadata(collectGitHubMetadataFields(platformInfo));
       if (metaBlock) {
         finalCandidate = { ...finalCandidate, data: `${metaBlock}\n\n${finalCandidate.data}` };
       }

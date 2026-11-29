@@ -43,6 +43,7 @@ with each capability-sized move.
 
 - `content_script_notch.js` renders the optional edge-pinnable browser-viewport quick-action notch in an isolated Shadow DOM
 - `content_script_diagnostics.js` relays development diagnostics from isolated content scripts, while `content_script_page_diagnostics.js` observes main-world page errors and console output only in development builds
+- `content_script_site_formatters.js` owns bounded Reddit-thread, GitHub-metadata, and RSS/Atom feed formatting. It is a classic content script listed before `content_script_unified.js`, publishes one frozen API on `globalThis.PromptPaulSiteFormatters`, and is the only implementation: the extraction runtime collects page data and renders it through that copy, and `tests/contentScriptSiteFormatters.test.js` loads this same file.
 - `content_script_unified.js` extracts page content and metadata; `content_script_page_actions.js` owns the semantic Act runtime and is injected only when an Act run needs it
 - The background worker coordinates context menu actions, notch requests, permissions, and Act-runtime reinjection after navigation. It injects the Act runtime into supported frames on demand, merges bounded labelled frame outlines, keeps frame IDs out of model payloads, and routes indexed actions to the frame that produced the target. Site blocks apply per frame, and payment-like frames are omitted.
 - `RunOrchestrator.execute()` keeps the worker alive while the run is executing or waiting for a user decision. `ServiceWorkerKeepAlive.js` calls a local extension API every 20 seconds and clears the interval when execution settles; nested turns share the same lifetime, and idle workers can suspend normally. Run budgets, decision timeouts, and explicit recovery after an unexpected restart remain in force.
@@ -68,7 +69,6 @@ with each capability-sized move.
 - `src/utils/contextBudget.js` trims loaded page content to fit the model window
 - `src/utils/answerSchema.js` validates the native answer-card schema and decodes its tagged wire section without exposing that section as chat text
 - `src/utils/hermesContext.js` builds bounded Hermes current-turn input and explicit transcript history while removing historical binary media
-- `src/utils/siteExtractors.js` owns bounded Reddit-thread, GitHub-metadata, and RSS/Atom feed formatting with explicit caps. It is mirrored structurally inside the classic `content_script_unified.js` runtime; keep caps and behavior aligned on both sides.
 - `src/utils/permissionGuards.js` blocks unsupported browser pages
 - `src/utils/actionCards.js` generates site-specific quick actions
 - `src/utils/suggestionStorage.js` stores custom site suggestions

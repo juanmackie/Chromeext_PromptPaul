@@ -1523,6 +1523,7 @@ const injectPageActionContentScript = (tabId) =>
             'libs/readability.js',
             'libs/turndown.js',
             'libs/dom-accessibility-api.js',
+            'content_script_site_formatters.js',
             'content_script_unified.js',
             'content_script_page_actions.js',
           ],
@@ -2878,7 +2879,12 @@ async function executeTabContentExtraction(tabId) {
                 chrome.scripting.executeScript(
                   {
                     target: { tabId: tabId },
-                    files: ['libs/readability.js', 'libs/turndown.js', 'content_script_unified.js'],
+                    files: [
+                      'libs/readability.js',
+                      'libs/turndown.js',
+                      'content_script_site_formatters.js',
+                      'content_script_unified.js',
+                    ],
                   },
                   () => {
                     if (chrome.runtime.lastError) {
