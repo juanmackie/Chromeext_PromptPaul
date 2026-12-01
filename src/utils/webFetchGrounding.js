@@ -17,7 +17,7 @@ const MAX_SOURCE_ID_LENGTH = 80;
 const MAX_SOURCE_TITLE_LENGTH = 200;
 const PAGE_READ_TIMEOUT_MS = 15_000;
 const EXTRACTION_TOTAL_TIMEOUT_MS = 45_000;
-const TRUNCATION_MARKER = '\n\n[page content truncated]';
+export const TRUNCATION_MARKER = '\n\n[page content truncated]';
 
 function clampText(text, maxBytes) {
   const value = String(text || '').trim();

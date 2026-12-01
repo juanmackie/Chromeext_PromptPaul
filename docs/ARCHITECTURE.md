@@ -90,6 +90,7 @@ with each capability-sized move.
 - `src/utils/pageActionPolicy.js` page-action and bounded tab argument validation, including `page_wait` and non-nested read-only `page_batch`, risk classification, hard blocks, trusted-mode policy, and safe manual-intervention validation
 - `src/utils/pageActionSitePolicies.js` validates the persistent, backup-supported map of at most 200 origins and serializes background-owned policy writes
 - `src/act/` owns run-scoped page-action execution, policy coordination, model-maintained evidence-gated checklists, finite counted quotas, bounded terminal outcomes, and tool schemas; `ActExecution.js` is installed onto the shared `RunOrchestrator` host so Act uses the same run state and lifecycle
+- `src/reach/` owns bounded public-URL reading for chat runs: message URL discovery, the `read_url` tool, and the per-run read budget. It reads through the injected browser page reader, excludes Act runs (which read page text through their own tools) and Hermes (gateway-owned retrieval), and never journals page text
 - `src/orchestrator/PageTabController.js` owns run-created tabs, reuses one work tab per site, and groups new tabs when the browser supports it
 - `src/utils/pageActionCheckpoint.js` bounded session-only mutation checkpoints and explicit-recovery metadata, including twelve checklist steps
 - `src/utils/retryBackoff.js` bounded exponential backoff with jitter for bridge and navigation recovery
