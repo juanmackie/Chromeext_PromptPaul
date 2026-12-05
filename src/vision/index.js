@@ -194,7 +194,9 @@ export function lookAtPageAvailable(run, capture) {
     typeof capture === 'function' &&
     !run.pageActions?.enabled &&
     run.config?.provider !== 'hermes' &&
-    modelSupportsVision(run.config?.modelName)
+    // Pass the run config (modelName/endpoint/modelToolSupport) so an
+    // endpoint-advertised modality wins over the name heuristic.
+    modelSupportsVision(run.config?.modelName, run.config)
   );
 }
 

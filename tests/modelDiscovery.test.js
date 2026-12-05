@@ -36,6 +36,7 @@ describe('model discovery', () => {
         defaultReasoningLevel: '',
         priority: 0,
         supportsTools: null,
+        supportsVision: null,
       },
     ]);
   });
@@ -81,6 +82,7 @@ describe('model discovery', () => {
     expect(models[0]).toMatchObject({
       id: 'gpt-5.4-codex',
       defaultReasoningLevel: 'medium',
+      supportsVision: null,
       reasoningLevels: [
         { value: 'low', label: 'Low' },
         { value: 'medium', label: 'Medium' },
@@ -133,5 +135,50 @@ describe('model discovery', () => {
 
     expect(request.url).toBe(`${CODEX_MODELS_ENDPOINT}?client_version=6.1.0`);
     expect(request.options.headers.version).toBe('6.1.0');
+  });
+});
+
+describe('vision modality discovery', () => {
+  it('reads OpenRouter-style input modalities', () => {
+    const models = normalizeAvailableModels({
+      data: [
+        {
+          id: 'vendor/vision-model',
+          architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] },
+        },
+        {
+          id: 'vendor/text-model',
+          architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+        },
+      ],
+    });
+    expect(Object.fromEntries(models.map((m) => [m.id, m.supportsVision]))).toEqual({
+      'vendor/text-model': false,
+      'vendor/vision-model': true,
+    });
+  });
+
+  it('reads architecture.modality strings and capabilities flags', () => {
+    const models = normalizeAvailableModels({
+      data: [
+        { id: 'm1', architecture: { modality: 'text+image->text' } },
+        { id: 'm2', capabilities: { vision: true } },
+        { id: 'm3', capabilities: { vision: false } },
+        { id: 'm4' },
+      ],
+    });
+    expect(Object.fromEntries(models.map((m) => [m.id, m.supportsVision]))).toEqual({
+      m1: true,
+      m2: true,
+      m3: false,
+      m4: null,
+    });
+  });
+
+  it('reads a top-level modalities array', () => {
+    const models = normalizeAvailableModels({
+      data: [{ id: 'modal', modalities: ['text', 'image'] }],
+    });
+    expect(models[0].supportsVision).toBe(true);
   });
 });

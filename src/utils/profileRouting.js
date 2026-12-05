@@ -31,9 +31,37 @@ export function getProfileToolSupport(profile) {
     : null;
 }
 
-export function modelSupportsVision(modelName) {
+/**
+ * Resolve vision support for a model. Endpoint-advertised modality
+ * (profile.modelToolSupport.supportsVision) wins when it is a boolean for the
+ * current model and endpoint. When the endpoint did not declare modality,
+ * fall back to a name heuristic so common providers and manual model IDs keep
+ * working. No heuristic can be complete, so an unknown model defaults to false.
+ * @param {string} modelName
+ * @param {object|null|undefined} [profile] - Profile or run-config-like object.
+ * @returns {boolean}
+ */
+export function modelSupportsVision(modelName, profile = null) {
   if (!modelName) return false;
+  const advertised = getProfileVisionSupport(profile, modelName);
+  if (typeof advertised === 'boolean') return advertised;
+  // No endpoint declaration: fall back to name heuristic for catalogs that omit
+  // modality metadata. Unknown names default to false.
   return VISION_MODEL_PATTERNS.some((pattern) => pattern.test(modelName));
+}
+
+/**
+ * Read endpoint-advertised vision support for the active model/endpoint pair.
+ * @param {object|null|undefined} profile
+ * @param {string} [modelName]
+ * @returns {boolean|null}
+ */
+function getProfileVisionSupport(profile, modelName = profile?.modelName) {
+  const metadata = profile?.modelToolSupport;
+  if (!metadata) return null;
+  if (metadata.modelName !== modelName) return null;
+  if (metadata.endpoint !== profile?.llmEndpoint) return null;
+  return typeof metadata.supportsVision === 'boolean' ? metadata.supportsVision : null;
 }
 
 const REASONING_MODEL_PATTERNS = [

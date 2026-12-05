@@ -42,7 +42,7 @@ export async function selectOptimalProfile(profiles, selectedProfileId, mediaDat
   if (
     !needsVision ||
     currentProfile?.provider === 'hermes' ||
-    (currentProfile && modelSupportsVision(currentProfile.modelName))
+    (currentProfile && modelSupportsVision(currentProfile.modelName, currentProfile))
   ) {
     return { config: currentProfile, rerouted: false };
   }
@@ -56,7 +56,7 @@ export async function selectOptimalProfile(profiles, selectedProfileId, mediaDat
   // alternate connection (missing endpoint/key/credentials) must never replace
   // a working current profile for a vision reroute.
   const visionProfile = profiles.find(
-    (p) => isProfileUsable(p) && modelSupportsVision(p.modelName)
+    (p) => isProfileUsable(p) && modelSupportsVision(p.modelName, p)
   );
   if (visionProfile) {
     console.log(

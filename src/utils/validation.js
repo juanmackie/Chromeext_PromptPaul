@@ -287,12 +287,18 @@ export function normalizeProfileRecord(profile) {
     ...(reasoningLevel ? { reasoningLevel } : {}),
     ...(profile.modelToolSupport?.modelName === modelName &&
     profile.modelToolSupport?.endpoint === endpoint &&
-    typeof profile.modelToolSupport?.supportsTools === 'boolean'
+    (typeof profile.modelToolSupport?.supportsTools === 'boolean' ||
+      typeof profile.modelToolSupport?.supportsVision === 'boolean')
       ? {
           modelToolSupport: {
             modelName,
             endpoint,
-            supportsTools: profile.modelToolSupport.supportsTools,
+            ...(typeof profile.modelToolSupport.supportsTools === 'boolean'
+              ? { supportsTools: profile.modelToolSupport.supportsTools }
+              : {}),
+            ...(typeof profile.modelToolSupport.supportsVision === 'boolean'
+              ? { supportsVision: profile.modelToolSupport.supportsVision }
+              : {}),
           },
         }
       : {}),

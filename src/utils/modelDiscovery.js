@@ -99,7 +99,69 @@ function normalizeModel(model, provider) {
         : Array.isArray(model?.supported_parameters)
           ? model.supported_parameters.includes('tools')
           : null,
+    // Endpoint-advertised modality is the source of truth for vision support.
+    // null means the endpoint did not declare it; callers may fall back to a
+    // name heuristic for compatibility with endpoints that omit modality.
+    supportsVision: detectModelVisionSupport(model, provider),
   };
+}
+
+function hasImageModality(value, { inputSideOnly = false } = {}) {
+  if (Array.isArray(value)) {
+    return value.some(
+      (entry) =>
+        String(entry || '')
+          .trim()
+          .toLowerCase() === 'image'
+    );
+  }
+  if (typeof value !== 'string') return false;
+  let text = value.trim().toLowerCase();
+  if (!text) return false;
+  // "text+image->text" encodes input and output; keep only the input side when
+  // the caller passes a combined modality string.
+  if (inputSideOnly && text.includes('->')) text = text.split('->')[0];
+  return text
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .includes('image');
+}
+
+function detectModelVisionSupport(model, provider) {
+  // Only report what the endpoint declares. A missing declaration returns null
+  // so callers can fall back to a name heuristic for endpoints that omit
+  // modality metadata (common on OpenAI-compatible /models responses).
+  void provider;
+  const architecture =
+    model?.architecture && typeof model.architecture === 'object' ? model.architecture : null;
+  const capabilities =
+    model?.capabilities && typeof model.capabilities === 'object' ? model.capabilities : null;
+
+  const modalityLists = [
+    architecture?.input_modalities,
+    architecture?.inputModalities,
+    model?.input_modalities,
+    model?.inputModalities,
+    model?.modalities,
+    capabilities?.input_modalities,
+    capabilities?.inputModalities,
+  ];
+  for (const list of modalityLists) {
+    if (Array.isArray(list) && list.length > 0) return hasImageModality(list);
+  }
+
+  const modalityStrings = [architecture?.modality, model?.modality, capabilities?.modality];
+  for (const value of modalityStrings) {
+    if (typeof value === 'string' && value.trim()) {
+      return hasImageModality(value, { inputSideOnly: true });
+    }
+  }
+
+  for (const value of [capabilities?.vision, capabilities?.image, capabilities?.multimodal]) {
+    if (typeof value === 'boolean') return value;
+  }
+
+  return null;
 }
 
 /**

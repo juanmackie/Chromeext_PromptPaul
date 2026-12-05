@@ -3223,6 +3223,7 @@ document.addEventListener('DOMContentLoaded', () => {
           hermesProfile: effectiveConfig.hermesProfile,
           hermesRemoteConfirmed: effectiveConfig.hermesRemoteConfirmed === true,
           modelName: effectiveConfig.modelName,
+          modelToolSupport: effectiveConfig.modelToolSupport,
           reasoningLevel: effectiveConfig.reasoningLevel,
           systemPrompt: effectiveConfig.systemPrompt,
           tool_choice: effectiveToolChoice,

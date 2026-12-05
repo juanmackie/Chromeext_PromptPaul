@@ -849,14 +849,17 @@ function saveOptions(e) {
     }
 
     const discoveredModel = modelMetadataByProfile.get(selectedProfileId)?.get(modelNameValue);
+    const hasToolSupport = typeof discoveredModel?.supportsTools === 'boolean';
+    const hasVisionSupport = typeof discoveredModel?.supportsVision === 'boolean';
     if (
       discoveredModel?.endpoint === profileToUpdate.llmEndpoint &&
-      typeof discoveredModel?.supportsTools === 'boolean'
+      (hasToolSupport || hasVisionSupport)
     ) {
       profileToUpdate.modelToolSupport = {
         modelName: modelNameValue,
         endpoint: profileToUpdate.llmEndpoint,
-        supportsTools: discoveredModel.supportsTools,
+        ...(hasToolSupport ? { supportsTools: discoveredModel.supportsTools } : {}),
+        ...(hasVisionSupport ? { supportsVision: discoveredModel.supportsVision } : {}),
       };
     } else if (
       profileToUpdate.modelToolSupport?.modelName !== modelNameValue ||
