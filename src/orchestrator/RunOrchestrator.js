@@ -12,6 +12,12 @@
 
 import { extractGroundingPages } from '../utils/webFetchGrounding.js';
 import { claimAutoReadUrls, getReadUrlTool, readRunUrl } from '../reach/index.js';
+import {
+  drainPendingScreenshots,
+  getLookAtPageTool,
+  lookAtPageAvailable,
+  lookAtRunPage,
+} from '../vision/index.js';
 import { formatToolsForLlm, normalizeToolChoice } from '../utils/toolChoiceBuilder.js';
 import { modelSupportsReasoning } from '../utils/profileRouting.js';
 import { createThinkParser } from '../utils/inlineReasoning.js';
@@ -139,6 +145,7 @@ class RunOrchestrator {
     this.userToolExecutor = options.userToolExecutor;
     this.webSearchStatusProvider = options.webSearchStatusProvider;
     this.webSearchPageReader = options.webSearchPageReader;
+    this.pageScreenshotCapture = options.pageScreenshotCapture || null;
     this.pageActionPolicyProvider = options.pageActionPolicyProvider;
     this.pageActionSitePolicyProvider = options.pageActionSitePolicyProvider;
     this.pageActionAvailabilityProvider = options.pageActionAvailabilityProvider;
@@ -1294,6 +1301,17 @@ class RunOrchestrator {
         );
       }
 
+      // Screenshots are the model's call, never a heuristic: the tool is offered
+      // only to a vision-capable chat run, and a refused capture returns a result
+      // so the run answers in text instead of failing.
+      if (name === 'look_at_page') {
+        return await lookAtRunPage(
+          run,
+          lookAtPageAvailable(run, this.pageScreenshotCapture) ? this.pageScreenshotCapture : null,
+          { signal: run?.abortController?.signal }
+        );
+      }
+
       // Authorize web_search: only allow when the run is live, enabled,
       // and has not already attempted a search.
       if (name === 'web_search') {
@@ -1721,6 +1739,27 @@ class RunOrchestrator {
   }
 
   /**
+   * Append screenshots the model asked for as user messages carrying the image,
+   * directly after the tool result they answer: provider tool messages hold text
+   * only, and the model can only see an image that arrives in message content.
+   * @private
+   * @param {object} run - Active run.
+   * @returns {void}
+   */
+  _attachPendingScreenshots(run) {
+    for (const screenshot of drainPendingScreenshots(run)) {
+      run.conversationHistory.push({
+        role: 'user',
+        content: [
+          { type: 'text', text: screenshot.label },
+          { type: 'image_url', image_url: { url: screenshot.dataUrl } },
+        ],
+        _promptPaulContext: { type: 'media' },
+      });
+    }
+  }
+
+  /**
    * Read-only URL reading is offered to every provider that accepts client
    * tools. Act runs read page text through their own tools and consent policy,
    * and Hermes executes gateway-owned tools, so neither is offered this tool.
@@ -1755,7 +1794,8 @@ class RunOrchestrator {
               tool.function?.name !== 'page_record_note' &&
               tool.function?.name !== 'page_update_plan' &&
               tool.function?.name !== 'web_search' &&
-              tool.function?.name !== 'read_url'
+              tool.function?.name !== 'read_url' &&
+              tool.function?.name !== 'look_at_page'
           );
     if (run.pageActions?.siteBlocked) return [];
     const scrollLocationKey = pageScrollLocationKey(run);
@@ -1827,6 +1867,7 @@ class RunOrchestrator {
 
     const tools = [...userTools, ...pageTools];
     if (this._readUrlAvailable(run)) tools.push(getReadUrlTool());
+    if (lookAtPageAvailable(run, this.pageScreenshotCapture)) tools.push(getLookAtPageTool());
     const ws = run.webSearch || {};
     const state = run.toolChoiceState || {
       original: normalizeToolChoice(run.config.tool_choice),
@@ -2428,6 +2469,7 @@ class RunOrchestrator {
               ? result
               : JSON.stringify(result),
         });
+        this._attachPendingScreenshots(run);
       } catch (error) {
         if (
           !this.activeRuns.has(run.id) ||

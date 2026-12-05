@@ -2238,6 +2238,7 @@ runOrchestrator = new RunOrchestrator(skillManager, {
   },
   braveSearchExecutor,
   webSearchPageReader: readSearchResultPage,
+  pageScreenshotCapture: captureRunPageScreenshot,
   pageActionPolicyProvider,
   pageActionSitePolicyProvider,
   pageActionAvailabilityProvider,
@@ -2980,6 +2981,27 @@ function isActiveUnsupportedBrowserTab(tab, preferredTabId = null) {
     !isExtensionPageTab(tab) &&
     (!url || /^(about:|chrome:|edge:|devtools:)/i.test(url))
   );
+}
+
+/**
+ * Capture the run's page for the model-requested `look_at_page` tool. Only the
+ * visible tab can be captured: a hidden tab would return a different page, so it
+ * returns null instead, and the caller answers from text.
+ * @param {number|null} preferredTabId - The run's source tab, when known.
+ * @returns {Promise<{dataUrl: string, url: string}|null>}
+ */
+async function captureRunPageScreenshot(preferredTabId = null) {
+  try {
+    const tabId = await resolvePanelTabId(Number.isInteger(preferredTabId) ? preferredTabId : null);
+    if (tabId == null) return null;
+    const tab = await chrome.tabs.get(tabId);
+    if (tab?.active !== true || !Number.isInteger(tab.windowId)) return null;
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+    return typeof dataUrl === 'string' ? { dataUrl, url: String(tab.url || '') } : null;
+  } catch (error) {
+    console.warn('Background: Page screenshot unavailable:', error?.message || String(error));
+    return null;
+  }
 }
 
 /**

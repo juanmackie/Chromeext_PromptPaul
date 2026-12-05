@@ -8,6 +8,28 @@ import { modelSupportsReasoning } from '../utils/profileRouting.js';
 const THINKING_BUDGET_TOKENS = 2048;
 const FINAL_OUTPUT_TOKENS = 6144;
 
+/** Base64 image data URL shape, as produced by the media and vision paths. */
+const DATA_URL_SHAPE = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i;
+
+/**
+ * Convert one OpenAI-shaped content part into an Anthropic content block.
+ * Unknown parts are dropped rather than sent as an invalid request.
+ * @param {object} part - Content part from the run transcript.
+ * @returns {object|null}
+ */
+function toAnthropicBlock(part) {
+  if (!part || typeof part !== 'object') return null;
+  if (part.type === 'text' && typeof part.text === 'string') {
+    return { type: 'text', text: part.text };
+  }
+  if (part.type === 'image_url') {
+    const match = String(part.image_url?.url || '').match(DATA_URL_SHAPE);
+    if (!match) return null;
+    return { type: 'image', source: { type: 'base64', media_type: match[1], data: match[2] } };
+  }
+  return null;
+}
+
 export class AnthropicExecutionMethods {
   _parseJsonArguments(rawArgs) {
     try {
@@ -64,6 +86,10 @@ export class AnthropicExecutionMethods {
           }))
         );
         pushMessage('assistant', content);
+      } else if (Array.isArray(msg.content)) {
+        // Attached and captured images arrive in OpenAI part shape; Anthropic
+        // needs its own block shape, so an image is visible on both providers.
+        pushMessage(msg.role, msg.content.map(toAnthropicBlock).filter(Boolean));
       } else {
         pushMessage(msg.role, msg.content || '');
       }

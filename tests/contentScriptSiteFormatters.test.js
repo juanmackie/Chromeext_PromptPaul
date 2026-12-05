@@ -110,7 +110,7 @@ describe('shipped extraction wiring', () => {
    */
   function collectWithShippedRuntime(document) {
     const start = unifiedSource.indexOf('  // --- 4b-2. SITE ADAPTERS');
-    const end = unifiedSource.indexOf('  // --- 4c. SCREENSHOT NEED DETECTION');
+    const end = unifiedSource.indexOf('  // --- 5. MAIN ROUTER');
     if (start < 0 || end < 0) {
       throw new Error('The site-adapter section moved; update this slice in the test.');
     }

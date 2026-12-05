@@ -254,6 +254,38 @@ function openAiSsePayload(content) {
 }
 
 /**
+ * Build a bounded OpenAI-style SSE stream that asks for one tool call, so a test
+ * can drive the real tool loop: call, result, then the follow-up turn.
+ * @param {string} name - Tool name to request.
+ * @returns {string}
+ */
+function openAiToolCallSsePayload(name) {
+  const base = {
+    id: 'chatcmpl-mock',
+    object: 'chat.completion.chunk',
+    created: 1,
+    model: 'fixture-model',
+  };
+  const call = {
+    ...base,
+    choices: [
+      {
+        index: 0,
+        delta: {
+          role: 'assistant',
+          tool_calls: [
+            { index: 0, id: 'call-mock-1', type: 'function', function: { name, arguments: '{}' } },
+          ],
+        },
+        finish_reason: null,
+      },
+    ],
+  };
+  const last = { ...base, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] };
+  return `data: ${JSON.stringify(call)}\n\ndata: ${JSON.stringify(last)}\n\ndata: [DONE]\n\n`;
+}
+
+/**
  * Handle a POST to the mock chat-completions endpoint: record the bounded
  * request (Authorization presence only, never the credential value) and
  * answer with a deterministic OpenAI-style SSE stream.
@@ -287,6 +319,14 @@ function serveMockChat(request, response, state, requestUrl) {
         return;
       }
       response.writeHead(200, { 'content-type': 'text/event-stream' });
+      const scriptedTool = requestUrl.searchParams.get('tool');
+      if (scriptedTool && state.toolCallsEmitted === 0) {
+        // One scripted call, then the ordinary reply: the harness exercises the
+        // real loop instead of a single canned turn.
+        state.toolCallsEmitted += 1;
+        response.end(openAiToolCallSsePayload(scriptedTool));
+        return;
+      }
       if (requestUrl.searchParams.get('hold') === '1') {
         // Hold the stream open so tests can observe in-flight run state;
         // releaseMockChat() completes the deterministic reply.
@@ -375,7 +415,7 @@ function serveFixture(request, response, state) {
 }
 
 async function startFixtureServer() {
-  const state = { mockRequests: [], holdRelease: null };
+  const state = { mockRequests: [], holdRelease: null, toolCallsEmitted: 0 };
   const server = http.createServer((request, response) => serveFixture(request, response, state));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -386,6 +426,7 @@ async function startFixtureServer() {
     mockRequests: () => state.mockRequests.map((entry) => ({ ...entry })),
     resetMockRequests: () => {
       state.mockRequests = [];
+      state.toolCallsEmitted = 0;
     },
     releaseMockChat: () => {
       const release = state.holdRelease;

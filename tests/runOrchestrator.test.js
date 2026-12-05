@@ -1619,3 +1619,51 @@ describe('P2-08 visible terminal recovery truncation', () => {
     expect(safe.originalLength).toBeUndefined();
   });
 });
+
+describe('Anthropic content parts', () => {
+  const png =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AF+g6wAAAAASUVORK5CYII=';
+
+  it('converts a transcript image part into an Anthropic image block', () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    const messages = orch._buildAnthropicMessages({
+      conversationHistory: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'what do you see on this page' },
+            { type: 'image_url', image_url: { url: png } },
+          ],
+        },
+      ],
+    });
+
+    expect(messages).toHaveLength(1);
+    expect(messages[0].content).toEqual([
+      { type: 'text', text: 'what do you see on this page' },
+      {
+        type: 'image',
+        source: { type: 'base64', media_type: 'image/png', data: png.split(',')[1] },
+      },
+    ]);
+  });
+
+  it('drops parts Anthropic cannot accept instead of failing the request', () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    const messages = orch._buildAnthropicMessages({
+      conversationHistory: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'text survives' },
+            { type: 'audio_url', audio_url: { url: 'data:audio/mpeg;base64,AAA' } },
+            { type: 'image_url', image_url: { url: 'https://example.test/page.png' } },
+            null,
+          ],
+        },
+      ],
+    });
+
+    expect(messages[0].content).toEqual([{ type: 'text', text: 'text survives' }]);
+  });
+});
