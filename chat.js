@@ -134,6 +134,19 @@ async function getChatMedia() {
   }
   return _chatMediaModule;
 }
+/** @type {import('./src/chat/VisualReview.js') | null} */
+let _visualReviewModule = null;
+/**
+ * Lazy-load the visual-review gate. Warmed at startup and used on typed sends,
+ * so the panel's initial module graph keeps its current cost.
+ * @returns {Promise<import('./src/chat/VisualReview.js')>}
+ */
+async function getVisualReview() {
+  if (!_visualReviewModule) {
+    _visualReviewModule = await import('./src/chat/VisualReview.js');
+  }
+  return _visualReviewModule;
+}
 const PAGE_ACTIVITY_TOOL_NAMES = new Set([...PAGE_ACTION_NAMES, ...PAGE_TAB_ACTION_NAMES]);
 
 function renderMarkdownInto(element, markdown) {
@@ -2909,6 +2922,52 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   /**
+   * Resolve the tab a screenshot would show: the run's source tab when the panel
+   * owns one, otherwise the tab the user is looking at. A tab that is not
+   * visible is skipped because capturing the window would return a different page.
+   * @param {number|null} sourceTabId - Bound source tab, when the panel has one.
+   * @returns {Promise<Object|null>} The visible source tab, or null.
+   */
+  async function resolveVisibleSourceTab(sourceTabId) {
+    const tab = Number.isInteger(sourceTabId)
+      ? await chrome.tabs.get(sourceTabId)
+      : (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+    return tab?.active === true && Number.isInteger(tab.windowId) ? tab : null;
+  }
+
+  /**
+   * Capture the visible page when the user asked how it looks and the selected
+   * model can read images. The screenshot rides the existing media path; every
+   * failure (no vision model, inactive or blocked tab, capture error) keeps the
+   * request text-only and never throws.
+   * @param {string|Object} promptRequest - Request about to be sent.
+   * @returns {Promise<Object|null>} Screenshot media, or null to send text only.
+   */
+  async function captureVisualReviewMedia(promptRequest) {
+    try {
+      const config = await getApiConfigCached();
+      const { shouldCaptureVisualReview, buildPageScreenshotMedia } = await getVisualReview();
+      const capture = shouldCaptureVisualReview({
+        promptRequest,
+        mediaData: streamState.getMediaData(),
+        modelName: config?.modelName,
+      });
+      if (!capture) return null;
+
+      const tab = await resolveVisibleSourceTab(getRunSourceTabId());
+      if (!tab) return null;
+      const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+      const mediaData = await buildPageScreenshotMedia(dataUrl);
+      if (!mediaData) return null;
+      chatUI.addMessage('System', 'Attached a screenshot of the visible page for visual review.');
+      return mediaData;
+    } catch (error) {
+      console.warn('[Chat] Visual review screenshot skipped:', error?.message || String(error));
+      return null;
+    }
+  }
+
+  /**
    * Makes an API call with media content (images, video, audio).
    * @param {string|Object} promptRequest - The user's prompt request.
    * @param {Object} mediaData - The media data object containing base64, mimeType, etc.
@@ -3115,7 +3174,13 @@ document.addEventListener('DOMContentLoaded', () => {
         // A typed send carries the attached page as structured `page_content`
         // context instead of relying on the earlier history turn. With no
         // attached page, buildPageScopedRequest returns the bare instruction.
-        makeApiCall(buildPageScopedRequest(effectiveMessage), 'auto', requestedSkill);
+        const promptRequest = buildPageScopedRequest(effectiveMessage);
+        const visualReviewMedia = await captureVisualReviewMedia(promptRequest);
+        if (visualReviewMedia) {
+          makeApiCallWithMedia(promptRequest, visualReviewMedia, 'auto', requestedSkill);
+        } else {
+          makeApiCall(promptRequest, 'auto', requestedSkill);
+        }
       }
       userInput.value = '';
     }
@@ -3509,4 +3574,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   });
+  // Warm the visual-review gate so a visual question never waits for a module
+  // fetch after the user presses send.
+  void getVisualReview();
 }); // End of DOMContentLoaded

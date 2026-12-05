@@ -29,7 +29,6 @@ describe('prepareLoadedPageContext', () => {
         readStrategy: 'reader',
         extractionSource: 'readability',
         extractionReason: 'Reader mode succeeded',
-        screenshot: 'data:image/png;base64,abc',
       },
       { hasMediaContext: true }
     );
@@ -38,7 +37,8 @@ describe('prepareLoadedPageContext', () => {
     expect(prepared.historyMessage.content).toContain(
       'Extraction source: readability. Reader mode succeeded'
     );
-    expect(prepared.historyMessage.content).toContain('Visual screenshot context is available.');
+    // No screenshot is attached to the prompt, so it must not claim to have one.
+    expect(prepared.historyMessage.content).not.toContain('Visual screenshot context');
     expect(prepared.historyMessage.content).toContain(
       'Additional media attachment context is active.'
     );

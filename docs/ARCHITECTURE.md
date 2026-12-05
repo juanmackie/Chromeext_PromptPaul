@@ -57,6 +57,7 @@ with each capability-sized move.
 - `src/chat/ChatGrounding.js` web-search toggle state, active-provider status bridge, and Sources formatting
 - `src/chat/ChatSkills.js` parses `/skills` and `/skill` commands
 - `src/chat/ChatMedia.js` prepares image, video, and audio requests
+- `src/chat/VisualReview.js` decides when a typed question needs a look at the rendered page and prepares that capture: it captures only for an appearance question on a vision-capable model, bounds the payload, and returns nothing (never an error) for every other case
 - `src/chat/ChatStream.js` tracks streaming state and history
 - `src/chat/ChatPageActions.js` renders page-aware quick actions and preset prompts
 - `src/chat/ChatPageAutomation.js` owns the default-off Act toggle, sanitized page-action approval cards, reconnect notices, and the run-scoped page-task progress card driven by bounded `page_task_progress` events; the card shows the current step and target page while running and a deterministic verified-work / unresolved-work / next-recovery-action outcome block at the end, routed onto the existing approval, clarification, manual-Resume, and Watch controls. The legacy multi-tab field remains runtime compatibility only

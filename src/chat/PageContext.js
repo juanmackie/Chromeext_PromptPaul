@@ -23,7 +23,6 @@ export function prepareLoadedPageContext(response = {}, options = {}) {
     readStrategy: response.readStrategy || 'auto',
     extractionSource: response.extractionSource || 'auto',
     extractionReason: response.extractionReason || '',
-    hasScreenshot: Boolean(response.screenshot),
     hasMediaContext: Boolean(options.hasMediaContext),
   };
   const budget = resolveDomContextBudget({
@@ -45,9 +44,6 @@ export function prepareLoadedPageContext(response = {}, options = {}) {
         ? `${extractionNote} ${pageContext.extractionReason}`
         : extractionNote
     );
-  }
-  if (pageContext.hasScreenshot) {
-    contextNotes.push('Visual screenshot context is available.');
   }
   if (pageContext.hasMediaContext) {
     contextNotes.push('Additional media attachment context is active.');

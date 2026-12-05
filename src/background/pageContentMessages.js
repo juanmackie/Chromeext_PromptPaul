@@ -3,44 +3,16 @@
  * @module pageContentMessages
  */
 
-/** Route page extraction and screenshot messages using injected browser APIs. */
+/** Route page extraction messages using injected browser APIs. */
 export function handlePageContentMessage(request, sender, dependencies) {
   const {
     chrome,
-    extensionOrigin,
     extensionPageSender,
     executeTabContentExtraction,
     friendlyRuntimeErrorMessage,
-    isContentScriptSender,
     rejectUnauthorizedMessage,
     sendResponse,
   } = dependencies;
-
-  if (request.action === 'captureScreenshot') {
-    if (!isContentScriptSender(sender, extensionOrigin) || !Number.isInteger(sender.tab.windowId)) {
-      return rejectUnauthorizedMessage(
-        sendResponse,
-        'Screenshot capture must come from a page content script.'
-      );
-    }
-    chrome.tabs.query({ active: true, windowId: sender.tab.windowId }, (tabs) => {
-      if (chrome.runtime.lastError || tabs[0]?.id !== sender.tab.id) {
-        sendResponse({
-          dataUrl: null,
-          error: 'Screenshot capture requires the source page to be active.',
-        });
-        return;
-      }
-      chrome.tabs.captureVisibleTab(sender.tab.windowId, { format: 'png' }, (dataUrl) => {
-        if (chrome.runtime.lastError) {
-          sendResponse({ dataUrl: null, error: chrome.runtime.lastError.message });
-        } else {
-          sendResponse({ dataUrl });
-        }
-      });
-    });
-    return true;
-  }
 
   if (request.action === 'getLoadContent') {
     if (!extensionPageSender) {
@@ -66,7 +38,6 @@ export function handlePageContentMessage(request, sender, dependencies) {
               platform: result.platform || null,
               platformInfo: result.platformInfo || null,
               readStrategy: result.readStrategy || 'auto',
-              screenshot: result.screenshot || null,
               error: result.error,
             });
           })
@@ -113,7 +84,6 @@ export function handlePageContentMessage(request, sender, dependencies) {
               platform: result.platform || null,
               platformInfo: result.platformInfo || null,
               readStrategy: result.readStrategy || 'auto',
-              screenshot: result.screenshot || null,
               error: result.error,
             });
           })

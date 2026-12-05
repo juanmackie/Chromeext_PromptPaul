@@ -863,18 +863,6 @@
     return { kind: 'repo', fields };
   }
 
-  // --- 4c. SCREENSHOT NEED DETECTION ---
-
-  function needsScreenshot() {
-    const hasCanvas = document.querySelectorAll('canvas').length > 2;
-    const hasVideo = document.querySelectorAll('video').length > 0;
-    const hasContentEditable = document.querySelectorAll('[contenteditable]').length > 5;
-    const bodyText = document.body?.innerText || '';
-    const imageDensity =
-      bodyText.length > 0 ? document.images.length / (bodyText.length / 1000) : 0;
-    return hasCanvas || hasVideo || hasContentEditable || imageDensity > 5;
-  }
-
   // --- 5. MAIN ROUTER (TWO-PASS COMPARISON) ---
 
   // Adapter candidates get a fixed bonus so they win against the broken/junk
@@ -909,26 +897,12 @@
     const bodyText = document.body?.innerText || '';
     const pageSignals = collectPageSignals(url, platformInfo, bodyText);
     const readStrategy = determineReadStrategy(pageSignals);
-    const requestScreenshot = needsScreenshot();
     devTrace('content_extraction_started', {
       url,
       platform: platformInfo?.platform || null,
       bodyChars: bodyText.length,
       readStrategy,
-      requestScreenshot,
     });
-
-    let screenshotData = null;
-    if (requestScreenshot && typeof chrome !== 'undefined' && chrome.runtime) {
-      try {
-        const screenshotResp = await chrome.runtime.sendMessage({ action: 'captureScreenshot' });
-        if (screenshotResp && screenshotResp.dataUrl) {
-          screenshotData = screenshotResp.dataUrl;
-        }
-      } catch {
-        // screenshot capture may fail in some contexts
-      }
-    }
 
     // 1. Video sites get special handling
     if (isVideoSite(url)) {
@@ -945,7 +919,6 @@
           platform: platformInfo?.platform || null,
           platformInfo,
           readStrategy,
-          screenshot: screenshotData,
           extractionSource: 'video',
           extractionReason: 'Video pages use transcript or metadata extraction.',
         };
@@ -981,7 +954,6 @@
         platform: null,
         platformInfo: null,
         readStrategy,
-        screenshot: null,
         extractionSource: null,
       };
     }
@@ -1012,7 +984,6 @@
       platform: platformInfo?.platform || null,
       platformInfo,
       readStrategy,
-      screenshot: screenshotData,
       extractionSource: chosen.source,
       extractionReason: chosen.reason,
     };
@@ -1104,7 +1075,6 @@
             platform: result ? result.platform || null : null,
             platformInfo: result ? result.platformInfo || null : null,
             readStrategy: result ? result.readStrategy || 'auto' : 'auto',
-            screenshot: result ? result.screenshot || null : null,
             extractionSource: result ? result.extractionSource || null : null,
             extractionReason: result ? result.extractionReason || null : null,
             error: result ? null : 'Extraction failed',
