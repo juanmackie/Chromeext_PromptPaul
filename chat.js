@@ -1356,12 +1356,19 @@ document.addEventListener('DOMContentLoaded', () => {
     streamState.setSourceTabId(null);
   }
 
+  // The composer is fixed over the transcript, so #chat-area reserves its
+  // height as bottom padding. Track the last applied value: the reserved space
+  // must follow every composer height change (quick-action row, context tray,
+  // attachment strip, expanded input) or the end of an answer stays hidden
+  // behind the composer with no scroll range left to reveal it.
+  let appliedChatAreaReservedHeight = -1;
+
   function syncChatAreaHeight() {
     if (!inputArea) return;
-    document.documentElement.style.setProperty(
-      '--chat-input-area-height',
-      `${inputArea.offsetHeight}px`
-    );
+    const height = inputArea.offsetHeight;
+    if (height === appliedChatAreaReservedHeight) return;
+    appliedChatAreaReservedHeight = height;
+    document.documentElement.style.setProperty('--chat-input-area-height', `${height}px`);
   }
 
   function revokeAttachmentPreviewUrl() {
@@ -1438,6 +1445,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
   syncChatAreaHeight();
   window.addEventListener('resize', syncChatAreaHeight);
+  // The composer grows and shrinks without a window resize (composer.refresh(),
+  // site actions, attachments, expanded input), so observe it directly.
+  if (typeof ResizeObserver === 'function' && inputArea) {
+    new ResizeObserver(() => syncChatAreaHeight()).observe(inputArea);
+  }
 
   const inputExpandToggle = document.getElementById('input-expand-toggle');
   const inputExpandIcon = inputExpandToggle?.querySelector('.material-symbols-outlined');

@@ -145,6 +145,26 @@ test('a long streamed response finishes promptly and stays scrollable after idle
         )
       )
       .toBeLessThan(80);
+
+    // The composer is fixed over the transcript, so the reserved bottom padding
+    // must match its real height. A stale reservation hides the end of the
+    // answer behind the composer with no scroll range left to reveal it, which
+    // reads to a reader as "scrolling down does nothing".
+    const reserved = await chat.evaluate(async () => {
+      const element = document.getElementById('chat-area');
+      const composer = document.getElementById('input-area');
+      element.scrollTo({ top: element.scrollHeight, behavior: 'instant' });
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+      return {
+        composerHeight: composer.offsetHeight,
+        paddingBottom: parseFloat(getComputedStyle(element).paddingBottom),
+        lastMessageBottom: element.lastElementChild.getBoundingClientRect().bottom,
+        composerTop: composer.getBoundingClientRect().top,
+      };
+    });
+    expect(reserved.paddingBottom).toBeGreaterThanOrEqual(reserved.composerHeight);
+    expect(reserved.lastMessageBottom).toBeLessThanOrEqual(reserved.composerTop + 1);
+
     await scrollBothDirections();
 
     // Keep the panel at the bottom to model the normal streamed-response state
