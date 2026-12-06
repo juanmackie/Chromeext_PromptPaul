@@ -6,6 +6,7 @@
 const fs = require('fs');
 const http = require('http');
 const net = require('net');
+const os = require('os');
 const { execFileSync, spawn } = require('child_process');
 const path = require('path');
 const { chromium, expect } = require('@playwright/test');
@@ -525,14 +526,78 @@ function removeUserDataDir(userDataDir) {
   }
 }
 
+/**
+ * Return the extension to a clean slate before the next test in a shared
+ * browser. Tests seed every record they assert, so clearing storage is both
+ * safer and cheaper than tracking which test wrote what: one test can never
+ * decide the next test's outcome. The harness page itself is kept, because
+ * re-creating it would pay the extension-startup cost again.
+ * @param {object} context - Persistent browser context.
+ * @param {object} harness - The extension harness page kept for the spec file.
+ * @returns {Promise<void>}
+ */
+async function resetExtensionState(context, harness) {
+  await harness.evaluate(() => window.pageActionHarness.abortAllRuns()).catch(() => {});
+  // Close first so no closing page writes storage after the clear below.
+  await Promise.all(
+    context
+      .pages()
+      .filter((page) => page !== harness)
+      .map((page) => page.close().catch(() => {}))
+  );
+  await harness.evaluate(async () => {
+    await chrome.storage.session.clear();
+    await chrome.storage.local.clear();
+    await chrome.storage.sync.clear();
+  });
+}
+
+/**
+ * Launch ONE browser context and harness for a whole spec file, so each spec
+ * pays the Chromium and extension startup cost once instead of once per test.
+ * Use `resetExtensionState` in `beforeEach` and
+ * `closeSharedBrowserContext` in `afterAll`.
+ * @param {string} [tmpPrefix] - Temp directory prefix, for readable diagnostics.
+ * @param {object} [options] - Options forwarded to launchTestBrowser.
+ * @returns {Promise<{context: object, harness: object, userDataDir: string}>}
+ */
+async function createSharedBrowserContext(tmpPrefix = 'prompt-paul-shared-', options = {}) {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), tmpPrefix));
+  let context;
+  try {
+    ({ context } = await launchTestBrowser(userDataDir, options));
+    const harness = await openHarness(context);
+    await resetExtensionState(context, harness);
+    return { context, harness, userDataDir };
+  } catch (error) {
+    if (context) await context.close().catch(() => {});
+    removeUserDataDir(userDataDir);
+    throw error;
+  }
+}
+
+/**
+ * Close a context from createSharedBrowserContext and delete its profile.
+ * @param {{context: object, userDataDir: string}} [shared]
+ * @returns {Promise<void>}
+ */
+async function closeSharedBrowserContext(shared) {
+  if (!shared) return;
+  await shared.context?.close().catch(() => {});
+  removeUserDataDir(shared.userDataDir);
+}
+
 module.exports = {
   abortRun,
+  closeSharedBrowserContext,
+  createSharedBrowserContext,
   extensionLoadPath,
   fixtureUrl: (server, name) => server.url(name),
   getBrandedExecutable,
   launchTestBrowser,
   openHarness,
   removeUserDataDir,
+  resetExtensionState,
   startAndInspect,
   startFixtureServer,
 };

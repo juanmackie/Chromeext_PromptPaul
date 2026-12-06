@@ -359,6 +359,25 @@
       });
     },
 
+    /**
+     * Abort every run this harness started, so a spec that shares one browser
+     * context never inherits a live run. Completed runs answer with an error
+     * and are ignored by the shared reset.
+     */
+    async abortAllRuns() {
+      const results = [];
+      for (const runId of [...runTokens.keys()]) {
+        results.push(
+          await sendRuntimeMessage({
+            action: 'abortRun',
+            runId,
+            ownerToken: runTokens.get(runId) || '',
+          })
+        );
+      }
+      return results;
+    },
+
     async findTab(targetUrl) {
       const tab = await findTargetTab(targetUrl);
       return tab ? { id: tab.id, url: tab.url } : null;
