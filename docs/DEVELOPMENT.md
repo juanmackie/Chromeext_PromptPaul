@@ -29,8 +29,8 @@ Run `npm run build:dev`, then load `dist-dev/` from `chrome://extensions/`. Brow
 - `src/utils/` - shared helpers for budgeting, routing, validation, page snapshots/policy, and storage
 - `skills/` - built-in skill definitions
 - `docs/` - documentation
-- `tests/page-action-evaluation.json` - credential-free page-action evaluation corpus
-- `tests/browser/` - real-browser integration tests and browser-safe evaluation
+- `tests/` - Vitest behavior tests for runtime, policy, and UI modules
+- `tests/browser/` - real-browser Playwright integration specs (shared Chromium context per spec)
 - `scripts/` - build, smoke, and test scripts
 
 ## Common Commands

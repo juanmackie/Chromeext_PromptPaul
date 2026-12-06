@@ -375,6 +375,7 @@
           })
         );
       }
+      runTokens.clear();
       return results;
     },
 
