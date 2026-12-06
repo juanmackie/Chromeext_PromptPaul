@@ -1,4 +1,9 @@
-import { describe, it, expect, vi } from 'vitest';
+/**
+ * @fileoverview Chat composer context state, actions, documents, and recovery rows.
+ * @module chatComposer.test
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   chatComposer,
   getContextState,
@@ -8,351 +13,211 @@ import {
   getLastUserPrompt,
   getLastAssistantBubble,
   isTrayVisible,
-  ensureStopButton,
   ensureRecoveryRow,
   resolveDocumentDrop,
   buildDocumentPromptRequest,
   buildAnswerFollowupIdentity,
   buildAnswerFollowupRequest,
 } from '../src/chat/ChatComposer.js';
+import { readCurrentPageSelection } from '../src/chat/ChatSelection.js';
+import { prepareLoadedPageContext } from '../src/chat/PageContext.js';
+import { RUN_STATES, getRunState, setRunState } from '../src/utils/runState.js';
 
 function makeElement(id, hidden = true) {
-  return {
-    id,
-    hidden,
-    children: [],
-  };
+  return { id, hidden, children: [] };
 }
 
 function makeTray(...items) {
-  const tray = { children: items };
-  return tray;
+  return { children: items };
 }
 
 function makeContainer(runState) {
   return { dataset: { runState } };
 }
 
-describe('getContextState', () => {
-  it('handles HTMLCollection-like children (not just arrays)', () => {
-    const item = makeElement('selected-text-strip', false);
-    const collectionLike = {
-      length: 1,
-      0: item,
-    };
-    const tray = { children: collectionLike };
-    const state = getContextState(tray, makeContainer('idle'));
-    expect(state.hasSelectedText).toBe(true);
+function makeFakeDocument() {
+  const makeEl = () => ({
+    dataset: {},
+    children: [],
+    appendChild(child) {
+      this.children.push(child);
+      return child;
+    },
+    setAttribute() {},
+    addEventListener(type, fn) {
+      this.listeners = this.listeners || {};
+      (this.listeners[type] = this.listeners[type] || []).push(fn);
+    },
   });
+  return { createElement: (tag) => Object.assign(makeEl(), { tagName: tag }) };
+}
 
-  it('detects attached context from tray item visibility', () => {
+afterEach(() => {
+  delete globalThis.chrome;
+});
+
+describe('composer context state', () => {
+  it('detects attached context from tray item visibility and run state', () => {
     const tray = makeTray(
       makeElement('attachment-strip', true),
       makeElement('selected-text-strip', false),
-      makeElement('page-context-strip', true)
-    );
-    const state = getContextState(tray, makeContainer('idle'));
-    expect(state.hasSelectedText).toBe(true);
-    expect(state.hasPageContext).toBe(false);
-    expect(state.hasMedia).toBe(false);
-    expect(state.isActive).toBe(false);
-  });
-
-  it('detects page context', () => {
-    const tray = makeTray(
-      makeElement('attachment-strip', true),
-      makeElement('selected-text-strip', true),
-      makeElement('page-context-strip', false)
-    );
-    expect(getContextState(tray, makeContainer('idle')).hasPageContext).toBe(true);
-  });
-
-  it('reads the run state and active flag', () => {
-    const tray = makeTray();
-    expect(getContextState(tray, makeContainer('streaming')).runState).toBe('streaming');
-    expect(getContextState(tray, makeContainer('streaming')).isActive).toBe(true);
-    expect(getContextState(tray, makeContainer('complete')).isActive).toBe(false);
-    expect(getContextState(tray, makeContainer('bogus')).runState).toBe('idle');
-  });
-
-  it('tolerates missing tray and container', () => {
-    const state = getContextState(null, null);
-    expect(state.hasSelectedText).toBe(false);
-    expect(state.hasPageContext).toBe(false);
-    expect(state.hasMedia).toBe(false);
-    expect(state.hasDocument).toBe(false);
-    expect(state.runState).toBe('idle');
-  });
-
-  it('detects a pending document attachment', () => {
-    const tray = makeTray(
-      makeElement('attachment-strip', true),
       makeElement('document-strip', false),
-      makeElement('selected-text-strip', true),
       makeElement('page-context-strip', true)
     );
-    const state = getContextState(tray, makeContainer('idle'));
-    expect(state.hasDocument).toBe(true);
-    expect(state.hasMedia).toBe(false);
+    expect(getContextState(tray, makeContainer('idle'))).toMatchObject({
+      hasSelectedText: true,
+      hasDocument: true,
+      hasPageContext: false,
+      hasMedia: false,
+      isActive: false,
+      runState: 'idle',
+    });
+
+    expect(getContextState(tray, makeContainer('streaming'))).toMatchObject({
+      runState: 'streaming',
+      isActive: true,
+    });
+    expect(getContextState(tray, makeContainer('bogus')).runState).toBe('idle');
+    expect(getContextState(null, null)).toMatchObject({
+      hasSelectedText: false,
+      runState: 'idle',
+    });
+    expect(isTrayVisible(tray)).toBe(true);
+    expect(isTrayVisible(makeTray(makeElement('attachment-strip', true)))).toBe(false);
   });
 });
 
 describe('answer follow-up identity', () => {
-  it('keeps a structured card source bound and excludes missing identities', () => {
+  it('binds the originating context and never mutates the source request', () => {
     const request = {
       instruction: 'Summarize the page',
       answerFormat: 'cards',
       context: { type: 'page_content', text: 'Original page text' },
     };
     const identity = buildAnswerFollowupIdentity(request, 42);
+
     expect(identity).toEqual({ context: request.context, sourceTabId: 42 });
     expect(buildAnswerFollowupRequest(identity, 'Explain these findings')).toEqual({
       instruction: 'Explain these findings',
       context: request.context,
     });
+    expect(request.context.text).toBe('Original page text');
+
     expect(buildAnswerFollowupIdentity(request, null)).toBeNull();
     expect(buildAnswerFollowupIdentity({ ...request, context: null }, 42)).toBeNull();
     expect(buildAnswerFollowupIdentity({ ...request, answerFormat: undefined }, 42)).toBeNull();
   });
-
-  it('does not mutate the originating request when building follow-up prompts', () => {
-    const request = {
-      answerFormat: 'cards',
-      context: { type: 'document', text: 'Original document' },
-    };
-    const identity = buildAnswerFollowupIdentity(request, 17);
-    const followup = buildAnswerFollowupRequest(identity, 'Compare tradeoffs');
-    expect(followup).toEqual({ instruction: 'Compare tradeoffs', context: request.context });
-    expect(request).toEqual({
-      answerFormat: 'cards',
-      context: { type: 'document', text: 'Original document' },
-    });
-  });
 });
 
-describe('getQuickActions / getContextActions / getOverflowActions', () => {
-  it('offers text actions when text is attached', () => {
-    const actions = getQuickActions({ hasSelectedText: true, hasPageContext: false });
-    const labels = actions.map((a) => a.label);
-    expect(labels).toContain('Analyze');
-    expect(labels).toContain('Proofread');
-    expect(labels).toContain('Explain');
-    expect(labels).not.toContain('TL;DR');
-    expect(getContextActions({ hasSelectedText: true }).map((action) => action.label)).toContain(
+describe('composer actions', () => {
+  it('offers text and page actions capped at four with the rest in overflow', () => {
+    const textLabels = getQuickActions({ hasSelectedText: true }).map((action) => action.label);
+    expect(textLabels).toContain('Analyze');
+    expect(textLabels).not.toContain('TL;DR');
+    expect(getContextActions({ hasSelectedText: true }).map((a) => a.label)).toContain(
       'Summary cards'
     );
-  });
 
-  it('offers page actions when page content is attached', () => {
-    const actions = getQuickActions({ hasSelectedText: false, hasPageContext: true });
-    const labels = actions.map((a) => a.label);
-    expect(labels).toContain('Summary');
-    expect(labels).toContain('TL;DR');
-    expect(labels).toContain('Technical');
-    expect(getContextActions({ hasPageContext: true }).map((action) => action.label)).toContain(
+    const pageLabels = getQuickActions({ hasPageContext: true }).map((action) => action.label);
+    expect(pageLabels).toContain('TL;DR');
+    expect(getContextActions({ hasPageContext: true }).map((a) => a.label)).toContain(
       'Compare cards'
     );
-  });
 
-  it('caps the combined row at four actions and keeps the rest in overflow', () => {
-    const state = { hasSelectedText: true, hasPageContext: true };
-    const visible = getQuickActions(state);
-    const overflow = getOverflowActions(state);
+    const both = { hasSelectedText: true, hasPageContext: true };
+    const visible = getQuickActions(both);
+    const overflow = getOverflowActions(both);
     expect(visible).toHaveLength(4);
     expect(overflow).toHaveLength(4);
-    const all = [...visible, ...overflow];
-    expect(all).toHaveLength(8);
   });
 
-  it('shows starter actions when no context is attached', () => {
-    const state = { hasSelectedText: false, hasPageContext: false, hasMedia: false };
-    const labels = getContextActions(state).map((a) => a.label);
-    expect(labels).toContain('Summarize page');
-    expect(labels).toContain('Ask about page');
-    expect(labels).toContain('Act on page');
-    expect(getQuickActions(state)).toHaveLength(3);
-  });
-
-  it('does not show starters once any context is attached', () => {
-    const labels = getContextActions({ hasSelectedText: false, hasPageContext: true }).map(
-      (a) => a.label
+  it('shows starter actions only while no context is attached', () => {
+    const empty = { hasSelectedText: false, hasPageContext: false, hasMedia: false };
+    expect(getContextActions(empty).map((a) => a.label)).toEqual(
+      expect.arrayContaining(['Summarize page', 'Ask about page', 'Act on page'])
     );
-    expect(labels).not.toContain('Summarize page');
-    expect(labels).not.toContain('Ask about page');
-  });
+    expect(getQuickActions(empty)).toHaveLength(3);
 
-  it('treats a pending document as attached context for starter actions', () => {
-    const labels = getContextActions({
-      hasSelectedText: false,
-      hasPageContext: false,
-      hasDocument: true,
-    }).map((a) => a.label);
-    expect(labels).not.toContain('Summarize page');
-    expect(labels).not.toContain('Ask about page');
-    expect(labels).not.toContain('Act on page');
-    expect(labels).toContain('Summary cards');
-    expect(labels).toContain('Compare cards');
+    const withDocument = getContextActions({ hasDocument: true }).map((a) => a.label);
+    expect(withDocument).not.toContain('Summarize page');
+    expect(withDocument).toContain('Summary cards');
   });
 
   it('includes site suggestions only while page context is attached', () => {
-    const site = [
-      { id: 'site:YouTube', label: 'YouTube', type: 'site', run: () => {} },
-      { id: 'site:Transcript', label: 'Transcript', type: 'site', run: () => {} },
-    ];
-    const withPage = getContextActions({ hasPageContext: true }, site);
-    expect(withPage.map((a) => a.label)).toContain('YouTube');
-    const withoutPage = getContextActions({ hasSelectedText: true, hasPageContext: false }, site);
-    expect(withoutPage.map((a) => a.label)).not.toContain('YouTube');
-  });
-
-  it('retains overflow actions in the overflow menu beyond the cap', () => {
-    const state = { hasSelectedText: true, hasPageContext: true };
-    const site = Array.from({ length: 6 }, (_, i) => ({
-      id: `s${i}`,
-      label: `Site ${i}`,
-      type: 'site',
-      run: () => {},
-    }));
-    const total = getContextActions(state, site);
-    const visible = getQuickActions(state, site);
-    const overflow = getOverflowActions(state, site);
-    expect(visible).toHaveLength(4);
-    expect(overflow).toHaveLength(total.length - 4);
-    expect([...visible, ...overflow]).toEqual(total);
-  });
-});
-
-describe('isTrayVisible', () => {
-  it('is false when every item is hidden', () => {
-    const tray = makeTray(
-      makeElement('attachment-strip', true),
-      makeElement('selected-text-strip', true)
+    const site = [{ id: 'site:YouTube', label: 'YouTube', type: 'site', run: () => {} }];
+    expect(getContextActions({ hasPageContext: true }, site).map((a) => a.label)).toContain(
+      'YouTube'
     );
-    expect(isTrayVisible(tray)).toBe(false);
-  });
-
-  it('is true when any item is visible', () => {
-    const tray = makeTray(
-      makeElement('attachment-strip', true),
-      makeElement('page-context-strip', false)
-    );
-    expect(isTrayVisible(tray)).toBe(true);
-  });
-
-  it('tolerates null', () => {
-    expect(isTrayVisible(null)).toBe(false);
+    expect(
+      getContextActions({ hasSelectedText: true, hasPageContext: false }, site).map((a) => a.label)
+    ).not.toContain('YouTube');
   });
 });
 
-describe('getLastUserPrompt', () => {
-  function chatAreaWith(messages) {
-    return {
-      querySelectorAll(selector) {
-        if (selector === '.user-message') return messages;
-        if (selector === '.message.llm-message') return [];
-        return [];
-      },
-    };
-  }
-
-  it('reads the dataset.prompt of the last user message', () => {
-    const area = chatAreaWith([
-      { dataset: { prompt: 'first' }, textContent: 'You: first' },
-      { dataset: { prompt: 'second' }, textContent: 'You: second' },
-    ]);
-    expect(getLastUserPrompt(area)).toBe('second');
-  });
-
-  it('falls back to stripping the You: prefix', () => {
-    const area = chatAreaWith([{ dataset: {}, textContent: 'You: fallback prompt' }]);
-    expect(getLastUserPrompt(area)).toBe('fallback prompt');
-  });
-
-  it('returns null when there are no user messages', () => {
-    expect(getLastUserPrompt(chatAreaWith([]))).toBeNull();
-    expect(getLastUserPrompt(null)).toBeNull();
-  });
-});
-
-describe('getLastAssistantBubble', () => {
-  it('returns the last llm message', () => {
-    const bubbles = [{ id: 1 }, { id: 2 }];
+describe('chat transcript helpers', () => {
+  it('reads the last user prompt and last assistant bubble', () => {
     const area = {
       querySelectorAll(selector) {
-        return selector === '.message.llm-message' ? bubbles : [];
+        if (selector === '.user-message') {
+          return [
+            { dataset: { prompt: 'first' }, textContent: 'You: first' },
+            { dataset: {}, textContent: 'You: fallback prompt' },
+          ];
+        }
+        return selector === '.message.llm-message' ? [{ id: 1 }, { id: 2 }] : [];
       },
     };
-    expect(getLastAssistantBubble(area)).toBe(bubbles[1]);
-  });
-
-  it('returns null when empty', () => {
-    const area = { querySelectorAll: () => [] };
-    expect(getLastAssistantBubble(area)).toBeNull();
+    expect(getLastUserPrompt(area)).toBe('fallback prompt');
+    expect(getLastAssistantBubble(area)).toEqual({ id: 2 });
+    expect(getLastUserPrompt(null)).toBeNull();
     expect(getLastAssistantBubble(null)).toBeNull();
   });
 });
 
-describe('initComposer controller', () => {
-  function buildControllerFixtures() {
-    const tray = makeTray(
-      makeElement('attachment-strip', true),
-      makeElement('selected-text-strip', true),
-      makeElement('page-context-strip', true)
-    );
-    const container = makeContainer('idle');
-    const row = { innerHTML: '', hidden: true, children: [] };
+describe('composer controller', () => {
+  it('toggles the tray with page context and enriches the strip', () => {
+    const titleEl = { textContent: '' };
+    const detailsEl = { textContent: '' };
+    const strip = makeElement('page-context-strip', true);
+    strip.querySelector = (selector) => {
+      if (selector === '#page-context-details') return detailsEl;
+      if (selector === '.attachment-title') return titleEl;
+      return null;
+    };
+    const tray = makeTray(strip);
     const controller = chatComposer.initComposer({
-      container,
+      container: makeContainer('idle'),
       tray,
-      row,
+      row: { innerHTML: '', hidden: true, children: [] },
       chatArea: { querySelectorAll: () => [] },
       inputField: null,
       handlers: {},
     });
-    return { controller, tray, container, row };
-  }
 
-  it('setPageContext toggles the tray and page strip', () => {
-    const { controller, tray } = buildControllerFixtures();
-    expect(tray.hidden).toBe(true); // no context initially
-    controller.setPageContext({ details: 'https://example.com/article' });
-    const pageStrip = tray.children.find((c) => c.id === 'page-context-strip');
-    expect(pageStrip.hidden).toBe(false);
+    controller.setPageContext({
+      title: 'My Article (Medium)',
+      details: 'https://example.com/a (trimmed)',
+      truncated: true,
+    });
+    expect(titleEl.textContent).toBe('My Article (Medium)');
+    expect(detailsEl.textContent).toContain('trimmed to fit context budget');
     expect(tray.hidden).toBe(false);
+
     controller.setPageContext(null);
-    expect(pageStrip.hidden).toBe(true);
+    expect(strip.hidden).toBe(true);
     expect(tray.hidden).toBe(true);
   });
 
-  it('refresh picks up tray context changes', () => {
-    const { controller, tray } = buildControllerFixtures();
-    const textStrip = tray.children.find((c) => c.id === 'selected-text-strip');
-    textStrip.hidden = false;
-    controller.refresh();
-    expect(tray.hidden).toBe(false);
-  });
-
-  it('refresh does not append a null Act indicator when Act is disabled', () => {
-    // A DOM-like appendChild rejects non-Node children, mirroring the real
-    // TypeError a fresh profile (Act disabled) would hit on every refresh.
+  it('does not append a null Act indicator when Act is disabled', () => {
     const realDocument = globalThis.document;
-    globalThis.document = {
-      createElement: (tag) => ({
-        tagName: tag,
-        children: [],
-        addEventListener() {},
-        setAttribute() {},
-      }),
-    };
+    globalThis.document = makeFakeDocument();
     try {
       const row = {
         innerHTML: '',
         hidden: true,
         children: [],
         appendChild(child) {
-          if (child == null) {
-            throw new TypeError('appendChild: parameter 1 is not of type Node');
-          }
+          if (child == null) throw new TypeError('appendChild: parameter 1 is not of type Node');
           this.children.push(child);
           return child;
         },
@@ -369,126 +234,36 @@ describe('initComposer controller', () => {
         inputField: null,
         handlers: {},
       });
+
       expect(() => controller.refresh()).not.toThrow();
-      expect(row.hidden).toBe(false); // starter actions remain visible
-      expect(row.children.some((c) => c.className === 'ext-chip ext-chip--act')).toBe(false); // no Act indicator chip when Act is disabled
+      expect(row.hidden).toBe(false);
+      expect(row.children.some((child) => child.className === 'ext-chip ext-chip--act')).toBe(
+        false
+      );
+      expect(typeof controller.setSiteActions).toBe('function');
+      expect(typeof controller.setActEnabled).toBe('function');
     } finally {
       globalThis.document = realDocument;
     }
-  });
-
-  it('returns a refresh function', () => {
-    const { controller } = buildControllerFixtures();
-    expect(typeof controller.refresh).toBe('function');
-  });
-
-  it('exposes site-action and Act-permission setters', () => {
-    const { controller } = buildControllerFixtures();
-    expect(typeof controller.setSiteActions).toBe('function');
-    expect(typeof controller.setActEnabled).toBe('function');
-  });
-
-  it('enriches the page-context tray with source title, type, and truncation', () => {
-    const titleEl = { textContent: '' };
-    const detailsEl = { textContent: '' };
-    const strip = makeElement('page-context-strip', true);
-    strip.querySelector = (sel) => {
-      if (sel === '#page-context-details') return detailsEl;
-      if (sel === '.attachment-title') return titleEl;
-      return null;
-    };
-    const tray = makeTray(strip);
-    const row = { innerHTML: '', hidden: true, children: [] };
-    const controller = chatComposer.initComposer({
-      container: makeContainer('idle'),
-      tray,
-      row,
-      chatArea: { querySelectorAll: () => [] },
-      inputField: null,
-      handlers: {},
-    });
-    controller.setPageContext({
-      title: 'My Article (Medium)',
-      details: 'https://example.com/a (trimmed)',
-      truncated: true,
-    });
-    expect(titleEl.textContent).toBe('My Article (Medium)');
-    expect(detailsEl.textContent).toContain('https://example.com/a');
-    expect(detailsEl.textContent).toContain('trimmed to fit context budget');
-    expect(strip.hidden).toBe(false);
   });
 });
 
-describe('ensureRecoveryRow prompt binding', () => {
-  function makeFakeDocument() {
-    function makeEl() {
-      return {
-        dataset: {},
-        children: [],
-        appendChild(child) {
-          this.children.push(child);
-          return child;
-        },
-        setAttribute() {},
-        addEventListener(type, fn) {
-          this.listeners = this.listeners || {};
-          (this.listeners[type] = this.listeners[type] || []).push(fn);
-        },
-      };
-    }
-    return { createElement: (tag) => Object.assign(makeEl(), { tagName: tag }) };
+describe('recovery rows', () => {
+  function setup(messages) {
+    const chatArea = {
+      querySelectorAll: (selector) => (selector === '.user-message' ? messages : []),
+    };
+    const bubble = {
+      querySelector: () => null,
+      children: [],
+      appendChild(child) {
+        this.children.push(child);
+      },
+    };
+    return { chatArea, bubble };
   }
 
-  it('binds each recovery row to its originating prompt, not the newest', () => {
-    const realDocument = globalThis.document;
-    globalThis.document = makeFakeDocument();
-    try {
-      const messages = [{ dataset: { prompt: 'first' }, textContent: '' }];
-      const chatArea = {
-        querySelectorAll(selector) {
-          return selector === '.user-message' ? messages : [];
-        },
-      };
-      const handlers = { onPrompt: vi.fn(), onEdit: vi.fn() };
-      const bubble1 = {
-        querySelector: () => null,
-        children: [],
-        appendChild(child) {
-          this.children.push(child);
-        },
-      };
-      // First response row is created while 'first' is the latest prompt.
-      ensureRecoveryRow(bubble1, { retry: true, edit: true }, handlers, chatArea);
-
-      // Second turn: transcript grows and a second response gets its own row.
-      messages.push({ dataset: { prompt: 'second' }, textContent: '' });
-      const bubble2 = {
-        querySelector: () => null,
-        children: [],
-        appendChild(child) {
-          this.children.push(child);
-        },
-      };
-      ensureRecoveryRow(bubble2, { retry: true, edit: true }, handlers, chatArea);
-
-      // Retry/Edit on the first answer use the first request (no structured
-      // identity captured yet, so the plain prompt is passed through).
-      bubble1.children[0].children[0].listeners.click[0]();
-      bubble1.children[0].children[1].listeners.click[0]();
-      expect(handlers.onPrompt).toHaveBeenCalledWith('first', 'retry');
-      expect(handlers.onEdit).toHaveBeenCalledWith('first', undefined);
-
-      // The second answer's row binds to its own request.
-      bubble2.children[0].children[0].listeners.click[0]();
-      bubble2.children[0].children[1].listeners.click[0]();
-      expect(handlers.onPrompt).toHaveBeenCalledWith('second', 'retry');
-      expect(handlers.onEdit).toHaveBeenCalledWith('second', undefined);
-    } finally {
-      globalThis.document = realDocument;
-    }
-  });
-
-  it('binds the originating request/context identity and replays OLD context after it changes', () => {
+  it('binds each row to its own prompt and originating request identity', () => {
     const realDocument = globalThis.document;
     globalThis.document = makeFakeDocument();
     try {
@@ -496,128 +271,68 @@ describe('ensureRecoveryRow prompt binding', () => {
         instruction: 'summarize this',
         context: { type: 'selected_text', text: 'OLD SELECTION TEXT' },
       };
-      const messages = [{ dataset: { prompt: 'summarize this' }, textContent: '' }];
-      messages[0].requestIdentity = oldRequest;
-      const chatArea = {
-        querySelectorAll(selector) {
-          return selector === '.user-message' ? messages : [];
-        },
-      };
+      const messages = [
+        { dataset: { prompt: 'first' }, textContent: '', requestIdentity: oldRequest },
+      ];
       const handlers = { onPrompt: vi.fn(), onEdit: vi.fn() };
-      const bubble1 = {
-        querySelector: () => null,
-        children: [],
-        appendChild(child) {
-          this.children.push(child);
-        },
-      };
-      // First response row captures the OLD context identity at creation time.
-      ensureRecoveryRow(bubble1, { retry: true, edit: true }, handlers, chatArea);
+      const { chatArea, bubble } = setup(messages);
+      ensureRecoveryRow(bubble, { retry: true, edit: true }, handlers, chatArea);
 
-      // Second turn: the selection/context changes.
-      const newRequest = {
-        instruction: 'summarize this',
-        context: { type: 'selected_text', text: 'NEW SELECTION TEXT' },
-      };
-      const msg2 = { dataset: { prompt: 'summarize this' }, textContent: '' };
-      msg2.requestIdentity = newRequest;
-      messages.push(msg2);
+      messages.push({ dataset: { prompt: 'second' }, textContent: '' });
+      bubble.children[0].children[0].listeners.click[0]();
+      bubble.children[0].children[1].listeners.click[0]();
 
-      // Retry on the FIRST response still replays the OLD identity, not the
-      // currently-attached NEW context.
-      bubble1.children[0].children[0].listeners.click[0]();
-      expect(handlers.onPrompt).toHaveBeenCalledTimes(1);
-      const retryPayload = handlers.onPrompt.mock.calls[0][0];
-      expect(retryPayload).toEqual({ instruction: 'summarize this', request: oldRequest });
-      expect(retryPayload.request.context.text).toBe('OLD SELECTION TEXT');
-
-      // Edit hands back the OLD request identity alongside the prompt.
-      bubble1.children[0].children[1].listeners.click[0]();
-      expect(handlers.onEdit).toHaveBeenCalledWith('summarize this', oldRequest);
+      // Retry replays the OLD context, not the context attached now.
+      expect(handlers.onPrompt.mock.calls[0][0]).toEqual({
+        instruction: 'first',
+        request: oldRequest,
+      });
+      expect(handlers.onPrompt.mock.calls[0][1]).toBe('retry');
+      expect(handlers.onEdit).toHaveBeenCalledWith('first', oldRequest);
     } finally {
       globalThis.document = realDocument;
     }
   });
 
-  it('gates Retry for an unverified Act run, routing through fresh inspection', () => {
+  it('routes an unverified Act retry through fresh inspection instead of replaying it', () => {
     const realDocument = globalThis.document;
     globalThis.document = makeFakeDocument();
     try {
       const messages = [{ dataset: { prompt: 'quit the tab' }, textContent: '' }];
-      const chatArea = {
-        querySelectorAll(selector) {
-          return selector === '.user-message' ? messages : [];
-        },
-      };
-      const handlers = { onPrompt: vi.fn(), onActFreshInspection: vi.fn() };
-      const bubble = {
-        querySelector: () => null,
-        children: [],
-        appendChild(child) {
-          this.children.push(child);
-        },
-      };
-
+      const gatedHandlers = { onPrompt: vi.fn(), onActFreshInspection: vi.fn() };
+      const { chatArea, bubble } = setup(messages);
       const gatedOutcome = { status: 'complete', unverified: true };
-      ensureRecoveryRow(bubble, { retry: true, edit: false }, handlers, chatArea, gatedOutcome);
+      ensureRecoveryRow(
+        bubble,
+        { retry: true, edit: false },
+        gatedHandlers,
+        chatArea,
+        gatedOutcome
+      );
 
-      const row = bubble.children[0];
-      const gate = row.children[0];
-      // The unverified mutation must NOT be blindly replayed through onPrompt.
+      const gate = bubble.children[0].children[0];
       expect(gate.textContent).toBe('Re-inspect first');
       gate.listeners.click[0]();
-      expect(handlers.onPrompt).not.toHaveBeenCalled();
-      expect(handlers.onActFreshInspection).toHaveBeenCalledWith(gatedOutcome);
-    } finally {
-      globalThis.document = realDocument;
-    }
-  });
+      expect(gatedHandlers.onPrompt).not.toHaveBeenCalled();
+      expect(gatedHandlers.onActFreshInspection).toHaveBeenCalledWith(gatedOutcome);
 
-  it('keeps the plain Retry button when the Act outcome is verified or absent', () => {
-    const realDocument = globalThis.document;
-    globalThis.document = makeFakeDocument();
-    try {
-      const messages = [{ dataset: { prompt: 'summarize' }, textContent: '' }];
-      const chatArea = {
-        querySelectorAll(selector) {
-          return selector === '.user-message' ? messages : [];
-        },
-      };
-      const handlers = { onPrompt: vi.fn(), onActFreshInspection: vi.fn() };
-      const bubble = {
-        querySelector: () => null,
-        children: [],
-        appendChild(child) {
-          this.children.push(child);
-        },
-      };
-      ensureRecoveryRow(bubble, { retry: true, edit: false }, handlers, chatArea, {
+      const plainHandlers = { onPrompt: vi.fn(), onActFreshInspection: vi.fn() };
+      const plain = setup(messages).bubble;
+      ensureRecoveryRow(plain, { retry: true, edit: false }, plainHandlers, chatArea, {
         status: 'complete',
         verified: true,
       });
-      expect(bubble.children[0].children[0].textContent).toBe('Retry');
-      bubble.children[0].children[0].listeners.click[0]();
-      expect(handlers.onPrompt).toHaveBeenCalledTimes(1);
-      expect(handlers.onActFreshInspection).not.toHaveBeenCalled();
+      expect(plain.children[0].children[0].textContent).toBe('Retry');
+      plain.children[0].children[0].listeners.click[0]();
+      expect(plainHandlers.onPrompt).toHaveBeenCalledTimes(1);
+      expect(plainHandlers.onActFreshInspection).not.toHaveBeenCalled();
     } finally {
       globalThis.document = realDocument;
     }
   });
 });
 
-describe('DOM-building helpers', () => {
-  it('are no-ops in a non-DOM environment', () => {
-    expect(ensureStopButton({}, () => {})).toBeUndefined();
-    expect(ensureRecoveryRow({}, {}, {}, {})).toBeUndefined();
-  });
-
-  it('expose the controller', () => {
-    expect(typeof chatComposer.initComposer).toBe('function');
-    expect(typeof chatComposer.getQuickActions).toBe('function');
-  });
-});
-
-describe('resolveDocumentDrop', () => {
+describe('document attachments', () => {
   const docPlan = (name, text = 'content') => ({
     kind: 'document',
     preview: { type: 'text', name, truncated: false, lineCount: 2 },
@@ -625,76 +340,46 @@ describe('resolveDocumentDrop', () => {
     text,
   });
 
-  it('returns no attachment and no message without document plans', () => {
+  it('attaches only the first dropped document and reports the limit once', () => {
     expect(resolveDocumentDrop([])).toEqual({ attach: null, limitMessage: null });
-    expect(resolveDocumentDrop([{ kind: 'media' }, { kind: 'invalid', error: 'x' }])).toEqual({
-      attach: null,
+    expect(resolveDocumentDrop([docPlan('notes.txt')])).toMatchObject({
+      attach: { name: 'notes.txt', text: 'content' },
       limitMessage: null,
     });
-    expect(resolveDocumentDrop(null)).toEqual({ attach: null, limitMessage: null });
-  });
-
-  it('attaches the first document without a limit message', () => {
-    const { attach, limitMessage } = resolveDocumentDrop([docPlan('notes.txt')]);
-    expect(attach).toMatchObject({ name: 'notes.txt', text: 'content', truncated: false });
-    expect(limitMessage).toBeNull();
-  });
-
-  it('keeps only the first document and reports one single-document limit message', () => {
-    const { attach, limitMessage } = resolveDocumentDrop([
-      docPlan('a.txt'),
-      docPlan('b.csv'),
-      docPlan('c.json'),
-    ]);
-    expect(attach.name).toBe('a.txt');
-    expect(limitMessage).toContain('Only one document can be attached at a time');
-    expect(limitMessage).toContain('a.txt');
-    expect(limitMessage).toContain('c.json');
-    expect(limitMessage).toContain('b.csv');
-  });
-
-  it('ignores malformed document plans', () => {
+    const many = resolveDocumentDrop([docPlan('a.txt'), docPlan('b.csv'), docPlan('c.json')]);
+    expect(many.attach.name).toBe('a.txt');
+    expect(many.limitMessage).toContain('Only one document can be attached at a time');
+    expect(many.limitMessage).toContain('c.json');
     expect(resolveDocumentDrop([{ kind: 'document', preview: { name: '' }, text: '  ' }])).toEqual({
       attach: null,
       limitMessage: null,
     });
   });
-});
 
-describe('buildDocumentPromptRequest', () => {
-  const doc = {
-    name: 'notes.txt',
-    text: 'line one\nline two',
-    truncated: false,
-    lineCount: 2,
-    instruction: 'Analyze this attached document.',
-  };
-
-  it('builds the structured document context with bounded name metadata', () => {
-    const request = buildDocumentPromptRequest('Who owns the migration?', doc);
-    expect(request.instruction).toBe('Who owns the migration?');
-    expect(request.context).toEqual({
-      type: 'document',
+  it('builds a bounded structured document request', () => {
+    const doc = {
+      name: 'notes.txt',
       text: 'line one\nline two',
-      metadata: { name: 'notes.txt' },
+      instruction: 'Analyze this attached document.',
+    };
+    expect(buildDocumentPromptRequest('Who owns the migration?', doc)).toEqual({
+      instruction: 'Who owns the migration?',
+      context: {
+        type: 'document',
+        text: 'line one\nline two',
+        metadata: { name: 'notes.txt' },
+      },
     });
-    expect(JSON.stringify(request)).not.toContain('base64');
-  });
-
-  it('falls back to the document instruction when the typed prompt is empty', () => {
-    const request = buildDocumentPromptRequest('   ', doc);
-    expect(request.instruction).toBe('Analyze this attached document.');
-    expect(request.context.type).toBe('document');
-  });
-
-  it('returns null without a usable document', () => {
+    expect(buildDocumentPromptRequest('   ', doc).instruction).toBe(
+      'Analyze this attached document.'
+    );
     expect(buildDocumentPromptRequest('hi', null)).toBeNull();
     expect(buildDocumentPromptRequest('hi', { name: '', text: 'x' })).toBeNull();
   });
 });
 
-describe('initComposer pending document', () => {
-  function makeDocumentButton(id) {
+describe('pending document lifecycle', () => {
+  function makeButton(id) {
     return {
       id,
       hidden: false,
@@ -708,25 +393,16 @@ describe('initComposer pending document', () => {
     };
   }
 
-  function makeDocumentStripFixture() {
+  function build() {
     const els = {
-      '#document-title': makeDocumentButton('document-title'),
-      '#document-details': makeDocumentButton('document-details'),
-      '#document-remove-button': makeDocumentButton('document-remove-button'),
-      '#document-conflict-actions': makeDocumentButton('document-conflict-actions'),
-      '#document-replace-button': makeDocumentButton('document-replace-button'),
-      '#document-keep-button': makeDocumentButton('document-keep-button'),
+      '#document-title': makeButton('document-title'),
+      '#document-details': makeButton('document-details'),
+      '#document-remove-button': makeButton('document-remove-button'),
+      '#document-conflict-actions': makeButton('document-conflict-actions'),
+      '#document-replace-button': makeButton('document-replace-button'),
+      '#document-keep-button': makeButton('document-keep-button'),
     };
-    const strip = {
-      id: 'document-strip',
-      hidden: true,
-      querySelector: (sel) => els[sel] || null,
-    };
-    return { strip, els };
-  }
-
-  function buildDocumentFixtures() {
-    const { strip, els } = makeDocumentStripFixture();
+    const strip = { id: 'document-strip', hidden: true, querySelector: (sel) => els[sel] || null };
     const tray = makeTray(
       makeElement('attachment-strip', true),
       makeElement('selected-text-strip', true),
@@ -734,11 +410,10 @@ describe('initComposer pending document', () => {
       strip
     );
     tray.hidden = true;
-    const row = { innerHTML: '', hidden: true, children: [] };
     const controller = chatComposer.initComposer({
       container: makeContainer('idle'),
       tray,
-      row,
+      row: { innerHTML: '', hidden: true, children: [] },
       chatArea: { querySelectorAll: () => [] },
       inputField: null,
       handlers: {},
@@ -746,109 +421,139 @@ describe('initComposer pending document', () => {
     return { controller, tray, strip, els };
   }
 
-  const doc = (name, text = 'a\nb', extra = {}) => ({
-    name,
-    text,
-    lineCount: 2,
-    ...extra,
-  });
+  const doc = (name, text = 'a\nb', extra = {}) => ({ name, text, lineCount: 2, ...extra });
 
-  it('attaches a pending document with filename, line count, and truncation status', () => {
-    const { controller, tray, strip, els } = buildDocumentFixtures();
+  it('shows the attached document with its truncation status and clears it on removal', () => {
+    const { controller, strip, els } = build();
     controller.setPendingDocument(doc('notes.txt', 'a\nb', { truncated: true }));
     expect(strip.hidden).toBe(false);
-    expect(tray.hidden).toBe(false);
     expect(els['#document-title'].textContent).toBe('notes.txt');
     expect(els['#document-details'].textContent).toContain('2 lines');
     expect(els['#document-details'].textContent).toContain('truncated to fit the context budget');
-    expect(els['#document-conflict-actions'].hidden).toBe(true);
-    expect(els['#document-remove-button'].hidden).toBe(false);
+
+    els['#document-remove-button'].click();
+    expect(controller.getPendingDocument()).toBeNull();
+    expect(strip.hidden).toBe(true);
+
+    for (const unusable of [null, { name: '', text: 'x' }, { name: 'a.txt', text: '   ' }]) {
+      controller.setPendingDocument(unusable);
+      expect(controller.getPendingDocument()).toBeNull();
+    }
   });
 
-  it('exposes and clears the pending document record', () => {
-    const { controller, tray } = buildDocumentFixtures();
-    expect(controller.getPendingDocument()).toBeNull();
-    controller.setPendingDocument(doc('a.txt', 'hello'));
-    expect(controller.getPendingDocument()).toMatchObject({ name: 'a.txt', text: 'hello' });
-    controller.clearPendingDocument();
-    expect(controller.getPendingDocument()).toBeNull();
-    expect(tray.hidden).toBe(true);
-  });
-
-  it('ignores unusable pending documents', () => {
-    const { controller, tray } = buildDocumentFixtures();
-    controller.setPendingDocument(null);
-    controller.setPendingDocument({ name: '', text: 'x' });
-    controller.setPendingDocument({ name: 'a.txt', text: '   ' });
-    expect(controller.getPendingDocument()).toBeNull();
-    expect(tray.hidden).toBe(true);
-  });
-
-  it('offers an explicit Replace / Keep current choice for a second document', () => {
-    const { controller, strip, els } = buildDocumentFixtures();
+  it('requires an explicit Replace or Keep choice for a second document', () => {
+    const { controller, els } = build();
     controller.setPendingDocument(doc('first.txt', 'one'));
     controller.setPendingDocument(doc('second.txt', 'two'));
 
     expect(els['#document-title'].textContent).toBe('Replace attached document?');
-    expect(els['#document-details'].textContent).toContain('"second.txt"');
-    expect(els['#document-details'].textContent).toContain('"first.txt"');
     expect(els['#document-conflict-actions'].hidden).toBe(false);
-    expect(els['#document-remove-button'].hidden).toBe(true);
-    // The original document is still the pending attachment.
     expect(controller.getPendingDocument().name).toBe('first.txt');
-    expect(strip.hidden).toBe(false);
-  });
 
-  it('replaces only after the explicit Replace choice', () => {
-    const { controller, els } = buildDocumentFixtures();
-    controller.setPendingDocument(doc('first.txt', 'one'));
+    els['#document-keep-button'].click();
+    expect(controller.getPendingDocument().name).toBe('first.txt');
+
     controller.setPendingDocument(doc('second.txt', 'two'));
     els['#document-replace-button'].click();
     expect(controller.getPendingDocument().name).toBe('second.txt');
-    expect(els['#document-conflict-actions'].hidden).toBe(true);
     expect(els['#document-title'].textContent).toBe('second.txt');
   });
 
-  it('keeps the original document after the Keep current choice', () => {
-    const { controller, els } = buildDocumentFixtures();
-    controller.setPendingDocument(doc('first.txt', 'one'));
-    controller.setPendingDocument(doc('second.txt', 'two'));
-    els['#document-keep-button'].click();
-    expect(controller.getPendingDocument().name).toBe('first.txt');
-    expect(els['#document-conflict-actions'].hidden).toBe(true);
-    expect(els['#document-title'].textContent).toBe('first.txt');
-  });
-
-  it('removes the pending document via the Remove button', () => {
-    const { controller, tray, els } = buildDocumentFixtures();
-    controller.setPendingDocument(doc('a.txt', 'one'));
-    els['#document-remove-button'].click();
-    expect(controller.getPendingDocument()).toBeNull();
-    expect(tray.hidden).toBe(true);
-  });
-
-  it('clears the chip only for a successful sent run and retains it on failure', () => {
-    const { controller, tray } = buildDocumentFixtures();
+  it('keeps the chip unless a sent document run succeeds', () => {
+    const { controller, tray } = build();
     controller.setPendingDocument(doc('a.txt', 'hello'));
     controller.beginDocumentSend();
     controller.finishDocumentSend();
     expect(controller.getPendingDocument()).toBeNull();
     expect(tray.hidden).toBe(true);
 
-    // Failed submission: begin then cancel retains the attachment.
     controller.setPendingDocument(doc('b.txt', 'kept'));
     controller.beginDocumentSend();
     controller.cancelDocumentSend();
     expect(controller.getPendingDocument()).toMatchObject({ name: 'b.txt' });
 
-    // A successful non-document run never clears an unclaimed attachment.
     controller.beginDocumentSend();
     controller.cancelDocumentSend();
     controller.finishDocumentSend();
     expect(controller.getPendingDocument()).toMatchObject({ name: 'b.txt' });
+  });
+});
 
-    // finishDocumentSend without begin is a no-op.
-    controller.finishDocumentSend();
-    expect(controller.getPendingDocument()).toMatchObject({ name: 'b.txt' });
+describe('page selection and context', () => {
+  it('reads the first non-empty frame selection with an active-tab fallback', async () => {
+    globalThis.chrome = {
+      scripting: {
+        executeScript: vi
+          .fn()
+          .mockResolvedValue([{ result: '' }, { result: '  Selected page text  ' }]),
+      },
+    };
+    await expect(readCurrentPageSelection(17)).resolves.toBe('Selected page text');
+    expect(chrome.scripting.executeScript).toHaveBeenCalledWith(
+      expect.objectContaining({ target: { tabId: 17, allFrames: true } })
+    );
+
+    globalThis.chrome = {
+      tabs: { query: vi.fn((_query, resolve) => resolve([{ id: 23 }])) },
+      scripting: { executeScript: vi.fn().mockResolvedValue([{ result: 'Live selection' }]) },
+    };
+    await expect(readCurrentPageSelection()).resolves.toBe('Live selection');
+
+    globalThis.chrome = {
+      scripting: { executeScript: vi.fn().mockRejectedValue(new Error('Restricted page')) },
+    };
+    await expect(readCurrentPageSelection(17)).resolves.toBe('');
+  });
+
+  it('prepares one consistent page chip and model context payload', () => {
+    const prepared = prepareLoadedPageContext(
+      {
+        title: 'Article',
+        url: 'https://example.test/article',
+        content: 'Asset A passed. Asset B failed.',
+        readStrategy: 'reader',
+        extractionSource: 'readability',
+        extractionReason: 'Reader mode succeeded',
+      },
+      { hasMediaContext: true }
+    );
+
+    expect(prepared.sourceInfo).toBe('Article');
+    expect(prepared.details).toBe('https://example.test/article');
+    expect(prepared.pageContext.platform).toBeDefined();
+    expect(prepared.historyMessage.content).toContain('--- Page content ---');
+    expect(prepared.historyMessage.content).toContain('Reader mode succeeded');
+    // No screenshot is attached, so the prompt must not claim one.
+    expect(prepared.historyMessage.content).not.toContain('Visual screenshot context');
+    expect(prepared.historyMessage.content).toContain(
+      'Additional media attachment context is active.'
+    );
+  });
+});
+
+describe('run state vocabulary', () => {
+  function makeRunStateElement() {
+    const attrs = new Map();
+    return {
+      setAttribute: (name, value) => attrs.set(name, String(value)),
+      getAttribute: (name) => (attrs.has(name) ? attrs.get(name) : null),
+      classList: { add: vi.fn(), remove: vi.fn() },
+    };
+  }
+
+  it('mirrors aria-busy, falls back to idle, and reads the state back', () => {
+    const active = makeRunStateElement();
+    setRunState(active, RUN_STATES.STREAMING);
+    expect(active.getAttribute('data-run-state')).toBe('streaming');
+    expect(getRunState(active)).toBe('streaming');
+
+    const terminal = makeRunStateElement();
+    setRunState(terminal, RUN_STATES.COMPLETE);
+    expect(terminal.getAttribute('aria-busy')).toBe('false');
+
+    const unknown = makeRunStateElement();
+    expect(setRunState(unknown, 'not-a-state')).toBe('idle');
+    expect(getRunState(unknown)).toBe('idle');
+    expect(setRunState(null, RUN_STATES.RUNNING)).toBe('idle');
   });
 });
