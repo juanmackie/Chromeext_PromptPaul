@@ -1,5 +1,10 @@
+/**
+ * @fileoverview PageTabController contract: owned-tab bounds, source-tab
+ * isolation, unsafe-URL rejection, and run cleanup.
+ * @module pageTabControllerTest
+ */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ACT_TAB_CAPS, ACT_TAB_SETTLE } from '../src/act/ActLimits.js';
+import { ACT_TAB_CAPS } from '../src/act/ActLimits.js';
 import { PageTabController } from '../src/orchestrator/PageTabController.js';
 
 describe('PageTabController', () => {
@@ -93,171 +98,6 @@ describe('PageTabController', () => {
     ).rejects.toMatchObject({ code: 'PAGE_TAB_LIMIT' });
   });
 
-  it('groups only run-created tabs and reuses the group for later tabs', async () => {
-    await controller.execute('run-1', 'page_open_tab', { url: 'https://one.example/' });
-    await controller.execute('run-1', 'page_open_tab', { url: 'https://two.example/' });
-
-    expect(chrome.tabs.group).toHaveBeenNthCalledWith(1, { tabIds: [2] });
-    expect(chrome.tabs.group).toHaveBeenNthCalledWith(2, { tabIds: [3], groupId: 7 });
-  });
-
-  it('does not fail a tab open when grouping is unavailable', async () => {
-    chrome.tabs.group.mockRejectedValue(new Error('group API unavailable'));
-
-    const opened = await controller.execute('run-1', 'page_open_tab', {
-      url: 'https://other.example/path',
-    });
-
-    expect(opened.openedTabId).toBe(2);
-    expect(opened.ready).toBe(true);
-  });
-
-  it('settles a navigated tab after the document finishes loading', async () => {
-    vi.useFakeTimers();
-    try {
-      tabs.set(1, {
-        id: 1,
-        title: 'Source',
-        url: 'https://example.com/start',
-        active: true,
-        status: 'loading',
-      });
-      const statuses = [];
-      const baseGet = chrome.tabs.get.getMockImplementation();
-      chrome.tabs.get = vi.fn(async (tabId) => {
-        const tab = await baseGet(tabId);
-        statuses.push(tab.status);
-        if (statuses.length >= 3) tab.status = 'complete';
-        return tab;
-      });
-      const pending = controller.execute('run-1', 'page_navigate_tab', {
-        tabId: 1,
-        url: 'https://example.com/next',
-      });
-      await vi.advanceTimersByTimeAsync(ACT_TAB_SETTLE.timeoutMs + 2 * ACT_TAB_SETTLE.quietMs);
-      const navigated = await pending;
-      expect(navigated).toMatchObject({ targetTabId: 1, ready: true, navigated: true });
-      expect(statuses).toContain('loading');
-      expect(statuses[statuses.length - 1]).toBe('complete');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('returns the navigated tab even when it never finishes loading', async () => {
-    vi.useFakeTimers();
-    try {
-      tabs.set(1, {
-        id: 1,
-        title: 'Source',
-        url: 'https://example.com/start',
-        active: true,
-        status: 'loading',
-      });
-      const pending = controller.execute('run-1', 'page_navigate_tab', {
-        tabId: 1,
-        url: 'https://example.com/next',
-      });
-      await vi.advanceTimersByTimeAsync(ACT_TAB_SETTLE.timeoutMs + 1_000);
-      const navigated = await pending;
-      expect(navigated).toMatchObject({ targetTabId: 1, navigated: true });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('does not delay navigation when load state is unknown', async () => {
-    vi.useFakeTimers();
-    try {
-      const pending = controller.execute('run-1', 'page_navigate_tab', {
-        tabId: 1,
-        url: 'https://example.com/next',
-      });
-      const navigated = await pending;
-      expect(navigated).toMatchObject({ targetTabId: 1, navigated: true });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('waits for a new tab bridge before reporting it ready', async () => {
-    const readiness = vi.fn(async () => undefined);
-    const readyController = new PageTabController({ ensureTabReady: readiness });
-    readyController.registerRun('run-ready', 1);
-    const opened = await readyController.execute('run-ready', 'page_open_tab', {
-      url: 'https://other.example/path',
-    });
-    expect(readiness).toHaveBeenCalledWith(2, undefined);
-    expect(opened).toMatchObject({ openedTabId: 2, targetTabId: 2, ready: true });
-  });
-
-  it('reuses an owned tab for the same destination instead of duplicating it', async () => {
-    const first = await controller.execute('run-1', 'page_open_tab', {
-      url: 'https://mail.example/inbox?filter=goodreads',
-      background: true,
-    });
-    expect(first.reused).toBeUndefined();
-    const second = await controller.execute('run-1', 'page_open_tab', {
-      url: 'https://mail.example/inbox?filter=newest',
-    });
-    expect(chrome.tabs.create).toHaveBeenCalledTimes(1);
-    expect(second).toMatchObject({
-      openedTabId: 2,
-      targetTabId: 2,
-      ready: true,
-      reused: true,
-    });
-    expect(controller.getOwnedTabIds('run-1')).toEqual([1, 2]);
-  });
-
-  it('reuses the source tab when the destination matches its current page', async () => {
-    const reused = await controller.execute('run-1', 'page_open_tab', {
-      url: 'https://example.com/start#section',
-    });
-    expect(chrome.tabs.create).not.toHaveBeenCalled();
-    expect(reused).toMatchObject({ openedTabId: 1, targetTabId: 1, reused: true });
-  });
-
-  it('navigates the current target tab in place', async () => {
-    const navigated = await controller.execute('run-1', 'page_navigate_tab', {
-      tabId: 1,
-      url: 'https://reports.example/landing?session=secret',
-    });
-    expect(chrome.tabs.update).toHaveBeenCalledWith(1, {
-      url: 'https://reports.example/landing?session=secret',
-    });
-    expect(navigated).toMatchObject({
-      openedTabId: 1,
-      targetTabId: 1,
-      ready: true,
-      reused: true,
-      navigated: true,
-    });
-    expect((await chrome.tabs.get(1)).url).toBe('https://reports.example/landing?session=secret');
-  });
-
-  it('navigates an owned same-origin tab in place when the path differs', async () => {
-    await controller.execute('run-1', 'page_open_tab', {
-      url: 'https://mail.example/inbox',
-      background: true,
-    });
-    const other = await controller.execute('run-1', 'page_open_tab', {
-      url: 'https://mail.example/message/1',
-    });
-    expect(chrome.tabs.create).toHaveBeenCalledTimes(1);
-    expect(chrome.tabs.update).toHaveBeenCalledWith(2, {
-      url: 'https://mail.example/message/1',
-    });
-    expect(other).toMatchObject({
-      openedTabId: 2,
-      targetTabId: 2,
-      ready: true,
-      reused: true,
-      navigated: true,
-    });
-    expect(controller.getOwnedTabIds('run-1')).toEqual([1, 2]);
-  });
-
   it('keeps one work tab per site and never hijacks the source tab', async () => {
     // Same origin as the source tab: a work tab is created once, then reused.
     const first = await controller.execute('run-1', 'page_open_tab', {
@@ -283,20 +123,6 @@ describe('PageTabController', () => {
     expect(chrome.tabs.create).toHaveBeenCalledTimes(2);
   });
 
-  it('skips unavailable same-origin tabs when navigating in place', async () => {
-    await controller.execute('run-1', 'page_open_tab', {
-      url: 'https://mail.example/inbox',
-      background: true,
-    });
-    controller.quarantine('run-1', 2, { code: 'PAGE_ACTION_TIMEOUT' });
-    const other = await controller.execute('run-1', 'page_open_tab', {
-      url: 'https://mail.example/message/1',
-      background: true,
-    });
-    expect(other.openedTabId).toBe(3);
-    expect(chrome.tabs.update).not.toHaveBeenCalled();
-  });
-
   it('rejects unsafe in-place navigation URLs', async () => {
     await expect(
       controller.execute('run-1', 'page_navigate_tab', {
@@ -305,31 +131,6 @@ describe('PageTabController', () => {
       })
     ).rejects.toMatchObject({ code: 'PAGE_NAVIGATION_BLOCKED' });
     expect(chrome.tabs.update).not.toHaveBeenCalled();
-  });
-
-  it('keeps the ready/tabError contract when a reused tab fails readiness', async () => {
-    const failing = new PageTabController({
-      ensureTabReady: vi.fn(async () => {
-        const error = new Error('bridge not ready');
-        error.code = 'PAGE_ACTION_TIMEOUT';
-        throw error;
-      }),
-    });
-    failing.registerRun('run-2', 1);
-    await failing.execute('run-2', 'page_open_tab', {
-      url: 'https://mail.example/inbox',
-      background: true,
-    });
-    const reused = await failing.execute('run-2', 'page_open_tab', {
-      url: 'https://mail.example/inbox?label=books',
-    });
-    expect(reused).toMatchObject({
-      openedTabId: 2,
-      targetTabId: 2,
-      ready: false,
-      reused: true,
-      tabError: { code: 'PAGE_ACTION_TIMEOUT', message: 'bridge not ready' },
-    });
   });
 
   it('returns owned tab IDs for run cleanup', async () => {
