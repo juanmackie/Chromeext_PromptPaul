@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_PROMPT_INSTRUCTION_CHARS } from '../src/prompts.js';
+import { isRuntimeMessageUndelivered } from '../src/utils/runtimeErrors.js';
 import {
   handleDevDiagnosticsMessage,
   handleExternalPanelMessage,
@@ -559,3 +560,15 @@ function providerDependencies(overrides = {}) {
     ...overrides,
   };
 }
+
+describe('runtime message delivery classification', () => {
+  it('only marks a missing receiver as definitely not delivered', () => {
+    expect(
+      isRuntimeMessageUndelivered('Could not establish connection. Receiving end does not exist.')
+    ).toBe(true);
+    expect(
+      isRuntimeMessageUndelivered('The message port closed before a response was received.')
+    ).toBe(false);
+    expect(isRuntimeMessageUndelivered(new Error('Unrelated failure'))).toBe(false);
+  });
+});

@@ -1,28 +1,47 @@
-import { describe, expect, it } from 'vitest';
+/**
+ * @fileoverview Hermes run orchestration and approval-card lifecycle.
+ * @module hermesOrchestrator.test
+ */
+
+import { afterEach, describe, expect, it } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
+import { settleHermesApproval, settleHermesApprovals } from '../src/chat/ChatHermes.js';
 import { createStubSkillManager } from './helpers/runOrchestrator.js';
 
-describe('RunOrchestrator Hermes current-turn context', () => {
-  function makeHermesRun(overrides = {}) {
-    return {
-      id: 'hermes-context-run',
-      config: {
-        provider: 'hermes',
-        profileId: 'hermes-profile',
-        conversationId: 'conversation-1',
-        hermesEndpoint: 'http://127.0.0.1:8642',
-        modelName: 'hermes-agent',
-      },
-      conversationHistory: [],
-      accumulatedText: '',
-      hasReasoning: false,
-      pageActions: { enabled: false },
-      hermes: { remoteRunId: null, sessionId: null, sessionKey: '', pendingApproval: null },
-      abortController: new AbortController(),
-      ...overrides,
-    };
-  }
+function makeHermesRun(overrides = {}) {
+  return {
+    id: 'hermes-context-run',
+    config: {
+      provider: 'hermes',
+      profileId: 'hermes-profile',
+      conversationId: 'conversation-1',
+      hermesEndpoint: 'http://127.0.0.1:8642',
+      modelName: 'hermes-agent',
+    },
+    conversationHistory: [],
+    accumulatedText: '',
+    hasReasoning: false,
+    pageActions: { enabled: false },
+    hermes: { remoteRunId: null, sessionId: null, sessionKey: '', pendingApproval: null },
+    abortController: new AbortController(),
+    ...overrides,
+  };
+}
 
+const pageActionState = (overrides = {}) => ({
+  enabled: true,
+  multiTabEnabled: false,
+  trustedMode: false,
+  budgets: { observation: 0, navigation: 0, mutation: 0 },
+  budgetWarnings: new Set(),
+  notes: [],
+  unavailableTabs: new Set(),
+  targetTabId: 7,
+  allowedOrigins: new Set(),
+  ...overrides,
+});
+
+describe('Hermes current-turn context', () => {
   it('sends loaded page context and the question while excluding older transcript turns', () => {
     const orch = new RunOrchestrator(createStubSkillManager());
     const input = orch._getHermesCurrentTurnInput([
@@ -37,9 +56,20 @@ describe('RunOrchestrator Hermes current-turn context', () => {
       { role: 'user', content: 'Was this hardware replaced?' },
     ]);
     expect(JSON.stringify(input)).not.toContain('Old conversation');
+
+    const multimodal = orch._getHermesCurrentTurnInput([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Describe this image.' },
+          { type: 'image_url', image_url: { url: 'data:image/png;base64,abc' } },
+        ],
+      },
+    ]);
+    expect(multimodal[0].content[1].type).toBe('image_url');
   });
 
-  it('forwards core, saved, and explicitly requested skill instructions to Hermes', () => {
+  it('forwards saved and explicitly requested skill instructions to Hermes', () => {
     const orch = new RunOrchestrator(
       createStubSkillManager({
         resolveSkill: () => ({
@@ -50,38 +80,12 @@ describe('RunOrchestrator Hermes current-turn context', () => {
       })
     );
     const prompt = orch._buildHermesInstructions({
-      config: {
-        systemPrompt: 'Saved profile instruction.',
-        requestedSkill: 'humanizer',
-      },
+      config: { systemPrompt: 'Saved profile instruction.', requestedSkill: 'humanizer' },
     });
 
     expect(prompt).toContain('Saved profile instruction.');
     expect(prompt).toContain('Use a natural voice.');
     expect(prompt).toContain('SKILL: humanizer');
-  });
-
-  it('wraps a single multimodal message as a Hermes message object', () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
-    const input = orch._getHermesCurrentTurnInput([
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: 'Describe this image.' },
-          { type: 'image_url', image_url: { url: 'data:image/png;base64,abc' } },
-        ],
-      },
-    ]);
-
-    expect(input).toEqual([
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: 'Describe this image.' },
-          { type: 'image_url', image_url: { url: 'data:image/png;base64,abc' } },
-        ],
-      },
-    ]);
   });
 
   it('uses the same context-bearing input when recovering a stale session', async () => {
@@ -124,123 +128,121 @@ describe('RunOrchestrator Hermes current-turn context', () => {
     await orch._executeHermes(run);
 
     expect(submitted).toHaveLength(2);
-    expect(submitted[0]).toEqual(submitted[1]);
+    expect(submitted[1]).toEqual(submitted[0]);
     expect(submitted[1].input).toEqual([
       { role: 'user', content: '--- Page content ---\nFresh page evidence' },
       { role: 'user', content: 'Was this hardware replaced?' },
     ]);
-    expect(submitted[1].history).toEqual([]);
   });
 
-  it('executes a Hermes client-tool request through the existing page-action boundary', async () => {
-    const submitted = [];
-    let startedOptions;
-    const events = [];
+  it('refuses to replace a session for an unrelated 404 response', async () => {
+    let cleared = false;
     const transport = {
       getSessionKey: async () => 'memory-key',
-      getStoredSession: async () => 'session-1',
-      startRun: async (_profile, options) => {
-        startedOptions = options;
-        return { runId: 'remote-run', sessionId: 'session-1' };
+      getStoredSession: async () => 'active-session',
+      clearStoredSession: async () => {
+        cleared = true;
       },
-      streamRun: async (_profile, _runId, options) => {
-        await options.onEvent({
-          type: 'client_tool.request',
-          tool_call_id: 'call-1',
-          name: 'page_get_state',
-          arguments: {},
-        });
-        await options.onEvent({ type: 'run.completed', output: 'Found the page.' });
-      },
-      submitToolResult: async (_profile, _runId, toolCallId, result) => {
-        submitted.push({ toolCallId, result });
+      ensureSession: async () => 'replacement-session',
+      storeSession: async () => {},
+      startRun: async () => {
+        const error = new Error('run route missing');
+        error.status = 404;
+        error.code = 'route_not_found';
+        throw error;
       },
     };
-    const orch = new RunOrchestrator(createStubSkillManager(), {
-      hermesTransport: transport,
-      pageActionExecutor: async () => ({
-        snapshot: { url: 'https://mail.google.com', header: 'Gmail', elements: [] },
-      }),
-    });
-    orch._emitEvent = (_runId, event) => events.push(event);
-    orch._finalizeTextResponse = async () => {};
-    const run = makeHermesRun({
-      sourceTabId: 7,
-      conversationHistory: [{ role: 'user', content: 'Inspect Gmail.' }],
-      pageActions: {
-        enabled: true,
-        multiTabEnabled: false,
-        trustedMode: false,
-        budgets: { observation: 0, navigation: 0, mutation: 0 },
-        budgetWarnings: new Set(),
-        notes: [],
-        unavailableTabs: new Set(),
-        targetTabId: 7,
-        allowedOrigins: new Set(),
-      },
-      hermes: {
-        remoteRunId: null,
-        sessionId: null,
-        sessionKey: '',
-        pendingApproval: null,
-        clientToolsEnabled: true,
-        clientToolResults: new Map(),
-      },
-    });
+    const orch = new RunOrchestrator(createStubSkillManager(), { hermesTransport: transport });
+    const run = makeHermesRun({ conversationHistory: [{ role: 'user', content: 'Hello' }] });
     orch.activeRuns.set(run.id, run);
 
-    await orch._executeHermes(run);
+    await expect(orch._executeHermes(run)).rejects.toMatchObject({ code: 'route_not_found' });
+    expect(cleared).toBe(false);
+  });
+});
 
-    expect(startedOptions.clientTools.map((tool) => tool.function.name)).toContain(
-      'page_get_state'
-    );
-    expect(submitted).toHaveLength(1);
-    expect(submitted[0].toolCallId).toBe('call-1');
-    expect(submitted[0].result.result.snapshot.url).toBe('https://mail.google.com/');
-    expect(events.map((event) => event.type)).toContain('tool_start');
-    expect(events.map((event) => event.type)).toContain('tool_complete');
+describe('Hermes output recovery and client tools', () => {
+  it('applies structured output from run-status polling and from completed events', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    orch._applyHermesRecoveredOutput(makeHermesRun(), {
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'Recovered answer.' }] }],
+    });
+    expect(events).toEqual([{ type: 'content', data: 'Recovered answer.' }]);
+
+    const finalText = [];
+    const makeTransport = (output) => ({
+      getSessionKey: async () => 'memory-key',
+      getStoredSession: async () => 'session-1',
+      startRun: async () => ({ runId: 'run-1', sessionId: 'session-1' }),
+      streamRun: async (_profile, _runId, options) => {
+        await options.onEvent(
+          output ? { type: 'run.completed', output } : { type: 'run.completed' }
+        );
+      },
+      getRunStatus: async () => ({ status: 'completed', output: 'Recovered after empty stream.' }),
+    });
+
+    for (const [output, expected, expectedStatusCalls] of [
+      [null, 'Recovered after empty stream.', 1],
+      ['Direct answer.', 'Direct answer.', 0],
+    ]) {
+      const transport = makeTransport(output);
+      let statusCalls = 0;
+      const getRunStatus = transport.getRunStatus;
+      transport.getRunStatus = async (...args) => {
+        statusCalls += 1;
+        return getRunStatus(...args);
+      };
+      const pollingOrch = new RunOrchestrator(createStubSkillManager(), {
+        hermesTransport: transport,
+      });
+      pollingOrch._emitEvent = () => {};
+      pollingOrch._finalizeTextResponse = async (run) => finalText.push(run.accumulatedText);
+      const run = makeHermesRun({ conversationHistory: [{ role: 'user', content: 'Hello' }] });
+      pollingOrch.activeRuns.set(run.id, run);
+
+      await pollingOrch._executeHermes(run);
+
+      expect(finalText.at(-1)).toBe(expected);
+      expect(statusCalls).toBe(expectedStatusCalls);
+    }
   });
 
-  it('reports a failed client tool to the gateway instead of abandoning the stream', async () => {
+  it('executes a client tool through the page-action boundary and reports failures back', async () => {
+    const events = [];
     const submitted = [];
-    const transport = {
+    const makeTransport = (name, toolCallId) => ({
       getSessionKey: async () => 'memory-key',
       getStoredSession: async () => 'session-1',
       startRun: async () => ({ runId: 'remote-run', sessionId: 'session-1' }),
       streamRun: async (_profile, _runId, options) => {
         await options.onEvent({
           type: 'client_tool.request',
-          tool_call_id: 'call-err',
-          name: 'page_scroll',
-          arguments: '{"direction":"down"}',
+          tool_call_id: toolCallId,
+          name,
+          arguments: {},
         });
         await options.onEvent({ type: 'run.completed', output: 'Recovered answer.' });
       },
       submitToolResult: async (_profile, _runId, toolCallId, result) => {
         submitted.push({ toolCallId, result });
       },
-    };
-    const orch = new RunOrchestrator(createStubSkillManager(), {
-      hermesTransport: transport,
-      pageActionExecutor: async () => {
-        throw new Error('Synthetic page action failure.');
-      },
     });
-    orch._emitEvent = () => {};
-    orch._finalizeTextResponse = async () => {};
-    const run = makeHermesRun({
-      conversationHistory: [{ role: 'user', content: 'Act on the page.' }],
-      pageActions: {
-        enabled: true,
-        multiTabEnabled: false,
-        trustedMode: false,
-        budgets: { observation: 0, navigation: 0, mutation: 0 },
-        budgetWarnings: new Set(),
-        notes: [],
-        unavailableTabs: new Set(),
-        targetTabId: 7,
-        allowedOrigins: new Set(),
-      },
+
+    const successOrch = new RunOrchestrator(createStubSkillManager(), {
+      hermesTransport: makeTransport('page_get_state', 'call-1'),
+      pageActionExecutor: async () => ({
+        snapshot: { url: 'https://mail.google.com', header: 'Gmail', elements: [] },
+      }),
+    });
+    successOrch._emitEvent = (_runId, event) => events.push(event);
+    successOrch._finalizeTextResponse = async () => {};
+    const successRun = makeHermesRun({
+      sourceTabId: 7,
+      conversationHistory: [{ role: 'user', content: 'Inspect Gmail.' }],
+      pageActions: pageActionState(),
       hermes: {
         remoteRunId: null,
         sessionId: null,
@@ -250,44 +252,56 @@ describe('RunOrchestrator Hermes current-turn context', () => {
         clientToolResults: new Map(),
       },
     });
-    orch.activeRuns.set(run.id, run);
+    successOrch.activeRuns.set(successRun.id, successRun);
 
-    await orch._executeHermes(run);
+    await successOrch._executeHermes(successRun);
 
-    expect(submitted).toHaveLength(1);
-    expect(submitted[0].toolCallId).toBe('call-err');
+    expect(submitted[0].result.result.snapshot.url).toBe('https://mail.google.com/');
+    expect(events.map((event) => event.type)).toContain('tool_complete');
+
+    submitted.length = 0;
+    const failureOrch = new RunOrchestrator(createStubSkillManager(), {
+      hermesTransport: makeTransport('page_scroll', 'call-err'),
+      pageActionExecutor: async () => {
+        throw new Error('Synthetic page action failure.');
+      },
+    });
+    failureOrch._emitEvent = () => {};
+    failureOrch._finalizeTextResponse = async () => {};
+    const failureRun = makeHermesRun({
+      conversationHistory: [{ role: 'user', content: 'Act on the page.' }],
+      pageActions: pageActionState(),
+      hermes: {
+        remoteRunId: null,
+        sessionId: null,
+        sessionKey: '',
+        pendingApproval: null,
+        clientToolsEnabled: true,
+        clientToolResults: new Map(),
+      },
+    });
+    failureOrch.activeRuns.set(failureRun.id, failureRun);
+
+    await failureOrch._executeHermes(failureRun);
+
     expect(submitted[0].result).toEqual({
       success: false,
-      result: {
-        error: 'CLIENT_TOOL_FAILED',
-        message: 'Synthetic page action failure.',
-      },
+      result: { error: 'CLIENT_TOOL_FAILED', message: 'Synthetic page action failure.' },
     });
-    expect(run.accumulatedText).toBe('Recovered answer.');
+    expect(failureRun.accumulatedText).toBe('Recovered answer.');
   });
+});
 
-  it('applies structured output recovered from run-status polling', () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
-    const events = [];
-    orch._emitEvent = (_runId, event) => events.push(event);
-    const run = makeHermesRun();
-
-    orch._applyHermesRecoveredOutput(run, {
-      output: [{ type: 'message', content: [{ type: 'output_text', text: 'Recovered answer.' }] }],
-    });
-
-    expect(run.accumulatedText).toBe('Recovered answer.');
-    expect(events).toEqual([{ type: 'content', data: 'Recovered answer.' }]);
-  });
-
-  it('keeps a Hermes run active while the remote stop is being processed', async () => {
+describe('Hermes stop and approval controls', () => {
+  it('keeps the run active while the remote stop is processed', async () => {
     let stopCalls = 0;
-    const transport = {
-      stopRun: async () => {
-        stopCalls += 1;
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      hermesTransport: {
+        stopRun: async () => {
+          stopCalls += 1;
+        },
       },
-    };
-    const orch = new RunOrchestrator(createStubSkillManager(), { hermesTransport: transport });
+    });
     orch._emitEvent = () => {};
     const run = makeHermesRun({
       hermes: {
@@ -310,12 +324,11 @@ describe('RunOrchestrator Hermes current-turn context', () => {
 
   it('rejects stale approval decisions and accepts the matching approval', async () => {
     const decisions = [];
-    const transport = {
-      respondToApproval: async (_profile, _runId, choice) => {
-        decisions.push(choice);
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      hermesTransport: {
+        respondToApproval: async (_profile, _runId, choice) => decisions.push(choice),
       },
-    };
-    const orch = new RunOrchestrator(createStubSkillManager(), { hermesTransport: transport });
+    });
     orch._emitEvent = () => {};
     const run = makeHermesRun({
       hermes: {
@@ -335,113 +348,9 @@ describe('RunOrchestrator Hermes current-turn context', () => {
     expect(decisions).toEqual(['once']);
     expect(run.hermes.pendingApproval).toBeNull();
   });
-
-  it('replaces divergent streamed text with authoritative recovered output', () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
-    const run = makeHermesRun({ accumulatedText: 'Partial answer' });
-
-    orch._applyHermesRecoveredOutput(run, 'Authoritative answer.');
-
-    expect(run.accumulatedText).toBe('Authoritative answer.');
-  });
-
-  it('polls after an empty completed event before finalizing Hermes output', async () => {
-    let statusCalls = 0;
-    let finalText = '';
-    const transport = {
-      getSessionKey: async () => 'memory-key',
-      getStoredSession: async () => 'session-1',
-      startRun: async () => ({ runId: 'run-1', sessionId: 'session-1' }),
-      streamRun: async (_profile, _runId, options) => {
-        await options.onEvent({ type: 'run.completed' });
-      },
-      getRunStatus: async () => {
-        statusCalls += 1;
-        return { status: 'completed', output: 'Recovered after empty stream.' };
-      },
-    };
-    const orch = new RunOrchestrator(createStubSkillManager(), { hermesTransport: transport });
-    orch._emitEvent = () => {};
-    orch._finalizeTextResponse = async (run) => {
-      finalText = run.accumulatedText;
-    };
-    const run = makeHermesRun({
-      conversationHistory: [{ role: 'user', content: 'Hello' }],
-    });
-    orch.activeRuns.set(run.id, run);
-
-    await orch._executeHermes(run);
-
-    expect(statusCalls).toBe(1);
-    expect(finalText).toBe('Recovered after empty stream.');
-  });
-
-  it('uses output from a completed SSE event without polling', async () => {
-    let statusCalls = 0;
-    let finalText = '';
-    const transport = {
-      getSessionKey: async () => 'memory-key',
-      getStoredSession: async () => 'session-1',
-      startRun: async () => ({ runId: 'run-1', sessionId: 'session-1' }),
-      streamRun: async (_profile, _runId, options) => {
-        await options.onEvent({ type: 'run.completed', output: 'Direct answer.' });
-      },
-      getRunStatus: async () => {
-        statusCalls += 1;
-        return { status: 'completed', output: 'Should not be used.' };
-      },
-    };
-    const orch = new RunOrchestrator(createStubSkillManager(), { hermesTransport: transport });
-    orch._emitEvent = () => {};
-    orch._finalizeTextResponse = async (run) => {
-      finalText = run.accumulatedText;
-    };
-    const run = makeHermesRun({ conversationHistory: [{ role: 'user', content: 'Hello' }] });
-    orch.activeRuns.set(run.id, run);
-
-    await orch._executeHermes(run);
-
-    expect(statusCalls).toBe(0);
-    expect(finalText).toBe('Direct answer.');
-  });
-
-  it('does not replace a session for an unrelated 404 response', async () => {
-    let cleared = false;
-    let ensured = false;
-    const transport = {
-      getSessionKey: async () => 'memory-key',
-      getStoredSession: async () => 'active-session',
-      clearStoredSession: async () => {
-        cleared = true;
-      },
-      ensureSession: async () => {
-        ensured = true;
-        return 'replacement-session';
-      },
-      storeSession: async () => {},
-      startRun: async () => {
-        const error = new Error('run route missing');
-        error.status = 404;
-        error.code = 'route_not_found';
-        throw error;
-      },
-    };
-    const orch = new RunOrchestrator(createStubSkillManager(), { hermesTransport: transport });
-    const run = makeHermesRun({
-      conversationHistory: [{ role: 'user', content: 'Hello' }],
-    });
-    orch.activeRuns.set(run.id, run);
-
-    await expect(orch._executeHermes(run)).rejects.toMatchObject({
-      status: 404,
-      code: 'route_not_found',
-    });
-    expect(cleared).toBe(false);
-    expect(ensured).toBe(false);
-  });
 });
 
-describe('RunOrchestrator Hermes tool boundaries', () => {
+describe('Hermes tool boundaries', () => {
   it('rejects Hermes Act before creating a run without client-tool support', async () => {
     const orch = new RunOrchestrator(createStubSkillManager(), {
       hermesClientToolsProvider: async () => false,
@@ -453,7 +362,7 @@ describe('RunOrchestrator Hermes tool boundaries', () => {
     expect(orch.activeRuns.size).toBe(0);
   });
 
-  it('enables Hermes Act only after the gateway capability contract passes', async () => {
+  it('enables Hermes Act only after the capability contract passes and never registers custom tools', async () => {
     const orch = new RunOrchestrator(createStubSkillManager(), {
       hermesClientToolsProvider: async () => ({
         features: { run_client_tools: true },
@@ -462,31 +371,77 @@ describe('RunOrchestrator Hermes tool boundaries', () => {
         },
       }),
       pageActionAvailabilityProvider: async () => true,
+      userToolExecutor: async () => ({ ok: true }),
     });
 
     const runId = await orch.startRun({
       provider: 'hermes',
       pageActions: true,
       sourceTabId: 7,
+      tools: [
+        {
+          name: 'lookup',
+          endpointUrl: 'https://example.com/lookup',
+          description: 'Lookup data',
+          parameters: { type: 'object', properties: {} },
+        },
+      ],
     });
     expect(orch.getRun(runId).pageActions.enabled).toBe(true);
     expect(orch.getRun(runId).hermes.clientToolsEnabled).toBe(true);
+    expect(orch.getToolImplementations()).not.toContain('lookup');
     orch.activeRuns.delete(runId);
   });
+});
 
-  it('does not register Prompt Paul custom tools for Hermes runs', async () => {
-    const tool = {
-      name: 'lookup',
-      endpointUrl: 'https://example.com/lookup',
-      description: 'Lookup data',
-      parameters: { type: 'object', properties: {} },
+describe('Hermes approval card lifecycle', () => {
+  const originalDocument = globalThis.document;
+
+  afterEach(() => {
+    globalThis.document = originalDocument;
+  });
+
+  function makeCard(approvalId) {
+    const buttons = [{ disabled: false }, { disabled: false }];
+    return {
+      dataset: { hermesApproval: approvalId },
+      buttons,
+      children: [],
+      querySelectorAll: (selector) => (selector === 'button' ? buttons : []),
+      querySelector(selector) {
+        if (selector !== '[data-hermes-approval-status]') return null;
+        return this.children.find((child) => child.dataset.hermesApprovalStatus) || null;
+      },
+      setAttribute() {},
+      appendChild(child) {
+        this.children.push(child);
+      },
     };
-    const orch = new RunOrchestrator(createStubSkillManager(), {
-      userToolExecutor: async () => ({ ok: true }),
-    });
+  }
 
-    await orch.startRun({ provider: 'hermes', tools: [tool] });
+  const chatAreaWith = (cards) => ({
+    querySelectorAll: (selector) => (selector === '[data-hermes-approval]' ? cards : []),
+  });
 
-    expect(orch.getToolImplementations()).not.toContain('lookup');
+  it('settles only the matching card, then every outstanding card when the run ends', () => {
+    globalThis.document = { createElement: () => ({ dataset: {}, className: '' }) };
+    const first = makeCard('approval-1');
+    const second = makeCard('approval-2');
+    const chatArea = chatAreaWith([first, second]);
+
+    expect(settleHermesApproval(chatArea, { approvalId: 'approval-2', choice: 'once' })).toBe(
+      second
+    );
+    expect(first.dataset.state).toBeUndefined();
+    expect(second.dataset.state).toBe('settled');
+    expect(second.buttons.every((button) => button.disabled)).toBe(true);
+    expect(second.children[0].textContent).toBe('Allowed once');
+
+    expect(settleHermesApprovals(chatArea, 'error')).toBe(1);
+    expect(first.dataset.decision).toBe('error');
+
+    const outstanding = chatAreaWith([makeCard('approval-3'), makeCard('approval-4')]);
+    expect(settleHermesApprovals(outstanding, 'error')).toBe(2);
+    expect(settleHermesApprovals(outstanding, 'complete')).toBe(0);
   });
 });

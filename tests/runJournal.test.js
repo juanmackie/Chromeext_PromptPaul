@@ -332,3 +332,80 @@ describe('run journal persistence', () => {
     expect(JSON.stringify(journal)).not.toContain('private stream value');
   });
 });
+
+describe('stream event coalescing', () => {
+  function createStreamRun(id) {
+    return { ...createRun(id), status: 'running' };
+  }
+
+  it('coalesces a long stream burst into one ordered batch without journaling text', async () => {
+    vi.useFakeTimers();
+    const sent = [];
+    const { session } = createStorageMock();
+    globalThis.chrome = {
+      runtime: { sendMessage: vi.fn(async (message) => sent.push(message.event)) },
+      storage: { session },
+    };
+
+    try {
+      const orch = new RunOrchestrator({});
+      const run = createStreamRun('coalesced-run');
+      orch.activeRuns.set(run.id, run);
+
+      for (let index = 0; index < 1_000; index += 1) {
+        orch._emitEvent(run.id, {
+          type: index % 2 === 0 ? 'content' : 'reasoning',
+          data: `${index},`,
+        });
+      }
+      expect(sent).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(100);
+
+      expect(sent).toHaveLength(1);
+      expect(sent[0].type).toBe('stream_batch');
+      expect(sent[0].events.map((event) => event.data).join('')).toBe(
+        Array.from({ length: 1_000 }, (_, index) => `${index},`).join('')
+      );
+      expect(sent[0].sequence).toBe(1);
+      expect(run.eventJournal).toEqual([]);
+      expect(session.set).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('flushes pending text before lifecycle events and drops expired run buffers', async () => {
+    vi.useFakeTimers();
+    const sent = [];
+    globalThis.chrome = {
+      runtime: { sendMessage: vi.fn(async (message) => sent.push(message.event)) },
+      storage: { session: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) } },
+    };
+
+    try {
+      const orch = new RunOrchestrator({});
+      const run = createStreamRun('ordered-run');
+      orch.activeRuns.set(run.id, run);
+
+      orch._emitEvent(run.id, { type: 'content', data: 'answer' });
+      orch._emitEvent(run.id, { type: 'tool_start', toolCall: { function: { name: 'next' } } });
+      orch._terminateRun(run.id, { type: 'complete', content: 'answer' });
+
+      expect(sent.map((event) => event.type)).toEqual(['stream_batch', 'tool_start', 'complete']);
+      expect(sent.map((event) => event.sequence)).toEqual([1, 2, 3]);
+      expect(run.eventJournal.map((event) => event.type)).toEqual(['tool_start', 'complete']);
+      expect(orch.streamEventBuffers.size).toBe(0);
+
+      const dropped = createStreamRun('dropped-run');
+      orch.activeRuns.set(dropped.id, dropped);
+      orch._emitEvent(dropped.id, { type: 'content', data: 'x'.repeat(8_000) });
+      expect(sent.at(-1).type).toBe('stream_batch');
+      orch._emitEvent(dropped.id, { type: 'content', data: 'later' });
+      orch.activeRuns.delete(dropped.id);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(orch.streamEventBuffers.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

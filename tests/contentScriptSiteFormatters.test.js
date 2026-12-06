@@ -357,3 +357,41 @@ describe('feed parser', () => {
     );
   });
 });
+
+describe('optional notch script initialization', () => {
+  const notchScript = fs.readFileSync(new URL('content_script_notch.js', rootDir), 'utf8');
+
+  it('does not register duplicate listeners while storage hydration is pending', () => {
+    const pendingStorageReads = [];
+    const storageListeners = [];
+    const runtimeListeners = [];
+    const window = { matchMedia: () => null };
+    window.top = window;
+    const chrome = {
+      storage: {
+        local: { get: (_keys, callback) => pendingStorageReads.push(callback) },
+        onChanged: { addListener: (listener) => storageListeners.push(listener) },
+      },
+      runtime: { onMessage: { addListener: (listener) => runtimeListeners.push(listener) } },
+    };
+    const sandbox = {
+      window,
+      document: { querySelector: () => null },
+      chrome,
+      setTimeout,
+      clearTimeout,
+    };
+
+    vm.runInNewContext(notchScript, sandbox);
+    expect(window.__promptPaulNotchRuntimeInstalled).toBe(true);
+    expect(pendingStorageReads).toHaveLength(1);
+
+    // Dynamic registration and immediate injection can both evaluate the same
+    // script before the first storage callback mounts or declines the notch.
+    vm.runInNewContext(notchScript, sandbox);
+
+    expect(pendingStorageReads).toHaveLength(1);
+    expect(storageListeners).toHaveLength(1);
+    expect(runtimeListeners).toHaveLength(1);
+  });
+});

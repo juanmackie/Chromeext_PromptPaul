@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { sanitizeHtml } from '../src/utils/domSanitizer.js';
+import { sanitizeDevDiagnostic } from '../src/utils/devDiagnostics.js';
 import {
   isValidHttpUrl,
   formatToolRequestError,
@@ -306,5 +308,44 @@ describe('backup pinned quick actions (P1-03)', () => {
     }));
     expect(normalizeBackupPayload({ local: { profiles: manyProfiles } }).valid).toBe(false);
     expect(normalizeBackupPayload({ local: { promptPaulTools: manyTools } }).valid).toBe(false);
+  });
+});
+
+describe('untrusted content sanitization', () => {
+  const originalPurify = globalThis.DOMPurify;
+
+  afterEach(() => {
+    globalThis.DOMPurify = originalPurify;
+  });
+
+  it('escapes all HTML when DOMPurify is unavailable', () => {
+    globalThis.DOMPurify = undefined;
+
+    const result = sanitizeHtml(
+      '<img src="x" onerror="alert(1)"><a href="javascript:alert(2)">x</a>'
+    );
+
+    expect(result).toContain('&lt;img');
+    expect(result).toContain('&lt;a href=');
+    expect(result).not.toContain('<img');
+    expect(result).toContain('javascript:alert(2)');
+  });
+
+  it('redacts credential-shaped fields and values in diagnostics', () => {
+    const result = sanitizeDevDiagnostic({
+      apiKey: 'secret-key',
+      headers: { authorization: 'Bearer abc123', 'x-api-key': 'header-key' },
+      nested: { password: 'password-value', token: 'token-value' },
+      message: 'request failed; token=secret-value',
+      targetUrl: 'https://example.test/path?token=secret#fragment',
+    });
+
+    expect(result).toEqual({
+      apiKey: '[REDACTED]',
+      headers: { authorization: '[REDACTED]', 'x-api-key': '[REDACTED]' },
+      nested: { password: '[REDACTED]', token: '[REDACTED]' },
+      message: 'request failed; token=[REDACTED]',
+      targetUrl: 'https://example.test/path',
+    });
   });
 });

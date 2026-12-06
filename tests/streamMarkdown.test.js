@@ -199,3 +199,44 @@ describe('streaming Markdown block scanner', () => {
     });
   });
 });
+
+describe('reasoning stream finalization', () => {
+  it('resolves a cross-block reference link when streamed reasoning finalizes', async () => {
+    const { marked } = await import('marked');
+    const { StreamStateManager } = await import('../src/chat/ChatStream.js');
+    const reasoning = 'See [docs][d].\n\n[d]: https://example.com';
+    const originalGlobals = {
+      document: globalThis.document,
+      DOMParser: globalThis.DOMParser,
+      marked: globalThis.marked,
+      DOMPurify: globalThis.DOMPurify,
+    };
+    globalThis.document = { ...fakeDocument(), visibilityState: 'visible' };
+    globalThis.DOMParser = class {
+      parseFromString() {
+        return { body: { childNodes: [] } };
+      }
+    };
+    globalThis.marked = marked;
+    globalThis.DOMPurify = { sanitize: (html) => html };
+
+    try {
+      const manager = new StreamStateManager();
+      const element = new FakeElement();
+      manager.setReasoningContentElement(element);
+
+      // The definition arrives in a later block than its use, so no single
+      // committed block can resolve the link on its own.
+      for (const delta of reasoning.match(/.{1,9}/gs)) manager.queueRenderReasoning(delta);
+      manager.flushPendingReasoning();
+      manager.finalizeReasoning();
+
+      expect(element.innerHTML).toContain('<a href="https://example.com">docs</a>');
+    } finally {
+      globalThis.document = originalGlobals.document;
+      globalThis.DOMParser = originalGlobals.DOMParser;
+      globalThis.marked = originalGlobals.marked;
+      globalThis.DOMPurify = originalGlobals.DOMPurify;
+    }
+  });
+});
