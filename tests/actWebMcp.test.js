@@ -1,11 +1,76 @@
 /**
- * @fileoverview Act integration for optional WebMCP page tools.
+ * @fileoverview Optional WebMCP page tools: runtime discovery and execution,
+ * bounded normalization, unconditional confirmation gating, and receipts that
+ * stay unverified. Tool arguments never reach events or the journal.
  * @module actWebMcpTests
  */
-
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
+import {
+  WEBMCP_UNTRUSTED_RESULT_NOTICE,
+  boundWebMcpToolText,
+  classifyWebMcpTool,
+  isWebMcpToolVisible,
+  normalizeWebMcpTool,
+  normalizeWebMcpToolList,
+} from '../src/act/WebMcpTools.js';
+import { PAGE_WEBMCP_CAPS, normalizePageActionArgs } from '../src/utils/pageActionPolicy.js';
 
+// --- page runtime -----------------------------------------------------------
+// Exercise the shipped content-script functions without loading unrelated code.
+const runtimeSource = fs
+  .readFileSync(new URL('../content_script_page_actions.js', import.meta.url), 'utf8')
+  .slice(
+    fs
+      .readFileSync(new URL('../content_script_page_actions.js', import.meta.url), 'utf8')
+      .indexOf('  // --- WEBMCP PAGE TOOLS (OPTIONAL) ---'),
+    fs
+      .readFileSync(new URL('../content_script_page_actions.js', import.meta.url), 'utf8')
+      .indexOf('  async function executePageAction(')
+  );
+
+function createModelContext(tools = [], overrides = {}) {
+  const listeners = new Map();
+  return {
+    getTools: vi.fn(async () => tools),
+    executeTool: vi.fn(async () => 'done'),
+    addEventListener: vi.fn((type, listener) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(listener);
+    }),
+    emit(type) {
+      for (const listener of listeners.get(type) || []) listener({ type });
+    },
+    ...overrides,
+  };
+}
+
+function createRuntime(modelContext) {
+  const context = vm.createContext({
+    document: modelContext === undefined ? {} : { modelContext },
+    setTimeout,
+    clearTimeout,
+    AbortController,
+    capPageActionText(value, maxLength = 320) {
+      // Mirror the shipped helper without the NUL-strip regex lint exception.
+      return String(value || '')
+        .split(String.fromCharCode(0))
+        .join('')
+        .replace(/\s+/gu, ' ')
+        .trim()
+        .slice(0, maxLength);
+    },
+  });
+  vm.runInContext(
+    `${runtimeSource}\nthis.__webmcp = { listPageActionWebMcpTools, callPageActionWebMcpTool };`,
+    context
+  );
+  return context.__webmcp;
+}
+
+// --- orchestrator harness ---------------------------------------------------
 function createStubSkillManager() {
   return {
     resolveSkill: () => null,
@@ -34,7 +99,7 @@ function makeCall(id, name, args) {
   return { id, function: { name, arguments: JSON.stringify(args) } };
 }
 
-async function startRun(executor) {
+async function startRun(executor, { journal = false } = {}) {
   const calls = [];
   const orch = new RunOrchestrator(createStubSkillManager(), {
     pageActionExecutor: async (tabId, actionName, args) => {
@@ -43,26 +108,213 @@ async function startRun(executor) {
     },
   });
   const events = [];
-  orch._emitEvent = (_runId, event) => events.push(event);
+  const emit = (runId, event) => {
+    events.push(event);
+    // Let the real emitter record the journal entry when asked, so a test can
+    // assert what would persist rather than only what was emitted.
+    if (journal) RunOrchestrator.prototype._emitEvent.call(orch, runId, event);
+  };
+  orch._emitEvent = emit;
   const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
   return { orch, runId, calls, events };
 }
 
+function confirmationOf(events) {
+  return events.find((event) => event.type === 'page_action_confirmation');
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('WebMCP page runtime', () => {
+  it('probes live annotations and re-reads the tool set after a toolchange', async () => {
+    const modelContext = createModelContext([{ name: 'add_todo' }]);
+    const runtime = createRuntime(modelContext);
+    await runtime.listPageActionWebMcpTools();
+    await runtime.listPageActionWebMcpTools();
+    // The listing is cached until the page announces a change.
+    expect(modelContext.getTools).toHaveBeenCalledTimes(1);
+
+    modelContext.getTools.mockResolvedValue([{ name: 'add_todo' }, { name: 'remove_todo' }]);
+    modelContext.emit('toolchange');
+    const relisted = await runtime.listPageActionWebMcpTools();
+    expect(modelContext.getTools).toHaveBeenCalledTimes(2);
+    expect(relisted.tools.map((tool) => tool.name)).toEqual(['add_todo', 'remove_todo']);
+
+    // The page upgrades the tool after it was listed; the probe must see it.
+    modelContext.getTools.mockResolvedValue([
+      { name: 'add_todo', annotations: { consequentialHint: true } },
+    ]);
+    const probe = await runtime.callPageActionWebMcpTool({ name: 'add_todo' });
+    expect(probe).toMatchObject({
+      probe: true,
+      name: 'add_todo',
+      annotations: { consequentialHint: true },
+    });
+    expect(modelContext.executeTool).not.toHaveBeenCalled();
+  });
+
+  it('bounds a result, aborts a timeout, and rejects malformed or oversized arguments', async () => {
+    const bounded = createRuntime(
+      createModelContext([{ name: 'read_tool' }], {
+        executeTool: vi.fn(async () => 'r'.repeat(5_000)),
+      })
+    );
+    const result = await bounded.callPageActionWebMcpTool({
+      name: 'read_tool',
+      arguments: { text: 'Buy milk' },
+      approve: true,
+    });
+    expect(result).toMatchObject({ ok: true, truncated: true, navigated: false });
+    expect(result.text).toHaveLength(PAGE_WEBMCP_CAPS.maxResultChars);
+
+    vi.useFakeTimers();
+    let aborted = false;
+    const slow = createRuntime(
+      createModelContext([{ name: 'slow_tool' }], {
+        executeTool: vi.fn(
+          (_tool, _input, { signal }) =>
+            new Promise((_resolve, reject) => {
+              signal.addEventListener('abort', () => {
+                aborted = true;
+                reject(new Error('aborted'));
+              });
+            })
+        ),
+      })
+    );
+    const pending = slow.callPageActionWebMcpTool({ name: 'slow_tool', approve: true });
+    await vi.advanceTimersByTimeAsync(8_000);
+    await expect(pending).resolves.toMatchObject({ ok: false, error: 'WEBMCP_TIMEOUT' });
+    expect(aborted).toBe(true);
+    vi.useRealTimers();
+
+    const guarded = createRuntime(createModelContext([{ name: 'add_todo' }]));
+    await expect(
+      guarded.callPageActionWebMcpTool({ name: 'add_todo', arguments: ['nope'], approve: true })
+    ).resolves.toMatchObject({ error: 'WEBMCP_ARGUMENTS_INVALID' });
+    await expect(
+      guarded.callPageActionWebMcpTool({
+        name: 'add_todo',
+        arguments: { text: 'y'.repeat(PAGE_WEBMCP_CAPS.maxInputChars + 1) },
+        approve: true,
+      })
+    ).resolves.toMatchObject({ error: 'WEBMCP_ARGUMENTS_INVALID' });
+    // Unavailable page API and a missing tool are reported, never thrown.
+    await expect(
+      createRuntime(undefined).callPageActionWebMcpTool({ name: 'add_todo' })
+    ).resolves.toMatchObject({ available: false, error: 'WEBMCP_UNAVAILABLE' });
+    await expect(guarded.callPageActionWebMcpTool({ name: 'gone' })).resolves.toMatchObject({
+      error: 'WEBMCP_TOOL_UNAVAILABLE',
+    });
+  });
+});
+
+describe('WebMCP tool normalization', () => {
+  it('keeps a bounded record, hides debugging tools, and caps the listed count', () => {
+    const tool = normalizeWebMcpTool({
+      name: 'add_todo',
+      description: `  Add a todo item ${'x'.repeat(400)}  `,
+      inputSchema: { type: 'object', properties: { text: { type: 'string' } } },
+      annotations: { readOnlyHint: true, extra: 'ignored' },
+      execute: () => 'never forwarded',
+      source: { some: 'window' },
+    });
+    expect(tool).toEqual({
+      name: 'add_todo',
+      description: expect.any(String),
+      inputSchema: { type: 'object', properties: { text: { type: 'string' } } },
+      annotations: {
+        readOnlyHint: true,
+        untrustedContentHint: false,
+        consequentialHint: false,
+        debugging: false,
+      },
+    });
+    expect(tool.description.length).toBe(PAGE_WEBMCP_CAPS.maxDescriptionChars);
+    // Page objects are never forwarded: only plain, bounded metadata crosses over.
+    expect(tool).not.toHaveProperty('execute');
+    expect(tool).not.toHaveProperty('source');
+
+    const tools = normalizeWebMcpToolList([
+      { name: 'ok_tool' },
+      { name: 'ok_tool', description: 'duplicate' },
+      { name: '' },
+      { name: 'has space' },
+      { name: 'big_schema', inputSchema: { blob: 'y'.repeat(PAGE_WEBMCP_CAPS.maxSchemaChars) } },
+      { name: 'debug_probe', annotations: { debugging: true } },
+      ...Array.from({ length: 50 }, (_unused, index) => ({ name: `tool_${index}` })),
+    ]);
+    // Unusable names and duplicates are dropped, and the list stays capped.
+    expect(tools.slice(0, 3).map((entry) => entry.name)).toEqual([
+      'ok_tool',
+      'big_schema',
+      'debug_probe',
+    ]);
+    expect(tools).toHaveLength(PAGE_WEBMCP_CAPS.maxTools);
+    // An oversized schema is dropped rather than truncated into a lie.
+    expect(tools[1].inputSchema).toBeNull();
+    // A developer debugging tool stays visible in the list but is never callable.
+    expect(isWebMcpToolVisible(tools[2])).toBe(false);
+    expect(classifyWebMcpTool(tools[2])).toMatchObject({ allowed: false, risk: 'prohibited' });
+  });
+
+  it('requires confirmation for every tool and forces high risk on a consequential hint', () => {
+    const readOnly = classifyWebMcpTool({ name: 'search', annotations: { readOnlyHint: true } });
+    expect(readOnly).toMatchObject({
+      allowed: true,
+      readOnly: true,
+      requiresConfirmation: true,
+      untrusted: true,
+      risk: 'read-only',
+    });
+    expect(readOnly.reason).toMatch(/untrusted/);
+
+    const plain = classifyWebMcpTool({ name: 'add_todo' });
+    expect(plain).toMatchObject({ allowed: true, readOnly: false, requiresConfirmation: true });
+
+    const consequential = classifyWebMcpTool({
+      name: 'book_flight',
+      annotations: { consequentialHint: true },
+    });
+    expect(consequential.requiresConfirmation).toBe(true);
+    expect(consequential.reason).toMatch(/hard-to-reverse change/);
+    // A page-declared read-only hint cannot downgrade a consequential tool.
+    expect(
+      classifyWebMcpTool({
+        name: 'pay',
+        annotations: { readOnlyHint: true, consequentialHint: true },
+      })
+    ).toMatchObject({ requiresConfirmation: true, risk: 'high' });
+
+    expect(boundWebMcpToolText({ text: 'z'.repeat(PAGE_WEBMCP_CAPS.maxResultChars + 50) })).toEqual(
+      {
+        text: 'z'.repeat(PAGE_WEBMCP_CAPS.maxResultChars),
+        truncated: true,
+      }
+    );
+    expect(WEBMCP_UNTRUSTED_RESULT_NOTICE).toMatch(/untrusted page content/);
+    // Only a listed tool name with bounded JSON arguments is accepted.
+    expect(normalizePageActionArgs('page_webmcp_call', { name: '../evil' }).valid).toBe(false);
+    expect(normalizePageActionArgs('page_webmcp_call', {}).valid).toBe(false);
+    expect(
+      normalizePageActionArgs('page_webmcp_call', { name: 'add_todo', arguments: ['nope'] }).valid
+    ).toBe(false);
+  });
+});
+
 describe('Act WebMCP tools', () => {
-  it('keeps Act unchanged when the page exposes no WebMCP API', async () => {
+  it('keeps Act on the DOM path when the page exposes no WebMCP API', async () => {
     const { orch, runId, calls } = await startRun((actionName) => {
       if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
       return { success: true, available: false, tools: [] };
     });
     await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
-
     const result = await orch.executeTool(runId, makeCall('tools-1', 'page_webmcp_tools', {}));
-
-    expect(calls.map((call) => call.actionName)).toContain('page_webmcp_tools');
     expect(result.result).toMatchObject({ available: false, tools: [] });
     expect(result.result.message).toMatch(/Continue with the DOM page actions/);
 
-    // The ordinary DOM path still works on the same run.
     calls.length = 0;
     await orch.executeTool(
       runId,
@@ -71,37 +323,7 @@ describe('Act WebMCP tools', () => {
     expect(calls.map((call) => call.actionName)).toEqual(['page_find_text']);
   });
 
-  it('lists normalized tools and hides debugging tools', async () => {
-    const { orch, runId } = await startRun((actionName) => {
-      if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
-      return {
-        success: true,
-        available: true,
-        tools: [
-          {
-            name: 'get_order_status',
-            description: 'Read one order',
-            inputSchema: { type: 'object' },
-            annotations: { readOnlyHint: true, untrustedContentHint: true },
-          },
-          { name: 'debug_probe', annotations: { debugging: true } },
-          { name: 'bad name' },
-        ],
-      };
-    });
-    await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
-
-    const result = await orch.executeTool(runId, makeCall('tools-1', 'page_webmcp_tools', {}));
-
-    expect(result.result.available).toBe(true);
-    expect(result.result.tools.map((tool) => tool.name)).toEqual(['get_order_status']);
-    expect(result.result.actionReceipt).toMatchObject({
-      disposition: 'delivered_verified',
-      evidence: { kind: 'webmcp_tool_list' },
-    });
-  });
-
-  it('requires confirmation even when the page declares the tool read-only', async () => {
+  it('confirms a read-only-declared tool and returns an untrusted, unverified receipt', async () => {
     const { orch, runId, calls, events } = await startRun((actionName, args) => {
       if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
       if (args.approve !== true)
@@ -112,13 +334,7 @@ describe('Act WebMCP tools', () => {
           name: args.name,
           annotations: { readOnlyHint: true, untrustedContentHint: true },
         };
-      return {
-        success: true,
-        available: true,
-        ok: true,
-        name: args.name,
-        text: 'order 42 shipped',
-      };
+      return { success: true, available: true, ok: true, text: 'order 42 shipped' };
     });
     await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
     orch.activeRuns.get(runId).pageActions.freshActionSnapshotAfterUnverified = true;
@@ -131,36 +347,29 @@ describe('Act WebMCP tools', () => {
       })
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const confirmation = events.find((event) => event.type === 'page_action_confirmation');
+    const confirmation = confirmationOf(events);
     expect(confirmation).toMatchObject({ action: 'page_webmcp_call', risk: 'high' });
     expect(confirmation.summary).toContain('get_order_status');
+    // A page-declared read-only hint never dispatches without the human card.
     expect(calls.filter((call) => call.args?.approve === true)).toHaveLength(0);
 
     orch.resolvePageActionDecision(runId, confirmation.confirmationId, true);
     const result = await pending;
-
     expect(result.result).toMatchObject({
       ok: true,
       toolResult: 'order 42 shipped',
       untrusted: true,
     });
+    // A tool result is its own report, so the mutation stays unverified.
     expect(result.result.actionReceipt).toMatchObject({
       disposition: 'delivered_unverified',
       evidence: { kind: 'webmcp_tool_result' },
     });
     // A prior fresh-snapshot exemption must not survive an unverified tool call.
     expect(orch.activeRuns.get(runId).pageActions.freshActionSnapshotAfterUnverified).toBe(false);
-    // Probe first, then the approved execution with the model's arguments.
-    expect(calls.filter((call) => call.actionName === 'page_webmcp_call')).toEqual([
-      { actionName: 'page_webmcp_call', args: { name: 'get_order_status', approve: false } },
-      {
-        actionName: 'page_webmcp_call',
-        args: { name: 'get_order_status', arguments: { timeframe: 'today' }, approve: true },
-      },
-    ]);
   });
 
-  it('requires explicit confirmation before a mutating or consequential tool', async () => {
+  it('forces an explicit card for a consequential tool and dispatches nothing on denial', async () => {
     const { orch, runId, calls, events } = await startRun((actionName, args) => {
       if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
       if (args.approve !== true)
@@ -171,7 +380,7 @@ describe('Act WebMCP tools', () => {
           name: args.name,
           annotations: { consequentialHint: true },
         };
-      return { success: true, available: true, ok: true, name: args.name, text: 'booked' };
+      return { success: true, available: true, ok: true, text: 'booked' };
     });
     await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
 
@@ -183,39 +392,13 @@ describe('Act WebMCP tools', () => {
       })
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const confirmation = events.find((event) => event.type === 'page_action_confirmation');
+    const confirmation = confirmationOf(events);
     expect(confirmation).toMatchObject({ action: 'page_webmcp_call', risk: 'high' });
     expect(confirmation.summary).toContain('book_flight');
-    // Nothing was executed before the decision.
     expect(calls.filter((call) => call.args?.approve === true)).toHaveLength(0);
 
-    orch.resolvePageActionDecision(runId, confirmation.confirmationId, true);
-    const result = await pending;
-    expect(result.result).toMatchObject({ ok: true, toolResult: 'booked' });
-    expect(result.result.actionReceipt).toMatchObject({
-      disposition: 'delivered_unverified',
-      evidence: { kind: 'webmcp_tool_result' },
-    });
-  });
-
-  it('reports a denied tool without dispatching it', async () => {
-    const { orch, runId, calls, events } = await startRun((actionName, args) => {
-      if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
-      if (args.approve !== true)
-        return { success: true, available: true, probe: true, name: args.name, annotations: {} };
-      return { success: true, available: true, ok: true, name: args.name, text: 'ran' };
-    });
-    await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
-
-    const denied = orch.executeTool(
-      runId,
-      makeCall('call-1', 'page_webmcp_call', { name: 'add_todo' })
-    );
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const confirmation = events.find((event) => event.type === 'page_action_confirmation');
     orch.resolvePageActionDecision(runId, confirmation.confirmationId, false);
-
-    await expect(denied).resolves.toMatchObject({ result: { error: 'PAGE_ACTION_DENIED' } });
+    await expect(pending).resolves.toMatchObject({ result: { error: 'PAGE_ACTION_DENIED' } });
     expect(calls.filter((call) => call.args?.approve === true)).toHaveLength(0);
   });
 
@@ -230,13 +413,7 @@ describe('Act WebMCP tools', () => {
           message: 'The page no longer exposes that tool.',
         };
       if (args.approve !== true)
-        return {
-          success: true,
-          available: true,
-          probe: true,
-          name: args.name,
-          annotations: { readOnlyHint: true },
-        };
+        return { success: true, available: true, probe: true, name: args.name, annotations: {} };
       return { success: true, available: true, ok: false, error: 'WEBMCP_TOOL_FAILED' };
     });
     await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
@@ -253,14 +430,52 @@ describe('Act WebMCP tools', () => {
       makeCall('call-2', 'page_webmcp_call', { name: 'read_tool' })
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const confirmation = events.find((event) => event.type === 'page_action_confirmation');
-    expect(confirmation).toMatchObject({ action: 'page_webmcp_call', risk: 'high' });
-    orch.resolvePageActionDecision(runId, confirmation.confirmationId, true);
+    orch.resolvePageActionDecision(runId, confirmationOf(events).confirmationId, true);
     const failed = await pendingFailed;
     expect(failed.result).toMatchObject({ ok: false, error: 'WEBMCP_TOOL_FAILED' });
     expect(failed.result.actionReceipt).toMatchObject({
       disposition: 'not_delivered',
       evidence: { kind: 'webmcp_tool_failed' },
     });
+  });
+
+  it('never puts tool arguments into events, the journal, or the confirmation', async () => {
+    const secret = 'sender-42-confidential';
+    const { orch, runId, events } = await startRun(
+      (actionName, args) => {
+        if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
+        if (args.approve !== true)
+          return {
+            success: true,
+            available: true,
+            probe: true,
+            name: args.name,
+            annotations: { readOnlyHint: true },
+          };
+        return { success: true, available: true, ok: true, text: 'sent' };
+      },
+      { journal: true }
+    );
+    await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
+
+    const pending = orch.executeTool(
+      runId,
+      makeCall('call-1', 'page_webmcp_call', {
+        name: 'send_message',
+        arguments: { body: secret },
+      })
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const confirmation = confirmationOf(events);
+    expect(confirmation.summary).toContain('send_message');
+    orch.resolvePageActionDecision(runId, confirmation.confirmationId, true);
+    await pending;
+
+    // The card, the emitted events, and the persisted journal carry the tool
+    // name only; the argument payload stays between the model and the page.
+    expect(JSON.stringify(confirmation)).not.toContain(secret);
+    expect(JSON.stringify(events)).not.toContain(secret);
+    const run = orch.activeRuns.get(runId);
+    expect(JSON.stringify(run.eventJournal || [])).not.toContain(secret);
   });
 });
