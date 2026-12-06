@@ -3,6 +3,10 @@ const path = require('path');
 
 const repoRoot = process.cwd();
 const errors = [];
+// `dist/` is generated, so plain `npm run smoke` runs before any build. Inspect
+// the production output only when it exists, or when --require-dist demands it.
+const requireDist = process.argv.includes('--require-dist');
+const inspectDist = requireDist || fs.existsSync(path.join(repoRoot, 'dist'));
 
 function readJson(relativePath) {
   const absolutePath = path.join(repoRoot, relativePath);
@@ -104,8 +108,9 @@ for (const relativePath of EVAL_NOOP_MODULES) {
   assertNoEvaluationMarkers(repoRoot, relativePath);
 }
 
-const distManifest = readJson('dist/manifest.json');
-if (distManifest) {
+function checkDistOutput() {
+  const distManifest = readJson('dist/manifest.json');
+  if (!distManifest) return;
   const distRoot = path.join(repoRoot, 'dist');
   collectManifestFiles(distManifest).forEach((relativePath) => {
     if (relativePath.endsWith('.js')) {
@@ -120,6 +125,10 @@ if (distManifest) {
       errors.push(`Production build contains evaluation variant dist/${relativePath}`);
     }
   }
+}
+
+if (inspectDist) {
+  checkDistOutput();
 }
 
 if (errors.length > 0) {
