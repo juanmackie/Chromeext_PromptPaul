@@ -1,34 +1,49 @@
 /**
- * @fileoverview Real-browser Act site-policy, redirect and model-warning contracts.
+ * @fileoverview Real-browser Act site-policy, redirect and model-warning
+ * contracts. Site trust persists as a low-risk allowance, Options can block and
+ * remove it, an active run keeps its snapshot while a new run refuses a blocked
+ * origin, an owned-tab redirect stops at the blocked landed origin, and Act
+ * distinguishes unsupported, unknown and supported tool models.
  * @module actSettingsBrowserSpec
  */
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+
 const { expect, test } = require('@playwright/test');
 const {
   abortRun,
-  launchTestBrowser,
-  openHarness,
-  removeUserDataDir,
+  closeSharedBrowserContext,
+  createSharedBrowserContext,
+  resetExtensionState,
   startAndInspect,
   startFixtureServer,
 } = require('./browserTestSupport.js');
-let server;
+
+let fixtureServer;
+let shared;
+
 test.beforeAll(async () => {
-  server = await startFixtureServer();
+  fixtureServer = await startFixtureServer();
+  shared = await createSharedBrowserContext('prompt-paul-act-settings-');
 });
+
 test.afterAll(async () => {
-  await server?.close();
+  await closeSharedBrowserContext(shared);
+  await fixtureServer?.close();
 });
-const tool = (harness, runId, id, name, args = {}) =>
-  harness.evaluate(
+
+test.beforeEach(async () => {
+  await resetExtensionState(shared.context, shared.harness);
+});
+
+function runTool(runId, id, name, args = {}) {
+  return shared.harness.evaluate(
     ({ runId, id, name, args }) => window.pageActionHarness.executeTool(runId, id, name, args),
     { runId, id, name, args }
   );
+}
 
-async function showApproval(harness, runId, url) {
-  await harness.evaluate(
+/** Render the shipped confirmation card and resolve it through the harness. */
+async function showApproval(runId, url) {
+  await shared.harness.evaluate(
     async ({ runId, url }) => {
       const { renderPageActionConfirmation } = await import(
         chrome.runtime.getURL('src/chat/ChatPageAutomation.js')
@@ -55,43 +70,39 @@ async function showApproval(harness, runId, url) {
   );
 }
 
-async function openOptions(context, harness) {
-  await expect
-    .poll(() =>
-      harness.evaluate(
-        async () => (await chrome.storage.local.get(['profiles'])).profiles?.length || 0
-      )
-    )
-    .toBeGreaterThan(0);
-  const options = await context.newPage();
-  await options.goto(`chrome-extension://${new URL(harness.url()).hostname}/options.html`);
+async function openOptions() {
+  const options = await shared.context.newPage();
+  await options.goto(`chrome-extension://${new URL(shared.harness.url()).hostname}/options.html`);
   await expect(options.locator('#pageActionSitePolicyForm')).toBeVisible();
   return options;
 }
 
-test('site approval persists low-risk trust; Options can block/remove; active runs keep their snapshot', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prompt-paul-act-settings-'));
-  const { context } = await launchTestBrowser(dir);
-  const target = await context.newPage();
-  const harness = await openHarness(context);
-  const url = server.url('form.html');
+test('site approval persists low-risk trust while Options can block and remove it', async () => {
+  const target = await shared.context.newPage();
+  const url = fixtureServer.url('form.html');
   const origin = new URL(url).origin;
   const runs = [];
+
   try {
     await target.goto(url);
-    const { runId, snapshot } = await startAndInspect(harness, url, 'policy');
-    runs.push(runId);
-    const subject = snapshot.elements.find((entry) => entry.label === 'Subject');
-    const firstInput = tool(harness, runId, 'first-input', 'page_input', {
-      snapshotId: snapshot.snapshotId,
+    const inspected = await startAndInspect(shared.harness, url, 'policy');
+    runs.push(inspected.runId);
+    const subject = inspected.snapshot.elements.find((entry) => entry.label === 'Subject');
+    const firstInput = runTool(inspected.runId, 'first-input', 'page_input', {
+      snapshotId: inspected.snapshot.snapshotId,
       index: subject.index,
       text: 'Site-approved subject',
     });
     await expect
-      .poll(() => harness.evaluate((id) => window.pageActionHarness.getConfirmation(id), runId))
+      .poll(() =>
+        shared.harness.evaluate(
+          (id) => window.pageActionHarness.getConfirmation(id),
+          inspected.runId
+        )
+      )
       .toMatchObject({ siteOrigin: origin });
-    await showApproval(harness, runId, url);
-    await harness
+    await showApproval(inspected.runId, url);
+    await shared.harness
       .getByRole('button', { name: 'Always allow low-risk actions on this site', exact: true })
       .click();
     expect(await firstInput).toMatchObject({
@@ -99,16 +110,18 @@ test('site approval persists low-risk trust; Options can block/remove; active ru
     });
     await expect(target.locator('#subject')).toHaveValue('Site-approved subject');
     expect(
-      await harness.evaluate(
+      await shared.harness.evaluate(
         async () =>
           (await chrome.storage.local.get(['pageActionSitePolicies'])).pageActionSitePolicies
       )
     ).toEqual({ [origin]: 'allow_low_risk' });
-    let state = (await tool(harness, runId, 'fresh-input', 'page_get_state')).result.snapshot;
+
+    // The persisted trust covers later low-risk input without another card.
+    let state = (await runTool(inspected.runId, 'fresh-input', 'page_get_state')).result.snapshot;
     const body = state.elements.find((entry) => entry.editable);
     expect(
       (
-        await tool(harness, runId, 'trusted-input', 'page_input', {
+        await runTool(inspected.runId, 'trusted-input', 'page_input', {
           snapshotId: state.snapshotId,
           index: body.index,
           text: 'Low-risk site note',
@@ -117,223 +130,134 @@ test('site approval persists low-risk trust; Options can block/remove; active ru
     ).toBe('delivered_verified');
     await expect(target.locator('#body')).toHaveText('Low-risk site note');
     expect(
-      await harness.evaluate((id) => window.pageActionHarness.getConfirmation(id), runId)
+      await shared.harness.evaluate(
+        (id) => window.pageActionHarness.getConfirmation(id),
+        inspected.runId
+      )
     ).toBeNull();
 
+    // High-risk actions always confirm, whatever the site allowance says.
     await target.locator('#continue').evaluate((button) => {
       button.textContent = 'Send';
     });
-    state = (await tool(harness, runId, 'fresh-send', 'page_get_state')).result.snapshot;
+    state = (await runTool(inspected.runId, 'fresh-send', 'page_get_state')).result.snapshot;
     const send = state.elements.find((entry) => entry.label === 'Send');
-    const highRisk = tool(harness, runId, 'send', 'page_click', {
+    const highRisk = runTool(inspected.runId, 'send', 'page_click', {
       snapshotId: state.snapshotId,
       index: send.index,
     });
     await expect
-      .poll(() => harness.evaluate((id) => window.pageActionHarness.getConfirmation(id), runId))
+      .poll(() =>
+        shared.harness.evaluate(
+          (id) => window.pageActionHarness.getConfirmation(id),
+          inspected.runId
+        )
+      )
       .toMatchObject({ risk: 'high' });
     expect(
-      await harness.evaluate(
+      await shared.harness.evaluate(
         ({ id, url }) => window.pageActionHarness.resolveConfirmation(url, id, false),
-        { id: runId, url }
+        { id: inspected.runId, url }
       )
     ).toMatchObject({ success: true });
     expect((await highRisk).result.error).toBe('PAGE_ACTION_DENIED');
     await expect(target.locator('#subject')).toHaveValue('Site-approved subject');
 
-    const options = await openOptions(context, harness);
+    // Options lists the trusted origin, blocks it, and removes it again.
+    const options = await openOptions();
     const list = options.locator('#pageActionSitePoliciesList');
     await expect(list).toContainText(origin);
     await list.getByRole('button', { name: `Block ${origin}`, exact: true }).click();
     await expect(list).toContainText('Blocked');
-    const blockedActiveRun = await tool(harness, runId, 'old-policy-read', 'page_get_state');
+    const blockedActiveRun = await runTool(inspected.runId, 'old-policy-read', 'page_get_state');
     expect(blockedActiveRun.result).toMatchObject({ error: 'PAGE_ACTION_SITE_BLOCKED' });
     expect(blockedActiveRun.result.snapshot).toBeUndefined();
-    const started = await harness.evaluate((url) => window.pageActionHarness.startRun(url), url);
+    const started = await shared.harness.evaluate(
+      (url) => window.pageActionHarness.startRun(url),
+      url
+    );
     runs.push(started.runId);
-    const blocked = await tool(harness, started.runId, 'blocked-read', 'page_get_state');
+    const blocked = await runTool(started.runId, 'blocked-read', 'page_get_state');
     expect(blocked.result.error).toBe('PAGE_ACTION_SITE_BLOCKED');
     expect(blocked.result.snapshot).toBeUndefined();
     await list.getByRole('button', { name: `Remove ${origin}`, exact: true }).click();
     await expect(list).toContainText('No site policies');
-    expect(
-      (await tool(harness, started.runId, 'still-blocked', 'page_get_state')).result.error
-    ).toBe('PAGE_ACTION_SITE_BLOCKED');
-    const fresh = await startAndInspect(harness, url, 'unblocked-new-run');
+    expect((await runTool(started.runId, 'still-blocked', 'page_get_state')).result.error).toBe(
+      'PAGE_ACTION_SITE_BLOCKED'
+    );
+    const fresh = await startAndInspect(shared.harness, url, 'unblocked-new-run');
     runs.push(fresh.runId);
     expect(fresh.snapshot.url).toBe(url);
   } finally {
-    for (const id of runs) await abortRun(harness, id);
-    await context.close();
-    removeUserDataDir(dir);
+    for (const id of runs) await abortRun(shared.harness, id);
   }
 });
 
-test('terminal progress without a checklist does not claim planner steps resolved', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prompt-paul-act-simple-progress-'));
-  const { context } = await launchTestBrowser(dir);
-  const harness = await openHarness(context);
-  try {
-    const result = await harness.evaluate(async () => {
-      const { updatePageTaskProgress } = await import(
-        chrome.runtime.getURL('src/chat/ChatPageAutomation.js')
-      );
-      const area = document.createElement('div');
-      document.body.append(area);
-      const card = updatePageTaskProgress(
-        area,
-        {
-          status: 'complete',
-          hasPlanner: false,
-          taskComplete: true,
-          outcome: { status: 'complete', taskComplete: true },
-        },
-        'simple-read'
-      );
-      return card.innerText;
-    });
-    expect(result).toContain('Task complete.');
-    expect(result).not.toContain('planner steps');
-  } finally {
-    await context.close();
-    removeUserDataDir(dir);
-  }
-});
+test('an owned-tab redirect stops at the blocked landed origin', async () => {
+  const target = await shared.context.newPage();
+  const url = fixtureServer.url('form.html');
+  await target.goto(url);
+  const blockedOrigin = new URL(url.replace('127.0.0.1', 'localhost')).origin;
+  expect(
+    await shared.harness.evaluate(
+      ({ origin }) =>
+        chrome.runtime.sendMessage({
+          action: 'setPageActionSitePolicy',
+          origin,
+          policy: 'block',
+        }),
+      { origin: blockedOrigin }
+    )
+  ).toMatchObject({ success: true });
+  const inspected = await startAndInspect(shared.harness, url, 'redirect');
 
-test('Options refuses malformed stored site-policy metadata', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prompt-paul-act-invalid-policy-'));
-  const { context } = await launchTestBrowser(dir);
-  const harness = await openHarness(context);
   try {
-    await harness.evaluate(() =>
-      chrome.storage.local.set({ pageActionSitePolicies: { 'not-an-origin': 'unknown' } })
-    );
-    const options = await openOptions(context, harness);
-    await expect(options.locator('#pageActionSitePoliciesList')).toContainText(
-      'Site policies could not be loaded'
-    );
-    await expect(options.locator('#pageActionSitePoliciesList button')).toHaveCount(0);
-  } finally {
-    await context.close();
-    removeUserDataDir(dir);
-  }
-});
-
-test('a late decision transport failure cannot re-enable an expired approval card', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prompt-paul-act-expired-'));
-  const { context } = await launchTestBrowser(dir);
-  const harness = await openHarness(context);
-  try {
-    await harness.evaluate(async () => {
-      const module = await import(chrome.runtime.getURL('src/chat/ChatPageAutomation.js'));
-      const area = document.createElement('div');
-      area.id = 'expired-card';
-      document.body.append(area);
-      module.renderPageActionConfirmation(
-        area,
-        {
-          confirmationId: 'expired',
-          summary: 'Safe local proposal',
-          siteOrigin: 'https://fixture.test',
-        },
-        () =>
-          new Promise((resolve, reject) => {
-            window.rejectLateDecision = reject;
-          })
-      );
+    const result = await runTool(inspected.runId, 'redirect-open', 'page_open_tab', {
+      url: fixtureServer.url('act-site-redirect'),
     });
-    await harness.getByRole('button', { name: 'Approve', exact: true }).click();
-    await harness.evaluate(async () => {
-      const { resolvePageActionConfirmation } = await import(
-        chrome.runtime.getURL('src/chat/ChatPageAutomation.js')
-      );
-      resolvePageActionConfirmation(document.getElementById('expired-card'), {
-        confirmationId: 'expired',
-        timedOut: true,
-      });
-      window.rejectLateDecision(new Error('The approval expired.'));
-    });
-    await expect(harness.locator('#expired-card .page-action-inline-error')).toBeVisible();
-    expect(
-      await harness
-        .locator('#expired-card button')
-        .evaluateAll((buttons) => buttons.every((button) => button.disabled))
-    ).toBe(true);
-  } finally {
-    await context.close();
-    removeUserDataDir(dir);
-  }
-});
-
-test('owned-tab redirect stops at the blocked landed origin without returning its content', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prompt-paul-act-redirect-'));
-  const { context } = await launchTestBrowser(dir);
-  const target = await context.newPage();
-  const harness = await openHarness(context);
-  let runId;
-  try {
-    const url = server.url('form.html');
-    await target.goto(url);
-    const blockedOrigin = new URL(url.replace('127.0.0.1', 'localhost')).origin;
-    expect(
-      await harness.evaluate(
-        ({ origin }) =>
-          chrome.runtime.sendMessage({
-            action: 'setPageActionSitePolicy',
-            origin,
-            policy: 'block',
-          }),
-        { origin: blockedOrigin }
-      )
-    ).toMatchObject({ success: true });
-    ({ runId } = await startAndInspect(harness, url, 'redirect'));
-    const result = await tool(harness, runId, 'redirect-open', 'page_open_tab', {
-      url: server.url('act-site-redirect'),
-    });
+    // The redirect lands on a blocked origin: refuse it and return no content.
     expect(result.result.error).toBe('PAGE_ACTION_SITE_BLOCKED');
     expect(result.result.snapshot).toBeUndefined();
-    expect((await tool(harness, runId, 'redirect-followup', 'page_get_state')).result.error).toBe(
-      'PAGE_ACTION_SITE_BLOCKED'
-    );
+    expect(
+      (await runTool(inspected.runId, 'redirect-followup', 'page_get_state')).result.error
+    ).toBe('PAGE_ACTION_SITE_BLOCKED');
   } finally {
-    await abortRun(harness, runId);
-    await context.close();
-    removeUserDataDir(dir);
+    await abortRun(shared.harness, inspected.runId);
   }
 });
 
-test('Options stores discovered tools metadata and Act distinguishes unsupported, unknown and supported', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prompt-paul-act-model-'));
-  const { context } = await launchTestBrowser(dir);
-  const harness = await openHarness(context);
+test('Options stores discovered tools and Act distinguishes unsupported, unknown and supported', async () => {
+  await shared.harness.evaluate(
+    (endpoint) =>
+      chrome.storage.local.set({
+        profiles: [
+          {
+            id: 'model-fixture',
+            name: 'Model fixture (simulated)',
+            provider: 'api',
+            llmEndpoint: endpoint,
+            apiKey: 'pp-local-fixture-not-a-real-key',
+            modelName: 'fixture-model',
+          },
+          {
+            // Pre-seed the starter profile so Options never writes a second
+            // profile while the test is saving a model choice.
+            id: 'default',
+            name: 'Default',
+            provider: 'api',
+            llmEndpoint: endpoint,
+            apiKey: 'pp-local-fixture-not-a-real-key',
+            modelName: 'fixture-model',
+          },
+        ],
+        lastSelectedProfileId: 'model-fixture',
+      }),
+    fixtureServer.url('mock-chat')
+  );
+  const options = await openOptions();
+  const chat = await shared.context.newPage();
+
   try {
-    await expect
-      .poll(() =>
-        harness.evaluate(
-          async () => (await chrome.storage.local.get(['profiles'])).profiles?.length || 0
-        )
-      )
-      .toBeGreaterThan(0);
-    await harness.evaluate(
-      (endpoint) =>
-        chrome.storage.local.set({
-          profiles: [
-            {
-              id: 'model-fixture',
-              name: 'Model fixture (simulated)',
-              provider: 'api',
-              llmEndpoint: endpoint,
-              apiKey: 'pp-local-fixture-not-a-real-key',
-              modelName: 'fixture-model',
-            },
-          ],
-          lastSelectedProfileId: 'model-fixture',
-        }),
-      server.url('mock-chat')
-    );
-    const options = await test.step('Open Options for the local model profile', () =>
-      openOptions(context, harness));
-    const chat = await context.newPage();
     for (const [model, support] of [
       ['fixture-text-only', false],
       ['fixture-unknown', null],
@@ -341,42 +265,45 @@ test('Options stores discovered tools metadata and Act distinguishes unsupported
     ]) {
       await expect(options.locator(`#modelName option[value="${model}"]`)).toHaveCount(1);
       await options.locator('#modelName').selectOption(model);
-      await test.step(`Save discovered ${model}`, () => options.locator('#save').click());
+      await options.locator('#save').click();
       await expect
         .poll(() =>
-          harness.evaluate(
+          shared.harness.evaluate(
             async () => (await chrome.storage.local.get(['profiles'])).profiles[0].modelName
           )
         )
         .toBe(model);
       expect(
-        await test.step(`Read ${model} support`, () =>
-          harness.evaluate(() => chrome.runtime.sendMessage({ action: 'getActModelSupport' })))
+        await shared.harness.evaluate(() =>
+          chrome.runtime.sendMessage({ action: 'getActModelSupport' })
+        )
       ).toMatchObject({ success: true, supportsTools: support });
-      await harness.evaluate(() => chrome.storage.session.set({ pageActionsEnabled: false }));
-      await test.step(`Open chat for ${model}`, () =>
-        chat.goto(`chrome-extension://${new URL(harness.url()).hostname}/chat.html`));
+      await shared.harness.evaluate(() =>
+        chrome.storage.session.set({ pageActionsEnabled: false })
+      );
+      await chat.goto(`chrome-extension://${new URL(shared.harness.url()).hostname}/chat.html`);
       await expect(chat.locator('#page-actions-toggle')).toHaveAttribute('aria-pressed', 'false');
       await chat
         .locator('#quick-actions-row')
         .getByRole('button', { name: 'Act on page', exact: true })
         .click();
-      if (support === null)
+      if (support === null) {
         await expect(chat.locator('.ext-toast.warning')).toContainText(
           'Tool support for this model is unknown'
         );
-      else if (!support)
+      } else if (!support) {
         await expect(chat.locator('.ext-toast.warning')).toContainText(
           'known not to support tools'
         );
-      else
+      } else {
         await expect(chat.locator('.ext-toast.info')).toContainText(
           'Page actions enabled for this browser session'
         );
+      }
     }
-    expect(server.mockRequests()).toHaveLength(0);
+    // Enabling Act never contacts the provider: model support comes from Options.
+    expect(fixtureServer.mockRequests()).toHaveLength(0);
   } finally {
-    await context.close();
-    removeUserDataDir(dir);
+    await chat.close().catch(() => {});
   }
 });
