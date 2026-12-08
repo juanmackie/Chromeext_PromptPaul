@@ -37,6 +37,10 @@ function collectManifestFiles(manifest) {
     files.add(manifest.background.service_worker);
   }
 
+  if (manifest.sandbox && Array.isArray(manifest.sandbox.pages)) {
+    manifest.sandbox.pages.forEach((sandboxPage) => files.add(sandboxPage));
+  }
+
   if (manifest.icons && typeof manifest.icons === 'object') {
     Object.values(manifest.icons).forEach((iconPath) => {
       if (typeof iconPath === 'string' && iconPath.trim()) {

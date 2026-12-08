@@ -51,6 +51,7 @@ import { extractPdfText } from './src/utils/pdfExtractor.js';
 import { friendlyRuntimeErrorMessage } from './src/utils/runtimeErrors.js';
 import { RUN_STATES, setRunState } from './src/utils/runState.js';
 import { chatComposer } from './src/chat/ChatComposer.js';
+import { SandboxHost, SANDBOX_ACTION } from './src/sandbox/index.js';
 import { renderMarkdown } from './src/utils/domSanitizer.js';
 import {
   buildExplainPrompt,
@@ -2221,6 +2222,17 @@ document.addEventListener('DOMContentLoaded', () => {
     return readable ? `${readable}\n\n${message}` : message;
   }
 
+  const sandboxHost = new SandboxHost({
+    container: document.getElementById('sandbox-host'),
+    window,
+    document,
+    extensionOrigin: chrome.runtime.getURL(''),
+    logger: console,
+  });
+  if (!sandboxHost.attach()) {
+    console.warn('Chat: code sandbox host could not attach');
+  }
+
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     // Capture panel's owning tab on first message (establishes identity)
     if (sender.tab?.id && panelTabId === null) {
@@ -2302,6 +2314,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const consumed = applySetMediaForAnalysisAction(request);
       if (sendResponse) sendResponse({ success: true, ignored: !consumed });
+      return true;
+    } else if (request.action === SANDBOX_ACTION) {
+      sandboxHost.handleRuntimeMessage(request, sender).then((response) => sendResponse(response));
       return true;
     } else if (request.action === 'orchestratorEvent') {
       let { runId, sourceTabId, event } = request;

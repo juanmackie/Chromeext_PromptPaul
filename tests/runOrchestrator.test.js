@@ -92,6 +92,29 @@ describe('system prompt assembly', () => {
     expect(missing).not.toContain('SKILL:');
   });
 
+  it('advises run_js only when the sandbox tool is actually available', () => {
+    const executor = vi.fn(async () => ({ ok: true, output: '' }));
+    const withSandbox = new RunOrchestrator(createStubSkillManager(), {
+      sandboxExecutor: executor,
+    });
+    const prompt = withSandbox._buildSystemPrompt({ config: {}, pageActions: {} }, []);
+
+    expect(prompt).toContain('CODE EXECUTION: run_js is available.');
+    expect(prompt).toContain('Use it for exact computation');
+
+    const withoutSandbox = new RunOrchestrator(createStubSkillManager());
+    expect(withoutSandbox._buildSystemPrompt({ config: {}, pageActions: {} }, [])).not.toContain(
+      'CODE EXECUTION'
+    );
+    // Act runs have their own tools, and Hermes runs gateway-owned tools.
+    expect(
+      withSandbox._buildSystemPrompt({ config: {}, pageActions: { enabled: true } }, [])
+    ).not.toContain('CODE EXECUTION');
+    expect(
+      withSandbox._buildSystemPrompt({ config: { provider: 'hermes' }, pageActions: {} }, [])
+    ).not.toContain('CODE EXECUTION');
+  });
+
   it('directs Act runs to perform page tasks and omits the block when Act is off', () => {
     const orch = new RunOrchestrator(createStubSkillManager());
     const prompt = orch._buildSystemPrompt({ config: {}, pageActions: { enabled: true } }, []);
@@ -863,5 +886,58 @@ describe('Anthropic content parts', () => {
         source: { type: 'base64', media_type: 'image/png', data: png.split(',')[1] },
       },
     ]);
+  });
+});
+
+describe('run_js sandbox tool', () => {
+  const chatRun = () => ({
+    id: 'run-1',
+    config: { provider: 'openai' },
+    pageActions: { enabled: false },
+  });
+
+  it('offers run_js to a chat run that has an executor, and to no other run', async () => {
+    const executor = vi.fn(async () => ({ ok: true, output: '4' }));
+    const orch = new RunOrchestrator(createStubSkillManager(), { sandboxExecutor: executor });
+
+    const names = (await orch._buildTools(chatRun())).map((tool) => tool.function.name);
+    expect(names).toContain('run_js');
+
+    const actNames = (await orch._buildTools({ ...chatRun(), pageActions: { enabled: true } })).map(
+      (tool) => tool.function.name
+    );
+    expect(actNames).not.toContain('run_js');
+
+    const withoutExecutor = new RunOrchestrator(createStubSkillManager());
+    expect(
+      (await withoutExecutor._buildTools(chatRun())).map((tool) => tool.function.name)
+    ).not.toContain('run_js');
+  });
+
+  it('dispatches run_js through the sandbox executor and returns its bounded result', async () => {
+    const executor = vi.fn(async () => ({ ok: true, output: '=> 4', durationMs: 1 }));
+    const orch = new RunOrchestrator(createStubSkillManager(), { sandboxExecutor: executor });
+    orch.activeRuns.set('run-1', chatRun());
+
+    const result = await orch.executeTool('run-1', {
+      id: 'tc_js_1',
+      function: { name: 'run_js', arguments: JSON.stringify({ code: 'return 2 + 2;' }) },
+    });
+
+    expect(executor).toHaveBeenCalledTimes(1);
+    expect(executor.mock.calls[0][0]).toMatchObject({ code: 'return 2 + 2;', runId: 'run-1' });
+    expect(result).toMatchObject({ success: true, result: { ok: true, output: '=> 4' } });
+  });
+
+  it('refuses run_js without an executor instead of throwing', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    orch.activeRuns.set('run-1', chatRun());
+
+    const result = await orch.executeTool('run-1', {
+      id: 'tc_js_2',
+      function: { name: 'run_js', arguments: JSON.stringify({ code: 'return 1;' }) },
+    });
+
+    expect(result).toMatchObject({ success: true, result: { error: 'SANDBOX_UNAVAILABLE' } });
   });
 });

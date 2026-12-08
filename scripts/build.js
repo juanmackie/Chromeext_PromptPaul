@@ -107,6 +107,16 @@ function validateManifest(manifest) {
     }
   }
 
+  // Validate sandboxed pages
+  if (manifest.sandbox && Array.isArray(manifest.sandbox.pages)) {
+    manifest.sandbox.pages.forEach((sandboxPage) => {
+      const fullPath = path.join(srcDir, sandboxPage);
+      if (!fs.existsSync(fullPath)) {
+        errors.push(`Sandbox page does not exist: ${sandboxPage}`);
+      }
+    });
+  }
+
   return errors;
 }
 
@@ -173,6 +183,8 @@ function copyFiles(manifest) {
     'background.js',
     'chat.html',
     'chat.js',
+    'sandbox.html',
+    'sandbox.js',
     'options.html',
     'options.js',
     'error.html',
@@ -217,6 +229,13 @@ function copyFiles(manifest) {
   // Add options page
   if (manifest.options_page) {
     filesToCopy.push(manifest.options_page);
+  }
+
+  // Add sandboxed pages
+  if (manifest.sandbox && Array.isArray(manifest.sandbox.pages)) {
+    manifest.sandbox.pages.forEach((sandboxPage) => {
+      if (!filesToCopy.includes(sandboxPage)) filesToCopy.push(sandboxPage);
+    });
   }
 
   // Add icons

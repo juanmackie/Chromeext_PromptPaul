@@ -12,7 +12,11 @@
     "default_title": "Open Prompt Paul chat"
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'"
+    "extension_pages": "script-src 'self'; object-src 'self'",
+    "sandbox": "sandbox allow-scripts; script-src 'self' 'unsafe-eval'; object-src 'none'; connect-src 'none'; img-src 'none'; style-src 'none'; form-action 'none'; base-uri 'none'; child-src 'none'"
+  },
+  "sandbox": {
+    "pages": ["sandbox.html"]
   },
   "options_page": "options.html",
   "background": {

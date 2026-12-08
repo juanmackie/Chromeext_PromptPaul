@@ -26,6 +26,9 @@ function addResourcePaths(manifest, paths = new Set()) {
   if (manifest.options_ui?.page) paths.add(manifest.options_ui.page);
   if (manifest.side_panel?.default_path) paths.add(manifest.side_panel.default_path);
   if (manifest.background?.service_worker) paths.add(manifest.background.service_worker);
+  if (manifest.sandbox?.pages) {
+    for (const page of manifest.sandbox.pages) paths.add(page);
+  }
   if (manifest.action?.default_popup) paths.add(manifest.action.default_popup);
   for (const icon of Object.values(manifest.icons || {})) paths.add(icon);
   for (const icon of Object.values(manifest.action?.default_icon || {})) paths.add(icon);

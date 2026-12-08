@@ -260,7 +260,7 @@ function openAiSsePayload(content) {
  * @param {string} name - Tool name to request.
  * @returns {string}
  */
-function openAiToolCallSsePayload(name) {
+function openAiToolCallSsePayload(name, rawArguments = '{}') {
   const base = {
     id: 'chatcmpl-mock',
     object: 'chat.completion.chunk',
@@ -275,7 +275,12 @@ function openAiToolCallSsePayload(name) {
         delta: {
           role: 'assistant',
           tool_calls: [
-            { index: 0, id: 'call-mock-1', type: 'function', function: { name, arguments: '{}' } },
+            {
+              index: 0,
+              id: 'call-mock-1',
+              type: 'function',
+              function: { name, arguments: rawArguments },
+            },
           ],
         },
         finish_reason: null,
@@ -325,7 +330,9 @@ function serveMockChat(request, response, state, requestUrl) {
         // One scripted call, then the ordinary reply: the harness exercises the
         // real loop instead of a single canned turn.
         state.toolCallsEmitted += 1;
-        response.end(openAiToolCallSsePayload(scriptedTool));
+        response.end(
+          openAiToolCallSsePayload(scriptedTool, requestUrl.searchParams.get('tool_args') || '{}')
+        );
         return;
       }
       if (requestUrl.searchParams.get('hold') === '1') {
