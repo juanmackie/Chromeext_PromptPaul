@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const { isGeneratedRuntimeAsset } = require('./runtime-dependencies');
+const { collectManifestFiles } = require('./manifest-files');
 
 const root = process.cwd();
 const failures = [];
@@ -21,28 +22,6 @@ function readJson(file) {
   }
 }
 
-function addResourcePaths(manifest, paths = new Set()) {
-  if (manifest.options_page) paths.add(manifest.options_page);
-  if (manifest.options_ui?.page) paths.add(manifest.options_ui.page);
-  if (manifest.side_panel?.default_path) paths.add(manifest.side_panel.default_path);
-  if (manifest.background?.service_worker) paths.add(manifest.background.service_worker);
-  if (manifest.sandbox?.pages) {
-    for (const page of manifest.sandbox.pages) paths.add(page);
-  }
-  if (manifest.action?.default_popup) paths.add(manifest.action.default_popup);
-  for (const icon of Object.values(manifest.icons || {})) paths.add(icon);
-  for (const icon of Object.values(manifest.action?.default_icon || {})) paths.add(icon);
-  for (const script of manifest.content_scripts || []) {
-    for (const file of [...(script.js || []), ...(script.css || [])]) paths.add(file);
-  }
-  for (const resourceGroup of manifest.web_accessible_resources || []) {
-    for (const resource of resourceGroup.resources || []) {
-      if (!resource.includes('*')) paths.add(resource);
-    }
-  }
-  return paths;
-}
-
 function checkManifestAt(manifest, baseDir, label) {
   if (!manifest) return;
   if (manifest.manifest_version !== 3) failures.push(`${label}: manifest_version must be 3`);
@@ -52,7 +31,7 @@ function checkManifestAt(manifest, baseDir, label) {
     if (required.has(permission))
       failures.push(`${label}: duplicate required/optional permission ${permission}`);
   }
-  for (const resource of addResourcePaths(manifest)) {
+  for (const resource of collectManifestFiles(manifest)) {
     if (
       !fs.existsSync(path.join(baseDir, resource)) &&
       !(baseDir === root && isGeneratedRuntimeAsset(resource))

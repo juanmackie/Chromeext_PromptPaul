@@ -15,6 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { isGeneratedRuntimeAsset, copyNpmRuntimeAssets } = require('./runtime-dependencies');
+const { collectManifestFiles } = require('./manifest-files');
 
 const repoRoot = process.cwd();
 const srcDir = repoRoot;
@@ -65,56 +66,10 @@ function validateManifest(manifest) {
     errors.push('Manifest must be version 3');
   }
 
-  // Validate icons
-  if (manifest.icons) {
-    Object.values(manifest.icons).forEach((iconPath) => {
-      const fullPath = path.join(srcDir, iconPath);
-      if (!fs.existsSync(fullPath)) {
-        errors.push(`Icon file does not exist: ${iconPath}`);
-      }
-    });
-  }
-
-  // Validate content scripts
-  if (manifest.content_scripts) {
-    manifest.content_scripts.forEach((contentScript) => {
-      if (contentScript.js) {
-        contentScript.js.forEach((scriptPath) => {
-          const fullPath = path.join(srcDir, scriptPath);
-          if (!fs.existsSync(fullPath) && !isGeneratedRuntimeAsset(scriptPath)) {
-            errors.push(`Content script does not exist: ${scriptPath}`);
-          }
-        });
-      }
-    });
-  }
-
-  // Validate background service worker
-  if (manifest.background && manifest.background.service_worker) {
-    const fullPath = path.join(srcDir, manifest.background.service_worker);
-    if (!fs.existsSync(fullPath) && !isGeneratedRuntimeAsset(manifest.background.service_worker)) {
-      errors.push(
-        `Background service worker does not exist: ${manifest.background.service_worker}`
-      );
+  for (const file of collectManifestFiles(manifest)) {
+    if (!fs.existsSync(path.join(srcDir, file)) && !isGeneratedRuntimeAsset(file)) {
+      errors.push(`Manifest references missing file: ${file}`);
     }
-  }
-
-  // Validate options page
-  if (manifest.options_page) {
-    const fullPath = path.join(srcDir, manifest.options_page);
-    if (!fs.existsSync(fullPath) && !isGeneratedRuntimeAsset(manifest.options_page)) {
-      errors.push(`Options page does not exist: ${manifest.options_page}`);
-    }
-  }
-
-  // Validate sandboxed pages
-  if (manifest.sandbox && Array.isArray(manifest.sandbox.pages)) {
-    manifest.sandbox.pages.forEach((sandboxPage) => {
-      const fullPath = path.join(srcDir, sandboxPage);
-      if (!fs.existsSync(fullPath)) {
-        errors.push(`Sandbox page does not exist: ${sandboxPage}`);
-      }
-    });
   }
 
   return errors;
@@ -206,45 +161,10 @@ function copyFiles(manifest) {
     'ui-primitives.css',
   ];
 
-  // Add content script files
-  if (manifest.content_scripts) {
-    manifest.content_scripts.forEach((contentScript) => {
-      if (contentScript.js) {
-        contentScript.js.forEach((scriptPath) => {
-          if (!filesToCopy.includes(scriptPath)) {
-            filesToCopy.push(scriptPath);
-          }
-        });
-      }
-      if (contentScript.css) {
-        contentScript.css.forEach((cssPath) => {
-          if (!filesToCopy.includes(cssPath)) {
-            filesToCopy.push(cssPath);
-          }
-        });
-      }
-    });
-  }
-
-  // Add options page
-  if (manifest.options_page) {
-    filesToCopy.push(manifest.options_page);
-  }
-
-  // Add sandboxed pages
-  if (manifest.sandbox && Array.isArray(manifest.sandbox.pages)) {
-    manifest.sandbox.pages.forEach((sandboxPage) => {
-      if (!filesToCopy.includes(sandboxPage)) filesToCopy.push(sandboxPage);
-    });
-  }
-
-  // Add icons
-  if (manifest.icons) {
-    Object.values(manifest.icons).forEach((iconPath) => {
-      if (!filesToCopy.includes(iconPath)) {
-        filesToCopy.push(iconPath);
-      }
-    });
+  // Add every other file the manifest references (content scripts, pages,
+  // icons, sandbox, side panel, web-accessible resources).
+  for (const file of collectManifestFiles(manifest)) {
+    if (!filesToCopy.includes(file)) filesToCopy.push(file);
   }
 
   // Copy each file

@@ -24,41 +24,6 @@ export const MediaType = {
 };
 
 /**
- * Validate media data object
- * @param {Object} mediaData - Media data object to validate
- * @returns {Object} - Validation result { valid: boolean, error?: string }
- */
-export function validateMediaData(mediaData) {
-  if (!mediaData) {
-    return { valid: false, error: 'No media data provided' };
-  }
-
-  if (!mediaData.type) {
-    return { valid: false, error: 'Media type not specified' };
-  }
-
-  if (!Object.values(MediaType).includes(mediaData.type)) {
-    return { valid: false, error: `Unsupported media type: ${mediaData.type}` };
-  }
-
-  // For images, require base64 data
-  if (mediaData.type === MediaType.IMAGE && !mediaData.base64) {
-    return { valid: false, error: 'Image data missing base64 content' };
-  }
-
-  // For video/audio, require either base64 or URL
-  if (
-    (mediaData.type === MediaType.VIDEO || mediaData.type === MediaType.AUDIO) &&
-    !mediaData.base64 &&
-    !mediaData.url
-  ) {
-    return { valid: false, error: 'Media data missing base64 or URL' };
-  }
-
-  return { valid: true };
-}
-
-/**
  * Get media analysis prompt based on action type
  * @param {string} actionType - Type of analysis action
  * @param {Object} mediaData - Media data object
@@ -87,56 +52,6 @@ export function getMediaAnalysisPrompt(actionType, mediaData, customInstruction 
 }
 
 /**
- * Prepare media content for API call
- * @param {Object} mediaData - Media data object
- * @returns {Array} - Message content array with media
- */
-export function prepareMediaContent(mediaData) {
-  if (!mediaData || !mediaData.base64) {
-    return [];
-  }
-
-  const content = [];
-
-  // Add text prompt if provided
-  if (mediaData.textPrompt) {
-    content.push({ type: 'text', text: mediaData.textPrompt });
-  }
-
-  // Add media content based on type
-  if (mediaData.type === MediaType.IMAGE) {
-    content.push({
-      type: 'image_url',
-      image_url: { url: `data:${mediaData.mimeType || 'image/png'};base64,${mediaData.base64}` },
-    });
-  } else if (mediaData.type === MediaType.VIDEO) {
-    content.push({
-      type: 'video_url',
-      video_url: { url: `data:${mediaData.mimeType || 'video/mp4'};base64,${mediaData.base64}` },
-    });
-  } else if (mediaData.type === MediaType.AUDIO) {
-    content.push({
-      type: 'audio_url',
-      audio_url: { url: `data:${mediaData.mimeType || 'audio/mpeg'};base64,${mediaData.base64}` },
-    });
-  }
-
-  return content;
-}
-
-/**
- * Check if media data is valid for API call
- * @param {Object} mediaData - Media data object
- * @returns {boolean} - True if media data is valid
- */
-export function hasValidMediaData(mediaData) {
-  if (!mediaData) return false;
-  if (mediaData.error) return false;
-  if (!mediaData.base64 && !mediaData.textPrompt) return false;
-  return true;
-}
-
-/**
  * Get media type display name
  * @param {string} mediaType - Media type enum value
  * @returns {string} - Display name
@@ -149,15 +64,6 @@ export function getMediaDisplayName(mediaType) {
     [MediaType.TEXT]: 'Text',
   };
   return names[mediaType] || 'Media';
-}
-
-/**
- * Check if media type supports vision analysis
- * @param {string} mediaType - Media type enum value
- * @returns {boolean} - True if vision analysis is supported
- */
-export function supportsVisionAnalysis(mediaType) {
-  return mediaType === MediaType.IMAGE || mediaType === MediaType.VIDEO;
 }
 
 // ── Dropped File Handling ──────────────────────────────────────────

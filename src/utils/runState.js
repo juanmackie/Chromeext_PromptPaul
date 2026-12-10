@@ -39,17 +39,6 @@ export const ACTIVE_RUN_STATES = Object.freeze([
   RUN_STATES.STOPPING,
 ]);
 
-/** Human-readable labels for aria-live announcements. */
-export const RUN_STATE_LABELS = Object.freeze({
-  idle: 'Idle',
-  running: 'Waiting for response',
-  streaming: 'Generating response',
-  stopping: 'Stopping response',
-  complete: 'Response complete',
-  error: 'Response failed',
-  stopped: 'Response stopped',
-});
-
 /**
  * Returns true when the value is a recognized run state.
  * @param {string} value - Candidate run-state value.
@@ -66,21 +55,6 @@ export function isRunState(value) {
  */
 export function isActiveRunState(state) {
   return ACTIVE_RUN_STATES.includes(state);
-}
-
-/**
- * Returns the human-readable label for a run state.
- * @param {string} state - Run-state value.
- * @returns {string} Label text, falling back to the raw state.
- */
-export function runStateLabel(state) {
-  if (isRunState(state)) {
-    return RUN_STATE_LABELS[state];
-  }
-  if (state == null) {
-    return RUN_STATE_LABELS[RUN_STATES.IDLE];
-  }
-  return String(state);
 }
 
 /**

@@ -274,14 +274,3 @@ export function updateAnswerCards(existing, wire, sources = []) {
   }
   return container;
 }
-
-/**
- * Build a visual card tree after revalidating the untrusted terminal payload.
- * Links come only from host-provided grounding metadata and referenced IDs.
- * @param {*} wire
- * @param {Array} sources
- * @returns {HTMLElement|null}
- */
-export function renderAnswerCards(wire, sources = []) {
-  return updateAnswerCards(null, wire, sources);
-}

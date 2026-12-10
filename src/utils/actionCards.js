@@ -94,21 +94,6 @@ export function inferActionCards(input) {
   return cards.slice(0, MAX_ACTION_CARDS);
 }
 
-export function createYouTubeCurrentMomentPromptResult(input) {
-  const payload = input?.adapterPayload || {};
-  const title = stringOr(payload.title, 'this video');
-  const channel = stringOr(payload.channel, '');
-  const currentTimeSeconds = finiteNumberOr(payload.currentTimeSeconds, 0);
-  const timestamp = formatYouTubeMomentTimestamp(currentTimeSeconds);
-  return {
-    prompt: createYouTubeCurrentMomentPrompt({ adapterPayload: payload, locale: input?.locale }),
-    title,
-    channel,
-    currentTimeSeconds,
-    timestamp,
-  };
-}
-
 export function createYouTubeCurrentMomentPrompt(input) {
   const payload = input?.adapterPayload || {};
   const title = stringOr(payload.title, 'this video');
