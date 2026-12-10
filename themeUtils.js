@@ -65,15 +65,6 @@ export function applyThemePreference(preference) {
 }
 
 /**
- * Apply an explicit dark/light value for legacy callers.
- * @param {boolean} isDark - Whether to apply dark mode.
- * @returns {boolean} Whether dark mode is active.
- */
-export function applyDarkTheme(isDark) {
-  return applyThemePreference(isDark ? 'dark' : 'light');
-}
-
-/**
  * Sets up a theme selector or the compact chat theme button's hidden toggle.
  * @param {HTMLInputElement|HTMLSelectElement} toggleElement - Theme control.
  */

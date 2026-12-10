@@ -86,21 +86,6 @@ export const BACKUP_LOCAL_KEYS = Object.freeze([
 export const BACKUP_SYNC_KEYS = Object.freeze(['darkTheme', 'themePreference']);
 
 /**
- * Validate that a string is a valid URL.
- * @param {string} string - URL string to validate.
- * @returns {boolean} True if the value parses as a URL.
- */
-export function isValidURL(string) {
-  if (!string) return false;
-  try {
-    new URL(string);
-    return true;
-  } catch (_) {
-    return false;
-  }
-}
-
-/**
  * Validate a URL that will be requested by the extension.
  * @param {string} value - Candidate endpoint URL.
  * @returns {boolean} True only for HTTP(S) URLs without excessive length.

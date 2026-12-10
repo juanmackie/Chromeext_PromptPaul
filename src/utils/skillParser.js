@@ -489,36 +489,6 @@ export function generateSkillMarkdown({ name, description, instructions, options
   return `${frontmatterLines.join('\n')}\n\n${body}\n`;
 }
 
-/**
- * Extracts skill metadata for listing (progressive disclosure).
- * @param {Object} parsedSkill - Result from parseSkillMarkdown
- * @returns {Object|null} Metadata for skill discovery
- */
-export function extractSkillMetadata(parsedSkill) {
-  if (!parsedSkill || !parsedSkill.valid) {
-    return null;
-  }
-
-  const m = parsedSkill.metadata;
-  return {
-    name: m.name,
-    description: m.description,
-    ...(m.license ? { license: m.license } : {}),
-    ...(m.compatibility ? { compatibility: m.compatibility } : {}),
-    ...(m['allowed-tools'] ? { 'allowed-tools': m['allowed-tools'] } : {}),
-    ...(m.metadata ? { metadata: m.metadata } : {}),
-    // OpenClaw-style fields
-    ...(m['user-invocable'] !== undefined ? { 'user-invocable': m['user-invocable'] } : {}),
-    ...(m['disable-model-invocation'] !== undefined
-      ? { 'disable-model-invocation': m['disable-model-invocation'] }
-      : {}),
-    ...(m['command-dispatch'] ? { 'command-dispatch': m['command-dispatch'] } : {}),
-    ...(m['command-tool'] ? { 'command-tool': m['command-tool'] } : {}),
-    ...(m['command-arg-mode'] ? { 'command-arg-mode': m['command-arg-mode'] } : {}),
-    ...(m.homepage ? { homepage: m.homepage } : {}),
-  };
-}
-
 function normalizeLineEndings(value) {
   return value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 }

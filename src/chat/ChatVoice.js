@@ -377,11 +377,3 @@ export function stopVoiceInput(voiceToggleButton, userInput) {
 export function getIsListening() {
   return isListening;
 }
-
-/**
- * Get speech recognition support state
- * @returns {boolean} - True if speech recognition is supported
- */
-export function getIsSpeechRecognitionSupported() {
-  return isSpeechRecognitionSupported;
-}
