@@ -153,8 +153,8 @@ export async function* streamCodexResponse({
         if (!data || data === '[DONE]') continue;
         try {
           yield JSON.parse(data);
-        } catch (_) {
-          // Ignore keep-alive or incomplete SSE frames.
+        } catch (error) {
+          console.warn('[Orchestrator] Failed to parse Codex event:', error.message);
         }
       }
     }

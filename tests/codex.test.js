@@ -3,13 +3,17 @@
  * @module codex.test
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   extractCodexAccountId,
   parseJwtClaims,
   sanitizeCodexAuth,
 } from '../src/utils/codexAuth.js';
-import { buildCodexRequest, buildCodexTools } from '../src/orchestrator/CodexTransport.js';
+import {
+  buildCodexRequest,
+  buildCodexTools,
+  streamCodexResponse,
+} from '../src/orchestrator/CodexTransport.js';
 
 function jwtWithClaims(claims) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -78,5 +82,47 @@ describe('Codex Responses transport', () => {
     ]);
     expect(body.tool_choice).toBe('auto');
     expect(body.reasoning).toEqual({ effort: 'high' });
+  });
+
+  it('warns on a malformed complete SSE frame and still yields valid frames', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const chunks = [
+      new TextEncoder().encode('data: {bad json}\n'),
+      new TextEncoder().encode('data: {"ok":true}\n'),
+    ];
+    let index = 0;
+    const fetchImpl = async () => ({
+      ok: true,
+      body: {
+        getReader() {
+          return {
+            async read() {
+              if (index >= chunks.length) return { done: true, value: undefined };
+              const value = chunks[index++];
+              return { done: false, value };
+            },
+          };
+        },
+      },
+    });
+    try {
+      const events = [];
+      for await (const event of streamCodexResponse({
+        accessToken: 'test-token',
+        sessionId: 'test-session',
+        body: {},
+        fetchImpl,
+      })) {
+        events.push(event);
+      }
+      expect(events).toEqual([{ ok: true }]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        '[Orchestrator] Failed to parse Codex event:',
+        expect.any(String)
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

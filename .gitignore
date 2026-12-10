@@ -45,6 +45,9 @@ Prompt-Paul-*.zip.sha256
 *.tmp
 *.log
 
+# Ignore lint/format tool caches (eslint/prettier --cache)
+.cache/
+
 # Ignore build output
 dist/
 dist-dev/
