@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { collectManifestFiles } = require('./manifest-files');
 
 const repoRoot = process.cwd();
 const errors = [];
@@ -24,43 +25,6 @@ function assertFileExists(relativePath, reason) {
   if (!fs.existsSync(absolutePath)) {
     errors.push(`${reason}: missing ${relativePath}`);
   }
-}
-
-function collectManifestFiles(manifest) {
-  const files = new Set();
-
-  if (manifest.options_page) {
-    files.add(manifest.options_page);
-  }
-
-  if (manifest.background && manifest.background.service_worker) {
-    files.add(manifest.background.service_worker);
-  }
-
-  if (manifest.sandbox && Array.isArray(manifest.sandbox.pages)) {
-    manifest.sandbox.pages.forEach((sandboxPage) => files.add(sandboxPage));
-  }
-
-  if (manifest.icons && typeof manifest.icons === 'object') {
-    Object.values(manifest.icons).forEach((iconPath) => {
-      if (typeof iconPath === 'string' && iconPath.trim()) {
-        files.add(iconPath);
-      }
-    });
-  }
-
-  if (Array.isArray(manifest.content_scripts)) {
-    manifest.content_scripts.forEach((contentScript) => {
-      if (Array.isArray(contentScript.js)) {
-        contentScript.js.forEach((scriptPath) => files.add(scriptPath));
-      }
-      if (Array.isArray(contentScript.css)) {
-        contentScript.css.forEach((stylePath) => files.add(stylePath));
-      }
-    });
-  }
-
-  return files;
 }
 
 const manifest = readJson('manifest.json');
