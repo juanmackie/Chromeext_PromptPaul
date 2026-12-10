@@ -1,0 +1,5 @@
+experiment	commit	metric	status	description
+0	fbdcdbe	21.51	baseline	unmodified code; validate CPU-sec min-of-2 (wall was 4.05s at low load; extraction refined to CPU-sec after loadavg 27 on 16 cores invalidated wall-clock comparison)
+1	6b5177c	20.69	keep-simplify	delete orphaned ChatMedia helpers validateMediaData/prepareMediaContent/hasValidMediaData/supportsVisionAnalysis (-94 lines) [step2]
+2	97a4286	21.64	keep-simplify	share collectManifestFiles across build/test-runner/smoke; build+copy now cover CSS/sidePanel/action/web-accessible (net -97 lines) [step3]
+3	66426f8	21.35	keep-simplify	delete 9 definition-only dead exports repo-wide verified (-183 lines) [step2]
