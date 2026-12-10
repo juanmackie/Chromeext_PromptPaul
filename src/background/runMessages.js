@@ -3,6 +3,27 @@
  * @module runMessages
  */
 
+/**
+ * Pick the tab an Act run should use: the requested tab when it still exists,
+ * otherwise the page open in the panel's browser window.
+ * @param {object} dependencies - { chrome, resolvePanelTabId }
+ * @param {object} sender
+ * @param {number|string|null} preferredTabId
+ * @returns {Promise<number|null>}
+ */
+async function resolveActSourceTab({ chrome, resolvePanelTabId }, sender, preferredTabId) {
+  const tabId = Number(preferredTabId) || null;
+  if (tabId != null) {
+    try {
+      await chrome.tabs.get(tabId);
+      return tabId;
+    } catch (_) {
+      // The saved tab is gone (for example after a browser restart).
+    }
+  }
+  return resolvePanelTabId(sender?.tab?.id ?? null, { rejectUnsupportedActive: true });
+}
+
 /** Route run lifecycle messages using injected platform and authorization dependencies. */
 export function handleRunMessage(request, sender, dependencies) {
   const {
@@ -40,21 +61,15 @@ export function handleRunMessage(request, sender, dependencies) {
         ) {
           throw new Error('Hermes New chat is still resetting the previous session.');
         }
-        if (effectiveConfig.pageActions && effectiveConfig.sourceTabId != null) {
-          try {
-            await chrome.tabs.get(Number(effectiveConfig.sourceTabId));
-          } catch (_) {
-            effectiveConfig.sourceTabId = null;
-          }
-        }
-        if (effectiveConfig.pageActions && effectiveConfig.sourceTabId == null) {
-          const sourceTabId = await resolvePanelTabId(sender?.tab?.id ?? null, {
-            rejectUnsupportedActive: true,
-          });
-          if (sourceTabId == null) {
+        if (effectiveConfig.pageActions) {
+          effectiveConfig.sourceTabId = await resolveActSourceTab(
+            { chrome, resolvePanelTabId },
+            sender,
+            effectiveConfig.sourceTabId
+          );
+          if (effectiveConfig.sourceTabId == null) {
             throw new Error('Act needs an active web page. Open a web page and try again.');
           }
-          effectiveConfig.sourceTabId = sourceTabId;
         }
         if (effectiveConfig.provider === 'hermes') effectiveConfig.webSearch = false;
         const runId = await runOrchestrator.startRun(effectiveConfig, ownerToken);
@@ -86,9 +101,22 @@ export function handleRunMessage(request, sender, dependencies) {
       .then(async () => {
         const checkpointRunId = String(request.checkpointRunId || '').trim();
         const checkpoint = await getPageActionCheckpoint(checkpointRunId);
-        if (!checkpoint) throw new Error('The Act checkpoint is no longer available.');
-        if (!checkpoint.sourceTabId || !checkpoint.profileId) {
-          throw new Error('The Act checkpoint is missing its saved page or connection.');
+        if (!checkpoint) throw new Error('The Act mission is no longer available.');
+        if (!checkpoint.profileId) {
+          throw new Error('The Act mission is missing its saved connection.');
+        }
+        // A mission can outlive the browser session, so its saved tab can be
+        // gone. Reuse it only when it still exists; otherwise bind the resumed
+        // run to the page the user has open now. The run always inspects fresh.
+        const sourceTabId = await resolveActSourceTab(
+          { chrome, resolvePanelTabId },
+          sender,
+          checkpoint.sourceTabId
+        );
+        if (sourceTabId == null) {
+          throw new Error(
+            'Act needs an active web page. Open the page you were working on and try again.'
+          );
         }
         const instruction =
           checkpoint.instruction ||
@@ -97,7 +125,7 @@ export function handleRunMessage(request, sender, dependencies) {
           profileId: checkpoint.profileId,
           pageActions: true,
           pageActionsMultiTab: true,
-          sourceTabId: checkpoint.sourceTabId,
+          sourceTabId,
           tool_choice: 'auto',
           webSearch: false,
           messages: [{ role: 'user', content: instruction }],

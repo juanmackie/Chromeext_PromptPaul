@@ -5,6 +5,7 @@ import {
   getPageActionCheckpoint,
   listPageActionCheckpoints,
   PAGE_ACTION_CHECKPOINT_STORAGE_KEY,
+  PAGE_ACTION_CHECKPOINT_TTL_MS,
   resetPageActionCheckpointsForTests,
   savePageActionCheckpoint,
 } from '../src/utils/pageActionCheckpoint.js';
@@ -24,9 +25,9 @@ function createSkillManager() {
 }
 
 describe('pageActionCheckpoint', () => {
-  it('hydrates session records once and avoids read-modify-write for each checkpoint update', async () => {
+  it('hydrates durable mission records once and avoids read-modify-write for each checkpoint update', async () => {
     const storageData = {};
-    const session = {
+    const local = {
       get: vi.fn((keys, callback) => {
         const key = Array.isArray(keys) ? keys[0] : keys;
         callback({ [key]: structuredClone(storageData[key] || []) });
@@ -36,22 +37,22 @@ describe('pageActionCheckpoint', () => {
         callback();
       }),
     };
-    globalThis.chrome = { runtime: {}, storage: { session } };
+    globalThis.chrome = { runtime: {}, storage: { local } };
     resetPageActionCheckpointsForTests();
 
     await savePageActionCheckpoint({ runId: 'run-cache', status: 'in_flight' });
     await savePageActionCheckpoint({ runId: 'run-cache', status: 'uncertain_delivery' });
     await clearPageActionCheckpoint('run-cache');
 
-    expect(session.get).toHaveBeenCalledTimes(1);
-    expect(session.set).toHaveBeenCalledTimes(3);
+    expect(local.get).toHaveBeenCalledTimes(1);
+    expect(local.set).toHaveBeenCalledTimes(3);
     expect(storageData.promptPaulActCheckpointsV1).toEqual([]);
   });
 
-  it('invalidates the session cache when another extension context writes checkpoints', async () => {
+  it('invalidates the mission cache when another extension context writes checkpoints', async () => {
     const storageData = {};
     const listeners = new Set();
-    const session = {
+    const local = {
       get: vi.fn((keys, callback) => {
         callback({
           [PAGE_ACTION_CHECKPOINT_STORAGE_KEY]: structuredClone(
@@ -67,7 +68,7 @@ describe('pageActionCheckpoint', () => {
     globalThis.chrome = {
       runtime: {},
       storage: {
-        session,
+        local,
         onChanged: {
           addListener: (listener) => listeners.add(listener),
           removeListener: (listener) => listeners.delete(listener),
@@ -87,12 +88,12 @@ describe('pageActionCheckpoint', () => {
             newValue: storageData[PAGE_ACTION_CHECKPOINT_STORAGE_KEY],
           },
         },
-        'session'
+        'local'
       );
     }
 
     expect(await listPageActionCheckpoints()).toMatchObject([{ runId: 'background-run' }]);
-    expect(session.get).toHaveBeenCalledTimes(2);
+    expect(local.get).toHaveBeenCalledTimes(2);
   });
 
   it('preserves twelve short checklist descriptions and restores one active step', async () => {
@@ -310,6 +311,22 @@ describe('pageActionCheckpoint', () => {
       function: { name: 'page_get_state', arguments: '{}' },
     });
     expect(await getPageActionCheckpoint(runId)).toBeNull();
+  });
+
+  it('drops mission records after the durable retention window', async () => {
+    await savePageActionCheckpoint({
+      runId: 'run-fresh',
+      status: 'paused',
+      savedAt: Date.now(),
+    });
+    await savePageActionCheckpoint({
+      runId: 'run-stale',
+      status: 'paused',
+      savedAt: Date.now() - PAGE_ACTION_CHECKPOINT_TTL_MS - 1_000,
+    });
+
+    const records = await listPageActionCheckpoints();
+    expect(records.map((record) => record.runId)).toEqual(['run-fresh']);
   });
 
   it('bounds records and clears a completed run checkpoint', async () => {

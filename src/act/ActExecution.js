@@ -131,34 +131,50 @@ export class ActExecutionMethods {
     return (separator >= 0 ? content.slice(0, separator) : content).slice(0, 2_000);
   }
 
-  async _savePageActionCheckpoint(run, actionName, toolCall, actionHash) {
-    if (!run?.pageActions?.enabled || !this._isPageActionMutation(actionName)) return;
-    const planner = run.pageActions.planner;
-    await savePageActionCheckpoint({
+  /**
+   * Build one bounded mission record from live run state. Every caller
+   * (in-flight, uncertain delivery, paused mission) shares the same fields.
+   * @param {object} run
+   * @param {object} [overrides]
+   * @returns {object}
+   */
+  _buildActMissionRecord(run, overrides = {}) {
+    const pageActions = run.pageActions;
+    const planner = pageActions.planner;
+    return {
       runId: run.id,
       sourceTabId: Number(run.sourceTabId) || null,
-      targetTabId: Number(run.pageActions.targetTabId || run.sourceTabId) || null,
+      targetTabId: Number(pageActions.targetTabId || run.sourceTabId) || null,
       profileId: run.config?.profileId,
       provider: run.config?.provider,
       instruction: this._getPageActionInstruction(run),
-      actionName,
-      toolCallId: toolCall?.id,
-      actionHash,
-      snapshotId: run.pageActions.snapshot?.snapshotId,
       status: 'in_flight',
       savedAt: Date.now(),
-      budgets: run.pageActions.budgets,
+      budgets: pageActions.budgets,
       planner: planner
         ? {
             active: planner.active,
             currentSubGoalIndex: planner.currentSubGoalIndex,
             replanCount: planner.replanCount,
             subGoals: planner.subGoals,
-            notesCount: run.pageActions.notes?.length || 0,
+            notesCount: pageActions.notes?.length || 0,
           }
         : null,
-      receipt: run.pageActions.lastActionReceipt,
-    });
+      receipt: pageActions.lastActionReceipt,
+      ...overrides,
+    };
+  }
+
+  async _savePageActionCheckpoint(run, actionName, toolCall, actionHash) {
+    if (!run?.pageActions?.enabled || !this._isPageActionMutation(actionName)) return;
+    await savePageActionCheckpoint(
+      this._buildActMissionRecord(run, {
+        actionName,
+        toolCallId: toolCall?.id,
+        actionHash,
+        snapshotId: run.pageActions.snapshot?.snapshotId,
+      })
+    );
   }
 
   async _settlePageActionCheckpoint(run, actionName, toolCall, actionHash, receipt) {
@@ -169,34 +185,55 @@ export class ActExecutionMethods {
     }
     if (!this._isPageActionMutation(actionName)) return;
     if (receipt?.disposition === 'delivered_unverified') {
-      await savePageActionCheckpoint({
-        runId: run.id,
-        sourceTabId: Number(run.sourceTabId) || null,
-        targetTabId: Number(run.pageActions.targetTabId || run.sourceTabId) || null,
-        profileId: run.config?.profileId,
-        provider: run.config?.provider,
-        instruction: this._getPageActionInstruction(run),
-        actionName,
-        toolCallId: toolCall?.id,
-        actionHash,
-        snapshotId: run.pageActions.snapshot?.snapshotId,
-        status: 'uncertain_delivery',
-        savedAt: Date.now(),
-        budgets: run.pageActions.budgets,
-        planner: run.pageActions.planner
-          ? {
-              active: run.pageActions.planner.active,
-              currentSubGoalIndex: run.pageActions.planner.currentSubGoalIndex,
-              replanCount: run.pageActions.planner.replanCount,
-              subGoals: run.pageActions.planner.subGoals,
-              notesCount: run.pageActions.notes?.length || 0,
-            }
-          : null,
-        receipt,
-      });
+      await savePageActionCheckpoint(
+        this._buildActMissionRecord(run, {
+          actionName,
+          toolCallId: toolCall?.id,
+          actionHash,
+          snapshotId: run.pageActions.snapshot?.snapshotId,
+          status: 'uncertain_delivery',
+          receipt,
+        })
+      );
       return;
     }
     await clearPageActionCheckpoint(run.id);
+  }
+
+  /**
+   * Decide whether a finished Act run leaves work worth keeping as a mission.
+   * A run that verified everything is not a mission; a run with an unresolved
+   * checklist, an uncertain mutation, or a non-done outcome is.
+   * @param {object} run
+   * @returns {boolean}
+   */
+  _shouldKeepActMission(run) {
+    const pageActions = run?.pageActions;
+    if (!pageActions?.enabled || !run?.sourceTabId) return false;
+    const planner = pageActions.planner;
+    const uncertain = ['in_flight', 'delivered_unverified'].includes(
+      pageActions.lastActionReceipt?.disposition
+    );
+    if (uncertain) return true;
+    if (!planner?.active) {
+      return Boolean(pageActions.actOutcome && pageActions.actOutcome.status !== 'done');
+    }
+    return !planner.completedAt || pageActions.actOutcome?.status !== 'done';
+  }
+
+  /**
+   * Persist a paused mission for a finished run. Metadata only: no page text,
+   * snapshots, tool arguments, or credentials. Nothing resumes automatically.
+   * @param {object} run
+   * @returns {Promise<object>}
+   */
+  _saveActMissionSnapshot(run) {
+    return savePageActionCheckpoint(
+      this._buildActMissionRecord(run, {
+        status: 'paused',
+        outcome: run.pageActions.actOutcome,
+      })
+    );
   }
 
   _actConfirmationDeps() {

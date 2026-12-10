@@ -426,7 +426,7 @@ test('checkpoint Resume needs an explicit click and a fresh inspection, never a 
   await seedMockProfile(fixtureUrl(fixtureServer, 'mock-chat'), 'default');
   await shared.harness.evaluate(
     ({ tabId }) =>
-      chrome.storage.session.set({
+      chrome.storage.local.set({
         promptPaulActCheckpointsV1: [
           {
             runId: 'approval-recovery-checkpoint',
@@ -451,11 +451,11 @@ test('checkpoint Resume needs an explicit click and a fresh inspection, never a 
   const chat = await openChat();
 
   try {
-    const recovery = chat.locator('[data-run-recovery]');
-    await expect(recovery).toContainText('Interrupted Act task available');
-    const resume = recovery.locator('button', { hasText: 'Resume Act' });
+    const recovery = chat.locator('[data-act-mission]');
+    await expect(recovery).toContainText('Interrupted Act task');
+    const resume = recovery.locator('button', { hasText: 'Resume safely' });
     await expect(resume).toBeVisible();
-    await expect(recovery).toContainText('will not repeat it automatically');
+    await expect(recovery).toContainText('may or may not have applied');
 
     // Rendering the recovery notice is the end of startup: once it is on screen
     // no auto-resume can still be pending, so these assertions are deterministic.
@@ -465,7 +465,7 @@ test('checkpoint Resume needs an explicit click and a fresh inspection, never a 
     await expect
       .poll(() =>
         chat.evaluate(async () => {
-          const { promptPaulActCheckpointsV1: entries = [] } = await chrome.storage.session.get(
+          const { promptPaulActCheckpointsV1: entries = [] } = await chrome.storage.local.get(
             'promptPaulActCheckpointsV1'
           );
           return entries.filter((entry) => entry.status === 'in_flight').length;
@@ -503,7 +503,7 @@ test('checkpoint Resume needs an explicit click and a fresh inspection, never a 
     await expect
       .poll(() =>
         chat.evaluate(async () => {
-          const { promptPaulActCheckpointsV1: entries = [] } = await chrome.storage.session.get(
+          const { promptPaulActCheckpointsV1: entries = [] } = await chrome.storage.local.get(
             'promptPaulActCheckpointsV1'
           );
           return entries.filter((entry) =>

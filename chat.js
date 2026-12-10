@@ -2496,7 +2496,9 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             break;
           case 'page_task_progress':
-            updatePageTaskProgress(chatArea, { ...event, runId });
+            updatePageTaskProgress(chatArea, { ...event, runId }, runId, {
+              onResumeMission: (missionRunId) => resumeActCheckpoint({ runId: missionRunId }),
+            });
             if (event.outcome && typeof event.outcome === 'object') {
               // Keep the terminal Act outcome facts available so the composer
               // recovery row can gate Retry when delivery was unverified.

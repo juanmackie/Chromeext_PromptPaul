@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
+import {
+  listPageActionCheckpoints,
+  resetPageActionCheckpointsForTests,
+} from '../src/utils/pageActionCheckpoint.js';
 
 function createStubSkillManager(overrides = {}) {
   return {
@@ -1093,5 +1097,82 @@ describe('RunOrchestrator page actions', () => {
     });
     expect(['done', 'failed', 'blocked']).toContain(aggregate.outcome);
     expect(JSON.stringify(aggregate)).not.toMatch(/page-snap-1|example\.test|Search/);
+  });
+
+  it('keeps an unfinished Act task as a bounded mission the user can continue', async () => {
+    resetPageActionCheckpointsForTests();
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async () => ({ success: true, snapshot: makeSnapshot() }),
+    });
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Fill the public form' }],
+    });
+    const run = orch.activeRuns.get(runId);
+    run.pageActions.planner = {
+      active: true,
+      completedAt: null,
+      currentSubGoalIndex: 0,
+      replanCount: 0,
+      evidenceVersion: 1,
+      lastUpdateEvidenceVersion: 1,
+      subGoals: [
+        { description: 'Fill the form', status: 'in_progress' },
+        { description: 'Review it', status: 'pending' },
+      ],
+    };
+
+    orch._terminateRun(runId, { type: 'complete' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const records = await listPageActionCheckpoints();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      runId,
+      status: 'paused',
+      instruction: 'Fill the public form',
+    });
+    expect(records[0].planner.subGoals).toHaveLength(2);
+    const progress = events.filter((event) => event.type === 'page_task_progress').at(-1);
+    expect(progress.outcome.hasMission).toBe(true);
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('does not keep a mission when the task finished verified', () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    const finished = {
+      sourceTabId: 7,
+      pageActions: {
+        enabled: true,
+        planner: { active: true, completedAt: Date.now(), subGoals: [] },
+        actOutcome: { status: 'done', reason: null },
+        lastActionReceipt: { disposition: 'delivered_verified' },
+      },
+    };
+    expect(orch._shouldKeepActMission(finished)).toBe(false);
+    expect(
+      orch._shouldKeepActMission({
+        ...finished,
+        pageActions: {
+          ...finished.pageActions,
+          actOutcome: { status: 'blocked', reason: 'ambiguous' },
+        },
+      })
+    ).toBe(true);
+    expect(
+      orch._shouldKeepActMission({
+        ...finished,
+        pageActions: {
+          ...finished.pageActions,
+          lastActionReceipt: { disposition: 'delivered_unverified' },
+        },
+      })
+    ).toBe(true);
   });
 });

@@ -96,6 +96,8 @@ export function buildPageTaskProgressEvent(run) {
     status: String(run.status || 'running').slice(0, 24),
     waiting: waiting || null,
     taskComplete,
+    // The run left a resumable mission behind (see the mission inbox).
+    hasMission: Boolean(pa?.missionAvailable),
     unverified: disposition === 'delivered_unverified' || disposition === 'in_flight',
     notDelivered: disposition === 'not_delivered',
     verified: disposition === 'delivered_verified',

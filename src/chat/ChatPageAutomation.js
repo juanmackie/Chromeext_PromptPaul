@@ -159,9 +159,11 @@ const WAITING_LABELS = {
  * @param {HTMLElement|null} chatArea
  * @param {object} event
  * @param {string} [runId]
+ * @param {object} [handlers] - { onResumeMission(missionRunId) } for a mission
+ *   the run left behind; the click is the user's explicit choice to continue.
  * @returns {HTMLElement|null}
  */
-export function updatePageTaskProgress(chatArea, event = {}, runId = '') {
+export function updatePageTaskProgress(chatArea, event = {}, runId = '', handlers = {}) {
   if (!chatArea) return null;
   const runKey = String(runId || event.runId || '').slice(0, 128);
   let card = getProgressCard(chatArea, runKey);
@@ -320,6 +322,26 @@ export function updatePageTaskProgress(chatArea, event = {}, runId = '') {
       ? 'Declined: the user denied the last requested action. The task is changing approach instead of repeating it.'
       : '';
     declined.hidden = !event.outcome.declined;
+    // One explicit way to keep a long task going after this run ends. The
+    // mission record holds bounded metadata only; the resumed run inspects the
+    // page fresh and never replays an uncertain action.
+    if (event.outcome.hasMission && typeof handlers.onResumeMission === 'function') {
+      const continueButton = document.createElement('button');
+      continueButton.type = 'button';
+      continueButton.className = 'btn btn-primary btn-sm';
+      continueButton.textContent = 'Continue task';
+      continueButton.title =
+        'Continue this task in a new run. The page is inspected fresh before any action.';
+      continueButton.addEventListener('click', async () => {
+        continueButton.disabled = true;
+        try {
+          await handlers.onResumeMission(String(event.runId || '').slice(0, 128));
+        } catch (_) {
+          continueButton.disabled = false;
+        }
+      });
+      outcome.appendChild(continueButton);
+    }
     outcome.hidden = false;
   } else if (outcome && outcome.childElementCount === 0) {
     outcome.hidden = true;

@@ -1,14 +1,19 @@
 /**
- * @fileoverview Session-safe checkpoints for uncertain page-action delivery.
+ * @fileoverview Durable, metadata-only Act mission records and uncertain
+ * page-action delivery checkpoints.
  * @module pageActionCheckpoint
  *
  * Only compact execution metadata is stored. Page snapshots, page text,
- * credentials, and note text never enter a checkpoint.
+ * credentials, and note text never enter a record. Records live in extension
+ * local storage so a long task can survive the side panel and the browser
+ * session, expire after a bounded time, and never resume without the user's
+ * explicit choice.
  */
 
 import { capPageText } from './pageDom.js';
 
 export const PAGE_ACTION_CHECKPOINT_STORAGE_KEY = 'promptPaulActCheckpointsV1';
+export const PAGE_ACTION_CHECKPOINT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const PAGE_ACTION_CHECKPOINT_CAPS = Object.freeze({
   maxRecords: 8,
   maxGoals: 12,
@@ -31,12 +36,12 @@ let storageChangeEvent = null;
 let storageChangeListener = null;
 let storageQueue = Promise.resolve();
 
-function hasSessionStorage() {
-  return typeof chrome !== 'undefined' && Boolean(chrome.storage?.session);
+function hasCheckpointStorage() {
+  return typeof chrome !== 'undefined' && Boolean(chrome.storage?.local);
 }
 
-function getSessionStorage() {
-  return chrome.storage.session;
+function getCheckpointStorage() {
+  return chrome.storage.local;
 }
 
 function invalidateSessionRecordCache() {
@@ -50,10 +55,7 @@ function ensureStorageChangeListener() {
   storageChangeEvent?.removeListener?.(storageChangeListener);
   storageChangeEvent = event;
   storageChangeListener = (changes, areaName) => {
-    if (
-      areaName === 'session' &&
-      Object.hasOwn(changes || {}, PAGE_ACTION_CHECKPOINT_STORAGE_KEY)
-    ) {
+    if (areaName === 'local' && Object.hasOwn(changes || {}, PAGE_ACTION_CHECKPOINT_STORAGE_KEY)) {
       invalidateSessionRecordCache();
     }
   };
@@ -61,10 +63,10 @@ function ensureStorageChangeListener() {
 }
 
 function storageGet(key) {
-  if (!hasSessionStorage()) return Promise.resolve({});
+  if (!hasCheckpointStorage()) return Promise.resolve({});
   return new Promise((resolve, reject) => {
     try {
-      getSessionStorage().get([key], (result) => {
+      getCheckpointStorage().get([key], (result) => {
         if (chrome.runtime?.lastError) {
           reject(new Error(chrome.runtime.lastError.message));
           return;
@@ -78,10 +80,10 @@ function storageGet(key) {
 }
 
 function storageSet(value) {
-  if (!hasSessionStorage()) return Promise.resolve();
+  if (!hasCheckpointStorage()) return Promise.resolve();
   return new Promise((resolve, reject) => {
     try {
-      getSessionStorage().set(value, () => {
+      getCheckpointStorage().set(value, () => {
         if (chrome.runtime?.lastError) {
           reject(new Error(chrome.runtime.lastError.message));
           return;
@@ -160,11 +162,23 @@ function normalizeRecord(record = {}) {
           evidenceKind: capPageText(record.receipt.evidence?.kind, 64),
         }
       : null,
+    // Terminal outcome facts for a paused mission. Derived from runtime
+    // evidence by the orchestrator; never model prose.
+    outcome:
+      record.outcome && ['done', 'blocked', 'failed'].includes(record.outcome.status)
+        ? {
+            status: capPageText(record.outcome.status, 16),
+            reason: record.outcome.reason ? capPageText(record.outcome.reason, 32) : null,
+          }
+        : null,
   };
 }
 
 async function readRecords() {
-  if (!hasSessionStorage()) return Array.from(memoryCheckpoints.values());
+  const oldest = Date.now() - PAGE_ACTION_CHECKPOINT_TTL_MS;
+  if (!hasCheckpointStorage()) {
+    return Array.from(memoryCheckpoints.values()).filter((record) => record.savedAt >= oldest);
+  }
   ensureStorageChangeListener();
   if (!sessionRecordsPromise) {
     let pending;
@@ -174,7 +188,7 @@ async function readRecords() {
         const normalized = Array.isArray(records)
           ? records
               .map(normalizeRecord)
-              .filter(Boolean)
+              .filter((record) => record && record.savedAt >= oldest)
               .slice(-PAGE_ACTION_CHECKPOINT_CAPS.maxRecords)
           : [];
         return normalized;
@@ -197,7 +211,7 @@ async function writeRecords(records) {
     .map(normalizeRecord)
     .filter(Boolean)
     .slice(-PAGE_ACTION_CHECKPOINT_CAPS.maxRecords);
-  if (!hasSessionStorage()) {
+  if (!hasCheckpointStorage()) {
     memoryCheckpoints.clear();
     bounded.forEach((record) => memoryCheckpoints.set(record.runId, record));
     return;

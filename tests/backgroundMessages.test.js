@@ -561,6 +561,81 @@ function providerDependencies(overrides = {}) {
   };
 }
 
+function resumeDependencies(overrides = {}) {
+  return runDependencies({
+    chrome: {
+      storage: {
+        local: { get: vi.fn(async () => ({})) },
+        session: { get: vi.fn(async () => ({})) },
+      },
+      tabs: { get: vi.fn(async () => ({ id: 12 })) },
+    },
+    getPageActionCheckpoint: vi.fn(async () => ({
+      runId: 'mission-1',
+      sourceTabId: 12,
+      profileId: 'default',
+      instruction: 'Finish the form',
+    })),
+    runOrchestrator: {
+      startRun: vi.fn(async () => 'new-run'),
+      getRun: vi.fn(() => ({ sourceTabId: 12 })),
+    },
+    ...overrides,
+  });
+}
+
+describe('Act mission resume', () => {
+  it('resumes on the saved tab when it still exists', async () => {
+    const deps = resumeDependencies();
+
+    expect(
+      handleRunMessage({ action: 'resumeActRun', checkpointRunId: 'mission-1' }, {}, deps)
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.chrome.tabs.get).toHaveBeenCalledWith(12);
+    expect(deps.resolvePanelTabId).not.toHaveBeenCalled();
+    expect(deps.resolveStoredRunConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceTabId: 12 })
+    );
+    expect(deps.clearPageActionCheckpoint).toHaveBeenCalledWith('mission-1');
+    expect(deps.sendResponse).toHaveBeenCalledWith(
+      expect.objectContaining({ success: true, runId: 'new-run' })
+    );
+  });
+
+  it('binds to the open page when the saved tab is gone', async () => {
+    const deps = resumeDependencies({
+      chrome: {
+        storage: {
+          local: { get: vi.fn(async () => ({})) },
+          session: { get: vi.fn(async () => ({})) },
+        },
+        tabs: {
+          get: vi.fn(async () => {
+            throw new Error('No tab with id: 12');
+          }),
+        },
+      },
+      resolvePanelTabId: vi.fn(async () => 21),
+      runOrchestrator: {
+        startRun: vi.fn(async () => 'new-run-2'),
+        getRun: vi.fn(() => ({ sourceTabId: 21 })),
+      },
+    });
+
+    expect(
+      handleRunMessage({ action: 'resumeActRun', checkpointRunId: 'mission-1' }, {}, deps)
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.resolvePanelTabId).toHaveBeenCalledWith(null, { rejectUnsupportedActive: true });
+    expect(deps.resolveStoredRunConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceTabId: 21 })
+    );
+  });
+});
+
 describe('runtime message delivery classification', () => {
   it('only marks a missing receiver as definitely not delivered', () => {
     expect(

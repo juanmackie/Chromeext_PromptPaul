@@ -17,10 +17,12 @@ The implementation was reviewed against the Act contract and the relevant source
   state, records bounded receipts, blocks repeated uncertain mutations, and
   requires a verified receipt plus fresh `page_get_state` before final planner
   completion.
-- `src/utils/pageActionCheckpoint.js` stores only bounded metadata. It removes
+- `src/utils/pageActionCheckpoint.js` stores only bounded metadata in extension
+  local storage, with a seven-day expiry and an eight-record cap. It removes
   page snapshots, page text, note text, credentials, and other sensitive task
   details. Planner `blockReason` is bounded and passed through the same
-  sensitive-text filter as other checkpoint text.
+  sensitive-text filter as other checkpoint text. The records are not part of
+  backup export, and no record resumes without an explicit user action.
 - `src/chat/ChatRunRecovery.js`, `background.js`, and the Resume flow require an
   explicit user action after restart. Resume clears the old snapshot and forces
   a fresh inspection. No mutation is replayed automatically.

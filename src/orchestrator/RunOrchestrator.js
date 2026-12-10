@@ -86,7 +86,10 @@ import { installOpenAIExecutionMethods } from './OpenAIExecution.js';
 import { installAnthropicExecutionMethods } from './AnthropicExecution.js';
 import { installHermesExecutionMethods } from './HermesExecution.js';
 import { installCodexExecutionMethods } from './CodexExecution.js';
-import { clearPageActionCheckpoint } from '../utils/pageActionCheckpoint.js';
+import {
+  clearPageActionCheckpoint,
+  savePageActionCheckpoint,
+} from '../utils/pageActionCheckpoint.js';
 import { RunJournal, RUN_JOURNAL_STORAGE_KEY } from './RunJournal.js';
 import { AnswerWireRuntime } from './AnswerWireRuntime.js';
 import { buildPageTaskProgressEvent, capturePageTaskTarget } from './PageTaskProgress.js';
@@ -309,12 +312,31 @@ class RunOrchestrator {
     run.pageActions.finalVerificationCompleted = false;
     run.pageActions.finalVerificationRequested = false;
     run.pageActions.pageMutationOccurred = false;
-    run.pageActions.recoveryCheckpoint = {
-      actionName: String(checkpoint.actionName || '').slice(0, 64),
-      toolCallId: String(checkpoint.toolCallId || '').slice(0, 128),
-      evidence: 'unknown_delivery_after_worker_restart',
-      savedAt: Number(checkpoint.savedAt) || null,
-    };
+    // An uncertain delivery keeps its warning; a mission paused after a known
+    // outcome must not claim that an action may have applied unverified.
+    const uncertainDelivery =
+      ['in_flight', 'uncertain_delivery'].includes(checkpoint.status) ||
+      ['in_flight', 'delivered_unverified'].includes(checkpoint.receipt?.disposition);
+    run.pageActions.recoveryCheckpoint = uncertainDelivery
+      ? {
+          actionName: String(checkpoint.actionName || '').slice(0, 64),
+          toolCallId: String(checkpoint.toolCallId || '').slice(0, 128),
+          evidence: 'unknown_delivery_after_worker_restart',
+          savedAt: Number(checkpoint.savedAt) || null,
+        }
+      : null;
+    // Carry continuity under the new run identity immediately, so a crash
+    // during this run leaves the same mission available. The old record is
+    // cleared by the caller once the resumed run is accepted.
+    void savePageActionCheckpoint({
+      ...checkpoint,
+      runId: run.id,
+      status: 'in_flight',
+      outcome: null,
+      savedAt: Date.now(),
+    }).catch((error) =>
+      console.warn(`[Orchestrator] Could not carry Act mission forward: ${error.message}`)
+    );
   }
 
   /**
@@ -1132,6 +1154,16 @@ class RunOrchestrator {
     if (run.pageActions?.enabled) {
       run.pageActions.actOutcome = deriveActOutcome(run, event.type);
       event.actOutcome = run.pageActions.actOutcome;
+      // A task with unresolved work is kept as a bounded mission so the user
+      // can continue it in a later run or after a browser restart. Nothing
+      // resumes automatically: the mission inbox only offers an explicit action.
+      if (
+        typeof this._shouldKeepActMission === 'function' &&
+        typeof this._saveActMissionSnapshot === 'function' &&
+        this._shouldKeepActMission(run)
+      ) {
+        run.pageActions.missionAvailable = true;
+      }
       if (this.actRunOutcomeTracker) {
         try {
           this.actRunOutcomeTracker({
@@ -1229,8 +1261,16 @@ class RunOrchestrator {
     // final task state on the same ordered sequence just before completion.
     if (run.pageActions?.enabled) this._emitPageTaskProgress(run);
     this._emitEvent(runId, event);
-    void clearPageActionCheckpoint(runId).catch((error) =>
-      console.warn(`[Orchestrator] Could not clear Act checkpoint: ${error.message}`)
+    // Keep the mission record when work remains; otherwise clear it. The
+    // record holds bounded metadata only and expires on its own.
+    const keepMission = Boolean(
+      run.pageActions?.missionAvailable && typeof this._saveActMissionSnapshot === 'function'
+    );
+    const checkpointWork = keepMission
+      ? this._saveActMissionSnapshot(run)
+      : clearPageActionCheckpoint(runId);
+    void Promise.resolve(checkpointWork).catch((error) =>
+      console.warn(`[Orchestrator] Could not update Act mission record: ${error.message}`)
     );
     this._cleanupToolExecutions(runId);
     this.pageTabRunDisposer?.(runId);
