@@ -13,6 +13,13 @@ export const RUN_RESILIENCE_DEFAULTS = Object.freeze({
   maxHistoryTokens: 49_000,
 });
 
+/**
+ * Cap on extending a run deadline while approval waits (10 minutes).
+ * Shared by the run budget and Act confirmation so neither layer imports
+ * the other for this constant.
+ */
+export const MAX_APPROVAL_WAIT_EXTENSION_MS = 10 * 60 * 1_000;
+
 const REASONING_TIMEOUT_FLOORS = Object.freeze([
   [
     /\b(?:o1(?:-pro|-preview)?(?!-)|o3(?:-pro)?(?!-)|deepseek[- ]?(?:r1|v4)(?!-?flash)|nemotron[^\s]*ultra)\b/i,

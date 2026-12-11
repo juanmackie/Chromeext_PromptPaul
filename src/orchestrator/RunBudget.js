@@ -3,9 +3,9 @@
  * @module RunBudget
  */
 
-import { RUN_RESILIENCE_DEFAULTS } from '../utils/runResilience.js';
+import { MAX_APPROVAL_WAIT_EXTENSION_MS, RUN_RESILIENCE_DEFAULTS } from '../utils/runResilience.js';
 
-export const MAX_APPROVAL_WAIT_EXTENSION_MS = 10 * 60 * 1_000;
+export { MAX_APPROVAL_WAIT_EXTENSION_MS };
 
 function clamp(value, fallback, min, max) {
   const normalized = Number(value);

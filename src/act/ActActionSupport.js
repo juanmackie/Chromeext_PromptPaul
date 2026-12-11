@@ -161,7 +161,7 @@ export function buildPageActionReceipt(
   };
 }
 
-import { MAX_APPROVAL_WAIT_EXTENSION_MS } from '../orchestrator/RunBudget.js';
+import { MAX_APPROVAL_WAIT_EXTENSION_MS } from '../utils/runResilience.js';
 import {
   getPageActionSiteOrigin,
   isPageActionSensitiveOrigin,
