@@ -2,7 +2,7 @@
  * @fileoverview Bounded, read-only Act progress projections for live events.
  * @module PageTaskProgress
  */
-import { ACT_PROGRESS_CAPS, PAGE_ACTION_RECEIPT_DISPOSITIONS } from '../act/ActLimits.js';
+import { ACT_PROGRESS_CAPS, PAGE_ACTION_RECEIPT_DISPOSITIONS } from '../act/index.js';
 
 const STEP_LABEL_CAP = ACT_PROGRESS_CAPS.maxStepLabelChars;
 const TARGET_LABEL_CAP = ACT_PROGRESS_CAPS.maxTargetLabelChars;

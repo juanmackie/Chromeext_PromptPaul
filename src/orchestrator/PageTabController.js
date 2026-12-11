@@ -4,7 +4,7 @@
  */
 
 import { sanitizePageActionUrl } from '../utils/pageDom.js';
-import { ACT_TAB_CAPS, ACT_TAB_SETTLE } from '../act/ActLimits.js';
+import { ACT_TAB_CAPS, ACT_TAB_SETTLE } from '../act/index.js';
 
 /**
  * Keep tab metadata small and free of query strings or fragments.

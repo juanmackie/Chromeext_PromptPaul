@@ -3,8 +3,7 @@
  * @module RunJournal
  */
 
-import { ACT_PROGRESS_CAPS } from '../act/ActLimits.js';
-import { ACT_OUTCOME_REASONS } from '../act/ActOutcome.js';
+import { ACT_OUTCOME_REASONS, ACT_PROGRESS_CAPS } from '../act/index.js';
 import { getPageActionSiteOrigin } from '../utils/pageActionSitePolicies.js';
 import { redactProviderErrorMessage } from '../utils/runResilience.js';
 

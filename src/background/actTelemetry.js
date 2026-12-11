@@ -5,7 +5,7 @@
  * responses, or reasoning are never sent.
  * @module actTelemetry
  */
-import { ACT_OUTCOME_REASONS } from '../act/ActOutcome.js';
+import { ACT_OUTCOME_REASONS } from '../act/index.js';
 
 export const ACT_TELEMETRY_EVENT_NAME = 'act_run_outcome';
 const OUTCOMES = new Set(['done', 'failed', 'blocked']);
