@@ -183,6 +183,28 @@ export function parseHermesEventData(data) {
 }
 
 /**
+ * Map a Hermes remote run status (or `run.*` SSE event suffix) to the
+ * local terminal status. Single source for both the SSE path
+ * (`normalizeHermesEvent`) and the status-poll recovery path, which
+ * previously disagreed on `stopped` (poll terminal, SSE ignored).
+ * @param {string} status - Remote status value.
+ * @returns {string|null} `complete`/`error`/`stopped`, or null if not terminal.
+ */
+export function mapHermesRemoteRunStatus(status) {
+  switch (String(status || '').toLowerCase()) {
+    case 'completed':
+      return 'complete';
+    case 'failed':
+      return 'error';
+    case 'cancelled':
+    case 'stopped':
+      return 'stopped';
+    default:
+      return null;
+  }
+}
+
+/**
  * Map a Hermes event into the existing Prompt Paul event vocabulary.
  * @param {object} event - Hermes event.
  * @returns {object|null}
@@ -258,22 +280,17 @@ export function normalizeHermesEvent(event) {
       choice: asString(payload?.choice),
     };
   }
-  if (type === 'run.completed') {
-    const terminal = {
-      type: 'hermes_terminal',
-      status: 'complete',
-    };
-    if (payload?.output !== undefined) terminal.output = payload.output;
-    if (payload?.usage !== undefined) terminal.usage = payload.usage;
+  if (type.startsWith('run.')) {
+    const localStatus = mapHermesRemoteRunStatus(type.slice('run.'.length));
+    if (!localStatus) return null;
+    const terminal = { type: 'hermes_terminal', status: localStatus };
+    if (localStatus === 'complete') {
+      if (payload?.output !== undefined) terminal.output = payload.output;
+      if (payload?.usage !== undefined) terminal.usage = payload.usage;
+    } else if (localStatus === 'error') {
+      terminal.error = asString(payload?.error || payload?.message);
+    }
     return terminal;
-  }
-  if (type === 'run.cancelled') return { type: 'hermes_terminal', status: 'stopped' };
-  if (type === 'run.failed') {
-    return {
-      type: 'hermes_terminal',
-      status: 'error',
-      error: asString(payload?.error || payload?.message),
-    };
   }
   return null;
 }

@@ -3,7 +3,11 @@
  * @module HermesExecution
  */
 import { buildHermesTurn } from '../utils/hermesContext.js';
-import { extractHermesOutputText, normalizeHermesEvent } from './HermesTransport.js';
+import {
+  extractHermesOutputText,
+  mapHermesRemoteRunStatus,
+  normalizeHermesEvent,
+} from './HermesTransport.js';
 import {
   getMind2WebPageTools,
   getPageActionTools,
@@ -58,7 +62,7 @@ class HermesExecutionMethods {
           signal,
         });
         const value = String(status?.status || '').toLowerCase();
-        if (['completed', 'failed', 'cancelled', 'stopped'].includes(value)) return status;
+        if (mapHermesRemoteRunStatus(value)) return status;
       } catch (error) {
         if ([400, 401, 403, 404].includes(error?.status)) throw error;
         lastError = error;
@@ -370,12 +374,13 @@ class HermesExecutionMethods {
         streamError
       );
       const statusValue = String(status?.status || '').toLowerCase();
-      if (statusValue === 'completed') {
+      const localStatus = mapHermesRemoteRunStatus(statusValue);
+      if (localStatus === 'complete') {
         this._applyHermesRecoveredOutput(run, status.output);
         terminal = { status: 'complete' };
-      } else if (['cancelled', 'stopped'].includes(statusValue)) {
+      } else if (localStatus === 'stopped') {
         terminal = { status: 'stopped' };
-      } else if (statusValue === 'failed') {
+      } else if (localStatus === 'error') {
         terminal = { status: 'error', error: status.error || 'Hermes run failed.' };
       }
     }

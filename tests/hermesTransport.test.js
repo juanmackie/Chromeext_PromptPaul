@@ -9,6 +9,7 @@ import {
   extractHermesOutputText,
   getMissingHermesCapabilities,
   HermesTransport,
+  mapHermesRemoteRunStatus,
   normalizeHermesEndpoint,
   normalizeHermesEvent,
   parseHermesEventData,
@@ -109,6 +110,18 @@ describe('Hermes event normalization', () => {
       type: 'hermes_terminal',
       status: 'stopped',
     });
+    // SSE and poll paths share one remote-status map: `stopped` is terminal
+    // on both (previously the SSE path ignored run.stopped entirely).
+    expect(normalizeHermesEvent({ type: 'run.stopped' })).toEqual({
+      type: 'hermes_terminal',
+      status: 'stopped',
+    });
+    expect(normalizeHermesEvent({ type: 'run.running' })).toBeNull();
+    expect(mapHermesRemoteRunStatus('completed')).toBe('complete');
+    expect(mapHermesRemoteRunStatus('FAILED')).toBe('error');
+    expect(mapHermesRemoteRunStatus('cancelled')).toBe('stopped');
+    expect(mapHermesRemoteRunStatus('stopped')).toBe('stopped');
+    expect(mapHermesRemoteRunStatus('running')).toBeNull();
     expect(
       normalizeHermesEvent({ type: 'run.completed', output: 'Done.', usage: { input_tokens: 4 } })
     ).toMatchObject({ status: 'complete', output: 'Done.' });
