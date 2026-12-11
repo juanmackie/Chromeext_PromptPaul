@@ -1,6 +1,6 @@
 /**
  * @fileoverview Platform-aware quick action cards for chat context workflows.
- * @module actionCards
+ * @module ChatActionCards
  */
 
 const MAX_ACTION_CARDS = 6;

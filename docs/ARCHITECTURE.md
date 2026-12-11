@@ -72,7 +72,7 @@ with each capability-sized move.
 - `src/utils/answerSchema.js` validates the native answer-card schema and decodes its tagged wire section without exposing that section as chat text
 - `src/utils/hermesContext.js` builds bounded Hermes current-turn input and explicit transcript history while removing historical binary media
 - `src/utils/permissionGuards.js` blocks unsupported browser pages
-- `src/utils/actionCards.js` generates site-specific quick actions
+- `src/chat/ChatActionCards.js` generates site-specific quick actions (used only by `ChatPageActions.js`)
 - `src/utils/suggestionStorage.js` stores custom site suggestions
 - `src/utils/skillParser.js` parses and validates `SKILL.md`
 - `src/utils/toolChoiceBuilder.js` normalizes tool choice payloads

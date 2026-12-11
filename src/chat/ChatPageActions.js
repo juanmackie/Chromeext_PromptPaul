@@ -10,7 +10,7 @@
  */
 
 import { getSuggestionsForSite, extractSiteKey } from '../utils/suggestionStorage.js';
-import { inferActionCards } from '../utils/actionCards.js';
+import { inferActionCards } from './ChatActionCards.js';
 import { friendlyRuntimeErrorMessage } from '../utils/runtimeErrors.js';
 
 /**
