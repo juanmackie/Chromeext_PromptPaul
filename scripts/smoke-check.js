@@ -3,6 +3,7 @@ const path = require('path');
 
 const repoRoot = process.cwd();
 const errors = [];
+const requireDist = process.argv.slice(2).includes('--require-dist');
 
 function readJson(relativePath) {
   const absolutePath = path.join(repoRoot, relativePath);
@@ -104,22 +105,31 @@ for (const relativePath of EVAL_NOOP_MODULES) {
   assertNoEvaluationMarkers(repoRoot, relativePath);
 }
 
-const distManifest = readJson('dist/manifest.json');
-if (distManifest) {
-  const distRoot = path.join(repoRoot, 'dist');
-  collectManifestFiles(distManifest).forEach((relativePath) => {
-    if (relativePath.endsWith('.js')) {
+// The build output is optional: `npm run smoke` must pass on a clean checkout
+// where dist/ does not exist yet. Pass --require-dist (CI does, after a
+// production build) to fail when dist/manifest.json is missing.
+const distRoot = path.join(repoRoot, 'dist');
+const distExists = fs.existsSync(distRoot);
+
+if (distExists || requireDist) {
+  const distManifest = readJson('dist/manifest.json');
+  if (distManifest) {
+    collectManifestFiles(distManifest).forEach((relativePath) => {
+      if (relativePath.endsWith('.js')) {
+        assertNoEvaluationMarkers(distRoot, relativePath);
+      }
+    });
+    for (const relativePath of EVAL_NOOP_MODULES) {
       assertNoEvaluationMarkers(distRoot, relativePath);
     }
-  });
-  for (const relativePath of EVAL_NOOP_MODULES) {
-    assertNoEvaluationMarkers(distRoot, relativePath);
-  }
-  for (const relativePath of EVAL_VARIANT_MODULES) {
-    if (fs.existsSync(path.join(distRoot, relativePath))) {
-      errors.push(`Production build contains evaluation variant dist/${relativePath}`);
+    for (const relativePath of EVAL_VARIANT_MODULES) {
+      if (fs.existsSync(path.join(distRoot, relativePath))) {
+        errors.push(`Production build contains evaluation variant dist/${relativePath}`);
+      }
     }
   }
+} else {
+  console.log('Skipped dist/ checks: no dist/ build present (pass --require-dist to require it).');
 }
 
 if (errors.length > 0) {
