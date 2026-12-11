@@ -7,6 +7,7 @@ import {
   clearPageActionCheckpoint,
   listPageActionCheckpoints,
 } from '../utils/pageActionCheckpoint.js';
+import { isLiveRunStatus } from '../utils/runState.js';
 
 const ACTIVE_RUN_KEY = 'promptPaulActiveRunV1';
 
@@ -57,9 +58,11 @@ export function shouldGateActRetry(state = {}) {
 export function selectActRecoveryOutcome(state = {}) {
   const s = state || {};
   const waiting = s.waiting || null;
-  const terminal = !['running', 'streaming', 'stopping'].includes(
-    String(s.status || '').toLowerCase()
-  );
+  // Liveness comes from the background lifecycle vocabulary (ready /
+  // executing_tool included); the UI list alone misclassifies a live run
+  // between turns as terminal and offers a retry mid-execution.
+  const live = isLiveRunStatus(s.status);
+  const terminal = !live;
 
   const verifiedCount = (Number(s.completedSteps) || 0) + (s.verified === true ? 1 : 0);
   const hasVerifiedWork = verifiedCount > 0;
@@ -77,7 +80,7 @@ export function selectActRecoveryOutcome(state = {}) {
 
   let recoveryAction = 'finished';
   let recoveryMessage = 'No recovery is needed — this run finished with no unresolved work.';
-  if (s.active === true && !s.taskComplete && !waiting) {
+  if ((s.active === true || live) && !s.taskComplete && !waiting) {
     recoveryAction = 'watch';
     recoveryMessage = 'The task is still running. Watch run to follow its live progress.';
   } else if (waiting === 'approval') {

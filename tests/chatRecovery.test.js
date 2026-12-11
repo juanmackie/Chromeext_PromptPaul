@@ -129,6 +129,21 @@ describe('Act recovery outcome selection', () => {
       gated: false,
     });
   });
+
+  it('treats background live statuses as watch, never as a terminal retry', () => {
+    // PageTaskProgress sends the raw background status (ready between turns,
+    // executing_tool during a tool call) with no `active` flag; those runs
+    // are still live and must not be offered a retry.
+    for (const status of ['ready', 'executing_tool', 'streaming', 'stopping']) {
+      expect(selectActRecoveryOutcome({ status, remainingSteps: 2 }).recoveryAction).toBe('watch');
+    }
+    expect(selectActRecoveryOutcome({ status: 'executing_tool' }).recoveryAction).toBe('watch');
+    for (const status of ['complete', 'error', 'aborted', 'stopped']) {
+      expect(selectActRecoveryOutcome({ status, remainingSteps: 2 }).recoveryAction).toBe(
+        'retry-or-continue'
+      );
+    }
+  });
 });
 
 describe('run liveness inspection', () => {

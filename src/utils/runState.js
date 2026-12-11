@@ -40,6 +40,42 @@ export const ACTIVE_RUN_STATES = Object.freeze([
 ]);
 
 /**
+ * Background run lifecycle (`run.status` in the orchestrator and its journal
+ * snapshots). This is a different vocabulary from the UI `RUN_STATES` above:
+ * the worker is `ready` between turns and `executing_tool` during a tool
+ * call, and an aborted run persists as `aborted` (the UI maps it to
+ * `stopped`). Recovery code must classify liveness from this list, never
+ * from the UI list alone.
+ */
+export const LIVE_RUN_STATUSES = Object.freeze([
+  'ready',
+  'running',
+  'streaming',
+  'executing_tool',
+  'stopping',
+]);
+
+/**
+ * True when a background run status means the run can still emit events.
+ * Unknown or empty statuses are not live (callers treat them as ended, which
+ * preserves the recovery behaviour for synthetic `paused` mission cards).
+ * @param {string} status - Background run status value.
+ * @returns {boolean} True for ready/running/streaming/executing_tool/stopping.
+ */
+export function isLiveRunStatus(status) {
+  return LIVE_RUN_STATUSES.includes(String(status || '').toLowerCase());
+}
+
+/**
+ * True when a background run status does not mean a live run.
+ * @param {string} status - Background run status value.
+ * @returns {boolean} True unless `isLiveRunStatus(status)` is true.
+ */
+export function isTerminalRunStatus(status) {
+  return !isLiveRunStatus(status);
+}
+
+/**
  * Returns true when the value is a recognized run state.
  * @param {string} value - Candidate run-state value.
  * @returns {boolean} True when value is a canonical run state.
