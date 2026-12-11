@@ -92,7 +92,7 @@ export function invalidateConfigCache() {
 
 // Auto-invalidate cache when storage changes
 if (typeof chrome !== 'undefined' && chrome.storage) {
-  chrome.storage.onChanged.addListener((changes, area) => {
+  chrome.storage.onChanged?.addListener((changes, area) => {
     if (area === 'local' && (changes.profiles || changes.lastSelectedProfileId)) {
       invalidateConfigCache();
     }

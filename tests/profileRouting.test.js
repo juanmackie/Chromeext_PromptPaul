@@ -37,6 +37,19 @@ const usableApi = (id, modelName) => ({
 });
 
 describe('profile routing', () => {
+  it('imports ChatAPI when a chrome.storage mock has no onChanged', async () => {
+    const previousChrome = globalThis.chrome;
+    globalThis.chrome = { storage: { local: {} } };
+    try {
+      vi.resetModules();
+      const mod = await import('../src/chat/ChatAPI.js');
+      expect(typeof mod.selectOptimalProfile).toBe('function');
+    } finally {
+      if (previousChrome === undefined) delete globalThis.chrome;
+      else globalThis.chrome = previousChrome;
+      vi.resetModules();
+    }
+  });
   it('accepts complete HTTP(S) and auth-connected Codex profiles', () => {
     expect(isProfileUsable(validProfile())).toBe(true);
     expect(isProfileUsable({ id: 'codex', provider: 'codex', modelName: 'gpt-5.4' })).toBe(true);

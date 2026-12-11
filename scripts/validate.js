@@ -3,21 +3,36 @@
 /**
  * @fileoverview Parallel validation runner for the six validate components.
  * @module validate
+ *
+ * Runs the package.json scripts directly in a shell with node_modules/.bin
+ * on PATH (the same binary resolution `npm run` performs) instead of
+ * spawning npm per component. These components are short, so npm startup
+ * is a measurable share of every run. package.json stays the single
+ * source of truth for the commands and their arguments.
  */
 
 const { spawn } = require('child_process');
+const fs = require('fs');
 const path = require('path');
 
 const root = path.resolve(__dirname, '..');
-const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const components = ['lint', 'format:check', 'test', 'test:behavior', 'smoke', 'verify:licenses'];
+const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+const binDir = path.join(root, 'node_modules', '.bin');
+const env = { ...process.env, PATH: binDir + path.delimiter + (process.env.PATH || '') };
 
 function runComponent(name) {
   return new Promise((resolve) => {
-    const child = spawn(npmCommand, ['run', name], {
+    const script = pkg.scripts[name];
+    if (!script) {
+      process.stderr.write(`package.json has no script "${name}"\n`);
+      resolve({ name, code: 1 });
+      return;
+    }
+    const child = spawn(script, {
       cwd: root,
-      env: process.env,
-      shell: process.platform === 'win32',
+      env,
+      shell: true,
     });
     let stdout = '';
     let stderr = '';

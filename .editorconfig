@@ -15,15 +15,15 @@ insert_final_newline = true
 
 # JavaScript files
 [*.js]
-indent_size = 4
+indent_size = 2
 
 # HTML files
 [*.html]
-indent_size = 4
+indent_size = 2
 
 # CSS files
 [*.css]
-indent_size = 4
+indent_size = 2
 
 # JSON files
 [*.json]
