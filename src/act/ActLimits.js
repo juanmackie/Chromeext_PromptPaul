@@ -3,6 +3,8 @@
  * @module ActLimits
  */
 
+import { PAGE_DOM_CAPS } from '../utils/pageDom.js';
+
 export const ACT_ACTION_BUDGETS = Object.freeze({
   observation: 256,
   navigation: 96,
@@ -29,27 +31,8 @@ export const ACT_PROGRESS_CAPS = Object.freeze({
   maxTargetLabelChars: 160,
 });
 
-export const ACT_PAGE_DOM_CAPS = Object.freeze({
-  maxElements: 200,
-  maxSnapshotChars: 32_000,
-  maxOutlineChars: 24_000,
-  maxValueChars: 160,
-  maxTotalValueChars: 8_000,
-  maxErrorChars: 160,
-  maxFormNotices: 8,
-  maxFormNoticeChars: 200,
-  maxReadableContentChars: 16_000,
-  maxElementTextChars: 320,
-  maxAttributeChars: 120,
-  maxInputChars: 2_000,
-  maxFindQueryChars: 160,
-  maxWaitMs: 10_000,
-  maxBatchActions: 6,
-  maxScrollPages: 5,
-  maxScrollContainers: 16,
-  maxUrlChars: 2_048,
-  maxPayloadBytes: 128 * 1024,
-});
+/** Re-exported from the shared pageDom owner; see utils/pageDom.js. */
+export const ACT_PAGE_DOM_CAPS = PAGE_DOM_CAPS;
 
 export const PAGE_ACTION_TURN_MUTATIONS = new Set([
   'page_open_tab',
