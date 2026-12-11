@@ -89,6 +89,7 @@ import { installCodexExecutionMethods } from './CodexExecution.js';
 import {
   clearPageActionCheckpoint,
   savePageActionCheckpoint,
+  UNCERTAIN_PAGE_ACTION_CHECKPOINT_STATUSES,
 } from '../utils/pageActionCheckpoint.js';
 import { RunJournal, RUN_JOURNAL_STORAGE_KEY } from './RunJournal.js';
 import { AnswerWireRuntime } from './AnswerWireRuntime.js';
@@ -315,7 +316,7 @@ class RunOrchestrator {
     // An uncertain delivery keeps its warning; a mission paused after a known
     // outcome must not claim that an action may have applied unverified.
     const uncertainDelivery =
-      ['in_flight', 'uncertain_delivery'].includes(checkpoint.status) ||
+      UNCERTAIN_PAGE_ACTION_CHECKPOINT_STATUSES.includes(checkpoint.status) ||
       ['in_flight', 'delivered_unverified'].includes(checkpoint.receipt?.disposition);
     run.pageActions.recoveryCheckpoint = uncertainDelivery
       ? {

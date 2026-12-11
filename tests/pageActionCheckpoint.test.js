@@ -99,6 +99,7 @@ describe('pageActionCheckpoint', () => {
   it('preserves twelve short checklist descriptions and restores one active step', async () => {
     await savePageActionCheckpoint({
       runId: 'twelve',
+      status: 'paused',
       instruction: 'Continue the public checklist',
       planner: {
         active: true,
@@ -344,5 +345,17 @@ describe('pageActionCheckpoint', () => {
 
     await clearPageActionCheckpoint('run-11');
     expect(await getPageActionCheckpoint('run-11')).toBeNull();
+  });
+
+  it('drops records with an unknown checkpoint status at the boundary', async () => {
+    await expect(
+      savePageActionCheckpoint({ runId: 'run-bogus', status: 'bogus_status', profileId: 'p1' })
+    ).rejects.toThrow();
+    await savePageActionCheckpoint({ runId: 'run-valid', status: 'paused', profileId: 'p1' });
+
+    expect(await getPageActionCheckpoint('run-bogus')).toBeNull();
+    expect((await listPageActionCheckpoints()).map((record) => record.runId)).toEqual([
+      'run-valid',
+    ]);
   });
 });

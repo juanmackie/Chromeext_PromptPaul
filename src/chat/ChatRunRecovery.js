@@ -6,6 +6,7 @@
 import {
   clearPageActionCheckpoint,
   listPageActionCheckpoints,
+  UNCERTAIN_PAGE_ACTION_CHECKPOINT_STATUSES,
 } from '../utils/pageActionCheckpoint.js';
 import { isLiveRunStatus } from '../utils/runState.js';
 
@@ -265,7 +266,8 @@ export async function loadActRecovery() {
     ? null
     : checkpoints
         .filter((entry) => entry.runId !== activeRunId)
-        .filter((entry) => ['in_flight', 'uncertain_delivery', 'paused'].includes(entry.status))
+        // Status validity is guaranteed by normalizeRecord at the storage
+        // boundary; no second status filter here.
         .sort((left, right) => Number(right.savedAt || 0) - Number(left.savedAt || 0))[0] || null;
   if (!recovery && !checkpoint) return null;
   return { ...(recovery || {}), checkpoint };
@@ -311,7 +313,7 @@ function renderMissionCard(chatArea, mission, onResume) {
     ['pending', 'in_progress'].includes(goal?.status)
   ).length;
   const uncertain =
-    ['in_flight', 'uncertain_delivery'].includes(mission.status) ||
+    UNCERTAIN_PAGE_ACTION_CHECKPOINT_STATUSES.includes(mission.status) ||
     ['in_flight', 'delivered_unverified'].includes(mission.receipt?.disposition);
   const next = selectActRecoveryOutcome({
     status: 'paused',

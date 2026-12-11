@@ -21,6 +21,27 @@ export const PAGE_ACTION_CHECKPOINT_CAPS = Object.freeze({
   maxInstructionChars: 2_000,
 });
 
+/**
+ * The only checkpoint phases writers may persist. `in_flight` = mutation
+ * dispatched, verdict unknown; `uncertain_delivery` = delivered but
+ * unverified; `paused` = finished run kept as a resumable mission.
+ * Records with any other status are dropped at the normalize boundary
+ * (same precedent as missing runId / expired TTL): they were never
+ * visible to recovery, yet `getPageActionCheckpoint` would return them
+ * to the resume path.
+ */
+export const PAGE_ACTION_CHECKPOINT_STATUSES = Object.freeze([
+  'in_flight',
+  'uncertain_delivery',
+  'paused',
+]);
+
+/** Phases where a page mutation may have applied unverified. */
+export const UNCERTAIN_PAGE_ACTION_CHECKPOINT_STATUSES = Object.freeze([
+  'in_flight',
+  'uncertain_delivery',
+]);
+
 const SENSITIVE_CHECKPOINT_TEXT =
   /password|passcode|one[-_ ]?time|otp|2fa|secret|api[-_ ]?key|access[-_ ]?token|credential|payment|credit\s+card|debit\s+card|card\s+number|cvv|cvc|ssn|social security|recovery\s+(?:code|key)|backup\s+code/i;
 
@@ -99,6 +120,7 @@ function storageSet(value) {
 function normalizeRecord(record = {}) {
   const runId = capPageText(record.runId, 128);
   if (!runId) return null;
+  if (!PAGE_ACTION_CHECKPOINT_STATUSES.includes(capPageText(record.status, 32))) return null;
   const planner = record.planner && typeof record.planner === 'object' ? record.planner : null;
   const subGoals = Array.isArray(planner?.subGoals)
     ? planner.subGoals.slice(0, PAGE_ACTION_CHECKPOINT_CAPS.maxGoals).map((goal) => ({
