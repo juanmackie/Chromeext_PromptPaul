@@ -38,10 +38,12 @@ describe('web search tool offering', () => {
     const toolsFor = async (webSearch) =>
       (await orch._buildTools({ config: {}, webSearch })).map((tool) => tool.function?.name);
 
-    expect(await toolsFor({ enabled: false, attempts: 0 })).not.toContain('web_search');
-    expect(await toolsFor({ enabled: true, attempts: 0 })).toContain('web_search');
-    expect(await toolsFor({ enabled: true, attempted: true })).not.toContain('web_search');
-    expect(await toolsFor({ enabled: true, failed: true })).not.toContain('web_search');
+    expect(await toolsFor({ enabled: false, attempts: 0, outcome: 'idle' })).not.toContain(
+      'web_search'
+    );
+    expect(await toolsFor({ enabled: true, attempts: 0, outcome: 'idle' })).toContain('web_search');
+    expect(await toolsFor({ enabled: true, outcome: 'searching' })).not.toContain('web_search');
+    expect(await toolsFor({ enabled: true, outcome: 'failed' })).not.toContain('web_search');
   });
 
   it('keeps web_search optional across auto, none, and specific user-tool choices', async () => {
@@ -68,7 +70,7 @@ describe('web search tool offering', () => {
     expect((await orch._buildTools(noneRun)).map((tool) => tool.function.name)).toEqual([
       'web_search',
     ]);
-    noneRun.webSearch.attempted = true;
+    noneRun.webSearch.outcome = 'searching';
     expect(await orch._buildTools(noneRun)).toEqual([]);
     expect(orch._getEffectiveToolChoice(noneRun)).toBe('none');
 
@@ -125,7 +127,7 @@ describe('web search budget and errors', () => {
     const run = {
       id: 'r1',
       config: { apiKey: 'test-key' },
-      webSearch: { sources: [], failed: false, ...webSearch },
+      webSearch: { sources: [], outcome: 'idle', ...webSearch },
       abortController: new AbortController(),
     };
     orch.activeRuns.set(run.id, run);
@@ -157,7 +159,7 @@ describe('web search budget and errors', () => {
     const second = await orch.executeTool(runId, toolCall('search-2'));
 
     expect(first.result.error).toBe('WEB_SEARCH_ERROR');
-    expect(run.webSearch.failed).toBe(true);
+    expect(run.webSearch.outcome).toBe('failed');
     expect(second.result.error).toBe('WEB_SEARCH_ALREADY_USED');
   });
 
@@ -172,9 +174,7 @@ describe('web search budget and errors', () => {
 
     expect(result.result.error).toBe('WEB_SEARCH_NO_RESULTS');
     expect(run.webSearch).toMatchObject({
-      attempted: true,
       attempts: 1,
-      failed: true,
       outcome: 'no_results',
     });
     expect(orch._getEffectiveToolChoice(run)).toBe('none');
