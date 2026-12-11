@@ -10,9 +10,11 @@ Prompt Paul is a Manifest V3 Chrome extension with three main surfaces:
 
 ### Capability Ownership and Imports
 
-The current source tree has application areas in `chat/`, `options/`, and
-`orchestrator/`, plus shared modules in `utils/` and `prompts.js`. Root entry
-points compose these modules. The structural runner checks imports under
+The current source tree has application areas in `chat/`, `options/`,
+`orchestrator/`, and `background/` (the composition/message-handler layer),
+plus shared modules in `utils/` and `prompts.js`. Root entry
+points compose these modules. The structural test
+(`tests/structuralImports.test.js`, run by `npm run validate`) checks imports under
 `src/`: application areas cannot import one another; shared modules cannot
 depend on application or capability areas; capability modules cannot import
 application areas or other capabilities; and application areas import a
