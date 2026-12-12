@@ -285,7 +285,7 @@ describe('pageActionCheckpoint', () => {
     ]);
   });
 
-  it('retains an unverified delivery checkpoint until a later inspection', async () => {
+  it('settles an unverified delivery checkpoint to paused on a later inspection', async () => {
     const orchestrator = new RunOrchestrator(createSkillManager(), {
       pageActionPolicyProvider: async () => true,
       pageActionExecutor: async (_tabId, actionName) => ({
@@ -326,7 +326,15 @@ describe('pageActionCheckpoint', () => {
       id: 'state-after-uncertain',
       function: { name: 'page_get_state', arguments: '{}' },
     });
-    expect(await getPageActionCheckpoint(runId)).toBeNull();
+    // The inspection settles the delivery uncertainty (status becomes
+    // paused) but must not delete the mid-run record: a worker death before
+    // the terminal decision would otherwise lose the mission. Termination
+    // makes the final keep/clear decision.
+    expect(await getPageActionCheckpoint(runId)).toMatchObject({
+      runId,
+      status: 'paused',
+      actionName: 'page_click',
+    });
   });
 
   it('drops mission records after the durable retention window', async () => {
@@ -493,6 +501,19 @@ describe('pageActionCheckpoint', () => {
             subGoals: [{ description: 'Writer step', status: 'in_progress', attemptCount: 2 }],
           },
         },
+        {
+          runId: 'run-stored-attempts-both',
+          status: 'paused',
+          savedAt,
+          planner: {
+            active: true,
+            // Both fields present with different values: keep the larger
+            // count instead of discarding attempts behind a zero attemptCount.
+            subGoals: [
+              { description: 'Both step', status: 'in_progress', attemptCount: 0, attempts: 3 },
+            ],
+          },
+        },
       ],
     };
     installCheckpointStorage(storageData);
@@ -504,5 +525,8 @@ describe('pageActionCheckpoint', () => {
     expect(
       (await getPageActionCheckpoint('run-stored-attempt-count')).planner.subGoals[0].attempts
     ).toBe(2);
+    expect(
+      (await getPageActionCheckpoint('run-stored-attempts-both')).planner.subGoals[0].attempts
+    ).toBe(3);
   });
 });

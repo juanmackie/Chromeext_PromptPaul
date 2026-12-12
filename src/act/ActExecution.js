@@ -56,6 +56,7 @@ import { buildIndexedPageRegions, diffPageActionSnapshots } from '../utils/pageA
 import { recordDevDiagnostic } from '../utils/devDiagnostics.js';
 import {
   clearPageActionCheckpoint,
+  getPageActionCheckpoint,
   savePageActionCheckpoint,
 } from '../utils/pageActionCheckpoint.js';
 import { getPageActionSiteOrigin } from '../utils/pageActionSitePolicies.js';
@@ -181,11 +182,15 @@ export class ActExecutionMethods {
     if (!run?.id) return;
     if (actionName === 'page_get_state') {
       // A fresh inspection settles only the prior action's uncertainty; it
-      // does not finish the mission. While work remains, re-save the mission
-      // as paused (with any unknown delivery still explicit) so a worker
-      // restart can still resume it explicitly instead of losing it here.
-      if (this._shouldKeepActMission(run)) {
-        await this._saveActMissionSnapshot(run);
+      // does not finish the mission. Re-save it as paused (with any unknown
+      // delivery still explicit) whenever a record already exists for this
+      // run or work remains, so a worker restart can still resume it
+      // explicitly instead of losing it here. _shouldKeepActMission alone
+      // is not enough: for a non-planner run it flips false once this very
+      // inspection reverifies the prior action, mid-run.
+      const existing = await getPageActionCheckpoint(run.id);
+      if (existing || this._shouldKeepActMission(run)) {
+        await this._saveActMissionSnapshot(run, existing);
       } else {
         await clearPageActionCheckpoint(run.id);
       }
@@ -237,15 +242,21 @@ export class ActExecutionMethods {
    * @param {object} run
    * @returns {Promise<object>}
    */
-  _saveActMissionSnapshot(run) {
+  _saveActMissionSnapshot(run, checkpointHint = null) {
     const recovery = run.pageActions.recoveryCheckpoint;
     return savePageActionCheckpoint(
       this._buildActMissionRecord(run, {
         status: 'paused',
         outcome: run.pageActions.actOutcome,
         // Keep an unknown prior delivery explicit on a resumed run whose
-        // fresh inspection has no receipt of its own yet.
-        ...(recovery ? { actionName: recovery.actionName, toolCallId: recovery.toolCallId } : {}),
+        // fresh inspection has no receipt of its own yet. A mid-run re-save
+        // also preserves the action identity of the record it replaces.
+        ...(recovery || checkpointHint
+          ? {
+              actionName: recovery?.actionName || checkpointHint?.actionName,
+              toolCallId: recovery?.toolCallId || checkpointHint?.toolCallId,
+            }
+          : {}),
         receipt:
           run.pageActions.lastActionReceipt ||
           (recovery

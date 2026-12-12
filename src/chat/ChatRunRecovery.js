@@ -412,10 +412,12 @@ function renderMissionCard(chatArea, mission, onResume, onSettled) {
   actions.className = 'message-actions';
   const resume = document.createElement('button');
   resume.type = 'button';
+  resume.dataset.action = 'resume';
   resume.className = 'btn btn-primary btn-sm';
   resume.textContent = uncertain ? 'Resume safely' : 'Resume task';
   const discard = document.createElement('button');
   discard.type = 'button';
+  discard.dataset.action = 'discard';
   discard.className = 'btn btn-outline-secondary btn-sm';
   discard.textContent = 'Discard';
   resume.addEventListener('click', async () => {
@@ -468,11 +470,24 @@ function renderMissionCard(chatArea, mission, onResume, onSettled) {
  */
 export function renderMissionCards(chatArea, missions, onResume, onSettled) {
   if (!chatArea) return [];
+  // Rebuilding every card would drop keyboard focus (e.g. discarding one
+  // mission). Remember the focused mission/action and restore it after.
+  const active = chatArea.ownerDocument?.activeElement;
+  const focusedAction = active?.dataset?.action || null;
+  const focusedMission =
+    active?.dataset?.actMission ||
+    active?.closest?.('[data-act-mission]')?.dataset?.actMission ||
+    null;
   chatArea.querySelectorAll('[data-act-mission]').forEach((card) => card.remove());
   const list = Array.isArray(missions) ? missions.filter(Boolean) : [];
-  return list
+  const cards = list
     .map((mission) => renderMissionCard(chatArea, mission, onResume, onSettled))
     .filter(Boolean);
+  if (focusedMission && focusedAction) {
+    const card = cards.find((entry) => entry.dataset.actMission === focusedMission);
+    card?.querySelector(`[data-action="${focusedAction}"]`)?.focus?.();
+  }
+  return cards;
 }
 
 /**

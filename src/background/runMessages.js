@@ -118,6 +118,11 @@ export function handleRunMessage(request, sender, dependencies) {
         if (!checkpoint.profileId) {
           throw new Error('The Act mission is missing its saved connection.');
         }
+        // A mission whose run is still live (e.g. a mid-run paused snapshot)
+        // must not be resumed as a second concurrent run.
+        if (runOrchestrator?.activeRuns?.has(checkpointRunId)) {
+          throw new Error('This Act mission is already running.');
+        }
         // Bind the resumed run to the mission's exact saved page. When that
         // tab is gone, never silently retarget the panel's active tab: that
         // could inspect/write a different task's page. Only legacy records

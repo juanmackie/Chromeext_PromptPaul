@@ -922,6 +922,10 @@ describe('RunOrchestrator page actions', () => {
     orch._terminateRun(runId, { type: 'error', error: 'boom' });
 
     expect(clearCalls).toHaveLength(1);
+    // A kept mission defers the terminal sequence until its record is
+    // durable; flush it before asserting emit/unregister.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(events.some((event) => event.type === 'error')).toBe(true);
     expect(orch.activeRuns.has(runId)).toBe(false);
   });
@@ -1229,6 +1233,44 @@ describe('RunOrchestrator page actions', () => {
     resetPageActionCheckpointsForTests();
   });
 
+  it('keeps a non-planner mission after a settled fresh inspection', async () => {
+    resetPageActionCheckpointsForTests();
+    await savePageActionCheckpoint({
+      runId: 'mission-no-planner',
+      status: 'uncertain_delivery',
+      sourceTabId: 7,
+      targetTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      instruction: 'Fill the public form',
+      actionName: 'page_click',
+      toolCallId: 'click-1',
+      receipt: { disposition: 'delivered_unverified', evidence: { kind: 'snapshot_changed' } },
+    });
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async () => ({ success: true, snapshot: makeSnapshot() }),
+    });
+    orch._emitEvent = () => {};
+    const checkpoint = await getPageActionCheckpoint('mission-no-planner');
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: checkpoint.instruction }],
+      actCheckpoint: checkpoint,
+    });
+    // Non-planner run: _shouldKeepActMission is false once the inspection
+    // reverifies the prior action, but the mission record must survive.
+    orch.activeRuns.get(runId).pageActions.planner = { active: false, subGoals: [] };
+
+    await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
+
+    expect(await getPageActionCheckpoint(runId)).toMatchObject({ runId, status: 'paused' });
+    resetPageActionCheckpointsForTests();
+  });
+
   it('propagates a failed successor checkpoint write so the predecessor mission survives', async () => {
     resetPageActionCheckpointsForTests();
     await savePageActionCheckpoint({
@@ -1314,16 +1356,24 @@ describe('RunOrchestrator page actions', () => {
       ],
     };
 
+    const progressBefore = events.filter(
+      (event) => event.type === 'page_task_progress'
+    ).length;
     orch._terminateRun(runId, { type: 'complete' });
-    const advertisedEarly = events.filter((event) => event.type === 'page_task_progress').at(-1)
-      ?.outcome.hasMission;
-    expect(advertisedEarly).toBe(false);
+    // Nothing terminal is emitted before the record is durable, and the run
+    // stays registered so the sequence is journaled in order.
+    expect(events.filter((event) => event.type === 'page_task_progress')).toHaveLength(
+      progressBefore
+    );
+    expect(orch.activeRuns.has(runId)).toBe(true);
 
     await new Promise((resolve) => setTimeout(resolve, 0));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const advertisedLater = events.filter((event) => event.type === 'page_task_progress').at(-1)
-      ?.outcome.hasMission;
-    expect(advertisedLater).toBe(true);
+    const progressEvents = events.filter((event) => event.type === 'page_task_progress');
+    expect(progressEvents.at(-1)?.outcome.hasMission).toBe(true);
+    const terminalIndex = events.findIndex((event) => event.type === 'complete');
+    expect(events.indexOf(progressEvents.at(-1))).toBeLessThan(terminalIndex);
+    expect(orch.activeRuns.has(runId)).toBe(false);
     expect(await listPageActionCheckpoints()).toMatchObject([{ runId, status: 'paused' }]);
     resetPageActionCheckpointsForTests();
   });

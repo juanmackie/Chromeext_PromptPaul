@@ -128,38 +128,41 @@ function isDuplicateSummaryCandidate(action) {
 }
 
 /**
- * Pick the visible row from the full context set. With no distinctive
- * site-primary action the row is the plain first-`limit` slice, exactly as
- * before. Otherwise distinctive site primaries lead, the first
- * site-primary summary is the single summary variant kept visible, and
- * later duplicate summaries are deferred (filling back only if slots
- * remain). Deferred actions are the complement returned as overflow.
+ * Pick the visible row from the full context set as indices into it, so the
+ * quick/overflow partition is exact even if a caller rebuilds descriptor
+ * objects between the two calls. With no distinctive site-primary action
+ * the row is the plain first-`limit` slice, exactly as before. Otherwise
+ * distinctive site primaries lead, the first site-primary summary is the
+ * single summary variant kept visible, and later duplicate summaries are
+ * deferred (filling back only if slots remain).
  * @param {Array} all - Full descriptor list from getContextActions().
  * @param {number} limit - Max actions in the row.
- * @returns {Array} Visible descriptors, at most `limit`.
+ * @returns {Array<number>} Visible indices, at most `limit`.
  */
-function selectVisibleActions(all, limit) {
+function selectVisibleIndices(all, limit) {
   const cap = Math.max(0, limit);
-  if (!all.some(isDistinctiveSitePrimary)) return all.slice(0, cap);
+  if (!all.some(isDistinctiveSitePrimary)) return all.map((_, index) => index).slice(0, cap);
   const visible = [];
   const seen = new Set();
-  const take = (action) => {
-    if (action && !seen.has(action) && visible.length < cap) {
-      seen.add(action);
-      visible.push(action);
+  const take = (index) => {
+    if (index != null && index >= 0 && !seen.has(index) && visible.length < cap) {
+      seen.add(index);
+      visible.push(index);
     }
   };
-  for (const action of all) if (isDistinctiveSitePrimary(action)) take(action);
-  take(all.find((action) => isSitePrimary(action) && isSummaryIntent(action)));
-  let hasSummary = visible.some((action) => isDuplicateSummaryCandidate(action));
-  for (const action of all) {
-    if (seen.has(action)) continue;
-    if (hasSummary && isDuplicateSummaryCandidate(action)) continue;
-    take(action);
+  all.forEach((action, index) => {
+    if (isDistinctiveSitePrimary(action)) take(index);
+  });
+  take(all.findIndex((action) => isSitePrimary(action) && isSummaryIntent(action)));
+  let hasSummary = visible.some((index) => isDuplicateSummaryCandidate(all[index]));
+  all.forEach((action, index) => {
+    if (seen.has(index)) return;
+    if (hasSummary && isDuplicateSummaryCandidate(action)) return;
+    take(index);
     if (isDuplicateSummaryCandidate(action)) hasSummary = true;
-  }
+  });
   // Slots still open (e.g. a generous limit): deferred duplicates fill them.
-  for (const action of all) take(action);
+  all.forEach((_, index) => take(index));
   return visible;
 }
 
@@ -167,14 +170,15 @@ function selectVisibleActions(all, limit) {
  * Quick-action descriptors shown directly in the row, capped so the compact
  * row stays at or under MAX_VISIBLE_ACTIONS. Distinctive site-primary
  * actions lead the row when present; duplicate summary variants are
- * deferred to overflow (see selectVisibleActions).
+ * deferred to overflow (see selectVisibleIndices).
  * @param {Object} state - Context state from getContextState().
  * @param {Array} [siteActions] - Site-suggestion descriptors.
  * @param {number} [limit] - Max actions in the row (default MAX_VISIBLE_ACTIONS).
  * @returns {Array} Quick-action descriptors for the row.
  */
 export function getQuickActions(state, siteActions = [], limit = MAX_VISIBLE_ACTIONS) {
-  return selectVisibleActions(getContextActions(state, siteActions), limit);
+  const all = getContextActions(state, siteActions);
+  return selectVisibleIndices(all, limit).map((index) => all[index]);
 }
 
 /**
@@ -188,8 +192,8 @@ export function getQuickActions(state, siteActions = [], limit = MAX_VISIBLE_ACT
  */
 export function getOverflowActions(state, siteActions = [], limit = MAX_VISIBLE_ACTIONS) {
   const all = getContextActions(state, siteActions);
-  const visible = new Set(selectVisibleActions(all, limit));
-  return all.filter((action) => !visible.has(action));
+  const visible = new Set(selectVisibleIndices(all, limit));
+  return all.filter((_, index) => !visible.has(index));
 }
 
 /**

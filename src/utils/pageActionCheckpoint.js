@@ -133,7 +133,14 @@ function normalizeRecord(record = {}) {
           goal?.blockReason,
           PAGE_ACTION_CHECKPOINT_CAPS.maxGoalChars
         ),
-        attempts: Math.max(0, Math.floor(Number(goal?.attemptCount ?? goal?.attempts) || 0)),
+        // Accept both field names (live writers used attemptCount, stored
+        // records write attempts); when both are present keep the larger
+        // count rather than discarding one field's data.
+        attempts: Math.max(
+          0,
+          Math.floor(Number(goal?.attemptCount) || 0),
+          Math.floor(Number(goal?.attempts) || 0)
+        ),
         completionEvidence:
           goal?.completionEvidence && typeof goal.completionEvidence === 'object'
             ? {

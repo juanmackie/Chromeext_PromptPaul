@@ -337,6 +337,18 @@ class RunOrchestrator {
       outcome: null,
       savedAt: Date.now(),
     });
+    // The successor is durable, so the predecessor record can go now instead
+    // of leaving both missions resumable until the caller clears it. A
+    // failed clear only duplicates (never loses) the mission; keep going.
+    if (checkpoint.runId && checkpoint.runId !== run.id) {
+      try {
+        await clearPageActionCheckpoint(checkpoint.runId);
+      } catch (error) {
+        console.warn(
+          `[Orchestrator] Could not clear predecessor Act mission ${checkpoint.runId}: ${error.message}`
+        );
+      }
+    }
   }
 
   /**
@@ -1153,6 +1165,10 @@ class RunOrchestrator {
   _terminateRun(runId, event, { abortSignal = false, run: providedRun = null } = {}) {
     const run = providedRun || this.activeRuns.get(runId);
     if (!run) return;
+    // Termination is idempotent: a deferred kept-mission save must not let a
+    // second terminate call emit a duplicate terminal/progress sequence.
+    if (run._terminationStarted) return;
+    run._terminationStarted = true;
     let keepMission = false;
     if (event.type !== 'complete') this._invalidateAnswerCards(run);
     if (run.pageActions?.enabled) {
@@ -1261,33 +1277,42 @@ class RunOrchestrator {
         () => {}
       );
     }
-    // Emit a terminal Act progress event so the readable card reflects the
-    // final task state on the same ordered sequence just before completion.
-    if (run.pageActions?.enabled) this._emitPageTaskProgress(run);
-    this._emitEvent(runId, event);
-    // Keep the mission record when work remains; otherwise clear it. The
-    // record holds bounded metadata only and expires on its own.
-    const checkpointWork = keepMission
-      ? this._saveActMissionSnapshot(run)
-      : clearPageActionCheckpoint(runId);
-    void Promise.resolve(checkpointWork)
+    // Terminal emits and cleanup happen together, while the run is still
+    // registered, so the ordered stream/journal carries them. A kept mission
+    // is saved first and advertised (missionAvailable) only once durable;
+    // emitting the correction after unregistering would be dropped by the
+    // panel's ownership gate and never journaled.
+    const finishTermination = () => {
+      if (run.pageActions?.enabled) this._emitPageTaskProgress(run);
+      this._emitEvent(runId, event);
+      this._cleanupToolExecutions(runId);
+      this.pageTabRunDisposer?.(runId);
+      if (run.config?.provider === 'hermes') {
+        const profileId = String(run.config.profileId || '');
+        if (this.hermesProfileRuns.get(profileId) === runId) {
+          this.hermesProfileRuns.delete(profileId);
+        }
+      }
+      if (this.activeRuns.has(runId)) this.activeRuns.delete(runId);
+    };
+    if (!keepMission) {
+      // No mission to keep: clear any record immediately, without delaying
+      // the terminal sequence. The record is bounded metadata only.
+      void Promise.resolve(clearPageActionCheckpoint(runId)).catch((error) =>
+        console.warn(`[Orchestrator] Could not update Act mission record: ${error.message}`)
+      );
+      finishTermination();
+      return;
+    }
+    Promise.resolve()
+      .then(() => this._saveActMissionSnapshot(run))
       .then(() => {
-        if (!keepMission) return;
         run.pageActions.missionAvailable = true;
-        this._emitPageTaskProgress(run);
       })
       .catch((error) =>
         console.warn(`[Orchestrator] Could not update Act mission record: ${error.message}`)
-      );
-    this._cleanupToolExecutions(runId);
-    this.pageTabRunDisposer?.(runId);
-    if (run.config?.provider === 'hermes') {
-      const profileId = String(run.config.profileId || '');
-      if (this.hermesProfileRuns.get(profileId) === runId) {
-        this.hermesProfileRuns.delete(profileId);
-      }
-    }
-    if (this.activeRuns.has(runId)) this.activeRuns.delete(runId);
+      )
+      .finally(() => finishTermination());
   }
 
   /**

@@ -172,6 +172,10 @@ describe('Model-maintained Act checklist', () => {
       Object.assign(run.pageActions, state);
       run.accumulatedText = 'Everything is done.';
       await orchestrator._finalizeTextResponse(run);
+      // A kept mission's terminal sequence emits only after its record is
+      // durable, so flush the deferred termination before reading events.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(
         orchestrator._emitEvent.mock.calls
           .map(([, event]) => event)
