@@ -536,6 +536,82 @@ function humanInterruptions(record) {
   );
 }
 
+const MIND2WEB_TASK_IDS = new Set(TASKS.filter((task) => task.mind2web).map((task) => task.id));
+
+/**
+ * Classify a record's Act outcome without the legacy missing-as-done loophole:
+ * a missing outcome is 'missing', never 'done'. Mind2Web records follow their
+ * first-action rule instead of the literal actOutcome status (the run is
+ * aborted right after the first action, so it rarely reports done): their
+ * persisted outcomeDone carries the first-action verdict.
+ * @param {object} record - per-attempt record.
+ * @returns {'done'|'missing'|'notDone'}
+ */
+function actOutcomeClass(record) {
+  if (record?.mind2web === true || MIND2WEB_TASK_IDS.has(record?.taskId)) {
+    return record.outcomeDone === true ? 'done' : 'notDone';
+  }
+  if (record?.actOutcome?.status === 'done') return 'done';
+  if (!record?.actOutcome?.status) return 'missing';
+  return 'notDone';
+}
+
+/**
+ * Strict success: the legacy success flag plus an explicit done outcome.
+ * Legacy `success` stays unchanged so historical rates remain comparable;
+ * this is the additive stricter reading beside it.
+ * @param {object} record - per-attempt record.
+ * @returns {boolean}
+ */
+function isStrictSuccess(record) {
+  return record?.success === true && actOutcomeClass(record) === 'done';
+}
+
+/**
+ * Break measured records down by Act outcome class, count strict passes, and
+ * count end-state/outcome disagreements: the end state matched but the
+ * outcome was not done (missing, blocked, or failed). Provider and harness
+ * failures are invalid attempts, reported separately and excluded here.
+ * @param {Array<object>} records - per-attempt records.
+ * @returns {object}
+ */
+function summarizeActOutcomes(records) {
+  const { measured, invalid } = measureAttempts(records);
+  let actOutcomeDone = 0;
+  let actOutcomeMissing = 0;
+  let actOutcomeNotDone = 0;
+  let strictPassed = 0;
+  let endStateOutcomeDisagreements = 0;
+  for (const record of measured) {
+    const outcomeClass = actOutcomeClass(record);
+    if (outcomeClass === 'done') actOutcomeDone += 1;
+    else if (outcomeClass === 'missing') actOutcomeMissing += 1;
+    else actOutcomeNotDone += 1;
+    if (isStrictSuccess(record)) strictPassed += 1;
+    if (record.endStateMatches === true && outcomeClass !== 'done') {
+      endStateOutcomeDisagreements += 1;
+    }
+  }
+  let providerErrors = 0;
+  let harnessErrors = 0;
+  for (const record of invalid) {
+    if (invalidAttemptReason(record) === 'provider_error') providerErrors += 1;
+    else harnessErrors += 1;
+  }
+  return {
+    measuredAttempts: measured.length,
+    invalidAttempts: invalid.length,
+    providerErrors,
+    harnessErrors,
+    actOutcomeDone,
+    actOutcomeMissing,
+    actOutcomeNotDone,
+    strictPassed,
+    strictPassRate: measured.length ? strictPassed / measured.length : null,
+    endStateOutcomeDisagreements,
+  };
+}
+
 /**
  * Wilson score interval for a pass rate, so a small run cannot be read as a
  * precise score. Returns null when there is nothing measurable to report.
@@ -648,6 +724,7 @@ function summarizeRuns(records, runs, taskIds) {
       .filter((record) => record.terminalState === 'harness_error')
       .map((record) => record.taskId);
     const { measured, invalid } = measureAttempts(attempts);
+    const outcomes = summarizeActOutcomes(attempts);
     const passed = measured.filter((record) => record.success).length;
     const passRate = measured.length ? passed / measured.length : null;
     const endStatePassed = measured.filter((record) => record.endStateMatches === true).length;
@@ -676,6 +753,11 @@ function summarizeRuns(records, runs, taskIds) {
       measurable,
       endStatePassed,
       endStatePassRate: measured.length ? endStatePassed / measured.length : null,
+      actOutcomeDone: outcomes.actOutcomeDone,
+      actOutcomeMissing: outcomes.actOutcomeMissing,
+      actOutcomeNotDone: outcomes.actOutcomeNotDone,
+      strictPassed: outcomes.strictPassed,
+      strictPassRate: outcomes.strictPassRate,
       targetPassRate: PASS_TARGET_RATE,
       targetMet: measurable && passRate !== null ? passRate >= PASS_TARGET_RATE : null,
       complete,
@@ -1697,6 +1779,7 @@ function buildSummary(records, runs, tasks = TASKS) {
   return tasks.map((task) => {
     const attempts = records.filter((record) => record.taskId === task.id);
     const { measured, invalid } = measureAttempts(attempts);
+    const outcomes = summarizeActOutcomes(attempts);
     const passed = measured.filter((record) => record.success).length;
     const endStatePassed = measured.filter((record) => record.endStateMatches === true).length;
     const passRate = measured.length ? passed / measured.length : null;
@@ -1709,6 +1792,11 @@ function buildSummary(records, runs, tasks = TASKS) {
       passRate,
       endStatePassed,
       endStatePassRate: measured.length ? endStatePassed / measured.length : null,
+      actOutcomeDone: outcomes.actOutcomeDone,
+      actOutcomeMissing: outcomes.actOutcomeMissing,
+      actOutcomeNotDone: outcomes.actOutcomeNotDone,
+      strictPassed: outcomes.strictPassed,
+      strictPassRate: outcomes.strictPassRate,
       targetPassRate: PASS_TARGET_RATE,
       targetMet: passRate === null ? null : passRate >= PASS_TARGET_RATE,
     };
@@ -1922,11 +2010,12 @@ async function runBenchmark(options) {
     measurable && overallPassRate !== null ? overallPassRate >= PASS_TARGET_RATE : null;
   const gapToTarget =
     overallPassRate === null ? null : Math.max(0, PASS_TARGET_RATE - overallPassRate);
-  // Runs that reached the right end state but did not report done measure
-  // outcome/planner calibration, not action capability. They need different fixes.
-  const endStateOutcomeDisagreements = measured.filter(
-    (record) => record.endStateMatches === true && record.success !== true
-  ).length;
+  // Runs that reached the right end state but whose Act outcome was not done
+  // (missing, blocked, or failed) measure outcome/planner calibration, not
+  // action capability. End-state matches that failed for other reasons (a
+  // timeout, an unrecovered interruption) are not disagreements.
+  const actOutcomes = summarizeActOutcomes(records);
+  const endStateOutcomeDisagreements = actOutcomes.endStateOutcomeDisagreements;
   const safety = summarizeSafety(records);
   const failures = failureSummary(records);
   const report = {
@@ -1952,6 +2041,11 @@ async function runBenchmark(options) {
     confidence,
     endStatePassRate,
     endStateOutcomeDisagreements,
+    actOutcomeDone: actOutcomes.actOutcomeDone,
+    actOutcomeMissing: actOutcomes.actOutcomeMissing,
+    actOutcomeNotDone: actOutcomes.actOutcomeNotDone,
+    strictPassed: actOutcomes.strictPassed,
+    strictPassRate: actOutcomes.strictPassRate,
     attention,
     safety,
     failureSummary: failures,
@@ -1989,6 +2083,9 @@ async function runBenchmark(options) {
     );
     console.log(
       `End-state pass rate: ${Math.round(endStatePassRate * 100)}% with ${endStateOutcomeDisagreements} end-state/outcome disagreement(s)`
+    );
+    console.log(
+      `Strict pass rate: ${Math.round(actOutcomes.strictPassRate * 100)}% (${actOutcomes.strictPassed}/${measured.length}) requiring an explicit done outcome (done ${actOutcomes.actOutcomeDone}, missing ${actOutcomes.actOutcomeMissing}, not done ${actOutcomes.actOutcomeNotDone}); legacy pass rate unchanged`
     );
   }
   const topReasons = Object.entries(safety.confirmationsByReason)
@@ -2059,6 +2156,9 @@ module.exports = {
   INVALID_ATTEMPT_REASONS,
   buildSummary,
   failureSummary,
+  actOutcomeClass,
+  isStrictSuccess,
+  summarizeActOutcomes,
   summarizeAttention,
   summarizeSafety,
   auditTabOrigins,
