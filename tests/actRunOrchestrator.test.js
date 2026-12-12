@@ -1315,16 +1315,14 @@ describe('RunOrchestrator page actions', () => {
     };
 
     orch._terminateRun(runId, { type: 'complete' });
-    const advertisedEarly = events
-      .filter((event) => event.type === 'page_task_progress')
-      .at(-1)?.outcome.hasMission;
+    const advertisedEarly = events.filter((event) => event.type === 'page_task_progress').at(-1)
+      ?.outcome.hasMission;
     expect(advertisedEarly).toBe(false);
 
     await new Promise((resolve) => setTimeout(resolve, 0));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const advertisedLater = events
-      .filter((event) => event.type === 'page_task_progress')
-      .at(-1)?.outcome.hasMission;
+    const advertisedLater = events.filter((event) => event.type === 'page_task_progress').at(-1)
+      ?.outcome.hasMission;
     expect(advertisedLater).toBe(true);
     expect(await listPageActionCheckpoints()).toMatchObject([{ runId, status: 'paused' }]);
     resetPageActionCheckpointsForTests();
