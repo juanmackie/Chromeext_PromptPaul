@@ -8,7 +8,17 @@ import {
   shouldGateActRetry,
   selectActRecoveryOutcome,
   inspectRunLiveness,
+  loadActRecovery,
+  loadSelectedActCheckpoint,
+  resolveActMissionRunId,
+  restoreRunJournal,
 } from '../src/chat/ChatRunRecovery.js';
+import {
+  clearPageActionCheckpoint,
+  listPageActionCheckpoints,
+  resetPageActionCheckpointsForTests,
+  savePageActionCheckpoint,
+} from '../src/utils/pageActionCheckpoint.js';
 
 vi.mock('../loadingManager.js', () => ({
   loadingManager: {
@@ -171,6 +181,208 @@ describe('run liveness inspection', () => {
 
     stubChrome({ response: { success: false, error: 'not an extension page' } });
     await expect(inspectRunLiveness('run-1')).resolves.toEqual({ state: 'unknown', journal: null });
+  });
+});
+
+describe('Act mission inbox and exact recovery identity', () => {
+  const realDocument = globalThis.document;
+
+  afterEach(() => {
+    resetPageActionCheckpointsForTests();
+    globalThis.document = realDocument;
+    delete globalThis.chrome;
+  });
+
+  async function seedMission(runId, savedAt, instruction) {
+    await savePageActionCheckpoint({
+      runId,
+      sourceTabId: 12,
+      profileId: 'default',
+      instruction,
+      status: 'paused',
+      savedAt,
+      planner: {
+        active: true,
+        subGoals: [{ description: 'Finish step', status: 'pending' }],
+      },
+    });
+  }
+
+  async function seedOlderAndNewerMissions() {
+    delete globalThis.chrome;
+    resetPageActionCheckpointsForTests();
+    const now = Date.now();
+    await seedMission('mission-a', now - 60_000, 'Older mission A');
+    await seedMission('mission-b', now - 1_000, 'Newer mission B');
+  }
+
+  function makeFakeElement(tagName = 'div') {
+    const element = {
+      tagName: tagName.toUpperCase(),
+      className: '',
+      dataset: {},
+      children: [],
+      listeners: {},
+      attributes: {},
+      parent: null,
+      textContent: '',
+      disabled: false,
+      setAttribute(name, value) {
+        this.attributes[name] = value;
+      },
+      appendChild(child) {
+        child.parent = this;
+        this.children.push(child);
+        return child;
+      },
+      append(...children) {
+        children.forEach((child) => this.appendChild(child));
+      },
+      addEventListener(type, listener) {
+        (this.listeners[type] ||= []).push(listener);
+      },
+      remove() {
+        if (!this.parent) return;
+        const index = this.parent.children.indexOf(this);
+        if (index >= 0) this.parent.children.splice(index, 1);
+        this.parent = null;
+      },
+      querySelectorAll(selector) {
+        const matches = (node) => {
+          if (selector === '[data-act-mission]') return node.dataset?.actMission !== undefined;
+          if (selector === '[data-run-recovery]') return node.dataset?.runRecovery !== undefined;
+          return false;
+        };
+        const found = [];
+        const visit = (node) => {
+          for (const child of node.children || []) {
+            if (matches(child)) found.push(child);
+            visit(child);
+          }
+        };
+        visit(this);
+        return found;
+      },
+      querySelector(selector) {
+        return this.querySelectorAll(selector)[0] || null;
+      },
+    };
+    return element;
+  }
+
+  function installFakeDocument() {
+    globalThis.document = { createElement: (tag) => makeFakeElement(tag) };
+    return makeFakeElement('div');
+  }
+
+  function missionCards(chatArea) {
+    return chatArea.querySelectorAll('[data-act-mission]');
+  }
+
+  function findButton(card, label) {
+    const visit = (node) => {
+      if (node.textContent === label && node.listeners?.click?.[0]) return node;
+      for (const child of node.children || []) {
+        const found = visit(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    return visit(card);
+  }
+
+  it('returns every eligible checkpoint newest first, excluding only the active run pointer', async () => {
+    await seedOlderAndNewerMissions();
+
+    const recovery = await loadActRecovery();
+    expect(recovery.checkpoints.map((entry) => entry.runId)).toEqual(['mission-b', 'mission-a']);
+    expect(recovery.checkpoint.runId).toBe('mission-b');
+
+    // The active run is represented by its journal notice, so its own
+    // checkpoint is excluded while older missions remain eligible.
+    globalThis.chrome = {
+      storage: {
+        session: {
+          get: vi.fn(async () => ({
+            promptPaulActiveRunV1: { runId: 'mission-b', sourceTabId: 12 },
+          })),
+        },
+      },
+      runtime: {
+        sendMessage: vi.fn(async () => ({
+          success: true,
+          active: true,
+          journal: { runId: 'mission-b' },
+          ownerToken: 'owner-1',
+        })),
+      },
+    };
+    const withActive = await loadActRecovery();
+    expect(withActive.checkpoints.map((entry) => entry.runId)).toEqual(['mission-a']);
+  });
+
+  it('renders both missions and keeps the older one visible after discarding the newer one', async () => {
+    await seedOlderAndNewerMissions();
+    const chatArea = installFakeDocument();
+
+    await restoreRunJournal(
+      chatArea,
+      vi.fn(async () => {}),
+      vi.fn(),
+      vi.fn()
+    );
+    expect(missionCards(chatArea).map((card) => card.dataset.actMission)).toEqual([
+      'mission-b',
+      'mission-a',
+    ]);
+
+    const discardB = findButton(missionCards(chatArea)[0], 'Discard');
+    await discardB.listeners.click[0]();
+
+    expect((await listPageActionCheckpoints()).map((entry) => entry.runId)).toEqual(['mission-a']);
+    // No reload: the remaining mission is re-rendered immediately.
+    expect(missionCards(chatArea).map((card) => card.dataset.actMission)).toEqual(['mission-a']);
+  });
+
+  it('binds Resume to the clicked mission and refreshes the remaining missions', async () => {
+    await seedOlderAndNewerMissions();
+    const chatArea = installFakeDocument();
+    const onResume = vi.fn(async (mission) => {
+      // The background clears the resumed checkpoint before acknowledging.
+      await clearPageActionCheckpoint(mission.runId);
+    });
+
+    await restoreRunJournal(chatArea, onResume, vi.fn(), vi.fn());
+    const resumeB = findButton(missionCards(chatArea)[0], 'Resume task');
+    await resumeB.listeners.click[0]();
+
+    expect(onResume).toHaveBeenCalledWith(expect.objectContaining({ runId: 'mission-b' }));
+    expect(missionCards(chatArea).map((card) => card.dataset.actMission)).toEqual(['mission-a']);
+  });
+
+  it('resolves Re-inspect to the exact selected mission, never the latest checkpoint', async () => {
+    await seedOlderAndNewerMissions();
+
+    expect(resolveActMissionRunId({ runId: 'mission-a', unverified: true })).toBe('mission-a');
+    expect(resolveActMissionRunId(' mission-a ')).toBe('mission-a');
+    expect(resolveActMissionRunId({ checkpointRunId: 'mission-a' })).toBe('mission-a');
+    expect(resolveActMissionRunId(null)).toBe('');
+    expect(resolveActMissionRunId({ unverified: true })).toBe('');
+
+    // The older mission is selected even though mission-b is the latest record.
+    await expect(
+      loadSelectedActCheckpoint({ runId: 'mission-a', unverified: true })
+    ).resolves.toMatchObject({ runId: 'mission-a', instruction: 'Older mission A' });
+
+    // Without an established identity, or with a gone mission, selection fails
+    // explicitly instead of silently substituting the newest checkpoint.
+    await expect(loadSelectedActCheckpoint({ unverified: true })).rejects.toThrow(
+      /can't tell which Act task/i
+    );
+    await expect(loadSelectedActCheckpoint('')).rejects.toThrow(/can't tell which Act task/i);
+    await expect(loadSelectedActCheckpoint({ runId: 'mission-missing' })).rejects.toThrow(
+      /mission-missing.*no longer available/i
+    );
   });
 });
 

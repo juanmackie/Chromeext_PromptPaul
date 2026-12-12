@@ -258,19 +258,65 @@ export function renderRunRecoveryNotice(chatArea, recovery, onDismiss, onWatch, 
   return card;
 }
 
+/**
+ * Load the active-run journal (when any) plus every eligible durable Act
+ * mission, newest first. The checkpoint belonging to the still-active run
+ * is excluded here because that run is represented by the journal notice;
+ * every other saved mission remains eligible. `checkpoint` is kept as the
+ * newest record for existing callers; `checkpoints` carries all of them.
+ * @returns {Promise<object|null>}
+ */
 export async function loadActRecovery() {
   const recovery = await loadActiveRunJournal();
   const checkpoints = await listPageActionCheckpoints();
   const activeRunId = recovery?.active ? recovery?.pointer?.runId : null;
-  const checkpoint = recovery?.active
-    ? null
-    : checkpoints
-        .filter((entry) => entry.runId !== activeRunId)
-        // Status validity is guaranteed by normalizeRecord at the storage
-        // boundary; no second status filter here.
-        .sort((left, right) => Number(right.savedAt || 0) - Number(left.savedAt || 0))[0] || null;
-  if (!recovery && !checkpoint) return null;
-  return { ...(recovery || {}), checkpoint };
+  const eligible = checkpoints
+    .filter((entry) => entry.runId !== activeRunId)
+    // Status validity is guaranteed by normalizeRecord at the storage
+    // boundary; no second status filter here.
+    .sort((left, right) => Number(right.savedAt || 0) - Number(left.savedAt || 0));
+  if (!recovery && eligible.length === 0) return null;
+  return { ...(recovery || {}), checkpoint: eligible[0] || null, checkpoints: eligible };
+}
+
+/**
+ * Extract the exact mission identity a recovery control was bound to. The
+ * selection is the clicked run id, or an outcome/checkpoint object carrying
+ * it (`runId`, `checkpointRunId`, or `missionRunId`).
+ * @param {string|object|null} [selection]
+ * @returns {string} The trimmed run id, or '' when identity is not established.
+ */
+export function resolveActMissionRunId(selection) {
+  if (typeof selection === 'string') return selection.trim();
+  if (!selection || typeof selection !== 'object') return '';
+  const runId = selection.runId || selection.checkpointRunId || selection.missionRunId || '';
+  return String(runId).trim();
+}
+
+/**
+ * Load the one checkpoint the user selected, by exact run id. Never falls
+ * back to the newest checkpoint: when identity cannot be established, or
+ * the selected mission is gone, this throws an explicit error so the caller
+ * can pause instead of acting on a different task or page.
+ * @param {string|object|null} [selection] - Run id or identity-bearing object.
+ * @returns {Promise<object>} The exact checkpoint record.
+ * @throws {Error} When no identity is established or the mission is unavailable.
+ */
+export async function loadSelectedActCheckpoint(selection) {
+  const runId = resolveActMissionRunId(selection);
+  if (!runId) {
+    throw new Error(
+      "Paul can't tell which Act task this belongs to, so it won't resume a different task. Open the saved task from the inbox, or start a fresh Act task."
+    );
+  }
+  const checkpoints = await listPageActionCheckpoints();
+  const checkpoint = checkpoints.find((entry) => entry.runId === runId) || null;
+  if (!checkpoint) {
+    throw new Error(
+      `Act task ${runId.slice(0, 128)} is no longer available. Paul won't substitute a different task — open the saved tasks or start a fresh Act task.`
+    );
+  }
+  return checkpoint;
 }
 
 function formatMissionAge(savedAt) {
@@ -297,15 +343,20 @@ const MISSION_REASON_LABELS = {
 /**
  * Render one durable mission card: a bounded, metadata-only record of an Act
  * task that did not finish. It offers one explicit Resume and a Discard;
- * nothing starts on its own, and Resume inspects the page first.
+ * nothing starts on its own, and Resume inspects the page first. Rendering a
+ * card replaces only a stale card for the same mission, never other missions.
  * @param {HTMLElement|null} chatArea
  * @param {object|null} mission
- * @param {Function} [onResume]
+ * @param {Function} [onResume] - Called with this exact mission on Resume.
+ * @param {Function} [onSettled] - Called after a successful Resume/Discard to
+ *   refresh the inbox; without it only this card is removed.
  * @returns {HTMLElement|null}
  */
-function renderMissionCard(chatArea, mission, onResume) {
+function renderMissionCard(chatArea, mission, onResume, onSettled) {
   if (!chatArea || !mission) return null;
-  chatArea.querySelectorAll('[data-act-mission]').forEach((card) => card.remove());
+  chatArea.querySelectorAll('[data-act-mission]').forEach((card) => {
+    if (card.dataset?.actMission === mission.runId) card.remove();
+  });
   const goals = Array.isArray(mission?.planner?.subGoals) ? mission.planner.subGoals : [];
   const completed = goals.filter((goal) => goal?.status === 'completed').length;
   const blocked = goals.filter((goal) => goal?.status === 'skipped').length;
@@ -372,25 +423,71 @@ function renderMissionCard(chatArea, mission, onResume) {
     discard.disabled = true;
     try {
       await onResume?.(mission);
-      card.remove();
     } catch (_) {
       resume.disabled = false;
       discard.disabled = false;
+      return;
+    }
+    try {
+      if (typeof onSettled === 'function') await onSettled(mission);
+      else card.remove();
+    } catch (_) {
+      card.remove();
     }
   });
   discard.addEventListener('click', async () => {
     discard.disabled = true;
     try {
       await clearPageActionCheckpoint(mission.runId);
-      card.remove();
     } catch (_) {
       discard.disabled = false;
+      return;
+    }
+    try {
+      if (typeof onSettled === 'function') await onSettled(mission);
+      else card.remove();
+    } catch (_) {
+      card.remove();
     }
   });
   actions.append(resume, discard);
   card.appendChild(actions);
   chatArea.appendChild(card);
   return card;
+}
+
+/**
+ * Render one mission card per eligible checkpoint, newest first, replacing
+ * any mission cards already in the panel. The active run keeps its own
+ * journal notice and is not duplicated here.
+ * @param {HTMLElement|null} chatArea
+ * @param {object[]} [missions]
+ * @param {Function} [onResume]
+ * @param {Function} [onSettled] - Refresh callback after Resume/Discard.
+ * @returns {HTMLElement[]}
+ */
+export function renderMissionCards(chatArea, missions, onResume, onSettled) {
+  if (!chatArea) return [];
+  chatArea.querySelectorAll('[data-act-mission]').forEach((card) => card.remove());
+  const list = Array.isArray(missions) ? missions.filter(Boolean) : [];
+  return list
+    .map((mission) => renderMissionCard(chatArea, mission, onResume, onSettled))
+    .filter(Boolean);
+}
+
+/**
+ * Re-load durable missions from storage and re-render the inbox, so cards
+ * for missions resumed or discarded elsewhere never linger, and remaining
+ * missions stay visible without reloading the panel.
+ * @param {HTMLElement|null} chatArea
+ * @param {Function} [onResume]
+ * @returns {Promise<void>}
+ */
+export async function refreshActMissionCards(chatArea, onResume) {
+  const recovery = await loadActRecovery();
+  renderMissionCards(chatArea, recovery?.checkpoints || [], onResume, () =>
+    refreshActMissionCards(chatArea, onResume)
+  );
 }
 
 export async function restoreRunJournal(chatArea, onResume, onWatch, onTerminal) {
@@ -403,7 +500,9 @@ export async function restoreRunJournal(chatArea, onResume, onWatch, onTerminal)
         renderRunRecoveryNotice(chatArea, recovery, (card) => card.remove(), onWatch, onTerminal);
       }
     }
-    renderMissionCard(chatArea, recovery?.checkpoint, onResume);
+    renderMissionCards(chatArea, recovery?.checkpoints || [], onResume, () =>
+      refreshActMissionCards(chatArea, onResume)
+    );
   } catch (error) {
     console.warn('Chat: run journal recovery failed:', error.message);
   }

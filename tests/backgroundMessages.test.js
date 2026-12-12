@@ -604,7 +604,7 @@ describe('Act mission resume', () => {
     );
   });
 
-  it('binds to the open page when the saved tab is gone', async () => {
+  it('does not retarget to the open page when the saved tab is gone', async () => {
     const deps = resumeDependencies({
       chrome: {
         storage: {
@@ -629,9 +629,52 @@ describe('Act mission resume', () => {
     ).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
+    // Finding 4: a mission with a saved tab must never silently bind to the
+    // panel's active tab. The user reopens the original page and resumes again.
+    expect(deps.sendResponse).toHaveBeenCalledWith({
+      success: false,
+      error: expect.stringMatching(/original page.*no longer open.*open it and resume again/i),
+    });
+    expect(deps.resolvePanelTabId).not.toHaveBeenCalled();
+    expect(deps.resolveStoredRunConfig).not.toHaveBeenCalled();
+    expect(deps.runOrchestrator.startRun).not.toHaveBeenCalled();
+    expect(deps.clearPageActionCheckpoint).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the open page only for legacy checkpoints without a saved tab', async () => {
+    const deps = resumeDependencies({
+      chrome: {
+        storage: {
+          local: { get: vi.fn(async () => ({})) },
+          session: { get: vi.fn(async () => ({})) },
+        },
+        tabs: { get: vi.fn(async () => ({ id: 12 })) },
+      },
+      getPageActionCheckpoint: vi.fn(async () => ({
+        runId: 'mission-1',
+        sourceTabId: null,
+        profileId: 'default',
+        instruction: 'Finish the form',
+      })),
+      resolvePanelTabId: vi.fn(async () => 21),
+      runOrchestrator: {
+        startRun: vi.fn(async () => 'new-run-2'),
+        getRun: vi.fn(() => ({ sourceTabId: 21 })),
+      },
+    });
+
+    expect(
+      handleRunMessage({ action: 'resumeActRun', checkpointRunId: 'mission-1' }, {}, deps)
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.chrome.tabs.get).not.toHaveBeenCalled();
     expect(deps.resolvePanelTabId).toHaveBeenCalledWith(null, { rejectUnsupportedActive: true });
     expect(deps.resolveStoredRunConfig).toHaveBeenCalledWith(
       expect.objectContaining({ sourceTabId: 21 })
+    );
+    expect(deps.sendResponse).toHaveBeenCalledWith(
+      expect.objectContaining({ success: true, runId: 'new-run-2' })
     );
   });
 
@@ -679,7 +722,10 @@ describe('Act mission resume', () => {
       handleRunMessage({ action: 'resumeActRun', checkpointRunId: 'mission-1' }, {}, deps)
     ).toBe(true);
     expect(deps.sendResponse).toHaveBeenCalledWith(
-      expect.objectContaining({ success: false, error: expect.stringMatching(/already being resumed/) })
+      expect.objectContaining({
+        success: false,
+        error: expect.stringMatching(/already being resumed/),
+      })
     );
 
     await flush();

@@ -118,14 +118,29 @@ export function handleRunMessage(request, sender, dependencies) {
         if (!checkpoint.profileId) {
           throw new Error('The Act mission is missing its saved connection.');
         }
-        // A mission can outlive the browser session, so its saved tab can be
-        // gone. Reuse it only when it still exists; otherwise bind the resumed
-        // run to the page the user has open now. The run always inspects fresh.
-        const sourceTabId = await resolveActSourceTab(
-          { chrome, resolvePanelTabId },
-          sender,
-          checkpoint.sourceTabId
-        );
+        // Bind the resumed run to the mission's exact saved page. When that
+        // tab is gone, never silently retarget the panel's active tab: that
+        // could inspect/write a different task's page. Only legacy records
+        // without a saved tab fall back to the open page. The run always
+        // inspects fresh.
+        const savedTabId = Number(checkpoint.sourceTabId) || null;
+        let sourceTabId = null;
+        let savedTabGone = false;
+        if (savedTabId != null) {
+          try {
+            await chrome.tabs.get(savedTabId);
+            sourceTabId = savedTabId;
+          } catch (_) {
+            savedTabGone = true;
+          }
+          if (savedTabGone) {
+            throw new Error(
+              'The original page for this Act task is no longer open. Open it and resume again.'
+            );
+          }
+        } else {
+          sourceTabId = await resolveActSourceTab({ chrome, resolvePanelTabId }, sender, null);
+        }
         if (sourceTabId == null) {
           throw new Error(
             'Act needs an active web page. Open the page you were working on and try again.'

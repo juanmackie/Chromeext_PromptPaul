@@ -81,7 +81,8 @@ import {
   clearActiveRun,
   inspectRunLiveness,
   loadActiveRunJournal,
-  loadActRecovery,
+  loadSelectedActCheckpoint,
+  refreshActMissionCards,
   restoreRunJournal,
 } from './src/chat/ChatRunRecovery.js';
 import * as hermesChat from './src/chat/ChatHermes.js';
@@ -1312,6 +1313,14 @@ document.addEventListener('DOMContentLoaded', () => {
         setPageActionsRunActive(true);
         recoveryCard?.remove();
         await executeRun(resumed.runId, []);
+        // The background cleared this mission's checkpoint on resume.
+        // Re-render the remaining saved missions so none linger or vanish.
+        try {
+          await refreshActMissionCards(chatArea, resumeActCheckpoint);
+        } catch (_) {
+          // The resumed run is already started; remaining mission cards
+          // refresh again on the next panel restore.
+        }
       } catch (error) {
         handleRunFailure(error, 'resumeActCheckpoint');
         throw error;
@@ -1321,24 +1330,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Gated Retry recovery for an Act run that ended with an unverified/in-flight
   // mutation. Reuses the existing checkpoint/Resume path (which clears stale
-  // page state and forces page_get_state). NEVER blindly replays the mutation;
-  // when no interrupted checkpoint exists, surface the uncertainty instead.
-  async function onActFreshInspection() {
+  // page state and forces page_get_state). NEVER blindly replays the mutation.
+  // Bound to the exact mission the Re-inspect control was rendered for (its
+  // run id is threaded through the captured Act outcome): when that identity
+  // cannot be established, pause with an explicit message instead of silently
+  // substituting the latest checkpoint, which may be a different task/page.
+  async function onActFreshInspection(selectedOutcome) {
     let checkpoint;
     try {
-      const recovery = await loadActRecovery();
-      checkpoint = recovery?.checkpoint || null;
-    } catch (_) {
-      checkpoint = null;
-    }
-    if (checkpoint) {
-      await resumeActCheckpoint(checkpoint, null);
+      checkpoint = await loadSelectedActCheckpoint(selectedOutcome);
+    } catch (error) {
+      loadingManager.showToast(
+        error?.message || 'This Act task could not be identified.',
+        'warning'
+      );
       return;
     }
-    loadingManager.showToast(
-      'The last page action may not have been verified. Re-running it could duplicate the change — inspect the page and start a fresh Act task instead.',
-      'warning'
-    );
+    await resumeActCheckpoint(checkpoint, null);
   }
 
   // Shared failure cleanup for both run entry points.
@@ -1656,7 +1664,7 @@ document.addEventListener('DOMContentLoaded', () => {
       },
       onAnswerCards: (kind) => void runAnswerCards(kind),
       getRunActOutcome: () => lastActOutcome,
-      onActFreshInspection: () => onActFreshInspection(),
+      onActFreshInspection: (actOutcome) => onActFreshInspection(actOutcome),
       onPageSummary: () => void runStarterPageSummary(),
       onAskPage: () => void runStarterAskPage(),
       onActPage: () => void toggleActStarter(),
@@ -2502,7 +2510,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (event.outcome && typeof event.outcome === 'object') {
               // Keep the terminal Act outcome facts available so the composer
               // recovery row can gate Retry when delivery was unverified.
-              lastActOutcome = event.outcome;
+              // Bind the originating run id into the captured outcome so
+              // Re-inspect resumes this exact mission, never the latest one.
+              lastActOutcome = { ...event.outcome, runId: String(runId || '').trim() || null };
             }
             break;
           case 'page_action_state':
