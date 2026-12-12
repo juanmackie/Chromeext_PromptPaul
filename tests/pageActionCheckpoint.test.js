@@ -329,11 +329,13 @@ describe('pageActionCheckpoint', () => {
     // The inspection settles the delivery uncertainty (status becomes
     // paused) but must not delete the mid-run record: a worker death before
     // the terminal decision would otherwise lose the mission. Termination
-    // makes the final keep/clear decision.
+    // makes the final keep/clear decision. The stale unverified receipt must
+    // not be re-persisted, or the next resume would recreate a false
+    // uncertainty and force a redundant re-inspection.
     expect(await getPageActionCheckpoint(runId)).toMatchObject({
       runId,
       status: 'paused',
-      actionName: 'page_click',
+      receipt: null,
     });
   });
 

@@ -1170,7 +1170,13 @@ class RunOrchestrator {
     // Keyed by run identity (not a property on the run, which object spreads
     // would copy onto a different run).
     const terminating = (this._terminatingRuns ||= new WeakSet());
-    if (terminating.has(run)) return;
+    if (terminating.has(run)) {
+      // A second caller (for example the user stopping) arrives while a kept
+      // mission is being saved. Its terminal event is superseded, but its
+      // abort signal must still take effect.
+      if (abortSignal) run.abortController.abort();
+      return;
+    }
     terminating.add(run);
     let keepMission = false;
     if (event.type !== 'complete') this._invalidateAnswerCards(run);
@@ -1286,17 +1292,22 @@ class RunOrchestrator {
     // emitting the correction after unregistering would be dropped by the
     // panel's ownership gate and never journaled.
     const finishTermination = () => {
-      if (run.pageActions?.enabled) this._emitPageTaskProgress(run);
-      this._emitEvent(runId, event);
-      this._cleanupToolExecutions(runId);
-      this.pageTabRunDisposer?.(runId);
-      if (run.config?.provider === 'hermes') {
-        const profileId = String(run.config.profileId || '');
-        if (this.hermesProfileRuns.get(profileId) === runId) {
-          this.hermesProfileRuns.delete(profileId);
+      try {
+        if (run.pageActions?.enabled) this._emitPageTaskProgress(run);
+        this._emitEvent(runId, event);
+        this._cleanupToolExecutions(runId);
+        this.pageTabRunDisposer?.(runId);
+        if (run.config?.provider === 'hermes') {
+          const profileId = String(run.config.profileId || '');
+          if (this.hermesProfileRuns.get(profileId) === runId) {
+            this.hermesProfileRuns.delete(profileId);
+          }
         }
+      } finally {
+        // Always release the run: a throwing emit must not leak it forever
+        // behind the idempotence guard.
+        if (this.activeRuns.has(runId)) this.activeRuns.delete(runId);
       }
-      if (this.activeRuns.has(runId)) this.activeRuns.delete(runId);
     };
     if (!keepMission) {
       // No mission to keep: clear any record immediately, without delaying

@@ -451,6 +451,14 @@ function renderMissionCard(chatArea, mission, onResume, onSettled) {
     } catch (_) {
       card.remove();
     }
+    // Disabling the focused button drops focus to the body before the inbox
+    // refresh can capture it, so restore a sensible target explicitly.
+    if (chatArea.ownerDocument?.activeElement === chatArea.ownerDocument?.body) {
+      const next =
+        chatArea.querySelector('[data-act-mission] [data-action="resume"]') ||
+        chatArea.ownerDocument?.getElementById('user-input');
+      next?.focus?.();
+    }
   });
   actions.append(resume, discard);
   card.appendChild(actions);

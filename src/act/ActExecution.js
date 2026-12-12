@@ -210,6 +210,13 @@ export class ActExecutionMethods {
       );
       return;
     }
+    // A verified mutation settles its own uncertainty but does not finish the
+    // mission. Keep the record while work remains so a worker death before
+    // the next inspection or termination still leaves an explicit resume.
+    if (this._shouldKeepActMission(run)) {
+      await this._saveActMissionSnapshot(run);
+      return;
+    }
     await clearPageActionCheckpoint(run.id);
   }
 
@@ -244,6 +251,10 @@ export class ActExecutionMethods {
    */
   _saveActMissionSnapshot(run, checkpointHint = null) {
     const recovery = run.pageActions.recoveryCheckpoint;
+    // A verified inspection settles an earlier unknown delivery. The stale
+    // unverified receipt must not survive it (it would recreate the
+    // uncertainty on the next resume and force a false re-inspection).
+    const settled = run.pageActions.reverifiedAfterUnverified === true;
     return savePageActionCheckpoint(
       this._buildActMissionRecord(run, {
         status: 'paused',
@@ -251,17 +262,18 @@ export class ActExecutionMethods {
         // Keep an unknown prior delivery explicit on a resumed run whose
         // fresh inspection has no receipt of its own yet. A mid-run re-save
         // also preserves the action identity of the record it replaces.
-        ...(recovery || checkpointHint
+        ...(!settled && (recovery || checkpointHint)
           ? {
               actionName: recovery?.actionName || checkpointHint?.actionName,
               toolCallId: recovery?.toolCallId || checkpointHint?.toolCallId,
             }
           : {}),
-        receipt:
-          run.pageActions.lastActionReceipt ||
-          (recovery
-            ? { disposition: 'delivered_unverified', evidence: { kind: recovery.evidence } }
-            : null),
+        receipt: settled
+          ? null
+          : run.pageActions.lastActionReceipt ||
+            (recovery
+              ? { disposition: 'delivered_unverified', evidence: { kind: recovery.evidence } }
+              : null),
       })
     );
   }

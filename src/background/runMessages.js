@@ -173,7 +173,15 @@ export function handleRunMessage(request, sender, dependencies) {
             // Capability telemetry is best-effort and cannot fail a resumed run.
           }
         }
-        await clearPageActionCheckpoint(checkpointRunId);
+        // The successor record is already durable (startRun awaited it) and
+        // the orchestrator cleared the predecessor itself. A failed clear here
+        // can only leave a duplicate mission, so it must never turn a started
+        // run into a reported failure.
+        try {
+          await clearPageActionCheckpoint(checkpointRunId);
+        } catch (error) {
+          logger.warn?.(`[RunMessages] Could not clear resumed Act mission: ${error.message}`);
+        }
         return {
           runId,
           ownerToken,

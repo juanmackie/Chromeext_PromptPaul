@@ -737,9 +737,11 @@ describe('Act mission resume', () => {
     );
     expect(deps.clearPageActionCheckpoint).toHaveBeenCalledTimes(1);
 
-    // The in-flight guard is released once the first resume settles.
+    // The in-flight guard is released once the first resume settles. A
+    // different mission is used because the first checkpoint is cleared by
+    // the resume handoff and no longer exists in production.
     expect(
-      handleRunMessage({ action: 'resumeActRun', checkpointRunId: 'mission-1' }, {}, deps)
+      handleRunMessage({ action: 'resumeActRun', checkpointRunId: 'mission-2' }, {}, deps)
     ).toBe(true);
     await flush();
     resolveStartRun('new-run-2');
@@ -747,6 +749,28 @@ describe('Act mission resume', () => {
     expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(2);
     expect(deps.sendResponse).toHaveBeenCalledWith(
       expect.objectContaining({ success: true, runId: 'new-run-2' })
+    );
+  });
+
+  it('reports success when only the predecessor clear fails after the run started', async () => {
+    const deps = resumeDependencies({
+      clearPageActionCheckpoint: vi.fn(async () => {
+        throw new Error('storage unavailable');
+      }),
+      logger: { error: vi.fn(), warn: vi.fn() },
+    });
+
+    expect(
+      handleRunMessage({ action: 'resumeActRun', checkpointRunId: 'mission-1' }, {}, deps)
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(1);
+    expect(deps.sendResponse).toHaveBeenCalledWith(
+      expect.objectContaining({ success: true, runId: 'new-run' })
+    );
+    expect(deps.logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/Could not clear resumed Act mission/)
     );
   });
 });

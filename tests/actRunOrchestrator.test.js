@@ -1226,13 +1226,83 @@ describe('RunOrchestrator page actions', () => {
     expect(record).toMatchObject({
       runId,
       status: 'paused',
-      actionName: 'page_click',
       // The verified inspection settled the unknown delivery: the mission
-      // must not keep advertising it as unverified across resumes.
+      // must not keep advertising it as unverified across resumes, nor keep
+      // the identity of the settled action.
       receipt: null,
     });
+    expect(record.actionName).toBe('');
     expect(orch.activeRuns.get(runId).pageActions.recoveryCheckpoint).toBe(null);
     expect(record.planner.subGoals).toHaveLength(2);
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('keeps an unfinished mission after a verified mutation', async () => {
+    resetPageActionCheckpointsForTests();
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async () => ({ success: true, snapshot: makeSnapshot() }),
+    });
+    orch._emitEvent = () => {};
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Fill the public form' }],
+    });
+    const run = orch.activeRuns.get(runId);
+    run.pageActions.planner = {
+      active: true,
+      completedAt: null,
+      currentSubGoalIndex: 0,
+      subGoals: [{ description: 'Fill the form', status: 'in_progress' }],
+    };
+    run.pageActions.lastActionReceipt = { disposition: 'delivered_verified' };
+
+    await orch._settlePageActionCheckpoint(run, 'page_input', { id: 'input-1' }, 'hash', {
+      disposition: 'delivered_verified',
+    });
+
+    expect(await getPageActionCheckpoint(runId)).toMatchObject({
+      runId,
+      status: 'paused',
+      receipt: { disposition: 'delivered_verified' },
+    });
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('honors a second termination abort while a kept mission save is pending', async () => {
+    resetPageActionCheckpointsForTests();
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async () => ({ success: true, snapshot: makeSnapshot() }),
+    });
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Fill the public form' }],
+    });
+    const run = orch.activeRuns.get(runId);
+    run.pageActions.planner = {
+      active: true,
+      completedAt: null,
+      currentSubGoalIndex: 0,
+      subGoals: [{ description: 'Fill the form', status: 'in_progress' }],
+    };
+
+    orch._terminateRun(runId, { type: 'complete' });
+    orch._terminateRun(runId, { type: 'aborted' }, { abortSignal: true });
+
+    expect(run.abortController.signal.aborted).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(events.filter((event) => event.type === 'complete')).toHaveLength(1);
+    expect(events.filter((event) => event.type === 'aborted')).toHaveLength(0);
     resetPageActionCheckpointsForTests();
   });
 
