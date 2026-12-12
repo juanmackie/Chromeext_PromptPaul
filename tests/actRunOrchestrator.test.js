@@ -1227,8 +1227,11 @@ describe('RunOrchestrator page actions', () => {
       runId,
       status: 'paused',
       actionName: 'page_click',
-      receipt: { disposition: 'delivered_unverified' },
+      // The verified inspection settled the unknown delivery: the mission
+      // must not keep advertising it as unverified across resumes.
+      receipt: null,
     });
+    expect(orch.activeRuns.get(runId).pageActions.recoveryCheckpoint).toBe(null);
     expect(record.planner.subGoals).toHaveLength(2);
     resetPageActionCheckpointsForTests();
   });

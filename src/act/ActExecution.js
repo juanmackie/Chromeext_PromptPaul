@@ -1731,6 +1731,11 @@ export class ActExecutionMethods {
           result?.snapshot
         ) {
           run.pageActions.reverifiedAfterUnverified = true;
+          // The unknown delivery is settled by this verified inspection, so
+          // nothing may keep treating it as unverified: a stale recovery note
+          // would re-persist `delivered_unverified` on every mission save and
+          // make the mission look uncertain forever across resumes.
+          run.pageActions.recoveryCheckpoint = null;
         }
         if (
           actionName === 'page_get_state' &&
