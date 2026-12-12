@@ -159,6 +159,9 @@ function copyFiles(manifest) {
     'options.css',
     'loading-states.css',
     'ui-primitives.css',
+    // Bundled brand font (see docs/BRAND.md); the OFL text ships with it.
+    'fonts/plus-jakarta-sans.woff2',
+    'fonts/plus-jakarta-sans-OFL.txt',
   ];
 
   // Add every other file the manifest references (content scripts, pages,

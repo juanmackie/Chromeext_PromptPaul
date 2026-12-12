@@ -36,13 +36,13 @@
     .act-glow-frame {
       position: absolute;
       inset: 4px;
-      border: 3px solid rgba(10, 132, 255, 0.78);
+      border: 3px solid rgba(34, 73, 233, 0.78);
       border-radius: 10px;
       box-shadow:
-        0 0 0 1px rgba(10, 132, 255, 0.34),
-        0 0 12px rgba(10, 132, 255, 0.64),
-        0 0 30px rgba(10, 132, 255, 0.28),
-        inset 0 0 14px rgba(10, 132, 255, 0.2);
+        0 0 0 1px rgba(34, 73, 233, 0.34),
+        0 0 12px rgba(34, 73, 233, 0.64),
+        0 0 30px rgba(34, 73, 233, 0.28),
+        inset 0 0 14px rgba(34, 73, 233, 0.2);
       animation: act-glow-pulse 1.8s ease-in-out infinite;
     }
 
@@ -113,7 +113,7 @@
       left: 50%;
       z-index: 2147483640;
       display: block;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       transform: translateX(-50%);
     }
 
@@ -121,38 +121,41 @@
       box-sizing: border-box;
     }
 
+    /* Brand palette mirrors docs/BRAND.md (website dark values); the
+       Jakarta stack falls back to the system font on host pages because
+       the bundled font is not web-accessible to content scripts. */
     .notch-shell {
       --notch-spring: cubic-bezier(0.22, 1, 0.36, 1);
-      --notch-surface: rgba(12, 14, 19, 0.97);
-      --notch-surface-deep: #0b0d12;
-      --notch-surface-top: #151821;
-      --notch-surface-raised: rgba(255, 255, 255, 0.055);
-      --notch-surface-hover: rgba(255, 255, 255, 0.095);
-      --notch-edge: rgba(255, 255, 255, 0.115);
-      --notch-edge-soft: rgba(255, 255, 255, 0.065);
-      --notch-ink: #f5f6f8;
+      --notch-surface: rgba(25, 31, 54, 0.97);
+      --notch-surface-deep: #10152a;
+      --notch-surface-top: #191f36;
+      --notch-surface-raised: rgba(246, 247, 255, 0.055);
+      --notch-surface-hover: rgba(164, 184, 255, 0.12);
+      --notch-edge: rgb(54 65 96 / 0.9);
+      --notch-edge-soft: rgb(54 65 96 / 0.55);
+      --notch-ink: #f6f7ff;
       --notch-ink-strong: #ffffff;
-      --notch-ink-muted: rgba(245, 246, 248, 0.76);
-      --notch-ink-subtle: rgba(245, 246, 248, 0.52);
-      --notch-ink-faint: rgba(245, 246, 248, 0.34);
-      --notch-brand: #8b8df8;
-      --notch-brand-bright: #b5b6ff;
-      --notch-brand-soft: rgba(139, 141, 248, 0.14);
-      --notch-brand-border: rgba(139, 141, 248, 0.52);
-      --notch-brand-border-soft: rgba(139, 141, 248, 0.3);
-      --notch-ai-cyan: #7dd3e8;
-      --notch-ai-violet: #b6a6e8;
-      --notch-energy-gradient: linear-gradient(100deg, #777af0, #a99ce9 54%, #71c5dc);
+      --notch-ink-muted: rgba(246, 247, 255, 0.76);
+      --notch-ink-subtle: rgba(246, 247, 255, 0.52);
+      --notch-ink-faint: rgba(246, 247, 255, 0.34);
+      --notch-brand: #a4b8ff;
+      --notch-brand-bright: #c3ceff;
+      --notch-brand-soft: rgba(164, 184, 255, 0.14);
+      --notch-brand-border: rgba(164, 184, 255, 0.52);
+      --notch-brand-border-soft: rgba(164, 184, 255, 0.3);
+      --notch-ai-cyan: #c3ceff;
+      --notch-ai-violet: #97aafa;
+      --notch-energy-gradient: linear-gradient(100deg, #2249e9, #a4b8ff 54%, #ffe68c);
       --notch-energy-soft: radial-gradient(
         circle at 18% -30%,
-        rgba(139, 141, 248, 0.14),
+        rgba(164, 184, 255, 0.14),
         transparent 46%
       );
-      --notch-mark-fill: radial-gradient(circle at 68% 28%, #9de3f0, transparent 42%);
-      --notch-brand-foreground: #ffffff;
-      --notch-surface-pinned: rgba(255, 255, 255, 0.038);
-      --notch-shadow: rgba(2, 4, 10, 0.48);
-      --notch-shadow-soft: rgba(2, 4, 10, 0.28);
+      --notch-mark-fill: radial-gradient(circle at 68% 28%, rgba(255, 230, 140, 0.55), transparent 42%);
+      --notch-brand-foreground: #10152a;
+      --notch-surface-pinned: rgba(246, 247, 255, 0.038);
+      --notch-shadow: rgba(16, 21, 42, 0.48);
+      --notch-shadow-soft: rgba(16, 21, 42, 0.28);
       --notch-error: #ffb4ab;
       position: relative;
       display: flex;
@@ -163,7 +166,7 @@
       pointer-events: none;
       color: var(--notch-ink);
       color-scheme: dark;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       font-size: 13px;
       font-variant-numeric: tabular-nums;
       line-height: 1.35;
@@ -192,36 +195,36 @@
     }
 
     .notch-shell[data-theme='light'] {
-      --notch-surface: rgba(250, 250, 252, 0.96);
-      --notch-surface-deep: #f4f4f7;
+      --notch-surface: rgba(255, 255, 255, 0.96);
+      --notch-surface-deep: #fcfbf7;
       --notch-surface-top: #ffffff;
-      --notch-surface-raised: rgba(31, 35, 48, 0.045);
-      --notch-surface-hover: rgba(79, 70, 200, 0.085);
-      --notch-edge: rgba(31, 35, 48, 0.12);
-      --notch-edge-soft: rgba(31, 35, 48, 0.075);
-      --notch-ink: #171821;
-      --notch-ink-strong: #0d0e14;
-      --notch-ink-muted: rgba(23, 24, 33, 0.72);
-      --notch-ink-subtle: rgba(23, 24, 33, 0.5);
-      --notch-ink-faint: rgba(23, 24, 33, 0.34);
-      --notch-brand: #5d5fc7;
-      --notch-brand-bright: #4f51bb;
-      --notch-brand-soft: rgba(93, 95, 199, 0.1);
-      --notch-brand-border: rgba(93, 95, 199, 0.38);
-      --notch-brand-border-soft: rgba(93, 95, 199, 0.24);
-      --notch-ai-cyan: #348aa0;
-      --notch-ai-violet: #7662b4;
-      --notch-energy-gradient: linear-gradient(100deg, #5d5fc7, #806ab9 54%, #398da3);
+      --notch-surface-raised: rgba(17, 25, 51, 0.045);
+      --notch-surface-hover: rgba(34, 73, 233, 0.085);
+      --notch-edge: rgba(21, 31, 60, 0.14);
+      --notch-edge-soft: rgba(21, 31, 60, 0.08);
+      --notch-ink: #111933;
+      --notch-ink-strong: #151f3c;
+      --notch-ink-muted: rgba(17, 25, 51, 0.72);
+      --notch-ink-subtle: rgba(17, 25, 51, 0.5);
+      --notch-ink-faint: rgba(17, 25, 51, 0.34);
+      --notch-brand: #2249e9;
+      --notch-brand-bright: #3555ee;
+      --notch-brand-soft: rgba(34, 73, 233, 0.1);
+      --notch-brand-border: rgba(34, 73, 233, 0.38);
+      --notch-brand-border-soft: rgba(34, 73, 233, 0.24);
+      --notch-ai-cyan: #2249e9;
+      --notch-ai-violet: #142d97;
+      --notch-energy-gradient: linear-gradient(100deg, #2249e9, #3555ee 54%, #ffca33);
       --notch-energy-soft: radial-gradient(
         circle at 18% -30%,
-        rgba(93, 95, 199, 0.1),
+        rgba(34, 73, 233, 0.1),
         transparent 46%
       );
-      --notch-mark-fill: radial-gradient(circle at 68% 28%, #72c6d8, transparent 42%);
+      --notch-mark-fill: radial-gradient(circle at 68% 28%, rgba(255, 202, 51, 0.5), transparent 42%);
       --notch-brand-foreground: #ffffff;
-      --notch-surface-pinned: rgba(31, 35, 48, 0.035);
-      --notch-shadow: rgba(31, 35, 48, 0.2);
-      --notch-shadow-soft: rgba(31, 35, 48, 0.12);
+      --notch-surface-pinned: rgba(17, 25, 51, 0.035);
+      --notch-shadow: rgba(21, 31, 60, 0.2);
+      --notch-shadow-soft: rgba(21, 31, 60, 0.12);
       --notch-error: #b42318;
       color-scheme: light;
     }

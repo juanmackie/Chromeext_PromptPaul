@@ -26,13 +26,13 @@
     .act-glow-frame {
       position: absolute;
       inset: 4px;
-      border: 3px solid rgba(10, 132, 255, 0.78);
+      border: 3px solid rgba(34, 73, 233, 0.78);
       border-radius: 10px;
       box-shadow:
-        0 0 0 1px rgba(10, 132, 255, 0.34),
-        0 0 12px rgba(10, 132, 255, 0.64),
-        0 0 30px rgba(10, 132, 255, 0.28),
-        inset 0 0 14px rgba(10, 132, 255, 0.2);
+        0 0 0 1px rgba(34, 73, 233, 0.34),
+        0 0 12px rgba(34, 73, 233, 0.64),
+        0 0 30px rgba(34, 73, 233, 0.28),
+        inset 0 0 14px rgba(34, 73, 233, 0.2);
       animation: act-glow-pulse 1.8s ease-in-out infinite;
     }
 

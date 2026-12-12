@@ -1,39 +1,67 @@
 /* Unified Extension Theme System */
 /* This file contains all theme variables and should be imported first in all HTML files */
 
+/*
+ * Brand source: the Prompt Paul website stylesheet
+ * (Static-Sites/promptpaul.juanmackie.com/assets/css/site.css). The website
+ * is read-only for this alignment: copy values from it, never edit it to
+ * match the extension. Site values are used verbatim where an extension
+ * token exists; extension-only derivations (hover bright, chart tints,
+ * semantic success/warning hues) are noted at their declaration. See
+ * docs/BRAND.md for the mapping and the rules for keeping it current.
+ */
+
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  src: url('fonts/plus-jakarta-sans.woff2') format('woff2');
+  font-weight: 200 800;
+  font-display: swap;
+}
+
 :root {
-  /* Core Colors - Light Theme - Indigo Monochromatic */
-  --ext-background: #fafafa;
-  --ext-foreground: #1a1a2e;
+  color-scheme: light;
+
+  /* Core Colors - Light Theme (website --background/--foreground/--card/--primary/--muted/--border) */
+  --ext-background: #fcfbf7;
+  --ext-foreground: #111933;
   --ext-card: #ffffff;
-  --ext-card-foreground: #1a1a2e;
+  --ext-card-foreground: #111933;
   --ext-popover: #ffffff;
-  --ext-popover-foreground: #1a1a2e;
-  --ext-primary: #5046e5;
-  --ext-primary-deep: #4338ca;
-  --ext-primary-bright: #6366f1;
+  --ext-popover-foreground: #111933;
+  --ext-primary: #2249e9;
+  /* Website primary-button depth color (its hard underside shadow). */
+  --ext-primary-deep: #142d97;
+  /* Extension-only hover tint between website --primary and --edge;
+     keeps white text at 5.7:1. The website signals hover by lifting. */
+  --ext-primary-bright: #3555ee;
   --ext-primary-foreground: #ffffff;
-  --ext-secondary: #6366f1;
+  /* Website has no secondary fill; its ink --outline is the secondary
+     surface and its single blue --primary is the accent. */
+  --ext-secondary: #151f3c;
   --ext-secondary-foreground: #ffffff;
-  --ext-muted: #e8e6f0;
-  --ext-muted-foreground: #6b6b7b;
-  --ext-accent: #6366f1;
+  --ext-muted: #edf1ff;
+  --ext-muted-foreground: #4f576e;
+  --ext-accent: #2249e9;
   --ext-accent-foreground: #ffffff;
   --ext-destructive: #dc2626;
   --ext-destructive-foreground: #ffffff;
-  --ext-border: #4338ca;
-  --ext-input: #e8e6f0;
-  --ext-ring: #6366f1;
-  --ext-shadow-color: #4f46b8;
+  --ext-border: #dce0ec;
+  --ext-input: #edf1ff;
+  --ext-ring: #2249e9;
+  --ext-outline: #151f3c;
+  --ext-edge: #c3ceff;
+  --ext-highlight: #ffe68c;
+  --ext-shadow-color: #c3ceff;
 
-  /* Chart Colors - Indigo Variations */
-  --ext-chart-1: #5046e5;
-  --ext-chart-2: #6366f1;
-  --ext-chart-3: #818cf8;
-  --ext-chart-4: #a5b4fc;
-  --ext-chart-5: #c7d2fe;
+  /* Chart Colors - tints between website --primary, --edge, and --muted */
+  --ext-chart-1: #2249e9;
+  --ext-chart-2: #3555ee;
+  --ext-chart-3: color-mix(in srgb, var(--ext-primary) 55%, var(--ext-card));
+  --ext-chart-4: #c3ceff;
+  --ext-chart-5: #edf1ff;
 
-  /* Feedback Colors - Semantic Run/Feedback States */
+  /* Feedback Colors - Semantic Run/Feedback States (extension-only hues;
+     the website defines none, so they keep their functional meanings) */
   --ext-success: #16a34a;
   --ext-success-deep: #15803d;
   --ext-success-bright: #22c55e;
@@ -42,86 +70,76 @@
   --ext-warning: #d97706;
   --ext-warning-deep: #b45309;
   --ext-warning-bright: #f59e0b;
-  --ext-warning-foreground: #1a1a2e;
+  --ext-warning-foreground: #111933;
   --ext-warning-muted: #fef3c7;
-  --ext-info: #2563eb;
-  --ext-info-deep: #1d4ed8;
-  --ext-info-bright: #3b82f6;
+  /* Info follows the website primary instead of introducing a second blue. */
+  --ext-info: #2249e9;
+  --ext-info-deep: #142d97;
+  --ext-info-bright: #3555ee;
   --ext-info-foreground: #ffffff;
-  --ext-info-muted: #dbeafe;
-  --ext-running: #6366f1;
-  --ext-running-muted: #e0e7ff;
+  --ext-info-muted: #edf1ff;
+  --ext-running: #2249e9;
+  --ext-running-muted: #edf1ff;
 
   /* Sidebar Colors */
-  --ext-sidebar: #fafafa;
-  --ext-sidebar-foreground: #1a1a2e;
-  --ext-sidebar-primary: #5046e5;
+  --ext-sidebar: #fcfbf7;
+  --ext-sidebar-foreground: #111933;
+  --ext-sidebar-primary: #2249e9;
   --ext-sidebar-primary-foreground: #ffffff;
-  --ext-sidebar-accent: #6366f1;
+  --ext-sidebar-accent: #2249e9;
   --ext-sidebar-accent-foreground: #ffffff;
-  --ext-sidebar-border: #4338ca;
-  --ext-sidebar-ring: #6366f1;
+  --ext-sidebar-border: #dce0ec;
+  --ext-sidebar-ring: #2249e9;
 
-  /* Layout & Spacing */
-  --ext-radius: 0px;
-  --ext-radius-sm: 0px;
-  --ext-radius-md: 0px;
-  --ext-radius-lg: 0px;
-  --ext-radius-xl: 0px;
-  --ext-radius-interactive: 4px;
+  /* Legacy AI-energy token names, remapped to the website blues so existing
+     consumers stay on-brand without a rename. */
+  --ext-ai-cyan: var(--ext-primary-bright);
+  --ext-ai-violet: var(--ext-primary-deep);
+  --ext-ai-haze: color-mix(in srgb, var(--ext-primary) 7%, transparent);
+  --ext-ai-shadow: color-mix(in srgb, var(--ext-primary) 16%, transparent);
 
-  /* Brutalist Hard Shadows (No Blur) */
-  --ext-shadow-sm: 2px 2px 0px 0px var(--ext-shadow-color);
-  --ext-shadow: 4px 4px 0px 0px var(--ext-shadow-color);
-  --ext-shadow-md: 4px 4px 0px 0px var(--ext-shadow-color);
-  --ext-shadow-lg: 6px 6px 0px 0px var(--ext-shadow-color);
-  --ext-shadow-xl: 8px 8px 0px 0px var(--ext-shadow-color);
-  --ext-shadow-hover: 6px 6px 0px 0px var(--ext-shadow-color);
-  --ext-shadow-active: 2px 2px 0px 0px var(--ext-shadow-color);
+  /* The website uses no gradients; these legacy tokens are flat fills. */
+  --ext-gradient-ai: var(--ext-primary);
+  --ext-gradient-ai-soft: rgb(0 0 0 / 0);
+  --ext-gradient-header: var(--ext-primary);
+  --ext-gradient-focus: var(--ext-primary);
+  --ext-gradient-sharp: var(--ext-primary-deep);
 
-  /* Typography - Geist Mono Dominance */
-  --ext-font-family: 'Geist Mono', 'JetBrains Mono', 'SF Mono', 'Monaco', monospace;
-  --ext-font-display: 'Playfair Display', Georgia, serif;
+  /* Radius - website card radius 1.2rem, small marks 0.65rem, answer 1rem,
+     sheet 1.5rem, and pill buttons/chips. */
+  --ext-radius: 1.2rem;
+  --ext-radius-sm: 0.65rem;
+  --ext-radius-md: 1rem;
+  --ext-radius-lg: 1.2rem;
+  --ext-radius-xl: 1.5rem;
+  --ext-radius-interactive: 999px;
+
+  /* Shadows - website soft diffuse levels; hover/active reuse its
+     primary-button hard underside in --ext-edge. */
+  --ext-shadow-sm: 0 3px 8px #23316206;
+  --ext-shadow: 0 5px 18px #29386809;
+  --ext-shadow-md: 0 5px 18px #29386809;
+  --ext-shadow-lg: 0 10px 36px #29386812;
+  --ext-shadow-xl: 0 10px 36px #29386812;
+  --ext-shadow-hover: 0 6px 0 var(--ext-edge);
+  --ext-shadow-active: 0 2px 0 var(--ext-edge);
+
+  /* Typography - website: Plus Jakarta Sans for body and display alike,
+     450 body weight with tight heading tracking (set on elements). */
+  --ext-font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --ext-font-display: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --ext-font-size-xs: 0.75rem;
   --ext-font-size-sm: 0.875rem;
   --ext-font-size-base: 1rem;
   --ext-font-size-lg: 1.125rem;
   --ext-font-size-xl: 1.25rem;
   --ext-font-size-2xl: 1.5rem;
-  --ext-letter-spacing: 0em;
+  --ext-letter-spacing: -0.005em;
 
-  /* Transitions - Snappy, Technical */
-  --ext-transition: all 200ms cubic-bezier(0.4, 0, 0.2, 1);
-  --ext-transition-fast: all 150ms cubic-bezier(0.4, 0, 0.2, 1);
-  --ext-transition-slow: all 300ms cubic-bezier(0.4, 0, 0.2, 1);
-
-  /* Gradients - AI Energy */
-  --ext-ai-cyan: #06b6d4;
-  --ext-ai-violet: #8b5cf6;
-  --ext-ai-haze: rgba(99, 102, 241, 0.07);
-  --ext-ai-shadow: rgba(67, 56, 202, 0.14);
-  --ext-gradient-ai: linear-gradient(
-    112deg,
-    var(--ext-primary) 0%,
-    var(--ext-primary-bright) 43%,
-    var(--ext-ai-cyan) 78%,
-    var(--ext-ai-violet) 100%
-  );
-  --ext-gradient-ai-soft: linear-gradient(
-    112deg,
-    color-mix(in srgb, var(--ext-primary) 16%, transparent),
-    color-mix(in srgb, var(--ext-ai-cyan) 8%, transparent) 68%,
-    transparent 100%
-  );
-  --ext-gradient-header: var(--ext-gradient-ai);
-  --ext-gradient-focus: linear-gradient(90deg, var(--ext-primary) 0%, transparent 100%);
-  --ext-gradient-sharp: linear-gradient(
-    112deg,
-    var(--ext-primary) 0%,
-    var(--ext-primary-deep) 48%,
-    var(--ext-ai-cyan) 78%,
-    transparent 100%
-  );
+  /* Transitions - website button/card easing durations */
+  --ext-transition: all 180ms ease;
+  --ext-transition-fast: all 140ms ease;
+  --ext-transition-slow: all 300ms ease;
 
   /* Z-Index Scale */
   --ext-z-dropdown: 1000;
@@ -131,414 +149,240 @@
   --ext-z-tooltip: 1070;
   --ext-z-toast: 1080;
 
-  /* Focus Ring */
-  --ext-focus-ring: 0 0 0 2px var(--ext-background), 0 0 0 4px var(--ext-primary);
+  /* Focus Ring - website 3px primary ring, offset by the background gap */
+  --ext-focus-ring: 0 0 0 2px var(--ext-background), 0 0 0 5px var(--ext-primary);
+
+  /* RGB triplets Bootstrap composes with alpha; cannot reference the hex
+     tokens above, so they are repeated per theme. */
+  --bs-primary-rgb: 34, 73, 233;
+  --bs-body-color-rgb: 17, 25, 51;
+  --bs-secondary-rgb: 79, 87, 110;
 }
 
-/* Dark Theme */
-[data-theme='dark'],
-.dark-theme {
-  /* Core Colors - Dark Theme - Indigo Monochromatic */
-  --ext-background: #0a0a1a;
-  --ext-foreground: #e8e6f0;
-  --ext-card: #121225;
-  --ext-card-foreground: #e8e6f0;
-  --ext-popover: #121225;
-  --ext-popover-foreground: #e8e6f0;
-  --ext-primary: #818cf8;
-  --ext-primary-deep: #6366f1;
-  --ext-primary-bright: #a5b4fc;
-  --ext-primary-foreground: #0a0a1a;
-  --ext-secondary: #6366f1;
+/* Dark Theme (website [data-theme='dark'] values verbatim) */
+:root[data-theme='dark'],
+:root[data-bs-theme='dark'],
+body.dark-theme {
+  color-scheme: dark;
+
+  --ext-background: #10152a;
+  --ext-foreground: #f6f7ff;
+  --ext-card: #191f36;
+  --ext-card-foreground: #f6f7ff;
+  --ext-popover: #191f36;
+  --ext-popover-foreground: #f6f7ff;
+  --ext-primary: #a4b8ff;
+  --ext-primary-deep: #97aafa;
+  --ext-primary-bright: #c3ceff;
+  --ext-primary-foreground: #10152a;
+  --ext-secondary: #38498e;
   --ext-secondary-foreground: #ffffff;
-  --ext-muted: #1e1e35;
-  --ext-muted-foreground: #9ca3af;
-  --ext-accent: #818cf8;
-  --ext-accent-foreground: #0a0a1a;
+  --ext-muted: #252f52;
+  --ext-muted-foreground: #c2cae0;
+  --ext-accent: #a4b8ff;
+  --ext-accent-foreground: #10152a;
   --ext-destructive: #f87171;
-  --ext-destructive-foreground: #ffffff;
-  --ext-border: #312e81;
-  --ext-input: #1e1e35;
-  --ext-ring: #a5b4fc;
-  --ext-shadow-color: #312e81;
+  --ext-destructive-foreground: #10152a;
+  --ext-border: #364160;
+  --ext-input: #252f52;
+  --ext-ring: #a4b8ff;
+  --ext-outline: #97aafa;
+  --ext-edge: #38498e;
+  --ext-highlight: #ffe68c;
+  --ext-shadow-color: #38498e;
 
-  /* AI energy accents keep the existing indigo identity while adding a
-     restrained cyan/violet tail to active and loading surfaces. */
-  --ext-ai-cyan: #67e8f9;
-  --ext-ai-violet: #c4b5fd;
-  --ext-ai-haze: rgba(129, 140, 248, 0.1);
-  --ext-ai-shadow: rgba(49, 46, 129, 0.24);
+  --ext-chart-1: #a4b8ff;
+  --ext-chart-2: color-mix(in srgb, var(--ext-primary) 65%, var(--ext-foreground));
+  --ext-chart-3: #97aafa;
+  --ext-chart-4: #38498e;
+  --ext-chart-5: #252f52;
 
-  /* Chart Colors - Dark Theme - Indigo Variations */
-  --ext-chart-1: #818cf8;
-  --ext-chart-2: #a5b4fc;
-  --ext-chart-3: #c7d2fe;
-  --ext-chart-4: #e0e7ff;
-  --ext-chart-5: #ffffff;
-
-  /* Feedback Colors - Dark Theme */
   --ext-success: #4ade80;
   --ext-success-deep: #22c55e;
   --ext-success-bright: #86efac;
-  --ext-success-foreground: #0a0a1a;
+  --ext-success-foreground: #10152a;
   --ext-success-muted: #14532d;
   --ext-warning: #fbbf24;
   --ext-warning-deep: #f59e0b;
   --ext-warning-bright: #fcd34d;
-  --ext-warning-foreground: #0a0a1a;
+  --ext-warning-foreground: #10152a;
   --ext-warning-muted: #78350f;
-  --ext-info: #60a5fa;
-  --ext-info-deep: #3b82f6;
-  --ext-info-bright: #93c5fd;
-  --ext-info-foreground: #0a0a1a;
-  --ext-info-muted: #1e3a8a;
-  --ext-running: #a5b4fc;
-  --ext-running-muted: #312e81;
+  --ext-info: #a4b8ff;
+  --ext-info-deep: #97aafa;
+  --ext-info-bright: #c3ceff;
+  --ext-info-foreground: #10152a;
+  --ext-info-muted: #252f52;
+  --ext-running: #a4b8ff;
+  --ext-running-muted: #252f52;
 
-  /* Sidebar Colors - Dark Theme */
-  --ext-sidebar: #0a0a1a;
-  --ext-sidebar-foreground: #e8e6f0;
-  --ext-sidebar-primary: #818cf8;
-  --ext-sidebar-primary-foreground: #0a0a1a;
-  --ext-sidebar-accent: #a5b4fc;
-  --ext-sidebar-accent-foreground: #0a0a1a;
-  --ext-sidebar-border: #312e81;
-  --ext-sidebar-ring: #a5b4fc;
+  --ext-sidebar: #10152a;
+  --ext-sidebar-foreground: #f6f7ff;
+  --ext-sidebar-primary: #a4b8ff;
+  --ext-sidebar-primary-foreground: #10152a;
+  --ext-sidebar-accent: #a4b8ff;
+  --ext-sidebar-accent-foreground: #10152a;
+  --ext-sidebar-border: #364160;
+  --ext-sidebar-ring: #a4b8ff;
 
-  /* Gradients - Dark Theme */
-  --ext-gradient-ai: linear-gradient(
-    112deg,
-    var(--ext-primary) 0%,
-    var(--ext-primary-bright) 43%,
-    var(--ext-ai-cyan) 78%,
-    var(--ext-ai-violet) 100%
-  );
-  --ext-gradient-ai-soft: linear-gradient(
-    112deg,
-    color-mix(in srgb, var(--ext-primary) 18%, transparent),
-    color-mix(in srgb, var(--ext-ai-cyan) 10%, transparent) 68%,
-    transparent 100%
-  );
-  --ext-gradient-header: var(--ext-gradient-ai);
-  --ext-gradient-focus: linear-gradient(90deg, var(--ext-primary) 0%, transparent 100%);
-  --ext-gradient-sharp: linear-gradient(
-    112deg,
-    var(--ext-primary) 0%,
-    var(--ext-primary-deep) 48%,
-    var(--ext-ai-cyan) 78%,
-    transparent 100%
-  );
+  --bs-primary-rgb: 164, 184, 255;
+  --bs-body-color-rgb: 246, 247, 255;
+  --bs-secondary-rgb: 194, 202, 224;
 }
 
-/* System Preference Detection */
+/* System Preference Detection (pre-JS fallback; keep in sync with the
+   dark block above - themeUtils sets data-theme once it runs) */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    /* Apply dark theme variables when system prefers dark and no explicit light theme is set */
-    --ext-background: #0a0a1a;
-    --ext-foreground: #e8e6f0;
-    --ext-card: #121225;
-    --ext-card-foreground: #e8e6f0;
-    --ext-popover: #121225;
-    --ext-popover-foreground: #e8e6f0;
-    --ext-primary: #818cf8;
-    --ext-primary-deep: #6366f1;
-    --ext-primary-bright: #a5b4fc;
-    --ext-primary-foreground: #0a0a1a;
-    --ext-secondary: #6366f1;
+    --ext-background: #10152a;
+    --ext-foreground: #f6f7ff;
+    --ext-card: #191f36;
+    --ext-card-foreground: #f6f7ff;
+    --ext-popover: #191f36;
+    --ext-popover-foreground: #f6f7ff;
+    --ext-primary: #a4b8ff;
+    --ext-primary-deep: #97aafa;
+    --ext-primary-bright: #c3ceff;
+    --ext-primary-foreground: #10152a;
+    --ext-secondary: #38498e;
     --ext-secondary-foreground: #ffffff;
-    --ext-muted: #1e1e35;
-    --ext-muted-foreground: #9ca3af;
-    --ext-accent: #818cf8;
-    --ext-accent-foreground: #0a0a1a;
+    --ext-muted: #252f52;
+    --ext-muted-foreground: #c2cae0;
+    --ext-accent: #a4b8ff;
+    --ext-accent-foreground: #10152a;
     --ext-destructive: #f87171;
-    --ext-destructive-foreground: #ffffff;
-    --ext-border: #312e81;
-    --ext-input: #1e1e35;
-    --ext-ring: #a5b4fc;
-    --ext-shadow-color: #312e81;
-    --ext-ai-cyan: #67e8f9;
-    --ext-ai-violet: #c4b5fd;
-    --ext-ai-haze: rgba(129, 140, 248, 0.1);
-    --ext-ai-shadow: rgba(49, 46, 129, 0.24);
-    --ext-sidebar: #0a0a1a;
-    --ext-sidebar-foreground: #e8e6f0;
-    --ext-sidebar-primary: #818cf8;
-    --ext-sidebar-primary-foreground: #0a0a1a;
-    --ext-sidebar-accent: #a5b4fc;
-    --ext-sidebar-accent-foreground: #0a0a1a;
-    --ext-sidebar-border: #312e81;
-    --ext-sidebar-ring: #a5b4fc;
-    --ext-gradient-ai: linear-gradient(
-      112deg,
-      var(--ext-primary) 0%,
-      var(--ext-primary-bright) 43%,
-      var(--ext-ai-cyan) 78%,
-      var(--ext-ai-violet) 100%
-    );
-    --ext-gradient-ai-soft: linear-gradient(
-      112deg,
-      color-mix(in srgb, var(--ext-primary) 18%, transparent),
-      color-mix(in srgb, var(--ext-ai-cyan) 10%, transparent) 68%,
-      transparent 100%
-    );
-    --ext-gradient-header: var(--ext-gradient-ai);
-    --ext-gradient-focus: linear-gradient(90deg, var(--ext-primary) 0%, transparent 100%);
-    --ext-gradient-sharp: linear-gradient(
-      112deg,
-      var(--ext-primary) 0%,
-      var(--ext-primary-deep) 48%,
-      var(--ext-ai-cyan) 78%,
-      transparent 100%
-    );
-
-    /* Feedback Colors - System Preference Fallback */
+    --ext-destructive-foreground: #10152a;
+    --ext-border: #364160;
+    --ext-input: #252f52;
+    --ext-ring: #a4b8ff;
+    --ext-outline: #97aafa;
+    --ext-edge: #38498e;
+    --ext-highlight: #ffe68c;
+    --ext-shadow-color: #38498e;
+    --ext-chart-1: #a4b8ff;
+    --ext-chart-2: color-mix(in srgb, var(--ext-primary) 65%, var(--ext-foreground));
+    --ext-chart-3: #97aafa;
+    --ext-chart-4: #38498e;
+    --ext-chart-5: #252f52;
     --ext-success: #4ade80;
     --ext-success-deep: #22c55e;
     --ext-success-bright: #86efac;
-    --ext-success-foreground: #0a0a1a;
+    --ext-success-foreground: #10152a;
     --ext-success-muted: #14532d;
     --ext-warning: #fbbf24;
     --ext-warning-deep: #f59e0b;
     --ext-warning-bright: #fcd34d;
-    --ext-warning-foreground: #0a0a1a;
+    --ext-warning-foreground: #10152a;
     --ext-warning-muted: #78350f;
-    --ext-info: #60a5fa;
-    --ext-info-deep: #3b82f6;
-    --ext-info-bright: #93c5fd;
-    --ext-info-foreground: #0a0a1a;
-    --ext-info-muted: #1e3a8a;
-    --ext-running: #a5b4fc;
-    --ext-running-muted: #312e81;
-
-    /* Bootstrap dark overrides for system-preference fallback */
-    --bs-primary: #818cf8;
-    --bs-primary-rgb: 129, 140, 248;
-    --bs-primary-deep: #6366f1;
-    --bs-primary-bright: #a5b4fc;
-    --bs-body-bg: #0a0a1a;
-    --bs-body-color: #e8e6f0;
-    --bs-body-color-rgb: 232, 230, 240;
-    --bs-border-color: #312e81;
-    --bs-link-color: #818cf8;
-    --bs-link-hover-color: #a5b4fc;
-    --bs-secondary-color: #9ca3af;
-    --bs-secondary-rgb: 156, 163, 175;
-    --bs-tertiary-color: #9ca3af;
-    --bs-emphasis-color: #e8e6f0;
-    --bs-card-bg: #121225;
-    --bs-card-color: #e8e6f0;
-    --bs-card-border-color: #312e81;
-    --bs-card-cap-bg: #1e1e35;
-    --bs-dropdown-bg: #121225;
-    --bs-dropdown-color: #e8e6f0;
-    --bs-dropdown-border-color: #312e81;
-    --bs-btn-color: #818cf8;
-    --bs-btn-hover-color: #0a0a1a;
-    --bs-btn-hover-bg: #818cf8;
-    --bs-btn-hover-border-color: #818cf8;
-    --bs-btn-active-color: #0a0a1a;
-    --bs-btn-active-bg: #6366f1;
-    --bs-btn-active-border-color: #6366f1;
-    --bs-btn-box-shadow: 2px 2px 0px 0px #6366f1;
-    --bs-form-control-bg: #1e1e35;
-    --bs-form-control-color: #e8e6f0;
-    --bs-form-control-border-color: #312e81;
-    --bs-form-control-focus-border-color: #a5b4fc;
-    --bs-form-control-focus-box-shadow: 0 0 0 2px #0a0a1a, 0 0 0 4px #818cf8;
-    --bs-form-check-input-border-color: #312e81;
-    --bs-form-check-input-checked-bg: #818cf8;
-    --bs-form-check-input-checked-border-color: #818cf8;
-    --bs-modal-bg: #121225;
-    --bs-modal-border-color: #312e81;
-    --bs-modal-color: #e8e6f0;
-    --bs-toast-bg: #121225;
-    --bs-toast-color: #e8e6f0;
-    --bs-toast-border-color: #312e81;
-    --bs-toast-header-bg: #1e1e35;
-    --bs-toast-header-color: #e8e6f0;
-    --bs-table-bg: transparent;
-    --bs-table-color: #e8e6f0;
-    --bs-table-border-color: #312e81;
-    --bs-table-hover-bg: #818cf8;
-    --bs-table-hover-color: #0a0a1a;
-    --bs-progress-bar-bg: #818cf8;
-    --bs-close-color: #e8e6f0;
-    --bs-alert-bg: #121225;
-    --bs-alert-color: #e8e6f0;
-    --bs-alert-border-color: #312e81;
-    --bs-list-group-bg: #121225;
-    --bs-list-group-color: #e8e6f0;
-    --bs-list-group-border-color: #312e81;
-    --bs-list-group-hover-bg: #818cf8;
-    --bs-list-group-hover-color: #0a0a1a;
+    --ext-info: #a4b8ff;
+    --ext-info-deep: #97aafa;
+    --ext-info-bright: #c3ceff;
+    --ext-info-foreground: #10152a;
+    --ext-info-muted: #252f52;
+    --ext-running: #a4b8ff;
+    --ext-running-muted: #252f52;
+    --ext-sidebar: #10152a;
+    --ext-sidebar-foreground: #f6f7ff;
+    --ext-sidebar-primary: #a4b8ff;
+    --ext-sidebar-primary-foreground: #10152a;
+    --ext-sidebar-accent: #a4b8ff;
+    --ext-sidebar-accent-foreground: #10152a;
+    --ext-sidebar-border: #364160;
+    --ext-sidebar-ring: #a4b8ff;
+    --bs-primary-rgb: 164, 184, 255;
+    --bs-body-color-rgb: 246, 247, 255;
+    --bs-secondary-rgb: 194, 202, 224;
   }
 }
 
 /* ── Bootstrap 5.3 CSS Variable Overrides ── */
-/* These map the brand --ext-* system to Bootstrap's --bs-* variables */
-/* so Bootstrap components match the extension's brutalist visual identity. */
+/* Defined once against the --ext-* tokens so both themes follow the brand
+   values above; only the RGB triplets repeat per theme (see :root). */
 
 :root {
-  --bs-primary: #5046e5;
-  --bs-primary-rgb: 80, 70, 229;
-  --bs-primary-deep: #4338ca;
-  --bs-primary-bright: #6366f1;
-  --bs-body-bg: #fafafa;
-  --bs-body-color: #1a1a2e;
-  --bs-body-color-rgb: 26, 26, 46;
-  --bs-body-font-family: 'Geist Mono', 'JetBrains Mono', 'SF Mono', 'Monaco', monospace;
+  --bs-primary: var(--ext-primary);
+  --bs-primary-deep: var(--ext-primary-deep);
+  --bs-primary-bright: var(--ext-primary-bright);
+  --bs-body-bg: var(--ext-background);
+  --bs-body-color: var(--ext-foreground);
+  --bs-body-font-family: var(--ext-font-family);
   --bs-body-font-size: 14px;
-  --bs-body-font-weight: 400;
+  --bs-body-font-weight: 450;
   --bs-body-line-height: 1.5;
-  --bs-border-color: #4338ca;
-  --bs-border-width: 2px;
-  --bs-border-radius: 0px;
-  --bs-border-radius-sm: 0px;
-  --bs-border-radius-lg: 0px;
-  --bs-border-radius-xl: 0px;
-  --bs-border-radius-xxl: 0px;
-  --bs-link-color: #5046e5;
-  --bs-link-hover-color: #6366f1;
+  --bs-border-color: var(--ext-border);
+  --bs-border-width: 1px;
+  --bs-border-radius: var(--ext-radius-sm);
+  --bs-border-radius-sm: var(--ext-radius-sm);
+  --bs-border-radius-lg: var(--ext-radius-lg);
+  --bs-border-radius-xl: var(--ext-radius-xl);
+  --bs-border-radius-xxl: 2rem;
+  --bs-btn-border-radius: var(--ext-radius-interactive);
+  --bs-card-border-radius: var(--ext-radius-lg);
+  --bs-link-color: var(--ext-primary);
+  --bs-link-hover-color: var(--ext-primary-bright);
   --bs-link-decoration: none;
-  --bs-secondary-color: #6b6b7b;
-  --bs-secondary-rgb: 107, 107, 123;
-  --bs-tertiary-color: #6b6b7b;
-  --bs-emphasis-color: #1a1a2e;
-  --bs-card-bg: #ffffff;
-  --bs-card-color: #1a1a2e;
-  --bs-card-border-color: #4338ca;
-  --bs-card-cap-bg: #e8e6f0;
-  --bs-card-cap-color: #1a1a2e;
-  --bs-card-box-shadow: 4px 4px 0px 0px #4f46b8;
-  --bs-dropdown-bg: #ffffff;
-  --bs-dropdown-color: #1a1a2e;
-  --bs-dropdown-border-color: #4338ca;
-  --bs-dropdown-link-color: #1a1a2e;
-  --bs-dropdown-link-hover-bg: #5046e5;
-  --bs-dropdown-link-hover-color: #ffffff;
-  --bs-btn-color: #5046e5;
+  --bs-secondary-color: var(--ext-muted-foreground);
+  --bs-tertiary-color: var(--ext-muted-foreground);
+  --bs-emphasis-color: var(--ext-foreground);
+  --bs-card-bg: var(--ext-card);
+  --bs-card-color: var(--ext-card-foreground);
+  --bs-card-border-color: var(--ext-border);
+  --bs-card-cap-bg: var(--ext-muted);
+  --bs-card-cap-color: var(--ext-card-foreground);
+  --bs-card-box-shadow: var(--ext-shadow);
+  --bs-dropdown-bg: var(--ext-popover);
+  --bs-dropdown-color: var(--ext-popover-foreground);
+  --bs-dropdown-border-color: var(--ext-border);
+  --bs-dropdown-link-color: var(--ext-popover-foreground);
+  --bs-dropdown-link-hover-bg: var(--ext-primary);
+  --bs-dropdown-link-hover-color: var(--ext-primary-foreground);
+  --bs-btn-color: var(--ext-primary);
   --bs-btn-bg: transparent;
-  --bs-btn-border-color: #5046e5;
-  --bs-btn-hover-color: #ffffff;
-  --bs-btn-hover-bg: #5046e5;
-  --bs-btn-hover-border-color: #5046e5;
-  --bs-btn-active-color: #ffffff;
-  --bs-btn-active-bg: #4338ca;
-  --bs-btn-active-border-color: #4338ca;
+  --bs-btn-border-color: var(--ext-primary);
+  --bs-btn-hover-color: var(--ext-primary-foreground);
+  --bs-btn-hover-bg: var(--ext-primary-bright);
+  --bs-btn-hover-border-color: var(--ext-primary-bright);
+  --bs-btn-active-color: var(--ext-primary-foreground);
+  --bs-btn-active-bg: var(--ext-primary-deep);
+  --bs-btn-active-border-color: var(--ext-primary-deep);
   --bs-btn-disabled-opacity: 0.45;
-  --bs-btn-box-shadow: 2px 2px 0px 0px #4338ca;
-  --bs-form-control-bg: #e8e6f0;
-  --bs-form-control-color: #1a1a2e;
-  --bs-form-control-border-color: #4338ca;
-  --bs-form-control-focus-border-color: #6366f1;
-  --bs-form-control-focus-box-shadow: 0 0 0 2px #fafafa, 0 0 0 4px #5046e5;
-  --bs-form-check-input-border-color: #4338ca;
-  --bs-form-check-input-checked-bg: #5046e5;
-  --bs-form-check-input-checked-border-color: #5046e5;
-  --bs-modal-bg: #ffffff;
-  --bs-modal-border-color: #4338ca;
-  --bs-modal-color: #1a1a2e;
-  --bs-modal-header-border-color: #4338ca;
-  --bs-modal-footer-border-color: #4338ca;
-  --bs-toast-bg: #ffffff;
-  --bs-toast-color: #1a1a2e;
-  --bs-toast-border-color: #4338ca;
-  --bs-toast-header-bg: #e8e6f0;
-  --bs-toast-header-color: #1a1a2e;
+  --bs-btn-box-shadow: var(--ext-shadow-sm);
+  --bs-form-control-bg: var(--ext-input);
+  --bs-form-control-color: var(--ext-foreground);
+  --bs-form-control-border-color: var(--ext-border);
+  --bs-form-control-focus-border-color: var(--ext-primary);
+  --bs-form-control-focus-box-shadow: var(--ext-focus-ring);
+  --bs-form-check-input-border-color: var(--ext-border);
+  --bs-form-check-input-checked-bg: var(--ext-primary);
+  --bs-form-check-input-checked-border-color: var(--ext-primary);
+  --bs-modal-bg: var(--ext-popover);
+  --bs-modal-border-color: var(--ext-border);
+  --bs-modal-color: var(--ext-popover-foreground);
+  --bs-modal-header-border-color: var(--ext-border);
+  --bs-modal-footer-border-color: var(--ext-border);
+  --bs-toast-bg: var(--ext-popover);
+  --bs-toast-color: var(--ext-popover-foreground);
+  --bs-toast-border-color: var(--ext-border);
+  --bs-toast-header-bg: var(--ext-muted);
+  --bs-toast-header-color: var(--ext-popover-foreground);
   --bs-table-bg: transparent;
-  --bs-table-color: #1a1a2e;
-  --bs-table-border-color: #4338ca;
-  --bs-table-hover-bg: #5046e5;
-  --bs-table-hover-color: #ffffff;
-  --bs-table-striped-bg: #e8e6f0;
-  --bs-table-striped-color: #1a1a2e;
-  --bs-progress-bg: #e8e6f0;
-  --bs-progress-bar-bg: #5046e5;
-  --bs-progress-border-radius: 0px;
-  --bs-close-color: #1a1a2e;
-  --bs-alert-bg: #ffffff;
-  --bs-alert-color: #1a1a2e;
-  --bs-alert-border-color: #4338ca;
-  --bs-list-group-bg: #ffffff;
-  --bs-list-group-color: #1a1a2e;
-  --bs-list-group-border-color: #4338ca;
-  --bs-list-group-hover-bg: #5046e5;
-  --bs-list-group-hover-color: #ffffff;
-}
-
-[data-bs-theme='dark'] {
-  --bs-primary: #818cf8;
-  --bs-primary-rgb: 129, 140, 248;
-  --bs-primary-deep: #6366f1;
-  --bs-primary-bright: #a5b4fc;
-  --bs-body-bg: #0a0a1a;
-  --bs-body-color: #e8e6f0;
-  --bs-body-color-rgb: 232, 230, 240;
-  --bs-border-color: #312e81;
-  --bs-link-color: #818cf8;
-  --bs-link-hover-color: #a5b4fc;
-  --bs-secondary-color: #9ca3af;
-  --bs-secondary-rgb: 156, 163, 175;
-  --bs-tertiary-color: #9ca3af;
-  --bs-emphasis-color: #e8e6f0;
-  --bs-card-bg: #121225;
-  --bs-card-color: #e8e6f0;
-  --bs-card-border-color: #312e81;
-  --bs-card-cap-bg: #1e1e35;
-  --bs-card-cap-color: #e8e6f0;
-  --bs-card-box-shadow: 4px 4px 0px 0px #312e81;
-  --bs-dropdown-bg: #121225;
-  --bs-dropdown-color: #e8e6f0;
-  --bs-dropdown-border-color: #312e81;
-  --bs-dropdown-link-color: #e8e6f0;
-  --bs-dropdown-link-hover-bg: #818cf8;
-  --bs-dropdown-link-hover-color: #0a0a1a;
-  --bs-btn-color: #818cf8;
-  --bs-btn-bg: transparent;
-  --bs-btn-border-color: #818cf8;
-  --bs-btn-hover-color: #0a0a1a;
-  --bs-btn-hover-bg: #818cf8;
-  --bs-btn-hover-border-color: #818cf8;
-  --bs-btn-active-color: #0a0a1a;
-  --bs-btn-active-bg: #6366f1;
-  --bs-btn-active-border-color: #6366f1;
-  --bs-btn-box-shadow: 2px 2px 0px 0px #6366f1;
-  --bs-form-control-bg: #1e1e35;
-  --bs-form-control-color: #e8e6f0;
-  --bs-form-control-border-color: #312e81;
-  --bs-form-control-focus-border-color: #a5b4fc;
-  --bs-form-control-focus-box-shadow: 0 0 0 2px #0a0a1a, 0 0 0 4px #818cf8;
-  --bs-form-check-input-border-color: #312e81;
-  --bs-form-check-input-checked-bg: #818cf8;
-  --bs-form-check-input-checked-border-color: #818cf8;
-  --bs-modal-bg: #121225;
-  --bs-modal-border-color: #312e81;
-  --bs-modal-color: #e8e6f0;
-  --bs-modal-header-border-color: #312e81;
-  --bs-modal-footer-border-color: #312e81;
-  --bs-toast-bg: #121225;
-  --bs-toast-color: #e8e6f0;
-  --bs-toast-border-color: #312e81;
-  --bs-toast-header-bg: #1e1e35;
-  --bs-toast-header-color: #e8e6f0;
-  --bs-table-bg: transparent;
-  --bs-table-color: #e8e6f0;
-  --bs-table-border-color: #312e81;
-  --bs-table-hover-bg: #818cf8;
-  --bs-table-hover-color: #0a0a1a;
-  --bs-table-striped-bg: #1e1e35;
-  --bs-table-striped-color: #e8e6f0;
-  --bs-progress-bg: #1e1e35;
-  --bs-progress-bar-bg: #818cf8;
-  --bs-close-color: #e8e6f0;
-  --bs-alert-bg: #121225;
-  --bs-alert-color: #e8e6f0;
-  --bs-alert-border-color: #312e81;
-  --bs-list-group-bg: #121225;
-  --bs-list-group-color: #e8e6f0;
-  --bs-list-group-border-color: #312e81;
-  --bs-list-group-hover-bg: #818cf8;
-  --bs-list-group-hover-color: #0a0a1a;
+  --bs-table-color: var(--ext-foreground);
+  --bs-table-border-color: var(--ext-border);
+  --bs-table-hover-bg: var(--ext-primary);
+  --bs-table-hover-color: var(--ext-primary-foreground);
+  --bs-table-striped-bg: var(--ext-muted);
+  --bs-table-striped-color: var(--ext-foreground);
+  --bs-progress-bg: var(--ext-muted);
+  --bs-progress-bar-bg: var(--ext-primary);
+  --bs-progress-border-radius: var(--ext-radius-interactive);
+  --bs-close-color: var(--ext-foreground);
+  --bs-alert-bg: var(--ext-card);
+  --bs-alert-color: var(--ext-foreground);
+  --bs-alert-border-color: var(--ext-border);
+  --bs-list-group-bg: var(--ext-card);
+  --bs-list-group-color: var(--ext-foreground);
+  --bs-list-group-border-color: var(--ext-border);
+  --bs-list-group-hover-bg: var(--ext-primary);
+  --bs-list-group-hover-color: var(--ext-primary-foreground);
 }
 
 /* Base Styles */
@@ -548,6 +392,7 @@
 
 body {
   font-family: var(--ext-font-family);
+  font-weight: 450;
   font-variant-numeric: tabular-nums;
   letter-spacing: var(--ext-letter-spacing);
   background-color: var(--ext-background);

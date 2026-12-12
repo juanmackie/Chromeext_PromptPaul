@@ -63,7 +63,7 @@ input:invalid:not(:placeholder-shown) {
 /* Profile button styles */
 #addProfileButton,
 #deleteProfileButton {
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
   height: 2.75rem !important;
   font-weight: 500;
   display: flex !important;
@@ -85,7 +85,7 @@ input:invalid:not(:placeholder-shown) {
 
 /* Prompt template selector */
 #promptTemplate {
-  border-radius: 4px;
+  border-radius: var(--ext-radius-sm);
 }
 
 /* Removed the redundant :root and .dark variable declarations as they are already defined with --ext- prefix */
@@ -161,8 +161,7 @@ body.dark-theme label {
 }
 
 body.dark-theme .page-header h1 {
-  color: transparent !important;
-  -webkit-text-fill-color: transparent;
+  color: var(--ext-foreground) !important;
 }
 
 body.dark-theme input,
@@ -181,7 +180,7 @@ body.dark-theme .save-button,
 body.dark-theme .save-instruction-button {
   background-color: var(--ext-secondary) !important;
   color: var(--ext-secondary-foreground) !important;
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
 }
 
 body.dark-theme .clear-form-button {
@@ -305,12 +304,11 @@ body {
 
 .card {
   background: var(--ext-card);
-  border-radius: 0px;
+  border-radius: var(--ext-radius);
   padding: 2rem;
   margin-bottom: 2rem;
   box-shadow: var(--ext-shadow);
   border: 1px solid var(--ext-border);
-  border-top: 3px solid var(--ext-primary);
   position: relative;
   overflow: hidden;
   transition: var(--ext-transition);
@@ -326,13 +324,10 @@ body {
 }
 .page-header h1 {
   font-size: 2rem;
-  font-weight: 700;
+  font-weight: 800;
+  letter-spacing: -0.04em;
   margin: 0;
-  background: var(--ext-gradient-ai);
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: var(--ext-primary);
-  -webkit-text-fill-color: transparent;
+  color: var(--ext-foreground);
 }
 .subtitle {
   color: var(--ext-muted-foreground);
@@ -347,7 +342,8 @@ body {
 
 h2,
 h3 {
-  font-weight: 500;
+  font-weight: 800;
+  letter-spacing: -0.03em;
   color: var(--ext-foreground);
   margin-bottom: 1.5rem;
 }
@@ -360,7 +356,7 @@ h3 {
 label {
   display: block;
   margin-bottom: 0.5rem;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--ext-foreground);
   font-size: 0.95rem;
   transition: color 0.2s ease;
@@ -372,8 +368,8 @@ input[type='number'],
 textarea {
   width: 90%;
   padding: 1rem 1.25rem;
-  border: 2px solid var(--ext-border);
-  border-radius: 4px;
+  border: 1px solid var(--ext-border);
+  border-radius: var(--ext-radius-sm);
   background-color: var(--ext-input);
   transition: var(--ext-transition);
   font-family: var(--ext-font-family);
@@ -386,14 +382,14 @@ textarea {
 #llmEndpoint,
 #apiKey,
 #modelName {
-  border-radius: 4px;
+  border-radius: var(--ext-radius-sm);
   background-color: var(--ext-input);
   box-shadow: var(--ext-shadow-sm);
 }
 
 /* Specific styling for System Prompt (Optional) textarea */
 #systemPrompt {
-  border-radius: 4px;
+  border-radius: var(--ext-radius-sm);
   background-color: var(--ext-input);
   box-shadow: var(--ext-shadow-sm);
 }
@@ -413,7 +409,6 @@ textarea:focus {
   border-color: var(--ext-primary-bright);
   background-color: var(--ext-background);
   box-shadow: var(--ext-shadow-md);
-  transform: translate(-1px, -1px);
 }
 
 input[type='text']:focus::after,
@@ -441,8 +436,8 @@ textarea::placeholder {
 select#profileSelect {
   width: calc(90% + 2.5rem);
   padding: 0.5rem 1.25rem;
-  border: 2px solid var(--ext-border);
-  border-radius: 4px;
+  border: 1px solid var(--ext-border);
+  border-radius: var(--ext-radius-sm);
   background-color: var(--ext-input);
   transition: var(--ext-transition);
   font-family: var(--ext-font-family);
@@ -471,7 +466,6 @@ select#profileSelect:focus {
   border-color: var(--ext-primary-bright);
   background-color: var(--ext-background);
   box-shadow: var(--ext-shadow-md);
-  transform: translate(-1px, -1px);
 }
 
 /* Dark theme adjustments for select */
@@ -485,8 +479,8 @@ body.dark-theme select#profileSelect {
 select#instructionToolChoice {
   width: calc(90% + 2.5rem); /* Match width of other inputs */
   padding: 0.5rem 1.25rem; /* Reduced padding to prevent text cutoff */
-  border: 2px solid var(--ext-border);
-  border-radius: 4px;
+  border: 1px solid var(--ext-border);
+  border-radius: var(--ext-radius-sm);
   background-color: var(--ext-input);
   transition:
     border-color 0.3s ease,
@@ -540,7 +534,7 @@ button {
   color: var(--ext-primary-foreground);
   padding: 0.8rem 1.6rem;
   border: 1px solid var(--ext-primary-deep);
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
   cursor: pointer;
   font-weight: 500;
   font-size: 1rem;
@@ -553,13 +547,13 @@ button {
 }
 
 button:hover {
-  transform: translate(-2px, -2px);
+  transform: translateY(-3px);
   box-shadow: var(--ext-shadow-hover);
   background-color: var(--ext-primary-bright);
 }
 
 button:active {
-  transform: translate(2px, 2px);
+  transform: translateY(2px);
   box-shadow: var(--ext-shadow-active);
 }
 
@@ -574,7 +568,7 @@ button:disabled {
   color: var(--ext-primary-foreground); /* Adjusted */
   width: 192.93px;
   height: 47.81px;
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
   border: none;
   cursor: pointer;
   font-size: 0.875rem;
@@ -584,12 +578,12 @@ button:disabled {
 .save-button {
   background-color: var(--ext-secondary); /* Adjusted */
   color: var(--ext-secondary-foreground); /* Adjusted */
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
 }
 
 /* Custom styles for Save Settings button */
 #save {
-  border-radius: 4px !important;
+  border-radius: var(--ext-radius-interactive);
   background-color: var(--ext-primary); /* Adjusted */
   color: var(--ext-primary-foreground); /* Adjusted */
 }
@@ -597,25 +591,25 @@ button:disabled {
 .save-instruction-button {
   background-color: var(--ext-secondary); /* Adjusted */
   color: var(--ext-secondary-foreground); /* Adjusted */
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
 }
 
 .clear-form-button {
   background-color: var(--ext-accent); /* Adjusted */
   color: var(--ext-accent-foreground); /* Adjusted */
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
 }
 
 .export-button {
   background-color: var(--ext-accent); /* Adjusted */
   color: var(--ext-accent-foreground); /* Adjusted */
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
 }
 
 .import-button {
   background-color: var(--ext-accent); /* Adjusted */
   color: var(--ext-accent-foreground); /* Adjusted */
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
 }
 
 .delete-tool-btn {
@@ -623,7 +617,7 @@ button:disabled {
   margin-top: 0.5rem;
   margin-bottom: 0.5rem;
   color: var(--ext-destructive-foreground); /* Adjusted */
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
 }
 
 .edit-btn {
@@ -632,10 +626,10 @@ button:disabled {
   margin-top: 0.5rem;
   background-color: var(--ext-accent); /* Adjusted to match button-pin */
   color: var(--ext-accent-foreground); /* Adjusted */
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
 }
 .edit-tool-btn {
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
   background-color: var(--ext-accent); /* Adjusted to match button-pin */
   color: var(--ext-accent-foreground); /* Adjusted */
 }
@@ -643,14 +637,14 @@ button:disabled {
 .delete-btn {
   background-color: var(--ext-destructive); /* Softer red */
   color: var(--ext-destructive-foreground); /* Adjusted */
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
 }
 
 /* Custom styles for Delete Profile button */
 #deleteProfileButton {
   background-color: var(--ext-destructive) !important; /* Adjusted */
   color: var(--ext-destructive-foreground) !important; /* Adjusted */
-  border-radius: 4px;
+  border-radius: var(--ext-radius-sm);
   margin-top: 0.5rem;
 }
 
@@ -659,7 +653,7 @@ button:disabled {
   color: var(--ext-destructive-foreground); /* Adjusted */
   width: 192.93px;
   height: 47.81px;
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
   border: none;
   cursor: pointer;
   font-size: 0.875rem;
@@ -671,7 +665,7 @@ button:disabled {
   color: var(--ext-primary-foreground); /* Adjusted */
   width: 192.93px;
   height: 47.81px;
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
   border: none;
   cursor: pointer;
   font-size: 0.875rem;
@@ -682,7 +676,7 @@ button:disabled {
   width: 100%;
   border-collapse: collapse;
   margin-bottom: 1.5rem;
-  border-radius: 0px;
+  border-radius: var(--ext-radius-sm);
   overflow: hidden;
   box-shadow: var(--ext-shadow);
   table-layout: fixed;
@@ -907,7 +901,7 @@ footer a:hover {
     border: 1px solid var(--ext-border);
     margin-bottom: 0.5rem;
     padding: 0.5rem;
-    border-radius: 0.5rem;
+    border-radius: var(--ext-radius-sm);
   }
 
   #instructionsTable td,
@@ -1149,7 +1143,7 @@ footer a:hover {
 /* Section Cards and Headers */
 .section-card {
   background: var(--ext-card);
-  border-radius: 0px;
+  border-radius: var(--ext-radius);
   padding: 2rem;
   margin-bottom: var(--section-spacing);
   border: 1px solid var(--ext-border);
@@ -1210,7 +1204,7 @@ footer a:hover {
 /* Responsive Table Container */
 .table-container {
   overflow-x: auto;
-  border-radius: var(--border-radius);
+  border-radius: var(--ext-radius-md);
   border: 1px solid var(--ext-border);
   margin-bottom: 1rem;
 }
@@ -1258,7 +1252,7 @@ footer a:hover {
 .mobile-card {
   background: var(--ext-card);
   border: 1px solid var(--ext-border);
-  border-radius: var(--border-radius);
+  border-radius: var(--ext-radius-md);
   padding: 1rem;
   margin-bottom: 1rem;
 }
@@ -1410,7 +1404,7 @@ footer a:hover {
   color: var(--ext-secondary-foreground);
   border: none;
   padding: 0.75rem 1.5rem;
-  border-radius: 4px;
+  border-radius: var(--ext-radius-interactive);
   font-weight: 500;
   cursor: pointer;
   transition: all 0.2s ease;
@@ -1445,7 +1439,7 @@ footer a:hover {
   border-collapse: collapse;
   margin-bottom: 1.5rem;
   table-layout: fixed;
-  border-radius: 0px;
+  border-radius: var(--ext-radius);
   overflow: hidden;
   box-shadow: var(--ext-shadow);
   border: 1px solid var(--ext-border);
@@ -1523,8 +1517,8 @@ body.dark-theme #toolsTable tbody tr:hover {
   flex-direction: column;
   align-items: center;
   padding: 16px 12px;
-  border: 2px solid var(--ext-border);
-  border-radius: 4px;
+  border: 1px solid var(--ext-border);
+  border-radius: var(--ext-radius-md);
   background: var(--ext-background);
   cursor: pointer;
   transition: var(--ext-transition);
@@ -1602,7 +1596,7 @@ body.dark-theme #toolsTable tbody tr:hover {
 .skill-help-box code {
   background: var(--ext-background);
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--ext-radius-sm);
   font-size: 0.9em;
 }
 
@@ -1680,7 +1674,7 @@ body.dark-theme #toolsTable tbody tr:hover {
   margin-top: 2rem;
   padding: 1.5rem;
   background: var(--ext-muted);
-  border-radius: 0px;
+  border-radius: var(--ext-radius);
   border: 1px solid var(--ext-border);
 }
 
@@ -1688,7 +1682,7 @@ body.dark-theme #toolsTable tbody tr:hover {
   margin-top: 1rem;
   padding: 1.5rem;
   background: var(--ext-muted);
-  border-radius: 0px;
+  border-radius: var(--ext-radius);
   border: 1px solid var(--ext-border);
 }
 
@@ -1696,7 +1690,7 @@ body.dark-theme #toolsTable tbody tr:hover {
   margin-bottom: 2rem;
   padding: 1.5rem;
   background: var(--ext-muted);
-  border-radius: 0px;
+  border-radius: var(--ext-radius);
   border: 1px solid var(--ext-border);
 }
 
@@ -1721,7 +1715,7 @@ body.dark-theme #toolsTable tbody tr:hover {
 .skill-help-box code {
   background: var(--ext-muted);
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--ext-radius-sm);
 }
 
 .skill-help-box table {
@@ -1765,7 +1759,7 @@ body.dark-theme #toolsTable tbody tr:hover {
   margin-top: 1.5rem;
   padding: 1.5rem;
   background: var(--ext-muted);
-  border-radius: 0px;
+  border-radius: var(--ext-radius);
   border: 1px solid var(--ext-border);
 }
 
@@ -1798,7 +1792,7 @@ body.dark-theme #toolsTable tbody tr:hover {
   margin-top: 2rem;
   padding: 1.5rem;
   background: var(--ext-muted);
-  border-radius: 0px;
+  border-radius: var(--ext-radius);
   border: 1px solid var(--ext-border);
 }
 
@@ -1806,7 +1800,7 @@ body.dark-theme #toolsTable tbody tr:hover {
   margin-top: 2rem;
   padding: 1.5rem;
   background: var(--ext-muted);
-  border-radius: 0px;
+  border-radius: var(--ext-radius);
   border: 1px solid var(--ext-border);
 }
 

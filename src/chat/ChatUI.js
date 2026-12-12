@@ -504,7 +504,7 @@ class ChatUI {
       const img = document.createElement('img');
       img.src = `data:${mediaData.mimeType};base64,${mediaData.base64}`;
       img.alt = 'Image for analysis';
-      img.style.cssText = 'max-width: 200px; max-height: 150px; border-radius: 4px;';
+      img.style.cssText = 'max-width: 200px; max-height: 150px; border-radius: var(--ext-radius-sm);';
       row.appendChild(img);
       title.textContent = 'Image Analysis';
       detail.textContent = 'Right-clicked image ready for analysis';
@@ -513,7 +513,7 @@ class ChatUI {
       video.src = `data:${mediaData.mimeType};base64,${mediaData.base64}`;
       video.alt = 'Video for analysis';
       video.controls = true;
-      video.style.cssText = 'max-width: 200px; max-height: 150px; border-radius: 4px;';
+      video.style.cssText = 'max-width: 200px; max-height: 150px; border-radius: var(--ext-radius-sm);';
       row.appendChild(video);
       title.textContent = 'Video Analysis';
       detail.textContent = 'Right-clicked video ready for analysis';

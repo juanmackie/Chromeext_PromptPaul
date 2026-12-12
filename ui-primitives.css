@@ -10,13 +10,13 @@
   justify-content: center;
   gap: 0.4rem;
   padding: 0.55rem 1.1rem;
-  border: 2px solid var(--ext-border);
+  border: 1px solid transparent;
   border-radius: var(--ext-radius-interactive);
   background-color: var(--ext-primary);
   color: var(--ext-primary-foreground);
   font-family: var(--ext-font-family);
   font-size: var(--ext-font-size-sm);
-  font-weight: 500;
+  font-weight: 700;
   line-height: 1.2;
   cursor: pointer;
   box-shadow: var(--ext-shadow-sm);
@@ -27,14 +27,14 @@
 }
 
 .ext-btn:hover:not(:disabled) {
-  transform: translate(-2px, -2px);
-  box-shadow: var(--ext-shadow);
+  transform: translateY(-3px);
+  box-shadow: var(--ext-shadow-hover);
   background-color: var(--ext-primary-bright);
   border-color: var(--ext-primary-bright);
 }
 
 .ext-btn:active:not(:disabled) {
-  transform: translate(2px, 2px);
+  transform: translateY(2px);
   box-shadow: var(--ext-shadow-active);
 }
 
@@ -47,15 +47,17 @@
   box-shadow: var(--ext-focus-ring);
 }
 
+/* Website secondary button: card surface, ink text, soft border. */
 .ext-btn--secondary {
-  background-color: var(--ext-secondary);
-  color: var(--ext-secondary-foreground);
-  border-color: var(--ext-secondary);
+  background-color: var(--ext-card);
+  color: var(--ext-foreground);
+  border-color: var(--ext-border);
 }
 
 .ext-btn--secondary:hover:not(:disabled) {
-  background-color: var(--ext-primary-bright);
-  border-color: var(--ext-primary-bright);
+  background-color: var(--ext-muted);
+  border-color: var(--ext-border);
+  color: var(--ext-foreground);
 }
 
 .ext-btn--ghost {
@@ -121,7 +123,6 @@
   font-size: var(--ext-font-size-xs);
   line-height: 1.3;
   cursor: pointer;
-  box-shadow: var(--ext-shadow-sm);
   transition: var(--ext-transition-fast);
   white-space: nowrap;
   user-select: none;
@@ -130,12 +131,12 @@
 .ext-chip:hover:not(:disabled) {
   background-color: var(--ext-muted);
   border-color: var(--ext-primary);
-  transform: translate(-1px, -1px);
-  box-shadow: var(--ext-shadow);
+  transform: translateY(-1px);
+  box-shadow: var(--ext-shadow-sm);
 }
 
 .ext-chip:active:not(:disabled) {
-  transform: translate(1px, 1px);
+  transform: translateY(1px);
   box-shadow: var(--ext-shadow-active);
 }
 
@@ -152,7 +153,7 @@
 .ext-chip[aria-pressed='true'] {
   background-color: var(--ext-primary);
   color: var(--ext-primary-foreground);
-  border-color: var(--ext-primary-deep);
+  border-color: transparent;
 }
 
 .ext-chip--active:hover:not(:disabled),
@@ -168,29 +169,24 @@
   box-shadow: none;
 }
 
-/* Act permission indicator: uses the restrained indigo→violet energy accent
-   so the sticky session permission is clearly visible beside the composer
-   while idle, distinct from a generic active chip. */
+/* Act permission indicator: the website primary-to-deep blue pair so the
+   sticky session permission is clearly visible beside the composer while
+   idle, distinct from a generic active chip. */
 .ext-chip--act,
 .ext-chip--act[aria-pressed='true'] {
-  background-image: linear-gradient(
-    135deg,
-    var(--ext-primary) 0%,
-    var(--ext-primary-bright) 43%,
-    var(--ext-ai-violet) 100%
-  );
+  background-image: linear-gradient(135deg, var(--ext-primary), var(--ext-primary-deep));
   color: var(--ext-primary-foreground);
-  border-color: var(--ext-primary-deep);
+  border-color: transparent;
 }
 
 .ext-chip--act:hover:not(:disabled),
 .ext-chip--act[aria-pressed='true']:hover:not(:disabled) {
   background-image: linear-gradient(
     135deg,
-    var(--ext-primary-bright) 0%,
-    var(--ext-ai-violet) 100%
+    var(--ext-primary-bright),
+    var(--ext-primary)
   );
-  border-color: var(--ext-primary);
+  border-color: transparent;
 }
 
 /* ── Badges ───────────────────────────────────────────────────────────── */
@@ -243,9 +239,9 @@
   align-items: center;
   gap: 0.4rem;
   padding: 0.45rem 0.6rem;
-  border: 2px solid var(--ext-border);
-  border-radius: var(--ext-radius-interactive);
-  background: var(--ext-gradient-ai-soft), var(--ext-muted);
+  border: 1px solid var(--ext-border);
+  border-radius: var(--ext-radius-md);
+  background: var(--ext-muted);
   box-shadow: var(--ext-shadow-sm);
 }
 
@@ -303,9 +299,9 @@
 /* ── Sections (options layout) ────────────────────────────────────────── */
 
 .ext-section {
-  border: 2px solid var(--ext-border);
+  border: 1px solid var(--ext-border);
   border-radius: var(--ext-radius);
-  background: var(--ext-gradient-ai-soft), var(--ext-card);
+  background: var(--ext-card);
   color: var(--ext-card-foreground);
   box-shadow: var(--ext-shadow);
 }
@@ -317,15 +313,15 @@
   gap: 0.75rem;
   padding: 0.8rem 1rem;
   background-color: var(--ext-muted);
-  border-bottom: 2px solid var(--ext-border);
+  border-bottom: 1px solid var(--ext-border);
 }
 
 .ext-section__title {
   margin: 0;
   font-family: var(--ext-font-family);
   font-size: var(--ext-font-size-base);
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  font-weight: 800;
+  letter-spacing: -0.03em;
 }
 
 .ext-section__desc {
@@ -347,10 +343,9 @@
   flex: 0 0 auto;
   width: 8px;
   height: 8px;
-  border-radius: 0;
+  border-radius: 50%;
   background-color: var(--ext-muted-foreground);
   border: 1px solid var(--ext-border);
-  box-shadow: var(--ext-shadow-sm);
 }
 
 [data-run-state='running'] .ext-run-indicator,

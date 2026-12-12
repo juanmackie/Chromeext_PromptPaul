@@ -979,7 +979,7 @@
       `top: ${Math.max(0, rect.top - 3)}px`,
       `width: ${Math.max(6, rect.width + 6)}px`,
       `height: ${Math.max(6, rect.height + 6)}px`,
-      'border: 2px solid #2563eb',
+      'border: 2px solid #2249e9',
       'border-radius: 4px',
       'box-sizing: border-box',
       'pointer-events: none',
@@ -992,7 +992,7 @@
       outlineOffset: element.style.outlineOffset,
       overlay,
     };
-    element.style.outline = '2px solid #2563eb';
+    element.style.outline = '2px solid #2249e9';
     element.style.outlineOffset = '2px';
   }
 
