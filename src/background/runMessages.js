@@ -3,6 +3,11 @@
  * @module runMessages
  */
 
+// One background owner per mission handoff: a second panel resuming the
+// same checkpoint while the first resume is in flight is rejected instead
+// of starting a duplicate run for the same mission.
+const actResumeInFlight = new Set();
+
 /**
  * Pick the tab an Act run should use: the requested tab when it still exists,
  * otherwise the page open in the panel's browser window.
@@ -97,9 +102,17 @@ export function handleRunMessage(request, sender, dependencies) {
     if (!extensionPageSender) {
       return rejectUnauthorizedMessage(sendResponse, 'Act resume must come from Prompt Paul.');
     }
+    const checkpointRunId = String(request.checkpointRunId || '').trim();
+    if (checkpointRunId && actResumeInFlight.has(checkpointRunId)) {
+      sendResponse({
+        success: false,
+        error: `Act mission ${checkpointRunId} is already being resumed.`,
+      });
+      return true;
+    }
+    if (checkpointRunId) actResumeInFlight.add(checkpointRunId);
     Promise.resolve()
       .then(async () => {
-        const checkpointRunId = String(request.checkpointRunId || '').trim();
         const checkpoint = await getPageActionCheckpoint(checkpointRunId);
         if (!checkpoint) throw new Error('The Act mission is no longer available.');
         if (!checkpoint.profileId) {
@@ -148,7 +161,10 @@ export function handleRunMessage(request, sender, dependencies) {
         };
       })
       .then((result) => sendResponse({ success: true, resumed: true, ...result }))
-      .catch((error) => sendResponse({ success: false, error: error.message }));
+      .catch((error) => sendResponse({ success: false, error: error.message }))
+      .finally(() => {
+        if (checkpointRunId) actResumeInFlight.delete(checkpointRunId);
+      });
     return true;
   }
 

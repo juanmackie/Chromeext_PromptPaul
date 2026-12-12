@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import {
+  getPageActionCheckpoint,
   listPageActionCheckpoints,
   resetPageActionCheckpointsForTests,
+  savePageActionCheckpoint,
 } from '../src/utils/pageActionCheckpoint.js';
 
 function createStubSkillManager(overrides = {}) {
@@ -1174,5 +1176,157 @@ describe('RunOrchestrator page actions', () => {
         },
       })
     ).toBe(true);
+  });
+
+  it('keeps an unfinished mission after a settled fresh inspection on a resumed run', async () => {
+    resetPageActionCheckpointsForTests();
+    await savePageActionCheckpoint({
+      runId: 'mission-inspect',
+      status: 'uncertain_delivery',
+      sourceTabId: 7,
+      targetTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      instruction: 'Fill the public form',
+      actionName: 'page_click',
+      toolCallId: 'click-1',
+      receipt: { disposition: 'delivered_unverified', evidence: { kind: 'snapshot_changed' } },
+      planner: {
+        active: true,
+        currentSubGoalIndex: 0,
+        replanCount: 0,
+        subGoals: [
+          { description: 'Fill the form', status: 'in_progress', attemptCount: 1 },
+          { description: 'Review it', status: 'pending' },
+        ],
+      },
+    });
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async () => ({ success: true, snapshot: makeSnapshot() }),
+    });
+    orch._emitEvent = () => {};
+    const checkpoint = await getPageActionCheckpoint('mission-inspect');
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: checkpoint.instruction }],
+      actCheckpoint: checkpoint,
+    });
+
+    await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
+
+    const record = await getPageActionCheckpoint(runId);
+    expect(record).toMatchObject({
+      runId,
+      status: 'paused',
+      actionName: 'page_click',
+      receipt: { disposition: 'delivered_unverified' },
+    });
+    expect(record.planner.subGoals).toHaveLength(2);
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('propagates a failed successor checkpoint write so the predecessor mission survives', async () => {
+    resetPageActionCheckpointsForTests();
+    await savePageActionCheckpoint({
+      runId: 'mission-keep',
+      status: 'paused',
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      instruction: 'Fill the public form',
+      planner: {
+        active: true,
+        currentSubGoalIndex: 0,
+        replanCount: 0,
+        subGoals: [{ description: 'Fill the form', status: 'in_progress' }],
+      },
+    });
+    const predecessor = await getPageActionCheckpoint('mission-keep');
+    globalThis.chrome = {
+      runtime: {},
+      storage: {
+        local: {
+          get: vi.fn((keys, callback) => {
+            const key = Array.isArray(keys) ? keys[0] : keys;
+            callback({ [key]: structuredClone([predecessor]) });
+          }),
+          set: vi.fn(() => {
+            throw new Error('checkpoint storage quota exceeded');
+          }),
+        },
+      },
+    };
+    try {
+      const orch = new RunOrchestrator(createStubSkillManager());
+      orch._emitEvent = () => {};
+      await expect(
+        orch.startRun({
+          pageActions: true,
+          sourceTabId: 7,
+          profileId: 'default',
+          provider: 'api',
+          tool_choice: 'auto',
+          messages: [{ role: 'user', content: predecessor.instruction }],
+          actCheckpoint: predecessor,
+        })
+      ).rejects.toThrow('checkpoint storage quota exceeded');
+      expect(orch.activeRuns.size).toBe(0);
+      expect(await getPageActionCheckpoint('mission-keep')).toMatchObject({
+        runId: 'mission-keep',
+        status: 'paused',
+      });
+    } finally {
+      delete globalThis.chrome;
+      resetPageActionCheckpointsForTests();
+    }
+  });
+
+  it('advertises a kept mission only after its terminal record is saved', async () => {
+    resetPageActionCheckpointsForTests();
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async () => ({ success: true, snapshot: makeSnapshot() }),
+    });
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Fill the public form' }],
+    });
+    const run = orch.activeRuns.get(runId);
+    run.pageActions.planner = {
+      active: true,
+      completedAt: null,
+      currentSubGoalIndex: 0,
+      replanCount: 0,
+      evidenceVersion: 1,
+      lastUpdateEvidenceVersion: 1,
+      subGoals: [
+        { description: 'Fill the form', status: 'in_progress' },
+        { description: 'Review it', status: 'pending' },
+      ],
+    };
+
+    orch._terminateRun(runId, { type: 'complete' });
+    const advertisedEarly = events
+      .filter((event) => event.type === 'page_task_progress')
+      .at(-1)?.outcome.hasMission;
+    expect(advertisedEarly).toBe(false);
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const advertisedLater = events
+      .filter((event) => event.type === 'page_task_progress')
+      .at(-1)?.outcome.hasMission;
+    expect(advertisedLater).toBe(true);
+    expect(await listPageActionCheckpoints()).toMatchObject([{ runId, status: 'paused' }]);
+    resetPageActionCheckpointsForTests();
   });
 });

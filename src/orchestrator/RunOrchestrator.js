@@ -231,7 +231,7 @@ class RunOrchestrator {
     if (plannerInstruction.trim()) run.pageActions.planner = createPlannerState(plannerInstruction);
   }
 
-  _restoreActCheckpoint(run, checkpoint) {
+  async _restoreActCheckpoint(run, checkpoint) {
     if (!run?.pageActions?.enabled || !checkpoint || typeof checkpoint !== 'object') return;
     const planner = run.pageActions.planner;
     if (planner && checkpoint.planner?.active && Array.isArray(checkpoint.planner?.subGoals)) {
@@ -326,18 +326,17 @@ class RunOrchestrator {
           savedAt: Number(checkpoint.savedAt) || null,
         }
       : null;
-    // Carry continuity under the new run identity immediately, so a crash
-    // during this run leaves the same mission available. The old record is
-    // cleared by the caller once the resumed run is accepted.
-    void savePageActionCheckpoint({
+    // Carry continuity under the new run identity before the resumed run is
+    // accepted, so a crash during this run leaves the same mission
+    // available. A failed write rejects startRun: the caller must not clear
+    // the predecessor record until this successor record is durable.
+    await savePageActionCheckpoint({
       ...checkpoint,
       runId: run.id,
       status: 'in_flight',
       outcome: null,
       savedAt: Date.now(),
-    }).catch((error) =>
-      console.warn(`[Orchestrator] Could not carry Act mission forward: ${error.message}`)
-    );
+    });
   }
 
   /**
@@ -733,6 +732,10 @@ class RunOrchestrator {
       abortController: new AbortController(),
     };
 
+    // Restore (and durably carry forward) any resumed mission before the run
+    // is registered, so a failed successor write leaves no orphan run.
+    this._initializeActPlanner(runState);
+    await this._restoreActCheckpoint(runState, resumeCheckpoint);
     this.activeRuns.set(runId, runState);
     recordDevDiagnostic('run_started', {
       runId,
@@ -745,8 +748,6 @@ class RunOrchestrator {
       webSearch: runState.webSearch.enabled,
       resumed: Boolean(resumeCheckpoint),
     });
-    this._initializeActPlanner(runState);
-    this._restoreActCheckpoint(runState, resumeCheckpoint);
 
     if (runState.pageActions.enabled) {
       this.pageTabRunRegistrar?.(runId, runState.sourceTabId);
@@ -1152,6 +1153,7 @@ class RunOrchestrator {
   _terminateRun(runId, event, { abortSignal = false, run: providedRun = null } = {}) {
     const run = providedRun || this.activeRuns.get(runId);
     if (!run) return;
+    let keepMission = false;
     if (event.type !== 'complete') this._invalidateAnswerCards(run);
     if (run.pageActions?.enabled) {
       run.pageActions.actOutcome = deriveActOutcome(run, event.type);
@@ -1159,13 +1161,13 @@ class RunOrchestrator {
       // A task with unresolved work is kept as a bounded mission so the user
       // can continue it in a later run or after a browser restart. Nothing
       // resumes automatically: the mission inbox only offers an explicit action.
-      if (
+      // Decide only; missionAvailable is set after the terminal record below
+      // is durable, so the UI never advertises a mission that failed to save.
+      keepMission = Boolean(
         typeof this._shouldKeepActMission === 'function' &&
         typeof this._saveActMissionSnapshot === 'function' &&
         this._shouldKeepActMission(run)
-      ) {
-        run.pageActions.missionAvailable = true;
-      }
+      );
       if (this.actRunOutcomeTracker) {
         try {
           this.actRunOutcomeTracker({
@@ -1265,15 +1267,18 @@ class RunOrchestrator {
     this._emitEvent(runId, event);
     // Keep the mission record when work remains; otherwise clear it. The
     // record holds bounded metadata only and expires on its own.
-    const keepMission = Boolean(
-      run.pageActions?.missionAvailable && typeof this._saveActMissionSnapshot === 'function'
-    );
     const checkpointWork = keepMission
       ? this._saveActMissionSnapshot(run)
       : clearPageActionCheckpoint(runId);
-    void Promise.resolve(checkpointWork).catch((error) =>
-      console.warn(`[Orchestrator] Could not update Act mission record: ${error.message}`)
-    );
+    void Promise.resolve(checkpointWork)
+      .then(() => {
+        if (!keepMission) return;
+        run.pageActions.missionAvailable = true;
+        this._emitPageTaskProgress(run);
+      })
+      .catch((error) =>
+        console.warn(`[Orchestrator] Could not update Act mission record: ${error.message}`)
+      );
     this._cleanupToolExecutions(runId);
     this.pageTabRunDisposer?.(runId);
     if (run.config?.provider === 'hermes') {

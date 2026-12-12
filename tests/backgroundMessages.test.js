@@ -634,6 +634,75 @@ describe('Act mission resume', () => {
       expect.objectContaining({ sourceTabId: 21 })
     );
   });
+
+  it('keeps the predecessor and reports failure when the resumed run cannot start', async () => {
+    const deps = resumeDependencies({
+      runOrchestrator: {
+        startRun: vi.fn(async () => {
+          throw new Error('checkpoint storage quota exceeded');
+        }),
+        getRun: vi.fn(() => ({ sourceTabId: 12 })),
+      },
+    });
+
+    expect(
+      handleRunMessage({ action: 'resumeActRun', checkpointRunId: 'mission-1' }, {}, deps)
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.sendResponse).toHaveBeenCalledWith({
+      success: false,
+      error: 'checkpoint storage quota exceeded',
+    });
+    expect(deps.clearPageActionCheckpoint).not.toHaveBeenCalled();
+  });
+
+  it('rejects a duplicate concurrent resume of the same mission', async () => {
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    let resolveStartRun;
+    const deps = resumeDependencies({
+      runOrchestrator: {
+        startRun: vi.fn(
+          () =>
+            new Promise((resolve) => {
+              resolveStartRun = resolve;
+            })
+        ),
+        getRun: vi.fn(() => ({ sourceTabId: 12 })),
+      },
+    });
+
+    expect(
+      handleRunMessage({ action: 'resumeActRun', checkpointRunId: 'mission-1' }, {}, deps)
+    ).toBe(true);
+    expect(
+      handleRunMessage({ action: 'resumeActRun', checkpointRunId: 'mission-1' }, {}, deps)
+    ).toBe(true);
+    expect(deps.sendResponse).toHaveBeenCalledWith(
+      expect.objectContaining({ success: false, error: expect.stringMatching(/already being resumed/) })
+    );
+
+    await flush();
+    expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(1);
+    resolveStartRun('new-run');
+    await flush();
+    expect(deps.sendResponse).toHaveBeenCalledWith(
+      expect.objectContaining({ success: true, runId: 'new-run' })
+    );
+    expect(deps.clearPageActionCheckpoint).toHaveBeenCalledTimes(1);
+
+    // The in-flight guard is released once the first resume settles.
+    expect(
+      handleRunMessage({ action: 'resumeActRun', checkpointRunId: 'mission-1' }, {}, deps)
+    ).toBe(true);
+    await flush();
+    resolveStartRun('new-run-2');
+    await flush();
+    expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(2);
+    expect(deps.sendResponse).toHaveBeenCalledWith(
+      expect.objectContaining({ success: true, runId: 'new-run-2' })
+    );
+  });
 });
 
 describe('runtime message delivery classification', () => {

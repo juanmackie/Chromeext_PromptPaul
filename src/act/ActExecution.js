@@ -180,7 +180,15 @@ export class ActExecutionMethods {
   async _settlePageActionCheckpoint(run, actionName, toolCall, actionHash, receipt) {
     if (!run?.id) return;
     if (actionName === 'page_get_state') {
-      await clearPageActionCheckpoint(run.id);
+      // A fresh inspection settles only the prior action's uncertainty; it
+      // does not finish the mission. While work remains, re-save the mission
+      // as paused (with any unknown delivery still explicit) so a worker
+      // restart can still resume it explicitly instead of losing it here.
+      if (this._shouldKeepActMission(run)) {
+        await this._saveActMissionSnapshot(run);
+      } else {
+        await clearPageActionCheckpoint(run.id);
+      }
       return;
     }
     if (!this._isPageActionMutation(actionName)) return;
@@ -211,9 +219,11 @@ export class ActExecutionMethods {
     const pageActions = run?.pageActions;
     if (!pageActions?.enabled || !run?.sourceTabId) return false;
     const planner = pageActions.planner;
-    const uncertain = ['in_flight', 'delivered_unverified'].includes(
-      pageActions.lastActionReceipt?.disposition
-    );
+    // A fresh verified inspection settles the uncertainty of an earlier
+    // unverified mutation, so it alone no longer keeps a mission.
+    const uncertain =
+      pageActions.reverifiedAfterUnverified !== true &&
+      ['in_flight', 'delivered_unverified'].includes(pageActions.lastActionReceipt?.disposition);
     if (uncertain) return true;
     if (!planner?.active) {
       return Boolean(pageActions.actOutcome && pageActions.actOutcome.status !== 'done');
@@ -228,10 +238,19 @@ export class ActExecutionMethods {
    * @returns {Promise<object>}
    */
   _saveActMissionSnapshot(run) {
+    const recovery = run.pageActions.recoveryCheckpoint;
     return savePageActionCheckpoint(
       this._buildActMissionRecord(run, {
         status: 'paused',
         outcome: run.pageActions.actOutcome,
+        // Keep an unknown prior delivery explicit on a resumed run whose
+        // fresh inspection has no receipt of its own yet.
+        ...(recovery ? { actionName: recovery.actionName, toolCallId: recovery.toolCallId } : {}),
+        receipt:
+          run.pageActions.lastActionReceipt ||
+          (recovery
+            ? { disposition: 'delivered_unverified', evidence: { kind: recovery.evidence } }
+            : null),
       })
     );
   }
