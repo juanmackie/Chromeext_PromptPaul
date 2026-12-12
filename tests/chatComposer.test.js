@@ -152,6 +152,58 @@ describe('composer actions', () => {
       getContextActions({ hasSelectedText: true, hasPageContext: false }, site).map((a) => a.label)
     ).not.toContain('YouTube');
   });
+
+  it('puts the distinctive GitHub site action first in the visible row', () => {
+    // Descriptor shape produced by buildSiteActions for GitHub cards.
+    const githubSite = [
+      { id: 'site:Summarize page', label: 'Summarize page', type: 'site', primary: true },
+      { id: 'site:Review risks', label: 'Review risks', type: 'site', primary: true },
+    ];
+    const labels = getQuickActions({ hasPageContext: true }, githubSite).map((a) => a.label);
+    expect(labels[0]).toBe('Review risks');
+    expect(labels).toEqual(['Review risks', 'Summarize page', 'Technical', 'Summary cards']);
+  });
+
+  it('puts the distinctive YouTube site action first in the visible row', () => {
+    const youtubeSite = [
+      { id: 'site:Summarize video', label: 'Summarize video', type: 'site', primary: true },
+      { id: 'site:Explain this moment', label: 'Explain this moment', type: 'site', primary: true },
+      { id: 'site:Chapter notes', label: 'Chapter notes', type: 'site', primary: true },
+    ];
+    const labels = getQuickActions({ hasPageContext: true }, youtubeSite).map((a) => a.label);
+    expect(labels[0]).toBe('Explain this moment');
+    expect(labels).toEqual([
+      'Explain this moment',
+      'Chapter notes',
+      'Summarize video',
+      'Technical',
+    ]);
+  });
+
+  it('loses no action from the full context set when site actions are prioritized', () => {
+    const site = [
+      { id: 'site:Summarize page', label: 'Summarize page', type: 'site', primary: true },
+      { id: 'site:Review risks', label: 'Review risks', type: 'site', primary: true },
+      // Custom user suggestion: primary:false, as appended by buildSiteActions.
+      { id: 'site:My check', label: 'My check', type: 'site', primary: false },
+    ];
+    const state = { hasPageContext: true };
+    const all = getContextActions(state, site);
+    const visible = getQuickActions(state, site);
+    const overflow = getOverflowActions(state, site);
+    expect(visible).toHaveLength(4);
+    // Visible and overflow partition the full set: nothing lost or duplicated.
+    expect([...visible, ...overflow].map((a) => a.id).sort()).toEqual(all.map((a) => a.id).sort());
+    expect(new Set([...visible, ...overflow].map((a) => a.id)).size).toBe(all.length);
+    // Duplicate generic summaries leave the visible row only; they stay in overflow.
+    expect(visible.map((a) => a.label)).not.toContain('Summary');
+    expect(visible.map((a) => a.label)).not.toContain('TL;DR');
+    expect(overflow.map((a) => a.label)).toEqual(
+      expect.arrayContaining(['Summary', 'TL;DR', 'Summary cards', 'Compare cards'])
+    );
+    // The custom suggestion is preserved (here, in the last visible slot).
+    expect([...visible, ...overflow].map((a) => a.label)).toContain('My check');
+  });
 });
 
 describe('chat transcript helpers', () => {

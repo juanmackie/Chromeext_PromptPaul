@@ -98,28 +98,98 @@ export function getContextActions(state, siteActions = []) {
   return actions;
 }
 
+// Summary-intent by label or id (Summary, TL;DR, Summarize ...). Used only
+// to defer duplicate summary variants from the visible row, never to drop
+// them: every descriptor stays in getContextActions()/overflow.
+function isSummaryIntent(action) {
+  if (!action) return false;
+  return /summar|tldr|tl;dr/i.test(`${action.id || ''} ${action.label || ''}`);
+}
+
+// Site cards built by buildSiteActions carry primary:true; custom user
+// suggestions carry primary:false and keep their exact position. A missing
+// flag counts as primary (older/hand-built descriptors).
+function isSitePrimary(action) {
+  return Boolean(action && action.type === 'site' && action.primary !== false);
+}
+
+function isDistinctiveSitePrimary(action) {
+  return isSitePrimary(action) && !isSummaryIntent(action);
+}
+
+// Duplicate-summary deferral applies to generic page summaries and
+// site-primary summaries only. Structured (answer-cards) and custom
+// (primary:false) actions are exempt so they are preserved exactly.
+function isDuplicateSummaryCandidate(action) {
+  if (!action || !isSummaryIntent(action)) return false;
+  if (action.type === 'answer-cards') return false;
+  if (action.type === 'site' && action.primary === false) return false;
+  return true;
+}
+
+/**
+ * Pick the visible row from the full context set. With no distinctive
+ * site-primary action the row is the plain first-`limit` slice, exactly as
+ * before. Otherwise distinctive site primaries lead, the first
+ * site-primary summary is the single summary variant kept visible, and
+ * later duplicate summaries are deferred (filling back only if slots
+ * remain). Deferred actions are the complement returned as overflow.
+ * @param {Array} all - Full descriptor list from getContextActions().
+ * @param {number} limit - Max actions in the row.
+ * @returns {Array} Visible descriptors, at most `limit`.
+ */
+function selectVisibleActions(all, limit) {
+  const cap = Math.max(0, limit);
+  if (!all.some(isDistinctiveSitePrimary)) return all.slice(0, cap);
+  const visible = [];
+  const seen = new Set();
+  const take = (action) => {
+    if (action && !seen.has(action) && visible.length < cap) {
+      seen.add(action);
+      visible.push(action);
+    }
+  };
+  for (const action of all) if (isDistinctiveSitePrimary(action)) take(action);
+  take(all.find((action) => isSitePrimary(action) && isSummaryIntent(action)));
+  let hasSummary = visible.some((action) => isDuplicateSummaryCandidate(action));
+  for (const action of all) {
+    if (seen.has(action)) continue;
+    if (hasSummary && isDuplicateSummaryCandidate(action)) continue;
+    take(action);
+    if (isDuplicateSummaryCandidate(action)) hasSummary = true;
+  }
+  // Slots still open (e.g. a generous limit): deferred duplicates fill them.
+  for (const action of all) take(action);
+  return visible;
+}
+
 /**
  * Quick-action descriptors shown directly in the row, capped so the compact
- * row stays at or under MAX_VISIBLE_ACTIONS.
+ * row stays at or under MAX_VISIBLE_ACTIONS. Distinctive site-primary
+ * actions lead the row when present; duplicate summary variants are
+ * deferred to overflow (see selectVisibleActions).
  * @param {Object} state - Context state from getContextState().
  * @param {Array} [siteActions] - Site-suggestion descriptors.
  * @param {number} [limit] - Max actions in the row (default MAX_VISIBLE_ACTIONS).
  * @returns {Array} Quick-action descriptors for the row.
  */
 export function getQuickActions(state, siteActions = [], limit = MAX_VISIBLE_ACTIONS) {
-  return getContextActions(state, siteActions).slice(0, limit);
+  return selectVisibleActions(getContextActions(state, siteActions), limit);
 }
 
 /**
  * Context-aware actions that could not fit in the row and belong in the
- * existing overflow menu.
+ * existing overflow menu. This is the exact complement of getQuickActions()
+ * within the full context set, so no action is lost or duplicated.
  * @param {Object} state - Context state from getContextState().
  * @param {Array} [siteActions] - Site-suggestion descriptors.
  * @param {number} [limit] - Max actions in the row (default MAX_VISIBLE_ACTIONS).
  * @returns {Array} Quick-action descriptors for the overflow menu.
  */
 export function getOverflowActions(state, siteActions = [], limit = MAX_VISIBLE_ACTIONS) {
-  return getContextActions(state, siteActions).slice(limit);
+  const all = getContextActions(state, siteActions);
+  const visible = new Set(selectVisibleActions(all, limit));
+  return all.filter((action) => !visible.has(action));
 }
 
 /**
