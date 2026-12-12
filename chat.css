@@ -489,15 +489,6 @@ body {
   background-color: var(--ext-background); /* Ensure chat container also uses theme */
 }
 
-.chat-container::before {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  background: radial-gradient(ellipse 68% 28% at 52% 0%, var(--ext-ai-haze), transparent 72%);
-  content: '';
-  pointer-events: none;
-}
-
 /* Dark Theme - Unified clean overrides */
 body.dark-theme #chat-area {
   background-color: var(--ext-background);
@@ -562,9 +553,7 @@ body.dark-theme ::selection {
   min-width: 0;
   padding: 56px 12px calc(var(--chat-input-area-height, 150px) + 20px);
   box-sizing: border-box;
-  background:
-    radial-gradient(ellipse 72% 24% at 54% 0%, var(--ext-ai-haze), transparent 72%),
-    var(--ext-background);
+  background: var(--ext-background);
 }
 
 #chat-area::-webkit-scrollbar {
@@ -662,7 +651,7 @@ body.dark-theme ::selection {
   min-width: 0;
   padding: 0.35rem 0.55rem;
   border: 1px solid var(--ext-border);
-  border-radius: var(--ext-radius-interactive);
+  border-radius: var(--ext-radius-md);
   background: var(--ext-muted);
   color: var(--ext-foreground);
   font-size: var(--ext-font-size-xs);

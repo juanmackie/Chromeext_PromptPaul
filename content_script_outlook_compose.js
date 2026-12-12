@@ -295,7 +295,8 @@
     button.style.background = '#ffffff';
     button.style.color = '#111933';
     button.style.boxShadow = '0 8px 24px rgba(15, 23, 42, 0.16)';
-    button.style.font = "600 12px/1.2 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
+    button.style.font =
+      "600 12px/1.2 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
     button.style.letterSpacing = '0';
     button.style.padding = '8px 12px';
     button.style.cursor = 'pointer';
@@ -350,7 +351,8 @@
     notice.style.background = '#ffffff';
     notice.style.color = '#111933';
     notice.style.boxShadow = '0 10px 28px rgba(15, 23, 42, 0.18)';
-    notice.style.font = "600 13px/1.35 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
+    notice.style.font =
+      "600 13px/1.35 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
     notice.style.letterSpacing = '0';
     notice.style.padding = '10px 12px';
     notice.style.display = 'none';

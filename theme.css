@@ -385,6 +385,48 @@ body.dark-theme {
   --bs-list-group-hover-color: var(--ext-primary-foreground);
 }
 
+/* Bootstrap variant classes set their own --bs-btn-* vars on the element,
+   so the :root mapping above does not reach them; pin the brand variants
+   used by the extension pages to the same tokens. */
+.btn-primary {
+  --bs-btn-bg: var(--ext-primary);
+  --bs-btn-border-color: var(--ext-primary);
+  --bs-btn-color: var(--ext-primary-foreground);
+  --bs-btn-hover-bg: var(--ext-primary-bright);
+  --bs-btn-hover-border-color: var(--ext-primary-bright);
+  --bs-btn-hover-color: var(--ext-primary-foreground);
+  --bs-btn-active-bg: var(--ext-primary-deep);
+  --bs-btn-active-border-color: var(--ext-primary-deep);
+  --bs-btn-active-color: var(--ext-primary-foreground);
+  --bs-btn-disabled-bg: var(--ext-primary);
+  --bs-btn-disabled-border-color: var(--ext-primary);
+  --bs-btn-disabled-color: var(--ext-primary-foreground);
+}
+
+.btn-outline-primary {
+  --bs-btn-color: var(--ext-primary);
+  --bs-btn-border-color: var(--ext-primary);
+  --bs-btn-hover-bg: var(--ext-primary);
+  --bs-btn-hover-border-color: var(--ext-primary);
+  --bs-btn-hover-color: var(--ext-primary-foreground);
+  --bs-btn-active-bg: var(--ext-primary);
+  --bs-btn-active-border-color: var(--ext-primary);
+  --bs-btn-active-color: var(--ext-primary-foreground);
+  --bs-btn-disabled-color: var(--ext-primary);
+  --bs-btn-disabled-border-color: var(--ext-primary);
+}
+
+.btn-outline-secondary {
+  --bs-btn-color: var(--ext-foreground);
+  --bs-btn-border-color: var(--ext-border);
+}
+
+.alert-primary {
+  --bs-alert-bg: var(--ext-muted);
+  --bs-alert-color: var(--ext-foreground);
+  --bs-alert-border-color: var(--ext-border);
+}
+
 /* Base Styles */
 * {
   box-sizing: border-box;
