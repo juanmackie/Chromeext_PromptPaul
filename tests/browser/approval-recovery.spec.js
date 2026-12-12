@@ -338,17 +338,20 @@ test('denial, Stop and a run-wide approval never deliver a high-risk Send', asyn
     await expect(navigation).resolves.toMatchObject({ result: { error: 'PAGE_ACTION_DENIED' } });
     await expect(target.locator('#subject')).toHaveValue('Explicitly approved subject');
 
-    // Stop during a pending approval aborts the run without delivering.
-    const stopState = await shared.harness.evaluate(
-      (id) => window.pageActionHarness.executeTool(id, 'stop-state', 'page_get_state', {}),
-      runId
-    );
-    const stopSubject = stopState.result.snapshot.elements.find(
+    // Stop during a pending approval aborts the run without delivering. It
+    // needs a fresh run with no run-wide consent: the run above already
+    // approved every similar low-risk action, so a further low-risk input
+    // there is never gated and cannot be stopped mid-confirmation.
+    await abortRun(shared.harness, runId);
+    const stopInspected = await startInspectedRun(targetUrl);
+    runId = stopInspected.runId;
+    const stopSubject = stopInspected.snapshot.elements.find(
       (element) => element.label === 'Subject'
     );
+    expect(stopSubject, JSON.stringify(stopInspected.snapshot.elements)).toBeTruthy();
     await fireGatedInput({
       runId,
-      snapshotId: stopState.result.snapshot.snapshotId,
+      snapshotId: stopInspected.snapshot.snapshotId,
       index: stopSubject.index,
       toolCallId: 'stop-body-input',
       text: 'Must never be delivered',
