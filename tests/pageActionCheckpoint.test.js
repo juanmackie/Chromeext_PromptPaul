@@ -24,6 +24,21 @@ function createSkillManager() {
   };
 }
 
+function installCheckpointStorage(storageData = {}) {
+  const local = {
+    get: vi.fn((keys, callback) => {
+      const key = Array.isArray(keys) ? keys[0] : keys;
+      callback({ [key]: structuredClone(storageData[key] || []) });
+    }),
+    set: vi.fn((value, callback) => {
+      Object.assign(storageData, structuredClone(value));
+      callback();
+    }),
+  };
+  globalThis.chrome = { runtime: {}, storage: { local } };
+  return local;
+}
+
 describe('pageActionCheckpoint', () => {
   it('hydrates durable mission records once and avoids read-modify-write for each checkpoint update', async () => {
     const storageData = {};
@@ -357,5 +372,137 @@ describe('pageActionCheckpoint', () => {
     expect((await listPageActionCheckpoints()).map((record) => record.runId)).toEqual([
       'run-valid',
     ]);
+  });
+
+  it('expires warm-cached records past the retention window on every read', async () => {
+    const storageData = {};
+    const local = installCheckpointStorage(storageData);
+    resetPageActionCheckpointsForTests();
+    const start = 1_700_000_000_000;
+    let now = start;
+    const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      await savePageActionCheckpoint({ runId: 'run-warm', status: 'paused', savedAt: start });
+      expect(await getPageActionCheckpoint('run-warm')).toMatchObject({ runId: 'run-warm' });
+
+      now = start + PAGE_ACTION_CHECKPOINT_TTL_MS + 1_000;
+
+      expect(await getPageActionCheckpoint('run-warm')).toBeNull();
+      expect(await listPageActionCheckpoints()).toEqual([]);
+      // Warm path: expiry is learned from the cache, with no second storage read.
+      expect(local.get).toHaveBeenCalledTimes(1);
+    } finally {
+      dateNow.mockRestore();
+    }
+  });
+
+  it('expires records past the retention window on a cold storage read', async () => {
+    const start = 1_700_000_000_000;
+    const afterWindow = start + PAGE_ACTION_CHECKPOINT_TTL_MS + 1_000;
+    const storageData = {
+      [PAGE_ACTION_CHECKPOINT_STORAGE_KEY]: [
+        { runId: 'run-cold', status: 'paused', savedAt: start },
+        { runId: 'run-cold-fresh', status: 'paused', savedAt: afterWindow },
+      ],
+    };
+    const local = installCheckpointStorage(storageData);
+    resetPageActionCheckpointsForTests();
+    const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => afterWindow);
+    try {
+      expect(await getPageActionCheckpoint('run-cold')).toBeNull();
+      expect((await listPageActionCheckpoints()).map((record) => record.runId)).toEqual([
+        'run-cold-fresh',
+      ]);
+      expect(local.get).toHaveBeenCalledTimes(1);
+    } finally {
+      dateNow.mockRestore();
+    }
+  });
+
+  it('prunes expired records from storage on the next checkpoint write', async () => {
+    const storageData = {};
+    installCheckpointStorage(storageData);
+    resetPageActionCheckpointsForTests();
+    const start = 1_700_000_000_000;
+    let now = start;
+    const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      await savePageActionCheckpoint({
+        runId: 'run-expired',
+        status: 'paused',
+        savedAt: start,
+      });
+
+      now = start + PAGE_ACTION_CHECKPOINT_TTL_MS + 1_000;
+      await savePageActionCheckpoint({ runId: 'run-next', status: 'paused', savedAt: now });
+
+      expect(storageData[PAGE_ACTION_CHECKPOINT_STORAGE_KEY].map((record) => record.runId)).toEqual(
+        ['run-next']
+      );
+      expect((await listPageActionCheckpoints()).map((record) => record.runId)).toEqual([
+        'run-next',
+      ]);
+    } finally {
+      dateNow.mockRestore();
+    }
+  });
+
+  it('round-trips sub-goal attempt counts through the stored attempts field', async () => {
+    const storageData = {};
+    installCheckpointStorage(storageData);
+    resetPageActionCheckpointsForTests();
+    await savePageActionCheckpoint({
+      runId: 'run-attempts',
+      status: 'paused',
+      planner: {
+        active: true,
+        currentSubGoalIndex: 0,
+        subGoals: [{ description: 'Step one', status: 'in_progress', attemptCount: 3 }],
+      },
+    });
+
+    const storedGoal = storageData[PAGE_ACTION_CHECKPOINT_STORAGE_KEY][0].planner.subGoals[0];
+    expect(storedGoal).toMatchObject({ attempts: 3 });
+    expect(storedGoal).not.toHaveProperty('attemptCount');
+    expect((await getPageActionCheckpoint('run-attempts')).planner.subGoals[0].attempts).toBe(3);
+
+    // Force a cold re-read of the stored record.
+    resetPageActionCheckpointsForTests();
+    expect((await getPageActionCheckpoint('run-attempts')).planner.subGoals[0].attempts).toBe(3);
+  });
+
+  it('reads attempt counts from older stored records using either field name', async () => {
+    const savedAt = Date.now();
+    const storageData = {
+      [PAGE_ACTION_CHECKPOINT_STORAGE_KEY]: [
+        {
+          runId: 'run-stored-attempts',
+          status: 'paused',
+          savedAt,
+          planner: {
+            active: true,
+            subGoals: [{ description: 'Stored step', status: 'in_progress', attempts: 3 }],
+          },
+        },
+        {
+          runId: 'run-stored-attempt-count',
+          status: 'paused',
+          savedAt,
+          planner: {
+            active: true,
+            subGoals: [{ description: 'Writer step', status: 'in_progress', attemptCount: 2 }],
+          },
+        },
+      ],
+    };
+    installCheckpointStorage(storageData);
+    resetPageActionCheckpointsForTests();
+
+    expect(
+      (await getPageActionCheckpoint('run-stored-attempts')).planner.subGoals[0].attempts
+    ).toBe(3);
+    expect(
+      (await getPageActionCheckpoint('run-stored-attempt-count')).planner.subGoals[0].attempts
+    ).toBe(2);
   });
 });

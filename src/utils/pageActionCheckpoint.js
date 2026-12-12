@@ -133,7 +133,7 @@ function normalizeRecord(record = {}) {
           goal?.blockReason,
           PAGE_ACTION_CHECKPOINT_CAPS.maxGoalChars
         ),
-        attempts: Math.max(0, Math.floor(Number(goal?.attemptCount) || 0)),
+        attempts: Math.max(0, Math.floor(Number(goal?.attemptCount ?? goal?.attempts) || 0)),
         completionEvidence:
           goal?.completionEvidence && typeof goal.completionEvidence === 'object'
             ? {
@@ -225,13 +225,16 @@ async function readRecords() {
   const pending = sessionRecordsPromise;
   const records = await pending;
   if (generation !== sessionCacheGeneration) return readRecords();
-  return records.map(normalizeRecord).filter(Boolean);
+  // Re-filter on every read: a cached (warm) result must not outlive the TTL.
+  const currentOldest = Date.now() - PAGE_ACTION_CHECKPOINT_TTL_MS;
+  return records.map(normalizeRecord).filter((record) => record && record.savedAt >= currentOldest);
 }
 
 async function writeRecords(records) {
+  const oldest = Date.now() - PAGE_ACTION_CHECKPOINT_TTL_MS;
   const bounded = records
     .map(normalizeRecord)
-    .filter(Boolean)
+    .filter((record) => record && record.savedAt >= oldest)
     .slice(-PAGE_ACTION_CHECKPOINT_CAPS.maxRecords);
   if (!hasCheckpointStorage()) {
     memoryCheckpoints.clear();
