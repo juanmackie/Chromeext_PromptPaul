@@ -1167,8 +1167,11 @@ class RunOrchestrator {
     if (!run) return;
     // Termination is idempotent: a deferred kept-mission save must not let a
     // second terminate call emit a duplicate terminal/progress sequence.
-    if (run._terminationStarted) return;
-    run._terminationStarted = true;
+    // Keyed by run identity (not a property on the run, which object spreads
+    // would copy onto a different run).
+    const terminating = (this._terminatingRuns ||= new WeakSet());
+    if (terminating.has(run)) return;
+    terminating.add(run);
     let keepMission = false;
     if (event.type !== 'complete') this._invalidateAnswerCards(run);
     if (run.pageActions?.enabled) {

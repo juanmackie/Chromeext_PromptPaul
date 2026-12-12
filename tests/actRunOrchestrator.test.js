@@ -1356,9 +1356,7 @@ describe('RunOrchestrator page actions', () => {
       ],
     };
 
-    const progressBefore = events.filter(
-      (event) => event.type === 'page_task_progress'
-    ).length;
+    const progressBefore = events.filter((event) => event.type === 'page_task_progress').length;
     orch._terminateRun(runId, { type: 'complete' });
     // Nothing terminal is emitted before the record is durable, and the run
     // stays registered so the sequence is journaled in order.
