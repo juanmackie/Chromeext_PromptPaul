@@ -1665,6 +1665,10 @@ async function runAttempt({
     // a run can reach the right end state while reporting ambiguous/blocked, or
     // claim done while missing it. Persisting both sides tells an action failure
     // apart from an outcome-calibration failure without re-running the model.
+    // NOTE: for non-Mind2Web tasks this keeps the legacy missing-as-done
+    // reading so historical success rates stay comparable; strict outcome
+    // classes (done/missing/notDone) are reported additively by
+    // summarizeActOutcomes and must not read this flag as strict done.
     const outcomeDone = task.mind2web
       ? mind2webFirstAction === true
       : !traceSummary.actOutcome || traceSummary.actOutcome.status === 'done';
@@ -1705,6 +1709,7 @@ async function runAttempt({
     }
     return {
       taskId: task.id,
+      mind2web: Boolean(task.mind2web),
       run: runNumber,
       success,
       endStateMatches,
@@ -1739,6 +1744,7 @@ async function runAttempt({
     );
     return {
       taskId: task.id,
+      mind2web: Boolean(task.mind2web),
       run: runNumber,
       success: false,
       endStateMatches: false,
