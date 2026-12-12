@@ -612,8 +612,9 @@ describe('Act mission resume', () => {
           session: { get: vi.fn(async () => ({})) },
         },
         tabs: {
-          get: vi.fn(async () => {
-            throw new Error('No tab with id: 12');
+          get: vi.fn(async (tabId) => {
+            if (tabId === 12) throw new Error('No tab with id: 12');
+            return { id: tabId, title: 'Open page', url: 'https://open.example/queue' };
           }),
         },
       },
@@ -630,15 +631,98 @@ describe('Act mission resume', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     // Finding 4: a mission with a saved tab must never silently bind to the
-    // panel's active tab. The user reopens the original page and resumes again.
-    expect(deps.sendResponse).toHaveBeenCalledWith({
-      success: false,
-      error: expect.stringMatching(/original page.*no longer open.*open it and resume again/i),
-    });
-    expect(deps.resolvePanelTabId).not.toHaveBeenCalled();
+    // panel's active tab. The proposed destination is shown and the user
+    // must choose before anything starts.
+    expect(deps.sendResponse).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: false,
+        requiresDestinationChoice: true,
+        missionRunId: 'mission-1',
+        reason: 'missing',
+        savedTab: expect.objectContaining({ id: 12 }),
+        proposedTab: expect.objectContaining({ id: 21 }),
+      })
+    );
     expect(deps.resolveStoredRunConfig).not.toHaveBeenCalled();
     expect(deps.runOrchestrator.startRun).not.toHaveBeenCalled();
     expect(deps.clearPageActionCheckpoint).not.toHaveBeenCalled();
+  });
+
+  it('resumes on the destination the user confirmed', async () => {
+    const deps = resumeDependencies({
+      chrome: {
+        storage: {
+          local: { get: vi.fn(async () => ({})) },
+          session: { get: vi.fn(async () => ({})) },
+        },
+        tabs: {
+          get: vi.fn(async (tabId) => {
+            if (tabId === 12) throw new Error('No tab with id: 12');
+            return { id: tabId, title: 'Open page', url: 'https://open.example/queue' };
+          }),
+        },
+      },
+      resolvePanelTabId: vi.fn(async () => 21),
+    });
+
+    expect(
+      handleRunMessage(
+        { action: 'resumeActRun', checkpointRunId: 'mission-1', confirmedSourceTabId: 21 },
+        {},
+        deps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.resolveStoredRunConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceTabId: 21 })
+    );
+    expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(1);
+    expect(deps.sendResponse).toHaveBeenCalledWith(
+      expect.objectContaining({ success: true, runId: 'new-run' })
+    );
+  });
+
+  it('asks before resuming when the saved page now shows a different origin', async () => {
+    const deps = resumeDependencies({
+      getPageActionCheckpoint: vi.fn(async () => ({
+        runId: 'mission-1',
+        sourceTabId: 12,
+        sourceTabOrigin: 'https://mail.example',
+        profileId: 'default',
+        instruction: 'Finish the form',
+      })),
+      chrome: {
+        storage: {
+          local: { get: vi.fn(async () => ({})) },
+          session: { get: vi.fn(async () => ({})) },
+        },
+        tabs: {
+          get: vi.fn(async (tabId) => ({
+            id: tabId,
+            title: tabId === 12 ? 'Saved page' : 'Open page',
+            url: tabId === 12 ? 'https://other.example/login' : 'https://open.example/queue',
+          })),
+        },
+      },
+      resolvePanelTabId: vi.fn(async () => 21),
+    });
+
+    expect(
+      handleRunMessage({ action: 'resumeActRun', checkpointRunId: 'mission-1' }, {}, deps)
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.sendResponse).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: false,
+        requiresDestinationChoice: true,
+        reason: 'changed',
+        savedTab: expect.objectContaining({ id: 12 }),
+        proposedTab: expect.objectContaining({ id: 21 }),
+      })
+    );
+    expect(deps.runOrchestrator.startRun).not.toHaveBeenCalled();
   });
 
   it('falls back to the open page only for legacy checkpoints without a saved tab', async () => {

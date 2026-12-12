@@ -202,16 +202,27 @@ export async function startRun(runConfig) {
 /**
  * Resume an Act run only after an explicit user action in the recovery card.
  * The background worker reads the checkpoint and re-resolves the saved profile.
+ * When the mission's page is gone or changed, the background reports the
+ * proposed destination instead of starting; the caller must ask the user and
+ * retry with the chosen `confirmedSourceTabId`.
  * @param {object} checkpoint
+ * @param {{confirmedSourceTabId?: number|null}} [options]
  * @returns {Promise<{runId: string, sourceTabId: number|null}>}
  */
-export async function resumeActRun(checkpoint) {
+export async function resumeActRun(checkpoint, options = {}) {
   const checkpointRunId = String(checkpoint?.runId || '').trim();
   if (!checkpointRunId) throw new Error('The Act checkpoint is invalid.');
+  const confirmedSourceTabId = Number(options?.confirmedSourceTabId) || null;
   const response = await chrome.runtime.sendMessage({
     action: 'resumeActRun',
     checkpointRunId,
+    ...(confirmedSourceTabId != null ? { confirmedSourceTabId } : {}),
   });
+  if (response?.requiresDestinationChoice) {
+    const error = new Error(response.error || 'Choose where to continue this Act task.');
+    error.destinationChoice = response;
+    throw error;
+  }
   if (!response?.success || !response.runId || !response.ownerToken) {
     throw new Error(response?.error || 'The Act checkpoint could not be resumed.');
   }

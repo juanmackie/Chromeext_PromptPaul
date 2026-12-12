@@ -83,6 +83,7 @@ import {
   loadActiveRunJournal,
   loadSelectedActCheckpoint,
   refreshActMissionCards,
+  renderDestinationChoice,
   restoreRunJournal,
 } from './src/chat/ChatRunRecovery.js';
 import * as hermesChat from './src/chat/ChatHermes.js';
@@ -965,6 +966,9 @@ document.addEventListener('DOMContentLoaded', () => {
   // the composer's recovery row so a generic Retry never blindly replays an Act
   // run that ended with an unverified/in-flight mutation. Resets each new run.
   let lastActOutcome = null;
+  // The same facts keyed by run id, so a delayed recovery row for an older
+  // response can never be attributed to a newer run's outcome.
+  const actOutcomesByRunId = new Map();
   let progressiveAnswerTurn = null;
   let progressiveAnswerSeen = false;
   const inputArea = document.getElementById('input-area');
@@ -1163,6 +1167,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const { messageDiv, contentElement, uniqueIdString } = chatUI.addMessage('LLM', '');
     streamState.initStreamingElements(messageDiv, contentElement, uniqueIdString);
     streamState.setRunId(runId);
+    messageDiv.dataset.runId = runId;
     streamState.setSourceTabId(
       latestRecovery.pointer?.sourceTabId ?? latestRecovery.journal?.sourceTabId ?? null
     );
@@ -1295,9 +1300,10 @@ document.addEventListener('DOMContentLoaded', () => {
     void clearActiveRun();
   }
 
-  async function resumeActCheckpoint(checkpoint, recoveryCard) {
+  async function resumeActCheckpoint(checkpoint, recoveryCard, options = {}) {
     if (!checkpoint) return;
     await runWithResponseGuard(async () => {
+      let pendingBubble = null;
       try {
         const instruction = String(checkpoint.instruction || '').trim();
         if (instruction && !instruction.startsWith('[Sensitive task detail omitted.]')) {
@@ -1305,10 +1311,12 @@ document.addEventListener('DOMContentLoaded', () => {
           streamState.addMessageToHistory({ role: 'user', content: instruction });
         }
         const { messageDiv, contentElement, uniqueIdString } = chatUI.addMessage('LLM', '');
+        pendingBubble = messageDiv;
         streamState.initStreamingElements(messageDiv, contentElement, uniqueIdString);
         beginRunUi();
-        const resumed = await resumeActRun(checkpoint);
+        const resumed = await resumeActRun(checkpoint, options);
         streamState.setRunId(resumed.runId);
+        messageDiv.dataset.runId = resumed.runId;
         streamState.setSourceTabId(resumed.sourceTabId);
         setPageActionsRunActive(true);
         recoveryCard?.remove();
@@ -1322,6 +1330,19 @@ document.addEventListener('DOMContentLoaded', () => {
           // refresh again on the next panel restore.
         }
       } catch (error) {
+        if (error?.destinationChoice && !options.confirmedSourceTabId) {
+          // The saved page is gone or changed. Never guess: drop the empty
+          // answer bubble and let the user choose the destination.
+          pendingBubble?.remove();
+          renderDestinationChoice(
+            chatArea,
+            error.destinationChoice,
+            (tabId) =>
+              resumeActCheckpoint(checkpoint, recoveryCard, { confirmedSourceTabId: tabId }),
+            () => {}
+          );
+          return;
+        }
         handleRunFailure(error, 'resumeActCheckpoint');
         throw error;
       }
@@ -1663,7 +1684,10 @@ document.addEventListener('DOMContentLoaded', () => {
         return sendComposerPrompt(instruction, actionLabel);
       },
       onAnswerCards: (kind) => void runAnswerCards(kind),
-      getRunActOutcome: () => lastActOutcome,
+      getRunActOutcome: (runId) => {
+        const id = String(runId || '').trim();
+        return id ? (actOutcomesByRunId.get(id) ?? null) : lastActOutcome;
+      },
       onActFreshInspection: (actOutcome) => onActFreshInspection(actOutcome),
       onPageSummary: () => void runStarterPageSummary(),
       onAskPage: () => void runStarterAskPage(),
@@ -2512,7 +2536,14 @@ document.addEventListener('DOMContentLoaded', () => {
               // recovery row can gate Retry when delivery was unverified.
               // Bind the originating run id into the captured outcome so
               // Re-inspect resumes this exact mission, never the latest one.
-              lastActOutcome = { ...event.outcome, runId: String(runId || '').trim() || null };
+              const outcomeRunId = String(runId || '').trim() || null;
+              lastActOutcome = { ...event.outcome, runId: outcomeRunId };
+              if (outcomeRunId) {
+                actOutcomesByRunId.set(outcomeRunId, lastActOutcome);
+                if (actOutcomesByRunId.size > 8) {
+                  actOutcomesByRunId.delete(actOutcomesByRunId.keys().next().value);
+                }
+              }
             }
             break;
           case 'page_action_state':
@@ -3022,6 +3053,7 @@ document.addEventListener('DOMContentLoaded', () => {
           sourceTabId: getRunSourceTabId(),
         };
         streamState.setRunId(await startRun(runConfig));
+        messageDiv.dataset.runId = streamState.getRunId();
         streamState.setSourceTabId(runConfig.sourceTabId);
         if (pageActionsEnabled) setPageActionsRunActive(true);
 
@@ -3283,6 +3315,7 @@ document.addEventListener('DOMContentLoaded', () => {
         beginRunUi();
 
         streamState.setRunId(await startRun(runConfig));
+        messageDiv.dataset.runId = streamState.getRunId();
         streamState.setSourceTabId(runConfig.sourceTabId);
         messageDiv.answerFollowupIdentity = chatComposer.buildAnswerFollowupIdentity(
           promptRequest,

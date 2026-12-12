@@ -457,6 +457,30 @@ describe('pageActionCheckpoint', () => {
     }
   });
 
+  it('keeps only a bounded page origin for destination checks', async () => {
+    const storageData = {};
+    installCheckpointStorage(storageData);
+    resetPageActionCheckpointsForTests();
+    await savePageActionCheckpoint({
+      runId: 'run-origin',
+      status: 'paused',
+      sourceTabOrigin: 'https://mail.example.com/inbox?secret=1#frag',
+    });
+    await savePageActionCheckpoint({
+      runId: 'run-bad-origin',
+      status: 'paused',
+      sourceTabOrigin: 'javascript:alert(1)',
+    });
+    await savePageActionCheckpoint({ runId: 'run-no-origin', status: 'paused' });
+
+    expect((await getPageActionCheckpoint('run-origin')).sourceTabOrigin).toBe(
+      'https://mail.example.com'
+    );
+    expect((await getPageActionCheckpoint('run-bad-origin')).sourceTabOrigin).toBeNull();
+    // Older records without the field stay readable.
+    expect((await getPageActionCheckpoint('run-no-origin')).sourceTabOrigin).toBeNull();
+  });
+
   it('round-trips sub-goal attempt counts through the stored attempts field', async () => {
     const storageData = {};
     installCheckpointStorage(storageData);

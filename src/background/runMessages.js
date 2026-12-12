@@ -3,6 +3,8 @@
  * @module runMessages
  */
 
+import { safeTabOrigin } from '../utils/pageActionCheckpoint.js';
+
 // One background owner per mission handoff: a second panel resuming the
 // same checkpoint while the first resume is in flight is rejected instead
 // of starting a duplicate run for the same mission.
@@ -124,25 +126,72 @@ export function handleRunMessage(request, sender, dependencies) {
           throw new Error('This Act mission is already running.');
         }
         // Bind the resumed run to the mission's exact saved page. When that
-        // tab is gone, never silently retarget the panel's active tab: that
-        // could inspect/write a different task's page. Only legacy records
-        // without a saved tab fall back to the open page. The run always
-        // inspects fresh.
+        // tab is gone or now shows a different origin, never silently retarget
+        // the panel's active tab: ask the user to choose the destination.
+        // Only legacy records without a saved tab fall back to the open page.
+        // The run always inspects fresh.
         const savedTabId = Number(checkpoint.sourceTabId) || null;
-        let sourceTabId = null;
-        let savedTabGone = false;
-        if (savedTabId != null) {
+        const confirmedTabId = Number(request.confirmedSourceTabId) || null;
+        const readTab = async (tabId) => {
           try {
-            await chrome.tabs.get(savedTabId);
-            sourceTabId = savedTabId;
+            return await chrome.tabs.get(tabId);
           } catch (_) {
-            savedTabGone = true;
+            return null;
           }
-          if (savedTabGone) {
-            throw new Error(
-              'The original page for this Act task is no longer open. Open it and resume again.'
+        };
+        const describeTab = (tab, fallbackId = null) => ({
+          id: Number(tab?.id ?? fallbackId) || null,
+          title: String(tab?.title || '').slice(0, 120),
+          url: String(tab?.url || '').slice(0, 200),
+        });
+        const requireDestinationChoice = (reason, savedTab, proposedTab) => {
+          const error = new Error(
+            reason === 'changed'
+              ? 'The saved page now shows a different site. Choose where to continue this Act task.'
+              : 'The original page for this Act task is no longer open. Choose where to continue it.'
+          );
+          error.destinationChoice = {
+            missionRunId: checkpointRunId,
+            reason,
+            savedTab,
+            proposedTab,
+          };
+          throw error;
+        };
+        let sourceTabId = null;
+        if (confirmedTabId != null) {
+          const confirmed = await readTab(confirmedTabId);
+          if (!confirmed) {
+            throw new Error('The chosen page is no longer open. Open it and resume again.');
+          }
+          sourceTabId = confirmedTabId;
+        } else if (savedTabId != null) {
+          const savedTab = await readTab(savedTabId);
+          if (!savedTab) {
+            const proposedId = await resolvePanelTabId(sender?.tab?.id ?? null, {
+              rejectUnsupportedActive: true,
+            });
+            const proposed = proposedId != null ? await readTab(proposedId) : null;
+            requireDestinationChoice(
+              'missing',
+              describeTab(null, savedTabId),
+              proposed ? describeTab(proposed) : null
             );
           }
+          const expectedOrigin = checkpoint.sourceTabOrigin || null;
+          const savedOrigin = safeTabOrigin(savedTab.url);
+          if (expectedOrigin && savedOrigin && savedOrigin !== expectedOrigin) {
+            const proposedId = await resolvePanelTabId(sender?.tab?.id ?? null, {
+              rejectUnsupportedActive: true,
+            });
+            const proposed = proposedId != null ? await readTab(proposedId) : null;
+            requireDestinationChoice(
+              'changed',
+              describeTab(savedTab),
+              proposed ? describeTab(proposed) : null
+            );
+          }
+          sourceTabId = savedTabId;
         } else {
           sourceTabId = await resolveActSourceTab({ chrome, resolvePanelTabId }, sender, null);
         }
@@ -150,6 +199,12 @@ export function handleRunMessage(request, sender, dependencies) {
           throw new Error(
             'Act needs an active web page. Open the page you were working on and try again.'
           );
+        }
+        // A destination the user chose becomes the identity later resumes
+        // compare against.
+        if (confirmedTabId != null) {
+          const resolvedOrigin = safeTabOrigin((await readTab(sourceTabId))?.url);
+          if (resolvedOrigin) checkpoint.sourceTabOrigin = resolvedOrigin;
         }
         const instruction =
           checkpoint.instruction ||
@@ -189,7 +244,15 @@ export function handleRunMessage(request, sender, dependencies) {
         };
       })
       .then((result) => sendResponse({ success: true, resumed: true, ...result }))
-      .catch((error) => sendResponse({ success: false, error: error.message }))
+      .catch((error) =>
+        sendResponse({
+          success: false,
+          error: error.message,
+          ...(error.destinationChoice
+            ? { requiresDestinationChoice: true, ...error.destinationChoice }
+            : {}),
+        })
+      )
       .finally(() => {
         if (checkpointRunId) actResumeInFlight.delete(checkpointRunId);
       });

@@ -6,6 +6,7 @@
 import {
   clearPageActionCheckpoint,
   listPageActionCheckpoints,
+  safeTabOrigin,
   UNCERTAIN_PAGE_ACTION_CHECKPOINT_STATUSES,
 } from '../utils/pageActionCheckpoint.js';
 import { isLiveRunStatus } from '../utils/runState.js';
@@ -231,6 +232,24 @@ export function renderRunRecoveryNotice(chatArea, recovery, onDismiss, onWatch, 
   card.appendChild(detail);
 
   const isActiveRun = recovery.active === true && !journal?.terminal;
+  // One precise next action for this item, from the same outcome selector the
+  // mission cards use, so active/waiting/paused work reads together.
+  const outcome = journal?.outcome || {};
+  const next = selectActRecoveryOutcome({
+    status: journal?.status,
+    active: isActiveRun,
+    waiting: journal?.waiting || outcome.waiting || null,
+    taskComplete: outcome.taskComplete === true || outcome.status === 'done',
+    unverified:
+      outcome.unverified === true || journal?.receipt?.disposition === 'delivered_unverified',
+    verified: outcome.verified === true,
+    completedSteps: outcome.completedSteps,
+    blockedSteps: outcome.blockedSteps,
+    remainingSteps: outcome.remainingSteps,
+  });
+  const nextLine = document.createElement('p');
+  nextLine.textContent = `Next: ${next.recoveryMessage}`;
+  card.appendChild(nextLine);
   const dismiss = document.createElement('button');
   dismiss.type = 'button';
   dismiss.className = 'btn btn-outline-secondary btn-sm';
@@ -440,9 +459,15 @@ function renderMissionCard(chatArea, mission, onResume, onSettled) {
   discard.addEventListener('click', async () => {
     discard.disabled = true;
     try {
-      await clearPageActionCheckpoint(mission.runId);
-    } catch (_) {
+      await discardActMission(mission.runId);
+    } catch (error) {
       discard.disabled = false;
+      if (!card.querySelector('[data-mission-error]')) {
+        const note = document.createElement('p');
+        note.dataset.missionError = 'true';
+        note.textContent = error?.message || 'This Act task could not be discarded.';
+        card.appendChild(note);
+      }
       return;
     }
     try {
@@ -511,6 +536,104 @@ export async function refreshActMissionCards(chatArea, onResume) {
   renderMissionCards(chatArea, recovery?.checkpoints || [], onResume, () =>
     refreshActMissionCards(chatArea, onResume)
   );
+}
+
+function describeDestination(tab) {
+  if (!tab) return 'another page';
+  const title = String(tab.title || '')
+    .trim()
+    .slice(0, 80);
+  const origin = safeTabOrigin(tab.url);
+  if (title && origin) return `${title} (${origin})`;
+  return title || origin || 'another page';
+}
+
+/**
+ * Ask the user where to continue a mission whose saved page is gone or now
+ * shows a different site. Nothing resumes until they choose.
+ * @param {HTMLElement|null} chatArea
+ * @param {object} choice - { reason, savedTab, proposedTab, missionRunId }
+ * @param {Function} [onConfirm] - Called with the chosen tab id.
+ * @param {Function} [onCancel]
+ * @returns {HTMLElement|null}
+ */
+export function renderDestinationChoice(chatArea, choice, onConfirm, onCancel) {
+  if (!chatArea || !choice) return null;
+  chatArea.querySelectorAll('[data-destination-choice]').forEach((card) => card.remove());
+  const card = document.createElement('div');
+  card.className = 'message system-message run-recovery-notice act-mission';
+  card.dataset.destinationChoice = 'true';
+  card.setAttribute('role', 'alertdialog');
+  card.setAttribute('aria-label', 'Choose where to continue the Act task');
+
+  const title = document.createElement('strong');
+  title.textContent = 'Choose where to continue';
+  card.appendChild(title);
+
+  const detail = document.createElement('p');
+  const saved = describeDestination(choice.savedTab);
+  detail.textContent =
+    choice.reason === 'changed'
+      ? `This task was saved on ${saved}, but that page now shows a different site.`
+      : `This task was saved on ${saved}, but that page is no longer open.`;
+  card.appendChild(detail);
+
+  const proposed = choice.proposedTab;
+  if (proposed) {
+    const proposedLine = document.createElement('p');
+    proposedLine.textContent = `Continue on: ${describeDestination(proposed)}`;
+    card.appendChild(proposedLine);
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'message-actions';
+  const confirm = document.createElement('button');
+  confirm.type = 'button';
+  confirm.dataset.action = 'continue';
+  confirm.className = 'btn btn-primary btn-sm';
+  confirm.textContent = 'Continue on this page';
+  confirm.disabled = !proposed;
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.dataset.action = 'cancel';
+  cancel.className = 'btn btn-outline-secondary btn-sm';
+  cancel.textContent = 'Cancel';
+  confirm.addEventListener('click', async () => {
+    confirm.disabled = true;
+    cancel.disabled = true;
+    try {
+      await onConfirm?.(proposed.id);
+      card.remove();
+    } catch (_) {
+      confirm.disabled = false;
+      cancel.disabled = false;
+    }
+  });
+  cancel.addEventListener('click', () => {
+    card.remove();
+    onCancel?.();
+  });
+  actions.append(confirm, cancel);
+  card.appendChild(actions);
+  chatArea.appendChild(card);
+  return card;
+}
+
+/**
+ * Discard one saved mission, unless its run is still live in the background.
+ * A live run saves the mission again after the clear, so discarding it would
+ * silently resurrect it.
+ * @param {string} runId
+ * @returns {Promise<void>}
+ */
+export async function discardActMission(runId) {
+  const id = String(runId || '').trim();
+  if (!id) throw new Error('A saved task id is required to discard it.');
+  const liveness = await inspectRunLiveness(id);
+  if (liveness.state === 'active') {
+    throw new Error('This Act task is still running. Stop it first, then discard it.');
+  }
+  await clearPageActionCheckpoint(id);
 }
 
 export async function restoreRunJournal(chatArea, onResume, onWatch, onTerminal) {

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   shouldGateActRetry,
   selectActRecoveryOutcome,
+  discardActMission,
   inspectRunLiveness,
   loadActRecovery,
   loadSelectedActCheckpoint,
@@ -15,6 +16,7 @@ import {
 } from '../src/chat/ChatRunRecovery.js';
 import {
   clearPageActionCheckpoint,
+  getPageActionCheckpoint,
   listPageActionCheckpoints,
   resetPageActionCheckpointsForTests,
   savePageActionCheckpoint,
@@ -33,6 +35,7 @@ const {
   refreshRunOwnerToken,
   setRunOwnerToken,
   clearRunOwnerToken,
+  resumeActRun,
 } = await import('../src/chat/ChatAPI.js');
 const { friendlyRuntimeErrorMessage } = await import('../src/utils/runtimeErrors.js');
 
@@ -358,6 +361,43 @@ describe('Act mission inbox and exact recovery identity', () => {
 
     expect(onResume).toHaveBeenCalledWith(expect.objectContaining({ runId: 'mission-b' }));
     expect(missionCards(chatArea).map((card) => card.dataset.actMission)).toEqual(['mission-a']);
+  });
+
+  it('refuses to discard a mission whose run is still live', async () => {
+    await seedOlderAndNewerMissions();
+    vi.stubGlobal('chrome', {
+      runtime: { sendMessage: vi.fn(async () => ({ success: true, active: true })) },
+    });
+
+    await expect(discardActMission('mission-b')).rejects.toThrow(/still running/i);
+    expect(await getPageActionCheckpoint('mission-b')).not.toBeNull();
+  });
+
+  it('discards a mission once its run is no longer live', async () => {
+    await seedOlderAndNewerMissions();
+    vi.stubGlobal('chrome', {
+      runtime: { sendMessage: vi.fn(async () => ({ success: true, active: false })) },
+    });
+
+    await discardActMission('mission-b');
+    expect(await getPageActionCheckpoint('mission-b')).toBeNull();
+    expect(await getPageActionCheckpoint('mission-a')).not.toBeNull();
+  });
+
+  it('surfaces a destination choice instead of resuming on a guessed page', async () => {
+    stubChrome({
+      response: {
+        success: false,
+        requiresDestinationChoice: true,
+        missionRunId: 'mission-1',
+        reason: 'missing',
+        proposedTab: { id: 21, title: 'Open page', url: 'https://open.example/' },
+      },
+    });
+
+    await expect(resumeActRun({ runId: 'mission-1' })).rejects.toMatchObject({
+      destinationChoice: expect.objectContaining({ reason: 'missing' }),
+    });
   });
 
   it('resolves Re-inspect to the exact selected mission, never the latest checkpoint', async () => {

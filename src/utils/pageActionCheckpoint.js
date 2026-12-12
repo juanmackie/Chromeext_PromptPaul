@@ -50,6 +50,22 @@ function safeCheckpointText(value, maxLength) {
   return SENSITIVE_CHECKPOINT_TEXT.test(text) ? '[Sensitive task detail omitted.]' : text;
 }
 
+/**
+ * Keep only a bounded http(s) origin from a URL-like value.
+ * @param {unknown} value
+ * @returns {string|null}
+ */
+export function safeTabOrigin(value) {
+  const text = capPageText(value, 200).trim();
+  if (!text) return null;
+  try {
+    const url = new URL(text);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 const memoryCheckpoints = new Map();
 let sessionRecordsPromise = null;
 let sessionCacheGeneration = 0;
@@ -159,6 +175,9 @@ function normalizeRecord(record = {}) {
     runId,
     sourceTabId: Number.isInteger(record.sourceTabId) ? record.sourceTabId : null,
     targetTabId: Number.isInteger(record.targetTabId) ? record.targetTabId : null,
+    // Bounded origin of the page the mission was saved on. Used only to
+    // notice a changed destination before resuming; never page content.
+    sourceTabOrigin: safeTabOrigin(record.sourceTabOrigin),
     profileId: capPageText(record.profileId, 128),
     provider: capPageText(record.provider, 32),
     instruction: safeCheckpointText(

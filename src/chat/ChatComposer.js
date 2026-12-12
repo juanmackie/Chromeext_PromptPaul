@@ -773,8 +773,12 @@ export function initComposer(options) {
   function syncRunState(state) {
     if (!chatArea) return;
     const renderRecovery = (bubble, options) => {
+      // Bind the outcome to the bubble's own run, never to whatever run
+      // happened to report last.
       const actOutcome =
-        typeof handlers.getRunActOutcome === 'function' ? handlers.getRunActOutcome() : null;
+        typeof handlers.getRunActOutcome === 'function'
+          ? handlers.getRunActOutcome(bubble?.dataset?.runId || null)
+          : null;
       ensureRecoveryRow(bubble, options, handlers, chatArea, actOutcome);
     };
     if (state.isActive) {

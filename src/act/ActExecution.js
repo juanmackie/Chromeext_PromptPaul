@@ -57,6 +57,7 @@ import { recordDevDiagnostic } from '../utils/devDiagnostics.js';
 import {
   clearPageActionCheckpoint,
   getPageActionCheckpoint,
+  safeTabOrigin,
   savePageActionCheckpoint,
 } from '../utils/pageActionCheckpoint.js';
 import { getPageActionSiteOrigin } from '../utils/pageActionSitePolicies.js';
@@ -146,6 +147,7 @@ export class ActExecutionMethods {
       runId: run.id,
       sourceTabId: Number(run.sourceTabId) || null,
       targetTabId: Number(pageActions.targetTabId || run.sourceTabId) || null,
+      sourceTabOrigin: safeTabOrigin(pageActions.documentUrl || pageActions.snapshot?.url),
       profileId: run.config?.profileId,
       provider: run.config?.provider,
       instruction: this._getPageActionInstruction(run),
