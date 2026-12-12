@@ -1332,8 +1332,11 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch (error) {
         if (error?.destinationChoice && !options.confirmedSourceTabId) {
           // The saved page is gone or changed. Never guess: drop the empty
-          // answer bubble and let the user choose the destination.
+          // answer bubble and let the user choose the destination. The run
+          // never started, so restore the idle UI instead of leaving the
+          // composer disabled (this path does not reach handleRunFailure).
           pendingBubble?.remove();
+          resetRunUi(RUN_STATES.IDLE);
           renderDestinationChoice(
             chatArea,
             error.destinationChoice,

@@ -1272,6 +1272,42 @@ describe('RunOrchestrator page actions', () => {
     resetPageActionCheckpointsForTests();
   });
 
+  it('terminates even when the mission save never settles', async () => {
+    resetPageActionCheckpointsForTests();
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async () => ({ success: true, snapshot: makeSnapshot() }),
+    });
+    orch.missionSaveTimeoutMs = 5;
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Fill the public form' }],
+    });
+    const run = orch.activeRuns.get(runId);
+    run.pageActions.planner = {
+      active: true,
+      completedAt: null,
+      currentSubGoalIndex: 0,
+      subGoals: [{ description: 'Fill the form', status: 'in_progress' }],
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    orch._saveActMissionSnapshot = () => new Promise(() => {});
+
+    orch._terminateRun(runId, { type: 'complete' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(events.filter((event) => event.type === 'complete')).toHaveLength(1);
+    expect(orch.activeRuns.has(runId)).toBe(false);
+    expect(run.pageActions.missionAvailable).not.toBe(true);
+    warn.mockRestore();
+    resetPageActionCheckpointsForTests();
+  });
+
   it('honors a second termination abort while a kept mission save is pending', async () => {
     resetPageActionCheckpointsForTests();
     const orch = new RunOrchestrator(createStubSkillManager(), {

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- A stalled Act run no longer locks the side panel. The destination-choice prompt for a saved mission restores the idle composer instead of leaving it disabled, and the terminal event no longer waits forever on a mission-record write: the save is bounded, and a timeout still terminates the run without advertising a mission that may not be durable.
+
 - Act mission recovery now asks before it guesses. When a saved task's page is gone or now shows a different origin, Resume shows the proposed destination and waits for an explicit choice instead of binding to whatever tab is open. Discarding a task whose run is still live is refused, the reconnect notice states one precise next action, and a recovery row reads the outcome of its own run rather than the latest one. A verified mutation or inspection keeps an unfinished mission and no longer re-persists a settled unverified receipt.
 
 - The extension front end now follows the Prompt Paul website brand (see `docs/BRAND.md`): warm paper background, ink navy text, royal-blue primary, soft borders and diffuse shadows, pill buttons, 1.2rem cards, and bundled Plus Jakarta Sans replace the previous indigo monospace hard-shadow theme across the side panel, Options, error page, loading/toast states, the Top Notch, Act glow/highlight, and the Outlook selection button. Legacy gradient tokens resolve to flat brand fills. The 128px extension icon held an unrelated trash-can glyph and now uses the website 'P' mark at correct 16/48/128 sizes. No behavior, storage, or permission changes; the website itself is untouched.

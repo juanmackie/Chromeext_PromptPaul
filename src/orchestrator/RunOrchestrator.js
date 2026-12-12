@@ -1318,15 +1318,34 @@ class RunOrchestrator {
       finishTermination();
       return;
     }
-    Promise.resolve()
-      .then(() => this._saveActMissionSnapshot(run))
-      .then(() => {
-        run.pageActions.missionAvailable = true;
+    // The terminal sequence waits for the mission record, so a storage write
+    // that never settles must not be able to lock the run forever. On timeout
+    // terminate anyway without advertising a mission that may not be durable.
+    let saveTimer = null;
+    const saveMission = Promise.resolve().then(() => this._saveActMissionSnapshot(run));
+    const saveDeadline = new Promise((resolve) => {
+      saveTimer = setTimeout(
+        () => resolve(false),
+        Math.max(1, Number(this.missionSaveTimeoutMs) || 5000)
+      );
+    });
+    Promise.race([saveMission.then(() => true), saveDeadline])
+      .then((saved) => {
+        if (saved) {
+          run.pageActions.missionAvailable = true;
+        } else {
+          console.warn(
+            '[Orchestrator] Act mission save timed out; terminating without advertising it.'
+          );
+        }
       })
       .catch((error) =>
         console.warn(`[Orchestrator] Could not update Act mission record: ${error.message}`)
       )
-      .finally(() => finishTermination());
+      .finally(() => {
+        clearTimeout(saveTimer);
+        finishTermination();
+      });
   }
 
   /**
