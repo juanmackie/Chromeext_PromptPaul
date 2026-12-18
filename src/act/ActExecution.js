@@ -36,12 +36,18 @@ import {
   isPageActionPreDispatchFailure,
   isPageActionReadOnly,
   isPageTabActionName,
+  isPrivateDestinationBlocked,
   normalizePageActionArgs,
   normalizePageTabActionArgs,
   normalizePageUserInputArgs,
   normalizePageManualInterventionArgs,
 } from '../utils/pageActionPolicy.js';
-import { normalizePageSnapshot, pageStateHash, sanitizePageActionUrl } from '../utils/pageDom.js';
+import {
+  normalizePageActionHttpUrl,
+  normalizePageSnapshot,
+  pageStateHash,
+  sanitizePageActionUrl,
+} from '../utils/pageDom.js';
 import {
   WEBMCP_PAGE_ACTION_CALL,
   WEBMCP_PAGE_ACTION_LIST,
@@ -399,6 +405,36 @@ export class ActExecutionMethods {
     );
   }
 
+  async _webMcpDocumentGuard(run, tabId, actionName) {
+    const sourceUrl = await this._getPageActionSourceUrl(run, tabId);
+    const currentUrl = await this._getLivePageActionTabUrl(tabId);
+    if (currentUrl && isPrivateDestinationBlocked(currentUrl, sourceUrl)) {
+      return this._blockPageActionPrivateDestination(run);
+    }
+    if (!run.pageActions.documentUrl) return null;
+    const documentStatus = await this._checkPageActionDocument(run);
+    this._assertPageActionRunActive(run);
+    if (documentStatus.unavailable) {
+      return {
+        success: true,
+        result: {
+          error: 'PAGE_ACTION_NO_CONTENT_SCRIPT',
+          message: this._pageActionConnectionErrorMessage(),
+        },
+      };
+    }
+    if (documentStatus.changed) {
+      if (isPrivateDestinationBlocked(documentStatus.url, sourceUrl)) {
+        return this._blockPageActionPrivateDestination(run);
+      }
+      this._adoptPageActionDocument(run, documentStatus.url);
+      if (!isPageActionReadOnly(actionName)) {
+        return this._pageActionDocumentChangedResult(run, actionName);
+      }
+    }
+    return null;
+  }
+
   /**
    * WebMCP tool discovery and execution. The page owns the tool functions, so the
    * run treats their text as untrusted, keeps the existing budgets, and asks the
@@ -441,7 +477,11 @@ export class ActExecutionMethods {
       return { success: true, result: { error: 'PAGE_ACTION_INVALID', message: normalized.error } };
     }
     const args = normalized.value;
+    const initialGuard = await this._webMcpDocumentGuard(run, targetTabId, actionName);
+    if (initialGuard) return initialGuard;
     const listing = actionName === WEBMCP_PAGE_ACTION_LIST;
+    if (!listing && this._needsFreshPageInspection(run))
+      return this._pageActionInspectionRequiredResult();
     const chargeBudget = (bucket) => {
       const budget = consumePageActionBudget(run, bucket, actionName, this._emitEvent.bind(this));
       return budget.ok ? null : budget;
@@ -461,41 +501,39 @@ export class ActExecutionMethods {
       action: actionName,
       target,
     });
-    const clearInFlight = () => {
-      const inFlight = run.pageActions.inFlightAction;
-      if (
-        inFlight &&
-        inFlight.actionName === actionName &&
-        inFlight.toolCallId === String(toolCall?.id || '')
-      ) {
-        run.pageActions.inFlightAction = null;
-      }
-    };
-    const complete = (result) => {
-      clearInFlight();
+    let response;
+    try {
+      response = await this._dispatchWebMcpTool(
+        run,
+        actionName,
+        toolCall,
+        targetTabId,
+        args,
+        chargeBudget
+      );
+      return response;
+    } finally {
+      this._clearPageActionInFlight(run, actionName, toolCall);
+      const result = response?.result;
       this._emitEvent(run.id, {
         type: 'page_action_state',
-        state: 'complete',
         action: actionName,
-        receipt: result.actionReceipt,
-        target,
+        ...(!result || result.actionReceipt?.evidence?.kind === 'webmcp_bridge'
+          ? { state: 'error', error: result?.message || 'Page tool interrupted.' }
+          : { state: 'complete', receipt: result.actionReceipt, target }),
       });
-      return { success: true, result };
-    };
+    }
+  }
+
+  async _dispatchWebMcpTool(run, actionName, toolCall, targetTabId, args, chargeBudget) {
+    const runId = run.id;
     const fail = (error) => {
-      clearInFlight();
       const message = error?.message || 'The page tool bridge failed.';
       recordDevDiagnostic('page_action_error', {
         runId,
         toolCallId: toolCall?.id,
         action: actionName,
         error,
-      });
-      this._emitEvent(run.id, {
-        type: 'page_action_state',
-        state: 'error',
-        action: actionName,
-        error: message,
       });
       return {
         success: true,
@@ -507,7 +545,7 @@ export class ActExecutionMethods {
       };
     };
 
-    if (listing) {
+    if (actionName === WEBMCP_PAGE_ACTION_LIST) {
       let listed;
       try {
         listed = await this.pageActionExecutor(
@@ -520,6 +558,9 @@ export class ActExecutionMethods {
           }
         );
       } catch (error) {
+        if (error?.code === 'PAGE_ACTION_PRIVATE_DESTINATION') {
+          return this._blockPageActionPrivateDestination(run);
+        }
         return fail(error);
       }
       if (listed?.available !== true) {
@@ -532,7 +573,7 @@ export class ActExecutionMethods {
             evidence: { kind: 'webmcp_unavailable' },
           },
         };
-        return complete(result);
+        return { success: true, result };
       }
       const tools = normalizeWebMcpToolList(listed.tools).filter(isWebMcpToolVisible);
       const result = {
@@ -547,7 +588,7 @@ export class ActExecutionMethods {
           evidence: { kind: 'webmcp_tool_list', matched: tools.length > 0 },
         },
       };
-      return complete(result);
+      return { success: true, result };
     }
 
     let probe;
@@ -559,6 +600,9 @@ export class ActExecutionMethods {
         { runId, signal: run.abortController.signal }
       );
     } catch (error) {
+      if (error?.code === 'PAGE_ACTION_PRIVATE_DESTINATION') {
+        return this._blockPageActionPrivateDestination(run);
+      }
       return fail(error);
     }
     if (probe?.available !== true || probe?.probe !== true) {
@@ -569,7 +613,7 @@ export class ActExecutionMethods {
           probe?.message || 'This page does not expose that WebMCP tool. List the tools first.',
         actionReceipt: { disposition: 'not_delivered', evidence: { kind: 'webmcp_tool_missing' } },
       };
-      return complete(result);
+      return { success: true, result };
     }
     const liveTool = { name: args.name, annotations: probe.annotations };
     const decision = classifyWebMcpTool(liveTool);
@@ -605,6 +649,8 @@ export class ActExecutionMethods {
         };
       }
     }
+    const approvedGuard = await this._webMcpDocumentGuard(run, targetTabId, actionName);
+    if (approvedGuard) return approvedGuard;
     const mutationBudget = chargeBudget('mutation');
     if (mutationBudget) return mutationBudget;
     // Save the in-flight checkpoint before the page function runs, so a crash,
@@ -612,6 +658,21 @@ export class ActExecutionMethods {
     const actionHash = pageStateHash(JSON.stringify({ actionName, args }));
     await this._savePageActionCheckpoint(run, actionName, toolCall, actionHash);
     this._assertPageActionRunActive(run);
+    const settle = async (result) => {
+      if (result.actionReceipt.disposition === 'delivered_unverified') {
+        run.pageActions.reverifiedAfterUnverified = false;
+        run.pageActions.freshActionSnapshotAfterUnverified = false;
+      }
+      run.pageActions.lastActionReceipt = result.actionReceipt;
+      await this._settlePageActionCheckpoint(
+        run,
+        actionName,
+        toolCall,
+        actionHash,
+        result.actionReceipt
+      );
+      return { success: true, result };
+    };
     let executed;
     try {
       executed = await this.pageActionExecutor(
@@ -625,17 +686,41 @@ export class ActExecutionMethods {
         { runId, signal: run.abortController.signal }
       );
     } catch (error) {
-      return fail(error);
+      if (error?.code === 'PAGE_ACTION_PRIVATE_DESTINATION') {
+        return this._blockPageActionPrivateDestination(run, {
+          actionName,
+          toolCall,
+          actionHash,
+        });
+      }
+      const { result } = fail(error);
+      const notDelivered =
+        error?.preDispatch === true ||
+        (error?.code === 'PAGE_ACTION_MESSAGE_FAILED' && error.notDelivered === true);
+      if (!notDelivered) result.actionReceipt.disposition = 'delivered_unverified';
+      return settle(result);
     }
     if (executed?.ok !== true) {
+      // Only validation and discovery refusals prove executeTool never ran.
+      // A thrown tool or timeout can follow a completed side effect.
+      const refused = [
+        'WEBMCP_UNAVAILABLE',
+        'WEBMCP_TOOL_INVALID',
+        'WEBMCP_TOOLS_UNAVAILABLE',
+        'WEBMCP_TOOL_UNAVAILABLE',
+        'WEBMCP_ARGUMENTS_INVALID',
+      ].includes(executed?.error);
       const result = {
         available: executed?.available !== false,
         ok: false,
         error: executed?.error || 'WEBMCP_TOOL_FAILED',
         message: executed?.message || 'The page tool reported an error.',
-        actionReceipt: { disposition: 'not_delivered', evidence: { kind: 'webmcp_tool_failed' } },
+        actionReceipt: {
+          disposition: refused ? 'not_delivered' : 'delivered_unverified',
+          evidence: { kind: 'webmcp_tool_failed' },
+        },
       };
-      return complete(result);
+      return settle(result);
     }
     const bounded = boundWebMcpToolText(executed);
     const result = {
@@ -662,12 +747,7 @@ export class ActExecutionMethods {
         evidence: { kind: 'webmcp_tool_result' },
       },
     };
-    run.pageActions.lastActionReceipt = result.actionReceipt;
-    run.pageActions.reverifiedAfterUnverified = false;
-    // The tool result is unverified. Clear any prior fresh-snapshot exemption so
-    // the next state-changing action must inspect the page again.
-    run.pageActions.freshActionSnapshotAfterUnverified = false;
-    return complete(result);
+    return settle(result);
   }
 
   _isPageActionMutation(actionName) {
@@ -818,7 +898,7 @@ export class ActExecutionMethods {
     } catch (_) {
       current = null;
     }
-    const url = sanitizePageActionUrl(current?.url || '');
+    const url = normalizePageActionHttpUrl(current?.url || '');
     if (!url) return { changed: false, unavailable: true };
     return { changed: url !== run.pageActions.documentUrl, url };
   }
@@ -833,9 +913,10 @@ export class ActExecutionMethods {
    * @param {string} url
    */
   _adoptPageActionDocument(run, url) {
-    const nextUrl = sanitizePageActionUrl(url);
+    const nextUrl = normalizePageActionHttpUrl(url);
     if (!nextUrl) return;
     run.pageActions.documentUrl = nextUrl;
+    run.pageActions.trustedSourceUrl = nextUrl;
     run.pageActions.snapshot = null;
     // Indices are only stable within one document, so a new document starts a
     // fresh index instead of carrying entries that no longer resolve.
@@ -961,9 +1042,69 @@ export class ActExecutionMethods {
     };
   }
 
+  _privateDestinationBlockedResult() {
+    return {
+      success: true,
+      result: {
+        error: 'PAGE_ACTION_PRIVATE_DESTINATION',
+        handled: true,
+        message:
+          'Act stopped: the page tried to reach a private or local address. A public page may only reach public http(s) destinations; start a new run on the intended page.',
+      },
+    };
+  }
+
+  async _blockPageActionPrivateDestination(
+    run,
+    { actionName = '', toolCall = null, actionHash = '', receipt = null } = {}
+  ) {
+    const newlyBlocked = !run.pageActions.privateDestinationBlocked;
+    const effectiveReceipt = receipt || {
+      disposition: 'delivered_unverified',
+      evidence: { kind: 'private_destination_blocked' },
+    };
+    run.pageActions.siteBlocked = true;
+    run.pageActions.privateDestinationBlocked = true;
+    run.pageActions.lastBlockReason = 'site_blocked';
+    run.pageActions.snapshot = null;
+    run.pageActions.navigationPending = false;
+    if (newlyBlocked) {
+      const blocked = this._privateDestinationBlockedResult();
+      this._emitEvent(run.id, {
+        type: 'page_action_warning',
+        code: 'PAGE_ACTION_PRIVATE_DESTINATION',
+        message: blocked.result.message,
+      });
+    }
+    if (actionName && this._isPageActionMutation(actionName)) {
+      // Keep live receipt, action identity and verification state aligned with
+      // the saved checkpoint so terminal persistence does not drop uncertainty.
+      run.pageActions.lastActionReceipt = effectiveReceipt;
+      run.pageActions.reverifiedAfterUnverified = false;
+      run.pageActions.freshActionSnapshotAfterUnverified = false;
+      if (effectiveReceipt.disposition === 'delivered_unverified') {
+        run.pageActions.recoveryCheckpoint = {
+          actionName: String(actionName).slice(0, 64),
+          toolCallId: String(toolCall?.id || '').slice(0, 128),
+          evidence: effectiveReceipt.evidence?.kind || 'private_destination_blocked',
+          savedAt: Date.now(),
+        };
+      }
+      await this._settlePageActionCheckpoint(
+        run,
+        actionName,
+        toolCall,
+        actionHash,
+        effectiveReceipt
+      );
+    }
+    return this._privateDestinationBlockedResult();
+  }
+
   _blockPageActionSite(run) {
     const newlyBlocked = !run.pageActions.siteBlocked;
     run.pageActions.siteBlocked = true;
+    run.pageActions.privateDestinationBlocked = false;
     run.pageActions.lastBlockReason = 'site_blocked';
     run.pageActions.snapshot = null;
     run.pageActions.navigationPending = false;
@@ -978,8 +1119,55 @@ export class ActExecutionMethods {
     return { success: true, result: { error: 'PAGE_ACTION_SITE_BLOCKED', handled: true, message } };
   }
 
+  async _getLivePageActionTabUrl(tabId) {
+    if (!this.pageActionDocumentProvider || !tabId) return '';
+    try {
+      return normalizePageActionHttpUrl((await this.pageActionDocumentProvider(tabId))?.url || '');
+    } catch (_) {
+      return '';
+    }
+  }
+
+  async _getPageActionSourceUrl(run, tabId) {
+    const stored = normalizePageActionHttpUrl(run.pageActions.trustedSourceUrl || '');
+    if (stored) return stored;
+    const known = normalizePageActionHttpUrl(
+      run.pageActions.documentUrl || run.pageActions.snapshot?.url || ''
+    );
+    if (known) {
+      run.pageActions.trustedSourceUrl = known;
+      return known;
+    }
+    if (!this.pageActionDocumentProvider || !tabId) return '';
+    try {
+      const current = normalizePageActionHttpUrl(
+        (await this.pageActionDocumentProvider(tabId))?.url || ''
+      );
+      if (current) {
+        run.pageActions.trustedSourceUrl = current;
+        return current;
+      }
+    } catch (_) {
+      // Unknown source remains empty and fails closed for private destinations.
+    }
+    return '';
+  }
+
+  async _getSettledPageTabUrl(result, fallbackTabId) {
+    const fromResult = normalizePageActionHttpUrl(result?.tab?.url || result?.navigationUrl || '');
+    if (fromResult) return fromResult;
+    const tabId = result?.openedTabId || result?.targetTabId || fallbackTabId;
+    if (!this.pageActionDocumentProvider || !tabId) return '';
+    try {
+      return normalizePageActionHttpUrl((await this.pageActionDocumentProvider(tabId))?.url || '');
+    } catch (_) {
+      return '';
+    }
+  }
+
   async _pageActionSiteGate(run, tabId, destination = '') {
-    if (run.pageActions.siteBlocked)
+    if (run.pageActions.siteBlocked) {
+      if (run.pageActions.privateDestinationBlocked) return this._privateDestinationBlockedResult();
       return {
         success: true,
         result: {
@@ -987,6 +1175,7 @@ export class ActExecutionMethods {
           message: 'This run stopped on a blocked site. Review site policies in Options.',
         },
       };
+    }
     if (!Object.keys(run.pageActions.sitePolicies || {}).length) return null;
     const current =
       destination ||
@@ -1458,6 +1647,11 @@ export class ActExecutionMethods {
         },
       };
     }
+    const sourceUrlBeforeAction = await this._getPageActionSourceUrl(run, currentTargetTabId);
+    const liveTabUrl = await this._getLivePageActionTabUrl(currentTargetTabId);
+    if (liveTabUrl && isPrivateDestinationBlocked(liveTabUrl, sourceUrlBeforeAction)) {
+      return this._blockPageActionPrivateDestination(run);
+    }
     if (
       target?.href &&
       (actionName === 'page_click' || (actionName === 'page_keypress' && args.key === 'Enter'))
@@ -1465,6 +1659,25 @@ export class ActExecutionMethods {
       const destinationBlock = await this._pageActionSiteGate(run, currentTargetTabId, target.href);
       this._assertPageActionRunActive(run);
       if (destinationBlock) return destinationBlock;
+    }
+    const mayNavigate =
+      actionName === 'page_click' ||
+      (actionName === 'page_keypress' && args.key === 'Enter') ||
+      (actionName === 'page_input' && args.submit === true);
+    if (mayNavigate) {
+      for (const destination of [target?.href, target?.formActionOrigin]) {
+        if (!destination) continue;
+        if (isPrivateDestinationBlocked(destination, sourceUrlBeforeAction)) {
+          return {
+            success: true,
+            result: {
+              error: 'PAGE_ACTION_PRIVATE_DESTINATION',
+              message:
+                'Act cannot navigate from this page to a private or local address. Use a public http(s) destination or open it yourself.',
+            },
+          };
+        }
+      }
     }
     // Dry-run proposals are never dispatched; report the real policy requirement
     // without asking a person to approve an action that will not occur.
@@ -1543,6 +1756,9 @@ export class ActExecutionMethods {
         throw error;
       }
       if (documentStatus.changed) {
+        if (isPrivateDestinationBlocked(documentStatus.url, sourceUrlBeforeAction)) {
+          return this._blockPageActionPrivateDestination(run);
+        }
         this._adoptPageActionDocument(run, documentStatus.url);
         if (!isPageActionReadOnly(actionName)) {
           return this._pageActionDocumentChangedResult(run, actionName);
@@ -1592,8 +1808,8 @@ export class ActExecutionMethods {
     run.pageActions.navigationPending = expectedNavigation;
     let result;
     const previousSnapshot = run.pageActions.snapshot;
+    const previousDocumentUrl = run.pageActions.documentUrl;
     try {
-      const previousDocumentUrl = run.pageActions.documentUrl;
       result = await this.pageActionExecutor(
         run.pageActions.targetTabId || run.sourceTabId,
         actionName,
@@ -1604,6 +1820,14 @@ export class ActExecutionMethods {
           expectNavigation: expectedNavigation,
         }
       );
+      const landedUrl = sanitizePageActionUrl(result?.navigationUrl || result?.snapshot?.url || '');
+      if (landedUrl && isPrivateDestinationBlocked(landedUrl, sourceUrlBeforeAction)) {
+        return this._blockPageActionPrivateDestination(run, {
+          actionName,
+          toolCall,
+          actionHash,
+        });
+      }
       const landedBlock = await this._pageActionSiteGate(
         run,
         currentTargetTabId,
@@ -1612,6 +1836,16 @@ export class ActExecutionMethods {
       if (landedBlock) return landedBlock;
       const reportedNavigationUrl = sanitizePageActionUrl(result?.navigationUrl || '');
       const normalizedSnapshot = result?.snapshot ? normalizePageSnapshot(result.snapshot) : null;
+      if (
+        normalizedSnapshot?.url &&
+        isPrivateDestinationBlocked(normalizedSnapshot.url, sourceUrlBeforeAction)
+      ) {
+        return this._blockPageActionPrivateDestination(run, {
+          actionName,
+          toolCall,
+          actionHash,
+        });
+      }
       const snapshotChangedDocument = Boolean(
         normalizedSnapshot?.url &&
         previousDocumentUrl &&
@@ -1630,6 +1864,13 @@ export class ActExecutionMethods {
           );
           navigationError.code = 'PAGE_ACTION_NAVIGATION_FAILED';
           throw navigationError;
+        }
+        if (isPrivateDestinationBlocked(nextDocumentUrl, sourceUrlBeforeAction)) {
+          return this._blockPageActionPrivateDestination(run, {
+            actionName,
+            toolCall,
+            actionHash,
+          });
         }
         if (unexpectedNavigation) {
           // The action may have been delivered before the document changed, so
@@ -1671,6 +1912,7 @@ export class ActExecutionMethods {
           run.pageActions.documentUrl = normalizedSnapshot.url;
         }
         if (normalizedSnapshot.url) {
+          run.pageActions.trustedSourceUrl = normalizedSnapshot.url;
           try {
             run.pageActions.allowedOrigins.add(new URL(normalizedSnapshot.url).origin);
           } catch (_) {
@@ -2045,6 +2287,13 @@ export class ActExecutionMethods {
         action: actionName,
         error: message,
       });
+      if (error?.code === 'PAGE_ACTION_PRIVATE_DESTINATION') {
+        return this._blockPageActionPrivateDestination(run, {
+          actionName,
+          toolCall,
+          actionHash,
+        });
+      }
       if (error.code === 'PAGE_ACTION_UNRESPONSIVE' && isMutation) {
         const pause = await this._executePageManualIntervention(runId, {
           id: `unresponsive-${toolCall?.id || Date.now()}`,
@@ -2270,6 +2519,11 @@ export class ActExecutionMethods {
         : null);
     this._assertPageActionRunActive(run);
     if (siteBlock) return siteBlock;
+    const actionSourceUrl = await this._getPageActionSourceUrl(run, currentTabId);
+    const liveTabUrl = await this._getLivePageActionTabUrl(currentTabId);
+    if (liveTabUrl && isPrivateDestinationBlocked(liveTabUrl, actionSourceUrl)) {
+      return this._blockPageActionPrivateDestination(run);
+    }
     if (actionName === 'page_open_tab') {
       let destination;
       try {
@@ -2280,12 +2534,24 @@ export class ActExecutionMethods {
           result: { error: 'PAGE_TAB_INVALID', message: 'A valid destination URL is required.' },
         };
       }
+      const sourceUrl = actionSourceUrl;
       let sourceOrigin;
       try {
-        sourceOrigin = new URL(run.pageActions.snapshot?.url || run.pageActions.documentUrl || '')
-          .origin;
+        sourceOrigin = new URL(sourceUrl).origin;
       } catch (_) {
         sourceOrigin = '';
+      }
+      // A public page may not steer Act into a private, loopback, or metadata
+      // host. An intranet or local page keeps reaching its own network.
+      if (isPrivateDestinationBlocked(destination.href, sourceUrl)) {
+        return {
+          success: true,
+          result: {
+            error: 'PAGE_TAB_PRIVATE_DESTINATION',
+            message:
+              'Act cannot open a private or local address from this page. Use a public http(s) URL, or open that page yourself.',
+          },
+        };
       }
       const objective = String(run.objective || '').toLowerCase();
       const explicitlyRequested = objective.includes(destination.hostname.toLowerCase());
@@ -2367,6 +2633,16 @@ export class ActExecutionMethods {
           result: { error: 'PAGE_ACTION_BLOCKED', message: policy.reason, risk: policy.risk },
         };
       }
+      const sourceUrl = actionSourceUrl;
+      if (target.href && isPrivateDestinationBlocked(target.href, sourceUrl)) {
+        return {
+          success: true,
+          result: {
+            error: 'PAGE_NAVIGATION_BLOCKED',
+            message: 'Act cannot open a private or local address from this page.',
+          },
+        };
+      }
       let origin;
       try {
         origin = new URL(target.href).origin;
@@ -2442,6 +2718,11 @@ export class ActExecutionMethods {
           error.code = 'PAGE_NAVIGATION_BLOCKED';
           throw error;
         }
+        if (isPrivateDestinationBlocked(rawUrl, sourceUrl)) {
+          const error = new Error('Act cannot open a private or local address from this page.');
+          error.code = 'PAGE_NAVIGATION_BLOCKED';
+          throw error;
+        }
         const background = args.background === true;
         const targetTabId = run.pageActions.targetTabId || run.sourceTabId;
         const result = await this.pageTabExecutor(
@@ -2450,6 +2731,24 @@ export class ActExecutionMethods {
           background ? { url: rawUrl, background: true } : { url: rawUrl, tabId: targetTabId },
           { signal: run.abortController.signal }
         );
+        const landedUrl = await this._getSettledPageTabUrl(
+          result,
+          result?.openedTabId || result?.targetTabId || targetTabId
+        );
+        if (landedUrl && isPrivateDestinationBlocked(landedUrl, sourceUrl)) {
+          return this._blockPageActionPrivateDestination(run, {
+            actionName,
+            toolCall,
+            actionHash,
+          });
+        }
+        if (!landedUrl && result?.ready !== false) {
+          return this._blockPageActionPrivateDestination(run, {
+            actionName,
+            toolCall,
+            actionHash,
+          });
+        }
         const landedBlock = await this._pageActionSiteGate(
           run,
           result?.openedTabId || result?.targetTabId || targetTabId
@@ -2499,6 +2798,7 @@ export class ActExecutionMethods {
           run.pageActions.targetTabId = result.targetTabId;
           run.pageActions.documentUrl = null;
           run.pageActions.snapshot = null;
+          if (landedUrl) run.pageActions.trustedSourceUrl = landedUrl;
         }
         if (resolved?.actionReceipt && typeof resolved.actionReceipt === 'object') {
           result.actionReceipt = resolved.actionReceipt;
@@ -2537,6 +2837,13 @@ export class ActExecutionMethods {
           action: actionName,
           error: error.message || 'The link could not be opened.',
         });
+        if (error?.code === 'PAGE_ACTION_PRIVATE_DESTINATION') {
+          return this._blockPageActionPrivateDestination(run, {
+            actionName,
+            toolCall,
+            actionHash,
+          });
+        }
         if (this._isPageActionTabFailure(error)) {
           const recovery = this._quarantinePageActionTab(run, error);
           const actionReceipt = {
@@ -2618,10 +2925,50 @@ export class ActExecutionMethods {
     await this._savePageActionCheckpoint(run, actionName, toolCall, actionHash);
     this._assertPageActionRunActive(run);
     this._emitEvent(run.id, { type: 'page_action_state', state: 'running', action: actionName });
+    const tabSourceUrl = await this._getPageActionSourceUrl(
+      run,
+      run.pageActions.targetTabId || run.sourceTabId
+    );
+    let settledDestinationUrl = '';
     try {
       const result = await this.pageTabExecutor(runId, actionName, args, {
         signal: run.abortController.signal,
       });
+      const managesDestination = ['page_open_tab', 'page_switch_tab', 'page_go_back'].includes(
+        actionName
+      );
+      if (managesDestination) {
+        const settledTabUrl = await this._getSettledPageTabUrl(
+          result,
+          result?.openedTabId ||
+            result?.targetTabId ||
+            args.tabId ||
+            run.pageActions.targetTabId ||
+            run.sourceTabId
+        );
+        if (settledTabUrl && isPrivateDestinationBlocked(settledTabUrl, tabSourceUrl)) {
+          return this._blockPageActionPrivateDestination(run, {
+            actionName,
+            toolCall,
+            actionHash,
+          });
+        }
+        if (!settledTabUrl && result?.ready !== false) {
+          return this._blockPageActionPrivateDestination(run, {
+            actionName,
+            toolCall,
+            actionHash,
+          });
+        }
+        settledDestinationUrl = settledTabUrl;
+      }
+      if (actionName === 'page_list_tabs' && Array.isArray(result?.tabs)) {
+        result.tabs = result.tabs.filter((tab) => {
+          const tabUrl = normalizePageActionHttpUrl(tab?.url || '');
+          if (!tabUrl) return false;
+          return !isPrivateDestinationBlocked(tabUrl, tabSourceUrl);
+        });
+      }
       if (actionName !== 'page_list_tabs' && actionName !== 'page_close_tab') {
         const landedBlock = await this._pageActionSiteGate(
           run,
@@ -2705,6 +3052,7 @@ export class ActExecutionMethods {
         if (['page_switch_tab', 'page_open_tab', 'page_go_back'].includes(actionName)) {
           run.pageActions.documentUrl = null;
           run.pageActions.snapshot = null;
+          if (settledDestinationUrl) run.pageActions.trustedSourceUrl = settledDestinationUrl;
         }
       }
       await this._settlePageActionCheckpoint(
@@ -2732,6 +3080,13 @@ export class ActExecutionMethods {
         action: actionName,
         error: error.message || 'The tab action failed.',
       });
+      if (error?.code === 'PAGE_ACTION_PRIVATE_DESTINATION') {
+        return this._blockPageActionPrivateDestination(run, {
+          actionName,
+          toolCall,
+          actionHash,
+        });
+      }
       if (this._isPageActionTabFailure(error)) {
         const recovery = this._quarantinePageActionTab(run, error);
         const actionReceipt = {

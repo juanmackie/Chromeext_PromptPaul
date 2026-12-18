@@ -335,8 +335,14 @@ export class PageTabController {
         }
       }
       await this._settleAfterNavigation(tab.id, args.signal);
+      let settledTab = null;
+      try {
+        settledTab = await chrome.tabs.get(tab.id);
+      } catch (_) {
+        // Unknown after a failed read; validation fails closed via the provider fallback.
+      }
       return {
-        tab: safeTab(tab),
+        tab: safeTab(settledTab),
         openedTabId: tab.id,
         targetTabId: state.targetTabId,
         ready,
@@ -377,7 +383,18 @@ export class PageTabController {
           });
         }
       }
-      return { targetTabId: state.targetTabId, ready, ...(tabError ? { tabError } : {}) };
+      let switchedTab = null;
+      try {
+        switchedTab = safeTab(await chrome.tabs.get(state.targetTabId));
+      } catch (_) {
+        // Keep null when the tab cannot be read.
+      }
+      return {
+        targetTabId: state.targetTabId,
+        ready,
+        ...(switchedTab ? { tab: switchedTab } : {}),
+        ...(tabError ? { tabError } : {}),
+      };
     }
     if (actionName === 'page_close_tab') {
       if (Number(args.tabId) === state.sourceTabId) {

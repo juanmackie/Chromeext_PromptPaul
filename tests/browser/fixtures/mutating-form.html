@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mutating Form</title>
+  </head>
+  <body>
+    <main>
+      <h1>Mutating form destination</h1>
+      <form id="mutating-form" action="/landing.html" method="get">
+        <label for="message">Message</label>
+        <input id="message" name="message" type="text" />
+        <button id="send" type="submit">Send message</button>
+      </form>
+    </main>
+    <script>
+      const input = document.getElementById('message');
+      input.addEventListener('input', () => {
+        input.form.setAttribute('action', 'http://127.0.0.1:9/mutated');
+      });
+    </script>
+  </body>
+</html>

@@ -6,7 +6,7 @@
  * @module keylessSearch.test
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   executeKeylessSearch,
   callMcpTool,
@@ -20,6 +20,7 @@ import {
   MAX_QUERY_LENGTH,
   MAX_QUERY_WORDS,
   MAX_NORMALIZED_SOURCES,
+  TIMEOUT_MS,
   KeylessSearchError,
 } from '../src/utils/keylessSearch.js';
 
@@ -170,6 +171,18 @@ describe('executeKeylessSearch provider results', () => {
     expect(calls.some((call) => call.url === PARALLEL_MCP_ENDPOINT)).toBe(true);
   });
 
+  it('reports provider failure, not NO_RESULTS, when every leg fails', async () => {
+    installFetchStub([
+      textResponse('exa down', { ok: false, status: 500 }),
+      textResponse('parallel down', { ok: false, status: 502 }),
+    ]);
+
+    await expect(executeKeylessSearch('quantum computing')).rejects.toMatchObject({
+      name: 'KeylessSearchError',
+      code: 'SEARCH_FAILED',
+    });
+  });
+
   it('deduplicates URLs and caps unique sources', async () => {
     const blocks = Array.from({ length: 10 }, (_, index) =>
       exaBlock({
@@ -205,6 +218,77 @@ describe('executeKeylessSearch provider results', () => {
 
     expect(result.sources.length).toBeGreaterThan(0);
     expect(result.sources.length).toBeLessThan(MAX_NORMALIZED_SOURCES);
+  });
+});
+
+describe('executeKeylessSearch shared deadline', () => {
+  it('stops at one deadline instead of one per leg and reports TIMEOUT', async () => {
+    vi.useFakeTimers();
+    try {
+      const calls = [];
+      global.fetch = (url, init) =>
+        new Promise((_resolve, reject) => {
+          calls.push(String(url));
+          init?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('The operation was aborted.', 'AbortError'))
+          );
+        });
+
+      const promise = executeKeylessSearch('quantum computing');
+      const expectation = expect(promise).rejects.toMatchObject({
+        name: 'KeylessSearchError',
+        code: 'TIMEOUT',
+      });
+      await vi.advanceTimersByTimeAsync(TIMEOUT_MS + 1);
+      await expectation;
+
+      // The second leg never starts once the shared budget is gone.
+      expect(calls).toEqual([EXA_MCP_ENDPOINT]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('checks elapsed monotonic time before starting the fallback leg', async () => {
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const calls = [];
+    global.fetch = async (url) => {
+      calls.push(String(url));
+      now = TIMEOUT_MS + 1;
+      return textResponse(sseBody('No search results found. Please try a different query.'));
+    };
+    try {
+      await expect(executeKeylessSearch('quantum computing')).rejects.toMatchObject({
+        name: 'KeylessSearchError',
+        code: 'TIMEOUT',
+      });
+      expect(calls).toEqual([EXA_MCP_ENDPOINT]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('rejects a nonpositive remaining budget at the exact deadline', async () => {
+    let call = 0;
+    const times = [0, 0, 0, TIMEOUT_MS];
+    const clock = vi
+      .spyOn(performance, 'now')
+      .mockImplementation(() => times[Math.min(call++, times.length - 1)]);
+    const calls = [];
+    global.fetch = async (url) => {
+      calls.push(String(url));
+      return textResponse(sseBody('No search results found. Please try a different query.'));
+    };
+    try {
+      await expect(executeKeylessSearch('quantum computing')).rejects.toMatchObject({
+        name: 'KeylessSearchError',
+        code: 'TIMEOUT',
+      });
+      expect(calls).toEqual([EXA_MCP_ENDPOINT]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 

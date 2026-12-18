@@ -47,7 +47,7 @@ export const MAX_TITLE_LENGTH = 200;
 /** Max snippet length on a normalized source. */
 export const MAX_SNIPPET_LENGTH = 2000;
 
-/** Request timeout in ms. */
+/** Request timeout in ms. The same value is the shared deadline for one search across both legs. */
 export const TIMEOUT_MS = 15000;
 
 /** Max response body bytes read from either endpoint. */
@@ -60,7 +60,8 @@ export const NUM_RESULTS = 10;
  * Error class for keyless search failures. The `userMessage` is safe to
  * surface in the UI; the internal `cause` is logged separately. Error codes
  * are exactly: INVALID_QUERY, TIMEOUT, NETWORK, RATE_LIMIT, HTTP_ERROR,
- * PARSE, NO_RESULTS.
+ * PARSE, SEARCH_FAILED, NO_RESULTS. SEARCH_FAILED means every provider leg
+ * failed; NO_RESULTS means a provider answered successfully with no sources.
  */
 export class KeylessSearchError extends Error {
   /**
@@ -436,7 +437,6 @@ function normalizeSources(parsed) {
  */
 export async function executeKeylessSearch(query, options = {}) {
   const { signal, exaApiKey } = options;
-
   // --- Input validation ---
   if (!query || typeof query !== 'string') {
     throw new KeylessSearchError('Search query is required.', { code: 'INVALID_QUERY' });
@@ -456,46 +456,93 @@ export async function executeKeylessSearch(query, options = {}) {
     });
   }
 
+  // One deadline covers both legs. A timer flag alone can lag under event-loop
+  // congestion, so elapsed monotonic time is checked before and after each leg.
+  const monotonicNow = () =>
+    typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+  const startedAt = monotonicNow();
+  const deadlineAt = startedAt + TIMEOUT_MS;
+  const deadline = new AbortController();
+  const deadlineTimer = setTimeout(() => deadline.abort(), TIMEOUT_MS);
+  const searchSignal = combineAbortSignals(signal, deadline.signal);
+  const deadlineExpired = () => deadline.signal.aborted || monotonicNow() >= deadlineAt;
+  const timeout = () => {
+    deadline.abort();
+    return new KeylessSearchError('Web search timed out.', { code: 'TIMEOUT' });
+  };
+
   const legs = [
-    async () => {
+    async (timeoutMs) => {
       const text = await callMcpTool({
         endpoint: EXA_MCP_ENDPOINT,
         tool: EXA_TOOL_NAME,
         args: { query: trimmed, numResults: NUM_RESULTS },
         apiKey: exaApiKey,
-        signal,
+        signal: searchSignal,
+        timeoutMs,
       });
       return normalizeSources(parseExaResultText(text));
     },
-    async () => {
+    async (timeoutMs) => {
       const text = await callMcpTool({
         endpoint: PARALLEL_MCP_ENDPOINT,
         tool: PARALLEL_TOOL_NAME,
         args: { objective: buildSearchObjective(trimmed), search_queries: [trimmed] },
-        signal,
+        signal: searchSignal,
+        timeoutMs,
       });
       return normalizeSources(parseParallelResultText(text));
     },
   ];
 
-  for (const leg of legs) {
-    let sources;
-    try {
-      sources = await leg();
-    } catch (err) {
-      // Abort is user-driven: propagate immediately, never fall through.
-      if (signal?.aborted || (err && err.name === 'AbortError')) {
-        throw new DOMException('Web search was cancelled.', 'AbortError');
+  try {
+    let legCompleted = false;
+    let lastFailure = null;
+    for (const leg of legs) {
+      if (signal?.aborted) throw new DOMException('Web search was cancelled.', 'AbortError');
+      const remaining = deadlineAt - monotonicNow();
+      if (deadline.signal.aborted || remaining <= 0) throw timeout();
+      const remainingTimeoutMs = Math.ceil(remaining);
+      let sources;
+      try {
+        sources = await leg(remainingTimeoutMs);
+      } catch (err) {
+        // Report the cause the user can act on: their own cancellation first,
+        // then the shared deadline, then any other aborted request.
+        if (signal?.aborted) {
+          throw new DOMException('Web search was cancelled.', 'AbortError');
+        }
+        if (deadlineExpired() || (err instanceof KeylessSearchError && err.code === 'TIMEOUT'))
+          throw timeout();
+        if (err && err.name === 'AbortError') {
+          throw new DOMException('Web search was cancelled.', 'AbortError');
+        }
+        lastFailure = err;
+        continue; // swallow this leg, try the next
       }
-      continue; // swallow this leg, try the next
+      legCompleted = true;
+      if (signal?.aborted) throw new DOMException('Web search was cancelled.', 'AbortError');
+      if (deadlineExpired()) throw timeout();
+      if (sources && sources.length > 0) {
+        return {
+          query: trimmed,
+          retrievedAt: new Date().toISOString(),
+          sources,
+        };
+      }
     }
-    if (sources && sources.length > 0) {
-      return {
-        query: trimmed,
-        retrievedAt: new Date().toISOString(),
-        sources,
-      };
+    // A provider that answered with nothing is an empty search; every leg
+    // failing is a provider failure and must not masquerade as NO_RESULTS.
+    if (!legCompleted && lastFailure) {
+      throw new KeylessSearchError('Web search providers failed.', {
+        code: 'SEARCH_FAILED',
+        cause: lastFailure,
+      });
     }
+  } finally {
+    clearTimeout(deadlineTimer);
   }
 
   throw new KeylessSearchError('Web search returned no usable sources.', { code: 'NO_RESULTS' });

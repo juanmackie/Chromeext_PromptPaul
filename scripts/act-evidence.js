@@ -36,6 +36,8 @@ const TASK_ROW_FIELDS = Object.freeze([
   'success',
   'endStateMatches',
   'outcomeDone',
+  'evaluationObjective',
+  'outcomeEvidence',
   'steps',
   'wallTimeMs',
   'confirmationCards',
@@ -87,8 +89,12 @@ function countMalformedArguments(traceDir, taskIds) {
     for (const step of trace.steps || []) {
       if (step?.kind !== 'action') continue;
       const result = step.action_result;
+      const code = result?.result?.code || result?.code;
       const message = `${result?.error || ''} ${result?.result?.error || ''}`;
-      if (String(message).includes(MALFORMED_ARGUMENT_PREFIX)) {
+      if (
+        code === 'MALFORMED_TOOL_ARGUMENTS' ||
+        String(message).includes(MALFORMED_ARGUMENT_PREFIX)
+      ) {
         counts[taskId].malformedArgumentActions += 1;
       }
     }

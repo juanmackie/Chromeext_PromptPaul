@@ -731,10 +731,13 @@
     if (tag !== 'a' && role !== 'link') return null;
     let href = '';
     try {
-      const parsed = new URL(
-        element.getAttribute('href') || element.href || '',
-        window.location.href
-      );
+      // element.href is browser-resolved against <base>; fall back to the raw
+      // attribute (also against baseURI) for non-anchor role=link controls.
+      const rawHref =
+        typeof element.href === 'string' && element.href
+          ? element.href
+          : element.getAttribute('href') || '';
+      const parsed = new URL(rawHref, document.baseURI || window.location.href);
       if (['http:', 'https:'].includes(parsed.protocol)) href = parsed.href;
     } catch (_) {
       href = '';
@@ -753,6 +756,30 @@
       target: capPageActionText(element.getAttribute('target') || '', 32).toLowerCase(),
       download: element.hasAttribute('download'),
     };
+  }
+
+  function getPageActionLiveDestination(element) {
+    const link = getPageActionLinkMetadata(element);
+    return {
+      href: link?.safeHref || '',
+      formActionOrigin: getPageActionFormActionOrigin(element) || undefined,
+    };
+  }
+
+  function assertPageActionDestinationUnchanged(element, expectedDestination) {
+    if (!element || !expectedDestination) return;
+    const live = getPageActionLiveDestination(element);
+    if (
+      live.href !== (expectedDestination.href || '') ||
+      live.formActionOrigin !== (expectedDestination.formActionOrigin || undefined)
+    ) {
+      const error = new Error(
+        'The navigation destination changed after the snapshot. Call page_get_state again before acting.'
+      );
+      error.code = 'PAGE_STATE_STALE';
+      error.preDispatch = true;
+      throw error;
+    }
   }
 
   function parseAriaBoolean(value) {
@@ -783,11 +810,30 @@
   }
 
   function getPageActionSubmitControl(element) {
-    return element.form
-      ? [...element.form.elements].find(
-          (control) => ['submit', 'image'].includes(control.type) && !control.disabled
-        ) || null
-      : null;
+    if (!element?.form) return null;
+    if (['submit', 'image'].includes(String(element.type || '').toLowerCase())) {
+      if (!element.disabled) return element;
+    }
+    return (
+      [...element.form.elements].find(
+        (control) => ['submit', 'image'].includes(control.type) && !control.disabled
+      ) || null
+    );
+  }
+
+  function getPageActionFormActionOrigin(element) {
+    if (!element?.form) return undefined;
+    const submit = getPageActionSubmitControl(element);
+    const type = String(element.getAttribute('type') || '').toLowerCase();
+    const formSubmitter = submit || (['submit', 'image'].includes(type) ? element : null);
+    const formAction = formSubmitter?.hasAttribute('formaction')
+      ? formSubmitter.formAction
+      : element.form.action;
+    try {
+      return formAction ? new URL(formAction, document.baseURI || location.href).origin : undefined;
+    } catch (_) {
+      return undefined;
+    }
   }
 
   function getPageActionSubmitIdentity(element) {
@@ -852,9 +898,6 @@
     const formMethod = String(
       formSubmitter?.getAttribute('formmethod') || element.form?.method || ''
     ).toLowerCase();
-    const formAction = formSubmitter?.hasAttribute('formaction')
-      ? formSubmitter.formAction
-      : element.form?.action;
     const record = {
       index,
       tag,
@@ -877,13 +920,7 @@
       focused: element === getPageActionFocusedElement(),
       inForm: Boolean(element.form),
       formMethod: formMethod || undefined,
-      formActionOrigin: (() => {
-        try {
-          return element.form && formAction ? new URL(formAction, location.href).origin : undefined;
-        } catch (_) {
-          return undefined;
-        }
-      })(),
+      formActionOrigin: getPageActionFormActionOrigin(element),
       sensitive,
       invalid: invalid || undefined,
       error:
@@ -1555,7 +1592,11 @@
     );
   }
 
-  function dispatchPageActionKey(element, key, { focusOnly = false } = {}) {
+  function dispatchPageActionKey(
+    element,
+    key,
+    { focusOnly = false, expectedDestination = null } = {}
+  ) {
     const keys = [
       'Enter',
       'Escape',
@@ -1595,12 +1636,15 @@
       element.form &&
       !['textarea', 'button'].includes(element.tagName.toLowerCase())
     ) {
-      element.form.requestSubmit(getPageActionSubmitControl(element) || undefined);
+      const submitControl = getPageActionSubmitControl(element) || undefined;
+      assertPageActionDestinationUnchanged(element, expectedDestination);
+      element.form.requestSubmit(submitControl);
     } else if (
       proceed &&
       ((key === 'Enter' && ['BUTTON', 'A'].includes(element.tagName)) ||
         (key === 'Space' && element.type === 'checkbox'))
     ) {
+      assertPageActionDestinationUnchanged(element, expectedDestination);
       element.click();
     } else if (proceed && ['Tab', 'Shift+Tab'].includes(key)) {
       const targets = [
@@ -1889,12 +1933,13 @@
     };
   }
 
-  function dispatchPageActionClick(element, point) {
+  function dispatchPageActionClick(element, point, expectedDestination = null) {
     element.focus({ preventScroll: true });
     for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
       const EventCtor = type.startsWith('pointer') ? PointerEvent : MouseEvent;
       element.dispatchEvent(new EventCtor(type, { bubbles: true, cancelable: true, ...point }));
     }
+    assertPageActionDestinationUnchanged(element, expectedDestination);
     element.click();
   }
 
@@ -2409,9 +2454,9 @@
         }
         const count = request.args?.count ?? 1;
         if (![1, 2].includes(count)) throw new Error('Click count must be 1 or 2.');
-        dispatchPageActionClick(clickTarget.deliveryElement, clickTarget.point);
+        dispatchPageActionClick(clickTarget.deliveryElement, clickTarget.point, record);
         if (count === 2) {
-          dispatchPageActionClick(clickTarget.deliveryElement, clickTarget.point);
+          dispatchPageActionClick(clickTarget.deliveryElement, clickTarget.point, record);
           clickTarget.deliveryElement.dispatchEvent(
             new MouseEvent('dblclick', {
               bubbles: true,
@@ -2438,7 +2483,7 @@
         }
       } else if (action === 'page_keypress') {
         const key = String(request.args?.key || '');
-        dispatchPageActionKey(element, key);
+        dispatchPageActionKey(element, key, { expectedDestination: record });
       } else if (action === 'page_input') {
         const text = String(request.args?.text || '');
         if (!text || text.length > PAGE_ACTION_MAX_INPUT_CHARS)
@@ -2462,9 +2507,13 @@
         );
         if (request.args?.submit === true) {
           actionReceipt = buildPageActionReceipt('delivered_unverified', 'submit_dispatched');
-          if (element.form)
-            element.form.requestSubmit(getPageActionSubmitControl(element) || undefined);
-          else dispatchPageActionKey(element, 'Enter');
+          if (element.form) {
+            const submitControl = getPageActionSubmitControl(element) || undefined;
+            assertPageActionDestinationUnchanged(element, record);
+            element.form.requestSubmit(submitControl);
+          } else {
+            dispatchPageActionKey(element, 'Enter', { expectedDestination: record });
+          }
         }
       } else if (action === 'page_set_value') {
         const value = String(request.args?.value ?? '');

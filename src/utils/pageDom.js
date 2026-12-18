@@ -299,6 +299,23 @@ export function sanitizePageActionUrl(rawUrl) {
   }
 }
 
+/**
+ * Normalize a URL only when it is a successfully parsed HTTP(S) URL.
+ * Returns an empty string for malformed or unsupported schemes so callers can
+ * fail closed before exposing metadata or accepting a transition.
+ * @param {unknown} rawUrl
+ * @returns {string}
+ */
+export function normalizePageActionHttpUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl ?? ''));
+    if (!['http:', 'https:'].includes(parsed.protocol)) return '';
+    return sanitizePageActionUrl(parsed.href);
+  } catch (_) {
+    return '';
+  }
+}
+
 const _textEncoder = new TextEncoder();
 
 /**

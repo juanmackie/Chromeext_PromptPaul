@@ -1297,7 +1297,10 @@ document.addEventListener('DOMContentLoaded', () => {
       // Journals persist readable text and grounding metadata only; cards are
       // a live terminal projection and are intentionally not recovered.
       chatUI.addMessage('LLM', body);
-      streamState.addMessageToHistory({ role: 'assistant', content: body });
+      // History carries the model's answer, not the presentation appended for
+      // display (truncation notice, sources), so later turns do not read it back.
+      const answer = String(event.content || '');
+      if (answer.trim()) streamState.addMessageToHistory({ role: 'assistant', content: answer });
     } else if (event.type === 'aborted') {
       chatUI.addMessage('System', 'Response stopped');
     } else {
@@ -2284,7 +2287,9 @@ document.addEventListener('DOMContentLoaded', () => {
       );
       renderMarkdownInto(contentElement, body);
       chatUI.clearProgressiveAnswer(messageDiv);
-      if (body.trim()) streamState.addMessageToHistory({ role: 'assistant', content: body });
+      // Persist the answer itself, never the appended sources or notice.
+      const answer = event.content || streamState.getStreamedText() || '';
+      if (answer.trim()) streamState.addMessageToHistory({ role: 'assistant', content: answer });
     } else if (event.type === 'error') {
       chatUI.clearProgressiveAnswer(messageDiv);
       renderMarkdownInto(contentElement, '❌ Error: ' + (event.error || 'unknown error'));
@@ -2757,6 +2762,9 @@ document.addEventListener('DOMContentLoaded', () => {
               event.grounding?.sources || [],
               event.completion
             );
+            // The rendered body adds sources and notices; history keeps only the
+            // model's answer so presentation is never replayed as its own turn.
+            const answer = event.content || streamState.getStreamedText() || '';
 
             const completedMessageDiv = streamState.getCurrentStreamingMessageDiv();
             const sources = event.grounding?.sources || [];
@@ -2810,10 +2818,10 @@ document.addEventListener('DOMContentLoaded', () => {
               });
             }
 
-            if (body.trim()) {
+            if (answer.trim()) {
               streamState.addMessageToHistory({
                 role: 'assistant',
-                content: body,
+                content: answer,
               });
             }
             resetRunUi(RUN_STATES.COMPLETE);

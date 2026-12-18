@@ -123,7 +123,31 @@ describe('webFetchGrounding', () => {
 
     expect(result.pages).toHaveLength(1);
     expect(result.pages[0].markdown).toContain('[page content truncated]');
+    expect(result.pages[0].truncated).toBe(true);
     expect(new TextEncoder().encode(result.pages[0].markdown).byteLength).toBeLessThanOrEqual(100);
+  });
+
+  it('reports truncation as metadata rather than inferring it from the marker', async () => {
+    const result = await extractGroundingPages(
+      [{ id: 'short', url: 'https://short.example/' }],
+      async () => ({ content: 'Short page.\n\n[page content truncated]' })
+    );
+
+    expect(result.pages[0].truncated).toBe(false);
+  });
+
+  it('distinguishes exhausted extraction budget from unsupported content', async () => {
+    const result = await extractGroundingPages(
+      [
+        { id: 'one', url: 'https://one.example/' },
+        { id: 'two', url: 'https://two.example/' },
+      ],
+      async (url) => ({ content: 'y'.repeat(120), url }),
+      { maxBytes: 100 }
+    );
+
+    expect(result.pages).toHaveLength(1);
+    expect(result.outcomes.map((outcome) => outcome.status)).toEqual(['success', 'budget_exhausted']);
   });
 
   it('caps each page at 8 KB and total at 24 KB', async () => {

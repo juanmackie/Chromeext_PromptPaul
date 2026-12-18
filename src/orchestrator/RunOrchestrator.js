@@ -28,6 +28,7 @@ import {
   normalizeAnswerCards,
 } from '../utils/answerSchema.js';
 import { MAX_TOOL_ARGUMENTS_BYTES, normalizeToolDefinition } from '../utils/validation.js';
+import { normalizePageActionHttpUrl } from '../utils/pageDom.js';
 import {
   RUN_RESILIENCE_DEFAULTS,
   classifyProviderError,
@@ -302,8 +303,12 @@ class RunOrchestrator {
       0
     );
     run.pageActions.sessionApproval = false;
+    run.pageActions.siteBlocked = false;
+    run.pageActions.privateDestinationBlocked = false;
     run.pageActions.snapshot = null;
     run.pageActions.documentUrl = null;
+    run.pageActions.trustedSourceUrl =
+      normalizePageActionHttpUrl(run.config?.sourceTabOrigin) || null;
     run.pageActions.elementIndex = new Map();
     run.pageActions.elementIndexDocumentUrl = null;
     run.pageActions.lastActionHash = '';
@@ -623,6 +628,8 @@ class RunOrchestrator {
         enabled: pageActionsEnabled,
         trustedMode: trustedPageActions,
         sitePolicies: sitePolicies.value,
+        siteBlocked: false,
+        privateDestinationBlocked: false,
         // Set only by an explicit approval-card choice. Scoped to this run;
         // skips allowed low/medium-risk confirmations only. High risk always asks;
         // creating a checklist never changes consent.
@@ -712,6 +719,10 @@ class RunOrchestrator {
         // an independent document change is adopted as the new target, but a
         // fresh inspection is required before any mutation is dispatched.
         documentUrl: null,
+        // Last validated source page for destination checks. It survives tab
+        // transitions that clear documentUrl/snapshot, so a delayed redirect
+        // cannot establish its own private-source exemption.
+        trustedSourceUrl: normalizePageActionHttpUrl(config.sourceTabOrigin) || null,
         targetTabId: config.sourceTabId || null,
         allowedOrigins: new Set(),
       },
@@ -1686,6 +1697,12 @@ class RunOrchestrator {
         (isPageActionName(toolName) || isPageTabActionName(toolName))
       )
         return this._blockPageActionSite(run);
+      if (
+        run?.pageActions?.enabled &&
+        error?.code === 'PAGE_ACTION_PRIVATE_DESTINATION' &&
+        (isPageActionName(toolName) || isPageTabActionName(toolName))
+      )
+        return this._blockPageActionPrivateDestination(run);
       recordDevDiagnostic('tool_dispatch_error', {
         runId,
         toolCallId: toolCall.id,
@@ -2627,7 +2644,7 @@ class RunOrchestrator {
           prompt: run.objective,
           llmResponse: run.accumulatedText,
           action: toolCall,
-          actionResult: { error: error.message },
+          actionResult: { error: error.message, code: error.code || null },
           error: error.message,
         });
         this._emitEvent(run.id, {
@@ -3155,8 +3172,11 @@ class RunOrchestrator {
     const recovered = this._recoverTrailingJson(normalized);
     if (recovered.ok) return recovered.value;
 
-    throw new Error(
-      `Invalid tool arguments format: ${parsed.error?.message || 'Could not parse JSON arguments.'}`
+    throw Object.assign(
+      new Error(
+        `Invalid tool arguments format: ${parsed.error?.message || 'Could not parse JSON arguments.'}`
+      ),
+      { code: 'MALFORMED_TOOL_ARGUMENTS' }
     );
   }
 

@@ -97,11 +97,8 @@ export function handlePageActionMessage(request, sender, dependencies) {
     // source-tab token from trusted extension surfaces, then fall back to the
     // sender tab for side-panel messages that omit it.
     const senderTabId = request.sourceTabId ?? sender?.tab?.id;
-    if (
-      !decisionRun ||
-      decisionRun.sourceTabId == null ||
-      senderTabId !== decisionRun.sourceTabId
-    ) {
+    // decisionRun was already rejected above when the run is gone.
+    if (decisionRun.sourceTabId == null || senderTabId !== decisionRun.sourceTabId) {
       sendResponse({
         success: false,
         error: 'Approval decision does not match the run source tab.',

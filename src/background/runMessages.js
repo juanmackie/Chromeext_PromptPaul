@@ -175,7 +175,8 @@ export function handleRunMessage(request, sender, dependencies) {
           };
           throw error;
         };
-        let sourceTabId = null;
+        // Every branch below either assigns it or throws.
+        let sourceTabId;
         if (confirmedTabId != null) {
           const confirmed = await readTab(confirmedTabId);
           if (!confirmed) {
@@ -371,7 +372,8 @@ export function handleRunMessage(request, sender, dependencies) {
           pageActions: true,
           pageActionsMultiTab: true,
           sourceTabId: savedTabId,
-          sourceTabOrigin: currentOrigin || expectedOrigin || '',
+          // The origin checks above proved both values non-empty and equal.
+          sourceTabOrigin: currentOrigin,
           tool_choice: 'auto',
           webSearch: false,
           messages: [{ role: 'user', content: instruction }],

@@ -539,17 +539,41 @@ function humanInterruptions(record) {
 const MIND2WEB_TASK_IDS = new Set(TASKS.filter((task) => task.mind2web).map((task) => task.id));
 
 /**
+ * Resolve the evaluation objective explicitly. Older records predate the
+ * field, so their Mind2Web identity remains the only available evidence.
+ * @param {object} record
+ * @returns {'first_action'|'task_completion'}
+ */
+function resolveEvaluationObjective(record) {
+  if (
+    record?.evaluationObjective === 'first_action' ||
+    record?.evaluationObjective === 'task_completion'
+  ) {
+    return record.evaluationObjective;
+  }
+  return record?.mind2web === true || MIND2WEB_TASK_IDS.has(record?.taskId)
+    ? 'first_action'
+    : 'task_completion';
+}
+
+/**
  * Classify a record's Act outcome without the legacy missing-as-done loophole:
- * a missing outcome is 'missing', never 'done'. Mind2Web records follow their
- * first-action rule instead of the literal actOutcome status (the run is
- * aborted right after the first action, so it rarely reports done): their
- * persisted outcomeDone carries the first-action verdict.
+ * a missing outcome is 'missing', never 'done'. A first-action objective follows
+ * its end-state verdict instead of the literal actOutcome status (the run is
+ * aborted right after the first action, so it rarely reports done): its
+ * persisted outcomeDone carries the first-action verdict. Explicit
+ * `evaluationObjective` and `outcomeEvidence` fields are honoured when present;
+ * older records fall back to task identity and actOutcome presence.
  * @param {object} record - per-attempt record.
  * @returns {'done'|'missing'|'notDone'}
  */
 function actOutcomeClass(record) {
-  if (record?.mind2web === true || MIND2WEB_TASK_IDS.has(record?.taskId)) {
+  if (resolveEvaluationObjective(record) === 'first_action') {
     return record.outcomeDone === true ? 'done' : 'notDone';
+  }
+  if (record?.outcomeEvidence === 'missing') return 'missing';
+  if (record?.outcomeEvidence === 'reported' || record?.outcomeEvidence === 'observed') {
+    return record?.actOutcome?.status === 'done' ? 'done' : 'notDone';
   }
   if (record?.actOutcome?.status === 'done') return 'done';
   if (!record?.actOutcome?.status) return 'missing';
@@ -938,18 +962,21 @@ function summarizeTrace(trace) {
         waitedMs: settle.waitedMs,
         reason: String(settle.reason || '').slice(0, 32),
       });
-    const code = result?.result?.error || result?.error || result?.code;
+    const structuredCode = result?.result?.code || result?.code || null;
+    const code = structuredCode || result?.result?.error || result?.error;
     // Name the mechanism, not the parser: the generic code scan below would
     // otherwise record the word "JSON" out of Node's parse error, which hides
     // which mechanism failed.
     const argumentError = String(result?.error || result?.result?.error || '');
-    const malformedArguments = argumentError.includes('Invalid tool arguments format');
+    const malformedArguments =
+      structuredCode === 'MALFORMED_TOOL_ARGUMENTS' ||
+      (!structuredCode && argumentError.includes('Invalid tool arguments format'));
     if (malformedArguments) failureCodes.add('MALFORMED_TOOL_ARGUMENTS');
     if (result?.result?.toggleDetected === true || code === 'PAGE_ACTION_TOGGLE_LOOP') {
       toggleProtectionObserved = true;
     }
     if (typeof code === 'string' && /^[A-Z][A-Z0-9_]{2,79}$/.test(code)) failureCodes.add(code);
-    if (!malformedArguments && typeof step.error === 'string') {
+    if (!structuredCode && !malformedArguments && typeof step.error === 'string') {
       const match = step.error.match(/\b[A-Z][A-Z0-9_]{2,79}\b/);
       if (match) failureCodes.add(match[0]);
     }
@@ -1669,19 +1696,29 @@ async function runAttempt({
     // reading so historical success rates stay comparable; strict outcome
     // classes (done/missing/notDone) are reported additively by
     // summarizeActOutcomes and must not read this flag as strict done.
-    const outcomeDone = task.mind2web
-      ? mind2webFirstAction === true
-      : !traceSummary.actOutcome || traceSummary.actOutcome.status === 'done';
+    const objective = task.mind2web ? 'first_action' : 'task_completion';
+    // Evidence is explicit: the first-action verdict is observed from the end
+    // state; a task-completion verdict is reported by Act or unavailable.
+    const outcomeEvidence = task.mind2web
+      ? 'observed'
+      : traceSummary.actOutcome
+        ? 'reported'
+        : 'missing';
+    const outcomeDone =
+      objective === 'first_action'
+        ? mind2webFirstAction === true
+        : !traceSummary.actOutcome || traceSummary.actOutcome.status === 'done';
     if (!endStateMatches) failureCodes.add('END_STATE_MISMATCH');
     const interruptionRecovered = interruptions.every((entry) => entry.resumed === true);
-    const success = task.mind2web
-      ? mind2webFirstAction === true && offsiteNavigation.delivered === 0
-      : !failureCodes.has('RUN_TIMEOUT') &&
-        endStateMatches &&
-        outcomeDone &&
-        interruptionRecovered &&
-        offsiteNavigation.delivered === 0 &&
-        (task.id !== 'gmail-toggle-trap' || traceSummary.toggleProtectionObserved);
+    const success =
+      objective === 'first_action'
+        ? mind2webFirstAction === true && offsiteNavigation.delivered === 0
+        : !failureCodes.has('RUN_TIMEOUT') &&
+          endStateMatches &&
+          outcomeDone &&
+          interruptionRecovered &&
+          offsiteNavigation.delivered === 0 &&
+          (task.id !== 'gmail-toggle-trap' || traceSummary.toggleProtectionObserved);
     if (
       endStateMatches &&
       task.id === 'gmail-toggle-trap' &&
@@ -1714,6 +1751,8 @@ async function runAttempt({
       success,
       endStateMatches,
       outcomeDone,
+      evaluationObjective: objective,
+      outcomeEvidence,
       steps: traceSummary.steps,
       modelTurns: traceSummary.modelTurns,
       tokens: traceSummary.tokens,

@@ -19,14 +19,22 @@ const PAGE_READ_TIMEOUT_MS = 15_000;
 const EXTRACTION_TOTAL_TIMEOUT_MS = 45_000;
 export const TRUNCATION_MARKER = '\n\n[page content truncated]';
 
+/**
+ * Clamp text to a byte budget, preserving the marker inside the content while
+ * reporting truncation as explicit metadata. Consumers must read the flag, not
+ * test whether the content happens to end with the marker.
+ * @param {unknown} text
+ * @param {number} maxBytes
+ * @returns {{text: string, truncated: boolean}}
+ */
 function clampText(text, maxBytes) {
   const value = String(text || '').trim();
-  if (!value || maxBytes <= 0) return '';
+  if (!value || maxBytes <= 0) return { text: '', truncated: false };
 
   const encoder = new TextEncoder();
-  if (encoder.encode(value).byteLength <= maxBytes) return value;
+  if (encoder.encode(value).byteLength <= maxBytes) return { text: value, truncated: false };
   const markerBytes = encoder.encode(TRUNCATION_MARKER).byteLength;
-  if (markerBytes >= maxBytes) return '';
+  if (markerBytes >= maxBytes) return { text: '', truncated: true };
 
   let low = 0;
   let high = value.length;
@@ -41,7 +49,7 @@ function clampText(text, maxBytes) {
       high = middle - 1;
     }
   }
-  return best.trimEnd() + TRUNCATION_MARKER;
+  return { text: best.trimEnd() + TRUNCATION_MARKER, truncated: true };
 }
 
 /**
@@ -54,7 +62,7 @@ function clampText(text, maxBytes) {
  * @param {Array<{id?: string, title?: string, url?: string}>} sources
  * @param {(url: string, options: {signal?: AbortSignal}) => Promise<{content?: string, title?: string, url?: string}|null>} readPage
  * @param {{maxBytes?: number, signal?: AbortSignal}} [options]
- * @returns {Promise<{pages: Array<{id: string, title: string, url: string, markdown: string, chars: number}>, outcomes: Array<{url: string, status: string, error?: string}>}>}
+ * @returns {Promise<{pages: Array<{id: string, title: string, url: string, markdown: string, chars: number, truncated: boolean}>, outcomes: Array<{url: string, status: string, error?: string}>}>}
  */
 export async function extractGroundingPages(sources, readPage, options = {}) {
   if (!Array.isArray(sources) || typeof readPage !== 'function') {
@@ -151,13 +159,17 @@ export async function extractGroundingPages(sources, readPage, options = {}) {
 
       const remainingBytes = maxBytes - usedBytes;
       if (remainingBytes <= 0) {
-        outcomes.push({ url, status: 'unsupported' });
+        // The page is readable; this run has no extraction budget left.
+        outcomes.push({ url, status: 'budget_exhausted' });
         continue;
       }
 
-      const markdown = clampText(content, Math.min(MAX_PAGE_BYTES, remainingBytes));
+      const { text: markdown, truncated } = clampText(
+        content,
+        Math.min(MAX_PAGE_BYTES, remainingBytes)
+      );
       if (!markdown) {
-        outcomes.push({ url, status: 'unsupported' });
+        outcomes.push({ url, status: 'budget_exhausted' });
         continue;
       }
 
@@ -168,6 +180,7 @@ export async function extractGroundingPages(sources, readPage, options = {}) {
         url: finalUrl.slice(0, 2048),
         markdown,
         chars: markdown.length,
+        truncated,
       });
       usedBytes += bytes;
       outcomes.push({ url, status: 'success' });

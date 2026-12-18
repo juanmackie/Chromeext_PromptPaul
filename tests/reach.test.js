@@ -136,6 +136,28 @@ describe('readRunUrl', () => {
     expect(run.reach.reads).toBe(1);
   });
 
+  it('does not treat a failed read as already read', async () => {
+    const run = {};
+    const failed = await readRunUrl(run, 'https://example.com/flaky', async () => null);
+    expect(failed.result.error).toBe('READ_URL_FAILED');
+
+    const retried = await readRunUrl(run, 'https://example.com/flaky', readPage());
+    expect(retried.success).toBe(true);
+    expect(retried.result.text).toBe('Readable text from https://example.com/flaky');
+    expect(run.reach.reads).toBe(2);
+  });
+
+  it('reports truncation from extraction metadata, not the content suffix', async () => {
+    const run = {};
+    const result = await readRunUrl(run, 'https://example.com/short', async (url) => ({
+      content: 'Short page.\n\n[page content truncated]',
+      url,
+    }));
+
+    expect(result.success).toBe(true);
+    expect(result.result.truncated).toBe(false);
+  });
+
   it('returns a refusal instead of throwing when no reader is wired', async () => {
     const result = await readRunUrl({}, 'https://example.com/a', undefined);
     expect(result.result.error).toBe('READ_URL_UNAVAILABLE');

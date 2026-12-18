@@ -14,6 +14,7 @@ import {
   normalizePageActionOccluder,
   normalizePageManualInterventionArgs,
   normalizePageTabActionArgs,
+  isPrivateDestinationBlocked,
   normalizePageUserInputArgs,
   requestsHighRiskUserAction,
 } from '../src/utils/pageActionPolicy.js';
@@ -193,6 +194,40 @@ describe('pageActionPolicy', () => {
         background: true,
       })
     ).toEqual({ valid: true, value: { snapshotId: 'snap-1', index: 2, background: true } });
+  });
+
+  it('blocks private destinations from public pages but keeps intranet work usable', () => {
+    const publicPage = 'https://example.com/page';
+    for (const destination of [
+      'http://localhost:8080/admin',
+      'http://127.0.0.1/',
+      'http://192.168.1.5/',
+      'http://169.254.169.254/latest/meta-data',
+      'http://intranet/',
+      'https://[::1]/',
+    ]) {
+      expect(isPrivateDestinationBlocked(destination, publicPage)).toBe(true);
+    }
+
+    expect(isPrivateDestinationBlocked('https://example.com/other', publicPage)).toBe(false);
+    // An intranet or local page keeps reaching its own network.
+    expect(isPrivateDestinationBlocked('http://localhost:3000/a', 'http://localhost:3000/b')).toBe(
+      false
+    );
+    expect(isPrivateDestinationBlocked('http://192.168.1.5/', 'http://10.0.0.2/')).toBe(false);
+    expect(isPrivateDestinationBlocked('http://intranet/', 'http://intranet/')).toBe(false);
+    // Public IPv6 stays public; a long public URL is not misclassified as private.
+    expect(
+      isPrivateDestinationBlocked('http://127.0.0.1/', 'https://[2606:4700:4700::1111]/')
+    ).toBe(true);
+    expect(isPrivateDestinationBlocked('https://[2606:4700:4700::1111]/', publicPage)).toBe(false);
+    const longPublicSource = `https://example.com/search?q=${'a'.repeat(3_000)}`;
+    expect(isPrivateDestinationBlocked('http://127.0.0.1/', longPublicSource)).toBe(true);
+    expect(isPrivateDestinationBlocked(longPublicSource, publicPage)).toBe(false);
+    // An unknown or non-HTTP(S) source fails closed; non-http(s) destinations are caller errors.
+    expect(isPrivateDestinationBlocked('http://localhost:3000/', '')).toBe(true);
+    expect(isPrivateDestinationBlocked('http://localhost:3000/', 'file:///page')).toBe(true);
+    expect(isPrivateDestinationBlocked('javascript:alert(1)', publicPage)).toBe(false);
   });
 
   it('hands a sign-in wall to the user but rejects secret and destructive requests', () => {

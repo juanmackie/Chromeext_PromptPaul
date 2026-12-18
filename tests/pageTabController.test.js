@@ -123,6 +123,28 @@ describe('PageTabController', () => {
     expect(chrome.tabs.create).toHaveBeenCalledTimes(2);
   });
 
+  it('returns the settled tab URL and switch target metadata after redirects', async () => {
+    chrome.tabs.create.mockImplementationOnce(async () => {
+      const tab = {
+        id: 99,
+        title: 'Redirected',
+        url: 'http://127.0.0.1:8080/admin',
+        active: false,
+        status: 'unknown',
+      };
+      tabs.set(99, tab);
+      return { id: 99, title: 'Opened', url: 'https://public.example/start', active: false };
+    });
+    const opened = await controller.execute('run-1', 'page_open_tab', {
+      url: 'https://public.example/start',
+      background: true,
+    });
+    expect(opened.tab.url).toBe('http://127.0.0.1:8080/admin');
+
+    const switched = await controller.execute('run-1', 'page_switch_tab', { tabId: 99 });
+    expect(switched.tab).toMatchObject({ tabId: 99, url: 'http://127.0.0.1:8080/admin' });
+  });
+
   it('rejects unsafe in-place navigation URLs', async () => {
     await expect(
       controller.execute('run-1', 'page_navigate_tab', {

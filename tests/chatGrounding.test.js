@@ -92,6 +92,7 @@ describe('source rendering', () => {
     expect(cited).not.toContain('https://unused.example/b');
 
     const uncited = buildBodyWithSources('Answer that cites no link.', sources);
+    expect(uncited).toContain('**Retrieved sources (not cited in the answer):**');
     expect(uncited).toContain('https://cited.example/a');
     expect(uncited).toContain('https://unused.example/b');
     expect(buildBodyWithSources('Hello world', [])).toBe('Hello world');

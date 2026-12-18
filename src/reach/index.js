@@ -18,7 +18,7 @@
  */
 
 import { isSafePublicHttpUrl } from '../utils/mediaFetch.js';
-import { extractGroundingPages, TRUNCATION_MARKER } from '../utils/webFetchGrounding.js';
+import { extractGroundingPages } from '../utils/webFetchGrounding.js';
 
 /** Bounded limits for URL reading. */
 export const REACH_CAPS = Object.freeze({
@@ -153,10 +153,10 @@ export async function readRunUrl(run, rawUrl, readPage, options = {}) {
     );
   }
 
-  // Claim before the network read so a failed page still counts against the
-  // budget and cannot be retried forever.
+  // Claim the budget before the network read so a failed page still counts and
+  // cannot be retried forever. Only a successfully extracted page is recorded
+  // as read: a failed attempt must be retryable while budget remains.
   state.reads += 1;
-  state.readUrls.add(url);
 
   const { pages, outcomes } = await extractGroundingPages([{ id: url, url }], readPage, {
     signal: options.signal,
@@ -171,6 +171,7 @@ export async function readRunUrl(run, rawUrl, readPage, options = {}) {
       }
     );
   }
+  state.readUrls.add(url);
 
   return {
     success: true,
@@ -179,7 +180,7 @@ export async function readRunUrl(run, rawUrl, readPage, options = {}) {
       title: page.title,
       text: page.markdown,
       chars: page.chars,
-      truncated: page.markdown.endsWith(TRUNCATION_MARKER),
+      truncated: page.truncated === true,
     },
   };
 }

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mutating Link</title>
+  </head>
+  <body>
+    <main>
+      <h1>Mutating link destination</h1>
+      <a id="mutating-link" href="/landing.html">Open mutating link</a>
+      <p id="click-count">0</p>
+    </main>
+    <script>
+      const link = document.getElementById('mutating-link');
+      const count = document.getElementById('click-count');
+      link.addEventListener(
+        'pointerdown',
+        () => {
+          link.setAttribute('href', 'http://127.0.0.1:9/mutated');
+        },
+        { once: true }
+      );
+      link.addEventListener('click', () => {
+        count.textContent = String(Number(count.textContent) + 1);
+      });
+    </script>
+  </body>
+</html>

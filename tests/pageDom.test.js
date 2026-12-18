@@ -11,6 +11,7 @@ import {
   formatPageElement,
   isCurrentSnapshot,
   isSensitivePageElement,
+  normalizePageActionHttpUrl,
   normalizePageElement,
   normalizePageSnapshot,
   pageStateHash,
@@ -32,6 +33,18 @@ function runtimeFunction(name) {
 }
 
 describe('pageDom bounded observation', () => {
+  it('requires a parsed HTTP(S) URL before normalizing page-action destinations', () => {
+    expect(normalizePageActionHttpUrl('https://example.com/path?q=1#x')).toBe(
+      'https://example.com/path'
+    );
+    expect(normalizePageActionHttpUrl('http://127.0.0.1:8080/admin')).toBe(
+      'http://127.0.0.1:8080/admin'
+    );
+    expect(normalizePageActionHttpUrl('not a valid url')).toBe('');
+    expect(normalizePageActionHttpUrl('javascript:alert(1)')).toBe('');
+    expect(normalizePageActionHttpUrl('file:///tmp/page.html')).toBe('');
+  });
+
   it('retains only a boolean marker when a link query or fragment was stripped', () => {
     const element = normalizePageElement({
       tag: 'a',

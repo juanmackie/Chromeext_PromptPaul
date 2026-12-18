@@ -539,6 +539,520 @@ describe('RunOrchestrator page actions', () => {
     expect(tabCalls).toHaveLength(1);
   });
 
+  it('refuses a private or local tab destination from a public page', async () => {
+    const tabCalls = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) =>
+        actionName === 'page_get_state'
+          ? { success: true, snapshot: makeSnapshot() }
+          : { success: true },
+      pageTabExecutor: async (...call) => {
+        tabCalls.push(call);
+        return { ready: true, openedTabId: 9, targetTabId: 9 };
+      },
+    });
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    await orch.executeTool(runId, makeCall('private-state', 'page_get_state', {}));
+
+    const result = await orch.executeTool(
+      runId,
+      makeCall('private-open', 'page_open_tab', { url: 'http://127.0.0.1:8080/admin' })
+    );
+
+    expect(result.result.error).toBe('PAGE_TAB_PRIVATE_DESTINATION');
+    expect(tabCalls).toHaveLength(0);
+  });
+
+  it('blocks a direct page_click on a private link before dispatch', async () => {
+    const calls = [];
+    const linkedSnapshot = () => ({
+      ...makeSnapshot(),
+      elements: [
+        { index: 0, tag: 'input', label: 'Search', type: 'text', sensitive: false },
+        {
+          index: 1,
+          tag: 'a',
+          role: 'link',
+          label: 'Admin',
+          text: 'Admin',
+          href: 'http://127.0.0.1:8080/admin',
+        },
+      ],
+    });
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) => {
+        calls.push(actionName);
+        if (actionName === 'page_get_state') return { success: true, snapshot: linkedSnapshot() };
+        return { success: true };
+      },
+    });
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    await orch.executeTool(runId, makeCall('state', 'page_get_state', {}));
+
+    const result = await orch.executeTool(
+      runId,
+      makeCall('private-click', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
+    );
+    expect(result.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(calls).toEqual(['page_get_state']);
+
+    const enter = await orch.executeTool(
+      runId,
+      makeCall('private-enter', 'page_keypress', {
+        snapshotId: 'page-snap-1',
+        index: 1,
+        key: 'Enter',
+      })
+    );
+    expect(enter.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(calls).toEqual(['page_get_state']);
+  });
+
+  it('blocks a private document after a public page changes and keeps the stop sticky', async () => {
+    let currentUrl = 'https://example.test/form';
+    const calls = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionDocumentProvider: async () => ({ url: currentUrl }),
+      pageActionExecutor: async (_tabId, actionName) => {
+        calls.push(actionName);
+        return { success: true, snapshot: { ...makeSnapshot(), url: currentUrl } };
+      },
+    });
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    await orch.executeTool(runId, makeCall('public-state', 'page_get_state', {}));
+
+    currentUrl = 'http://127.0.0.1:8080/admin';
+    const blocked = await orch.executeTool(runId, makeCall('private-state', 'page_get_state', {}));
+    expect(blocked.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(blocked.result.snapshot).toBeUndefined();
+    expect(calls).toEqual(['page_get_state']);
+
+    const again = await orch.executeTool(runId, makeCall('after-block', 'page_get_state', {}));
+    expect(again.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(calls).toEqual(['page_get_state']);
+  });
+
+  it.each([
+    ['page_open_tab', { url: 'https://example.test/redirect' }, { openedTabId: 9, targetTabId: 9 }],
+    ['page_switch_tab', { tabId: 9 }, { targetTabId: 9 }],
+    ['page_go_back', { tabId: 7 }, { targetTabId: 7 }],
+  ])('blocks a redirected private owned tab for %s', async (actionName, args, extra) => {
+    const tabCalls = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, action) =>
+        action === 'page_get_state'
+          ? { success: true, snapshot: makeSnapshot() }
+          : { success: true },
+      pageTabExecutor: async (...call) => {
+        tabCalls.push(call);
+        return {
+          ready: true,
+          ...extra,
+          tab: { tabId: extra.targetTabId, url: 'http://127.0.0.1:8080/admin' },
+        };
+      },
+    });
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    await orch.executeTool(runId, makeCall('tab-state', 'page_get_state', {}));
+
+    const result = await orch.executeTool(runId, makeCall('private-tab', actionName, args));
+    expect(result.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(tabCalls).toHaveLength(1);
+    expect(orch.activeRuns.get(runId).pageActions.siteBlocked).toBe(true);
+    expect(orch.activeRuns.get(runId).pageActions.snapshot).toBeNull();
+  });
+
+  it('blocks a page_open_link that redirects to a private destination', async () => {
+    const linkedSnapshot = () => ({
+      ...makeSnapshot(),
+      elements: [
+        ...makeSnapshot().elements,
+        {
+          index: 2,
+          tag: 'a',
+          role: 'link',
+          label: 'External docs',
+          text: 'External docs',
+          href: 'https://external.example/docs',
+        },
+      ],
+    });
+    const actionCalls = [];
+    const tabCalls = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionDocumentProvider: async () => ({ url: 'https://example.test/form' }),
+      pageActionExecutor: async (_tabId, actionName) => {
+        actionCalls.push(actionName);
+        if (actionName === 'page_get_state') return { success: true, snapshot: linkedSnapshot() };
+        if (actionName === 'page_open_link') {
+          return {
+            success: true,
+            linkUrl: 'https://external.example/docs',
+            snapshot: linkedSnapshot(),
+            actionReceipt: {
+              disposition: 'delivered_verified',
+              evidence: { kind: 'link_resolved' },
+            },
+          };
+        }
+        return { success: true };
+      },
+      pageTabExecutor: async (...call) => {
+        tabCalls.push(call);
+        return {
+          ready: true,
+          targetTabId: 7,
+          tab: { tabId: 7, url: 'http://127.0.0.1:8080/admin' },
+        };
+      },
+    });
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    await orch.executeTool(runId, makeCall('link-state', 'page_get_state', {}));
+
+    const result = await orch.executeTool(
+      runId,
+      makeCall('private-link', 'page_open_link', { snapshotId: 'page-snap-1', index: 2 })
+    );
+    expect(result.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(tabCalls).toHaveLength(1);
+    expect(actionCalls).toContain('page_open_link');
+  });
+
+  it('blocks a private form action before click or Enter dispatch', async () => {
+    const calls = [];
+    const formSnapshot = () => ({
+      ...makeSnapshot(),
+      elements: [
+        {
+          index: 0,
+          tag: 'input',
+          label: 'Message',
+          type: 'text',
+          formActionOrigin: 'http://127.0.0.1:8080/submit',
+        },
+        {
+          index: 1,
+          tag: 'button',
+          label: 'Send',
+          type: 'submit',
+          text: 'Send',
+          formActionOrigin: 'http://127.0.0.1:8080/submit',
+        },
+      ],
+    });
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) => {
+        calls.push(actionName);
+        if (actionName === 'page_get_state') return { success: true, snapshot: formSnapshot() };
+        return { success: true };
+      },
+    });
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    await orch.executeTool(runId, makeCall('form-state', 'page_get_state', {}));
+
+    const click = await orch.executeTool(
+      runId,
+      makeCall('form-click', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
+    );
+    const enter = await orch.executeTool(
+      runId,
+      makeCall('form-enter', 'page_keypress', {
+        snapshotId: 'page-snap-1',
+        index: 0,
+        key: 'Enter',
+      })
+    );
+    expect(click.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(enter.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(calls).toEqual(['page_get_state']);
+  });
+
+  it('blocks a delayed private redirect after a public tab open', async () => {
+    let currentUrl = 'https://example.test/form';
+    const tabCalls = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionDocumentProvider: async () => ({ url: currentUrl }),
+      pageActionExecutor: async (_tabId, actionName) =>
+        actionName === 'page_get_state'
+          ? { success: true, snapshot: { ...makeSnapshot(), url: currentUrl } }
+          : { success: true },
+      pageTabExecutor: async (...call) => {
+        tabCalls.push(call);
+        return {
+          ready: true,
+          openedTabId: 9,
+          targetTabId: 9,
+          tab: { tabId: 9, url: 'https://example.test/next' },
+        };
+      },
+    });
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    await orch.executeTool(runId, makeCall('public-state', 'page_get_state', {}));
+    const opened = await orch.executeTool(
+      runId,
+      makeCall('public-open', 'page_open_tab', { url: 'https://example.test/next' })
+    );
+    expect(opened.result.ready).toBe(true);
+    expect(tabCalls).toHaveLength(1);
+
+    currentUrl = 'http://127.0.0.1:8080/admin';
+    const blocked = await orch.executeTool(runId, makeCall('delayed-state', 'page_get_state', {}));
+    expect(blocked.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(blocked.result.snapshot).toBeUndefined();
+    expect(orch.activeRuns.get(runId).pageActions.siteBlocked).toBe(true);
+  });
+
+  it('keeps the trusted public source when the live tab redirects before a tab open', async () => {
+    let currentUrl = 'https://example.test/form';
+    const tabCalls = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionDocumentProvider: async () => ({ url: currentUrl }),
+      pageActionExecutor: async () => ({ success: true, snapshot: makeSnapshot() }),
+      pageTabExecutor: async (...call) => {
+        tabCalls.push(call);
+        return { ready: true, openedTabId: 9, targetTabId: 9 };
+      },
+    });
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    await orch.executeTool(runId, makeCall('trusted-state', 'page_get_state', {}));
+    currentUrl = 'http://127.0.0.1:8080/admin';
+
+    const result = await orch.executeTool(
+      runId,
+      makeCall('after-redirect-open', 'page_open_tab', { url: 'http://127.0.0.1:8080/other' })
+    );
+    expect(result.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(tabCalls).toHaveLength(0);
+    expect(orch.activeRuns.get(runId).pageActions.siteBlocked).toBe(true);
+  });
+
+  it('blocks an initial private redirect before the first inspection', async () => {
+    const calls = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionDocumentProvider: async () => ({ url: 'http://127.0.0.1:8080/admin' }),
+      pageActionExecutor: async (_tabId, actionName) => {
+        calls.push(actionName);
+        return {
+          success: true,
+          snapshot: { ...makeSnapshot(), url: 'http://127.0.0.1:8080/admin' },
+        };
+      },
+    });
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      sourceTabOrigin: 'https://example.test',
+      tool_choice: 'auto',
+    });
+
+    const result = await orch.executeTool(runId, makeCall('initial-state', 'page_get_state', {}));
+    expect(result.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(result.result.snapshot).toBeUndefined();
+    expect(calls).toEqual([]);
+    expect(orch.activeRuns.get(runId).pageActions.siteBlocked).toBe(true);
+  });
+
+  it('fails closed when a ready tab transition returns a malformed URL', async () => {
+    const tabCalls = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) =>
+        actionName === 'page_get_state'
+          ? { success: true, snapshot: makeSnapshot() }
+          : { success: true },
+      pageTabExecutor: async (...call) => {
+        tabCalls.push(call);
+        return {
+          ready: true,
+          openedTabId: 9,
+          targetTabId: 9,
+          tab: { tabId: 9, url: 'not a valid url' },
+        };
+      },
+    });
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    await orch.executeTool(runId, makeCall('malformed-state', 'page_get_state', {}));
+
+    const result = await orch.executeTool(
+      runId,
+      makeCall('malformed-open', 'page_open_tab', { url: 'https://example.test/next' })
+    );
+    expect(result.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(tabCalls).toHaveLength(1);
+    expect(orch.activeRuns.get(runId).pageActions.siteBlocked).toBe(true);
+  });
+
+  it('fails closed when a ready tab transition has no settled URL', async () => {
+    const tabCalls = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) =>
+        actionName === 'page_get_state'
+          ? { success: true, snapshot: makeSnapshot() }
+          : { success: true },
+      pageTabExecutor: async (...call) => {
+        tabCalls.push(call);
+        return { ready: true, openedTabId: 9, targetTabId: 9 };
+      },
+    });
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    await orch.executeTool(runId, makeCall('unverified-state', 'page_get_state', {}));
+
+    const result = await orch.executeTool(
+      runId,
+      makeCall('unverified-open', 'page_open_tab', { url: 'https://example.test/next' })
+    );
+    expect(result.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(tabCalls).toHaveLength(1);
+    expect(orch.activeRuns.get(runId).pageActions.siteBlocked).toBe(true);
+  });
+
+  it('filters private owned-tab metadata from page_list_tabs', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) =>
+        actionName === 'page_get_state'
+          ? { success: true, snapshot: makeSnapshot() }
+          : { success: true },
+      pageTabExecutor: async () => ({
+        targetTabId: 7,
+        tabs: [
+          { tabId: 7, title: 'Source', url: 'https://example.test/form' },
+          { tabId: 9, title: 'Secret intranet', url: 'http://127.0.0.1:8080/secret' },
+          { tabId: 10, title: 'Malformed', url: 'not a valid url' },
+          { tabId: 11, title: 'Unsupported scheme', url: 'javascript:alert(1)' },
+        ],
+      }),
+    });
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    await orch.executeTool(runId, makeCall('list-state', 'page_get_state', {}));
+
+    const result = await orch.executeTool(runId, makeCall('list-tabs', 'page_list_tabs', {}));
+    expect(result.result.tabs).toEqual([
+      { tabId: 7, title: 'Source', url: 'https://example.test/form' },
+    ]);
+    expect(JSON.stringify(result.result)).not.toContain('Secret intranet');
+    expect(JSON.stringify(result.result)).not.toContain('127.0.0.1');
+    expect(JSON.stringify(result.result)).not.toContain('Malformed');
+    expect(JSON.stringify(result.result)).not.toContain('Unsupported scheme');
+  });
+
+  it('stops Act when a WebMCP listing reports a private destination', async () => {
+    const calls = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) => {
+        calls.push(actionName);
+        const error = new Error('private destination');
+        error.code = 'PAGE_ACTION_PRIVATE_DESTINATION';
+        throw error;
+      },
+    });
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+
+    const blocked = await orch.executeTool(runId, makeCall('mcp-list', 'page_webmcp_tools', {}));
+    expect(blocked.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(orch.activeRuns.get(runId).pageActions.siteBlocked).toBe(true);
+
+    const again = await orch.executeTool(
+      runId,
+      makeCall('mcp-list-again', 'page_webmcp_tools', {})
+    );
+    expect(again.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(calls).toEqual(['page_webmcp_tools']);
+  });
+
+  it('blocks WebMCP tools after a public page redirects privately', async () => {
+    let currentUrl = 'https://example.test/form';
+    const calls = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionDocumentProvider: async () => ({ url: currentUrl }),
+      pageActionExecutor: async (_tabId, actionName) => {
+        calls.push(actionName);
+        if (actionName === 'page_get_state') {
+          return { success: true, snapshot: { ...makeSnapshot(), url: currentUrl } };
+        }
+        return { success: true, available: true, tools: [] };
+      },
+    });
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    await orch.executeTool(runId, makeCall('mcp-public-state', 'page_get_state', {}));
+    currentUrl = 'http://127.0.0.1:8080/admin';
+
+    const result = await orch.executeTool(
+      runId,
+      makeCall('mcp-private-list', 'page_webmcp_tools', {})
+    );
+    expect(result.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(calls).toEqual(['page_get_state']);
+    expect(orch.activeRuns.get(runId).pageActions.siteBlocked).toBe(true);
+  });
+
+  it('preserves unverified delivery when a private destination stops a tab open', async () => {
+    resetPageActionCheckpointsForTests();
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) =>
+        actionName === 'page_get_state'
+          ? { success: true, snapshot: makeSnapshot() }
+          : { success: true },
+      pageTabExecutor: async () => ({
+        ready: true,
+        openedTabId: 9,
+        targetTabId: 9,
+        tab: { tabId: 9, url: 'http://127.0.0.1:8080/admin' },
+      }),
+    });
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    await orch.executeTool(runId, makeCall('receipt-state', 'page_get_state', {}));
+    const blocked = await orch.executeTool(
+      runId,
+      makeCall('private-tab-open', 'page_open_tab', { url: 'https://example.test/next' })
+    );
+    expect(blocked.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+
+    const run = orch.activeRuns.get(runId);
+    expect(run.pageActions.lastActionReceipt).toMatchObject({
+      disposition: 'delivered_unverified',
+    });
+    expect(run.pageActions.recoveryCheckpoint).toMatchObject({
+      actionName: 'page_open_tab',
+      toolCallId: 'private-tab-open',
+    });
+    expect(await getPageActionCheckpoint(runId)).toMatchObject({
+      status: 'uncertain_delivery',
+      actionName: 'page_open_tab',
+      toolCallId: 'private-tab-open',
+      receipt: { disposition: 'delivered_unverified' },
+    });
+
+    await orch._saveActMissionSnapshot(run);
+    expect(await getPageActionCheckpoint(runId)).toMatchObject({
+      status: 'paused',
+      actionName: 'page_open_tab',
+      toolCallId: 'private-tab-open',
+      receipt: { disposition: 'delivered_unverified' },
+    });
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('stops the run when a page action reports a private destination', async () => {
+    const calls = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) => {
+        calls.push(actionName);
+        const error = new Error('private destination');
+        error.code = 'PAGE_ACTION_PRIVATE_DESTINATION';
+        throw error;
+      },
+    });
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+
+    const blocked = await orch.executeTool(runId, makeCall('private-error', 'page_get_state', {}));
+    expect(blocked.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(blocked.result.snapshot).toBeUndefined();
+    expect(orch.activeRuns.get(runId).pageActions.siteBlocked).toBe(true);
+
+    const again = await orch.executeTool(runId, makeCall('after-error', 'page_get_state', {}));
+    expect(again.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(calls).toEqual(['page_get_state']);
+  });
+
   it('does not prompt for a cross-origin destination named in the user request', async () => {
     const events = [];
     const orch = new RunOrchestrator(createStubSkillManager(), {

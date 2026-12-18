@@ -4,6 +4,7 @@
  */
 
 import { ACT_FRAME_CAPS } from './ActLimits.js';
+import { isPrivateDestinationBlocked } from '../utils/pageActionPolicy.js';
 import { createPageFrameSnapshots } from './PageFrameSnapshots.js';
 
 /**
@@ -71,8 +72,17 @@ export const createPageFrameCoordinator = ({
     const descriptors = allDescriptors.slice(0, ACT_FRAME_CAPS.maxFrames);
     const frames = [];
     let omittedFrameCount = Math.max(0, allDescriptors.length - descriptors.length);
+    const topOrigin =
+      getPageActionSiteOrigin(topResponse?.snapshot?.url || '') ||
+      descriptors.find((frame) => frame.isTop)?.origin ||
+      '';
     const eligibleFrames = descriptors.filter((frame) => {
-      if (frame.restricted || frame.paymentFrame || blockedOrigins.includes(frame.origin)) {
+      if (
+        frame.restricted ||
+        frame.paymentFrame ||
+        blockedOrigins.includes(frame.origin) ||
+        (!frame.isTop && isPrivateDestinationBlocked(frame.origin, topOrigin))
+      ) {
         omittedFrameCount += 1;
         return false;
       }
@@ -124,7 +134,8 @@ export const createPageFrameCoordinator = ({
           !current.documentId ||
           current.restricted ||
           current.paymentFrame ||
-          blockedOrigins.includes(current.origin)
+          blockedOrigins.includes(current.origin) ||
+          (!current.isTop && isPrivateDestinationBlocked(current.origin, topOrigin))
         )
           return [];
         return [current];

@@ -4,6 +4,7 @@
  */
 
 import { isPageActionSensitiveOrigin } from './pageActionSitePolicies.js';
+import { isPrivateHostname } from './mediaFetch.js';
 import {
   PAGE_DOM_CAPS,
   capPageText,
@@ -557,6 +558,37 @@ export function normalizePageTabActionArgs(actionName, args = {}) {
     return { valid: false, error: 'A valid owned tabId is required.' };
   }
   return { valid: true, value: { tabId } };
+}
+
+/**
+ * True when a navigation destination must be blocked: a public HTTP(S) page
+ * may not send Act to a private, loopback, link-local, or metadata host.
+ * A page that is already on a private host (intranet, localhost) or the same
+ * origin keeps working, so local tasks are not broken. Source eligibility is
+ * explicit: unknown or non-HTTP(S) sources fail closed.
+ * @param {unknown} destinationUrl
+ * @param {unknown} sourceUrl - URL of the page the navigation starts from.
+ * @returns {boolean}
+ */
+export function isPrivateDestinationBlocked(destinationUrl, sourceUrl) {
+  let destination;
+  try {
+    destination = new URL(String(destinationUrl));
+  } catch (_) {
+    return false; // Not a URL: the caller's own validation reports that.
+  }
+  if (!['http:', 'https:'].includes(destination.protocol)) return false;
+  if (!isPrivateHostname(destination.hostname)) return false;
+
+  let source;
+  try {
+    source = new URL(String(sourceUrl));
+  } catch (_) {
+    source = null;
+  }
+  if (!source || !['http:', 'https:'].includes(source.protocol)) return true;
+  // Private/local source pages keep reaching their network; public pages do not.
+  return !isPrivateHostname(source.hostname);
 }
 
 export function normalizePageManualInterventionArgs(args = {}) {

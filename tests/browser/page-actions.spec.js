@@ -1228,3 +1228,54 @@ test('a denied high-risk click leaves its dialog visible and undispatched', asyn
     await abortRun(harness(), runId);
   }
 });
+
+test('refuses a link whose live destination changes during pointer events', async () => {
+  const url = fixtureUrl(fixtureServer, 'mutating-link.html');
+  const target = await openTarget(url);
+  const initial = await harness().evaluate(
+    (url) => window.pageActionHarness.directAction(url, 'mutating-link', 'page_get_state'),
+    url
+  );
+  const link = initial.snapshot.elements.find((element) => element.label === 'Open mutating link');
+  expect(link?.href).toBe(fixtureUrl(fixtureServer, 'landing.html'));
+
+  const clicked = await harness().evaluate(
+    ({ url, snapshotId, index }) =>
+      window.pageActionHarness.directAction(url, 'mutating-link', 'page_click', {
+        snapshotId,
+        index,
+      }),
+    { url, snapshotId: initial.snapshot.snapshotId, index: link.index }
+  );
+  expect(clicked.success).toBe(false);
+  expect(clicked.code).toBe('PAGE_STATE_STALE');
+  expect(clicked.preDispatch).toBe(true);
+  await expect(target.locator('#click-count')).toHaveText('0');
+  expect(target.url()).toBe(url);
+});
+
+test('refuses a form submit whose action changes during input events', async () => {
+  const url = fixtureUrl(fixtureServer, 'mutating-form.html');
+  const target = await openTarget(url);
+  const initial = await harness().evaluate(
+    (url) => window.pageActionHarness.directAction(url, 'mutating-form', 'page_get_state'),
+    url
+  );
+  const message = initial.snapshot.elements.find((element) => element.label === 'Message');
+  expect(message, JSON.stringify(initial.snapshot.elements)).toBeTruthy();
+
+  const submitted = await harness().evaluate(
+    ({ url, snapshotId, index }) =>
+      window.pageActionHarness.directAction(url, 'mutating-form', 'page_input', {
+        snapshotId,
+        index,
+        text: 'hello',
+        submit: true,
+      }),
+    { url, snapshotId: initial.snapshot.snapshotId, index: message.index }
+  );
+  expect(submitted.success).toBe(false);
+  expect(submitted.code).toBe('PAGE_STATE_STALE');
+  expect(submitted.preDispatch).toBe(true);
+  expect(target.url()).toBe(url);
+});

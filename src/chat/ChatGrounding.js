@@ -121,14 +121,6 @@ export function initWebSearchToggle(toggleEl, loadingManagerRef) {
   });
 }
 
-/**
- * Format grounded sources from the complete event metadata into
- * a safe markdown Sources block. Returns empty string when there are
- * no valid sources.
- *
- * @param {Array<{id: string, title: string, url: string}>} sources
- * @returns {string} Markdown Sources section or empty string.
- */
 function escapeMarkdownLabel(value) {
   return String(value || '')
     .replace(/([\\`*_[\]{}()+#.!|>~])/g, '\\$1')
@@ -147,11 +139,17 @@ function safeMarkdownUrl(value) {
   }
 }
 
-export function formatSourcesBlock(sources) {
+/**
+ * Format grounded sources into a safe markdown Sources block.
+ * @param {Array<{id: string, title: string, url: string}>} sources
+ * @param {string} [heading] - Block heading; callers distinguish citation from retrieval.
+ * @returns {string} Markdown Sources section or empty string.
+ */
+export function formatSourcesBlock(sources, heading = 'Sources') {
   const normalized = normalizeSources(sources).slice(0, 10);
   if (normalized.length === 0) return '';
 
-  const lines = ['---', '**Sources:**', ''];
+  const lines = ['---', `**${heading}:**`, ''];
   for (const source of normalized) {
     const title = escapeMarkdownLabel(source.title || source.url);
     const url = safeMarkdownUrl(source.url);
@@ -188,7 +186,8 @@ function citedSourceUrls(content) {
  * Only sources the answer actually cited are listed, so the section reflects
  * what the answer used. When the model cites none (for example it cited a site
  * by name, or the answer was truncated on recovery), the full retrieved set is
- * shown so the user still gets the links.
+ * shown under a retrieval label so the user still gets the links without the
+ * answer appearing to have cited them.
  *
  * @param {string} content - The assistant's rendered answer text.
  * @param {Array} sources - Raw grounding source metadata.
@@ -199,7 +198,11 @@ export function buildBodyWithSources(content, sources) {
   const normalized = normalizeSources(sources);
   const cited = citedSourceUrls(trimmedContent);
   const attributed = normalized.filter((source) => cited.has(source.url));
-  const sourcesMd = formatSourcesBlock(attributed.length > 0 ? attributed : normalized);
+  const citedOnly = attributed.length > 0;
+  const sourcesMd = formatSourcesBlock(
+    citedOnly ? attributed : normalized,
+    citedOnly ? 'Sources' : 'Retrieved sources (not cited in the answer)'
+  );
   return sourcesMd ? trimmedContent + '\n\n' + sourcesMd : trimmedContent;
 }
 

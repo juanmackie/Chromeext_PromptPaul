@@ -1,0 +1,110 @@
+/**
+ * @fileoverview Manual-step classification from observed page signals.
+ * @module actOutcome.test
+ */
+
+import { describe, expect, it } from 'vitest';
+import { getActManualBlockReason } from '../src/act/ActOutcome.js';
+import { createPageFrameSnapshots } from '../src/act/PageFrameSnapshots.js';
+
+const snapshot = (overrides = {}) => ({
+  url: 'https://example.test/form',
+  title: 'Example',
+  content: '',
+  elements: [],
+  ...overrides,
+});
+
+describe('getActManualBlockReason', () => {
+  it('reports a sign-in wall from a password field and a sign-in control', () => {
+    expect(
+      getActManualBlockReason(
+        snapshot({
+          elements: [
+            { type: 'password', label: 'Password' },
+            { tag: 'button', label: 'Sign in' },
+          ],
+        })
+      )
+    ).toBe('sign_in_required');
+  });
+
+  it('reports a CAPTCHA only from challenge evidence, not from the bare word', () => {
+    // A guide that talks about CAPTCHAs is not a challenge.
+    expect(
+      getActManualBlockReason(snapshot({ content: 'This guide explains how CAPTCHA works.' }))
+    ).toBe('needs_confirmation');
+    // A generic provider frame is not challenge evidence on its own.
+    expect(
+      getActManualBlockReason(snapshot({ elements: [{ frameOrigin: 'https://www.google.com' }] }))
+    ).toBe('needs_confirmation');
+
+    expect(getActManualBlockReason(snapshot({ content: "I'm not a robot" }))).toBe('captcha');
+    expect(getActManualBlockReason(snapshot({ content: 'Verify you are human' }))).toBe('captcha');
+    expect(
+      getActManualBlockReason(
+        snapshot({
+          elements: [{ tag: 'iframe', frameOrigin: 'https://challenges.cloudflare.com' }],
+        })
+      )
+    ).toBe('captcha');
+  });
+
+  it('does not treat a provider-owned help page as a challenge through merged snapshots', () => {
+    const { merge } = createPageFrameSnapshots();
+    const providerHelp = merge('provider-help', [
+      {
+        frameId: 0,
+        origin: 'https://www.hcaptcha.com',
+        isTop: true,
+        snapshot: {
+          snapshotId: 'page-help',
+          url: 'https://www.hcaptcha.com/help',
+          title: 'Help',
+          content: 'How to enable CAPTCHA',
+          elements: [
+            {
+              index: 0,
+              elementKey: 'page-help:0',
+              tag: 'button',
+              label: 'Learn More',
+              text: 'Learn More',
+            },
+          ],
+          regions: [],
+        },
+      },
+    ]);
+    expect(getActManualBlockReason(providerHelp)).toBe('needs_confirmation');
+
+    const embedded = merge('embedded-challenge', [
+      {
+        frameId: 0,
+        origin: 'https://example.test',
+        isTop: true,
+        snapshot: {
+          snapshotId: 'page-top',
+          url: 'https://example.test/form',
+          title: 'Form',
+          content: 'Please confirm the details.',
+          elements: [],
+          regions: [],
+        },
+      },
+      {
+        frameId: 3,
+        origin: 'https://challenges.cloudflare.com',
+        isTop: false,
+        snapshot: {
+          snapshotId: 'page-child',
+          url: 'https://challenges.cloudflare.com/widget',
+          title: 'Verify',
+          content: '',
+          elements: [{ index: 0, elementKey: 'page-child:0', tag: 'button', label: 'Verify' }],
+          regions: [],
+        },
+      },
+    ]);
+    expect(getActManualBlockReason(embedded)).toBe('captcha');
+  });
+});

@@ -5,6 +5,7 @@
  * @module actWebMcpTests
  */
 import fs from 'node:fs';
+import { getPageActionCheckpoint } from '../src/utils/pageActionCheckpoint.js';
 import vm from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
@@ -99,13 +100,14 @@ function makeCall(id, name, args) {
   return { id, function: { name, arguments: JSON.stringify(args) } };
 }
 
-async function startRun(executor, { journal = false } = {}) {
+async function startRun(executor, { journal = false, documentProvider = null } = {}) {
   const calls = [];
   const orch = new RunOrchestrator(createStubSkillManager(), {
     pageActionExecutor: async (tabId, actionName, args) => {
       calls.push({ actionName, args });
       return executor(actionName, args);
     },
+    ...(documentProvider ? { pageActionDocumentProvider: documentProvider } : {}),
   });
   const events = [];
   const emit = (runId, event) => {
@@ -323,6 +325,46 @@ describe('Act WebMCP tools', () => {
     expect(calls.map((call) => call.actionName)).toEqual(['page_find_text']);
   });
 
+  it('lists visible page tools and closes the listing path with a verified receipt', async () => {
+    const { orch, runId, events } = await startRun((actionName) => {
+      if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
+      return {
+        success: true,
+        available: true,
+        tools: [
+          {
+            name: 'add_todo',
+            description: 'Add one todo',
+            inputSchema: { type: 'object' },
+            annotations: { readOnlyHint: true },
+          },
+          { name: 'debug_probe', annotations: { debugging: true } },
+        ],
+      };
+    });
+    await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
+    const result = await orch.executeTool(runId, makeCall('tools-1', 'page_webmcp_tools', {}));
+
+    expect(result.result).toMatchObject({
+      available: true,
+      toolCount: 1,
+      actionReceipt: {
+        disposition: 'delivered_verified',
+        evidence: { kind: 'webmcp_tool_list', matched: true },
+      },
+    });
+    // A developer debugging tool is listed by the page but hidden from Act.
+    expect(result.result.tools.map((tool) => tool.name)).toEqual(['add_todo']);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'page_action_state',
+        state: 'complete',
+        action: 'page_webmcp_tools',
+        target: { label: 'page tools', risk: 'read-only' },
+      })
+    );
+  });
+
   it('confirms a read-only-declared tool and returns an untrusted, unverified receipt', async () => {
     const { orch, runId, calls, events } = await startRun((actionName, args) => {
       if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
@@ -365,8 +407,52 @@ describe('Act WebMCP tools', () => {
       disposition: 'delivered_unverified',
       evidence: { kind: 'webmcp_tool_result' },
     });
+    expect(await getPageActionCheckpoint(runId)).toMatchObject({
+      status: 'uncertain_delivery',
+      actionName: 'page_webmcp_call',
+      receipt: { disposition: 'delivered_unverified' },
+    });
     // A prior fresh-snapshot exemption must not survive an unverified tool call.
     expect(orch.activeRuns.get(runId).pageActions.freshActionSnapshotAfterUnverified).toBe(false);
+  });
+
+  it('revalidates the document after approval and blocks a redirect during confirmation', async () => {
+    let currentUrl = 'https://example.test/todos';
+    const { orch, runId, calls, events } = await startRun(
+      (actionName, args) => {
+        if (actionName === 'page_get_state') {
+          return { success: true, snapshot: { ...makeSnapshot(), url: currentUrl } };
+        }
+        if (args?.approve !== true) {
+          return {
+            success: true,
+            available: true,
+            probe: true,
+            name: args.name,
+            annotations: { readOnlyHint: true },
+          };
+        }
+        return { success: true, available: true, ok: true, text: 'should not run' };
+      },
+      { documentProvider: async () => ({ url: currentUrl }) }
+    );
+    await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
+
+    const pending = orch.executeTool(
+      runId,
+      makeCall('call-1', 'page_webmcp_call', { name: 'read_tool' })
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const confirmation = confirmationOf(events);
+    expect(confirmation).toMatchObject({ action: 'page_webmcp_call' });
+    expect(calls.filter((call) => call.args?.approve === true)).toHaveLength(0);
+
+    currentUrl = 'http://127.0.0.1:8080/admin';
+    orch.resolvePageActionDecision(runId, confirmation.confirmationId, true);
+    const result = await pending;
+    expect(result.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+    expect(calls.filter((call) => call.args?.approve === true)).toHaveLength(0);
+    expect(orch.activeRuns.get(runId).pageActions.siteBlocked).toBe(true);
   });
 
   it('forces an explicit card for a consequential tool and dispatches nothing on denial', async () => {
@@ -399,57 +485,150 @@ describe('Act WebMCP tools', () => {
 
     orch.resolvePageActionDecision(runId, confirmation.confirmationId, false);
     await expect(pending).resolves.toMatchObject({ result: { error: 'PAGE_ACTION_DENIED' } });
+    expect(
+      events
+        .filter((e) => e.type === 'page_action_state' && e.action === 'page_webmcp_call')
+        .map((e) => e.state)
+    ).toEqual(['running', 'complete']);
     expect(calls.filter((call) => call.args?.approve === true)).toHaveLength(0);
   });
 
-  it('reports a failed or missing tool as not delivered', async () => {
-    const { orch, runId, events } = await startRun((actionName, args) => {
-      if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
-      if (args.name === 'gone_tool')
-        return {
-          success: true,
-          available: true,
-          error: 'WEBMCP_TOOL_UNAVAILABLE',
-          message: 'The page no longer exposes that tool.',
-        };
-      if (args.approve !== true)
-        return { success: true, available: true, probe: true, name: args.name, annotations: {} };
-      return { success: true, available: true, ok: false, error: 'WEBMCP_TOOL_FAILED' };
+  it.each(['blocked', 'budget'])(
+    'ends the activity indicator on %s without executing',
+    async (reason) => {
+      const { orch, runId, calls, events } = await startRun((name) =>
+        name === 'page_get_state'
+          ? { success: true, snapshot: makeSnapshot() }
+          : {
+              success: true,
+              available: true,
+              probe: true,
+              annotations: { debugging: reason === 'blocked' },
+            }
+      );
+      await orch.executeTool(runId, makeCall('initial', 'page_get_state', {}));
+      orch.activeRuns.get(runId).pageActions.budgets.mutation = 999;
+      const pending = orch.executeTool(
+        runId,
+        makeCall('no-dispatch', 'page_webmcp_call', { name: 'test_tool' })
+      );
+      if (reason === 'budget') {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        orch.resolvePageActionDecision(runId, confirmationOf(events).confirmationId, true);
+      }
+      const response = await pending;
+      expect(response.result.error).toBe(
+        reason === 'blocked' ? 'PAGE_ACTION_BLOCKED' : 'PAGE_ACTION_LIMIT'
+      );
+      expect(calls.some((c) => c.args?.approve === true)).toBe(false);
+      expect(
+        events
+          .filter((e) => e.type === 'page_action_state' && e.action === 'page_webmcp_call')
+          .map((e) => e.state)
+      ).toEqual(['running', 'complete']);
+    }
+  );
+
+  it.each(['WEBMCP_TOOL_FAILED', 'WEBMCP_TIMEOUT'])(
+    'distinguishes a missing tool from an ambiguous %s',
+    async (failure) => {
+      const { orch, runId, events, calls } = await startRun((actionName, args) => {
+        if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
+        if (args.name === 'gone_tool')
+          return {
+            success: true,
+            available: true,
+            error: 'WEBMCP_TOOL_UNAVAILABLE',
+            message: 'The page no longer exposes that tool.',
+          };
+        if (args.approve !== true)
+          return { success: true, available: true, probe: true, name: args.name, annotations: {} };
+        return { success: true, available: true, ok: false, error: failure };
+      });
+      await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
+
+      const missing = await orch.executeTool(
+        runId,
+        makeCall('call-1', 'page_webmcp_call', { name: 'gone_tool' })
+      );
+      expect(missing.result).toMatchObject({ error: 'WEBMCP_TOOL_UNAVAILABLE' });
+      expect(missing.result.actionReceipt.disposition).toBe('not_delivered');
+      const completions = () =>
+        events.filter((event) => event.action === 'page_webmcp_call' && event.state === 'complete');
+      expect(completions()).toEqual([
+        expect.objectContaining({
+          receipt: missing.result.actionReceipt,
+          target: { label: 'gone_tool', risk: 'high' },
+        }),
+      ]);
+
+      const pendingFailed = orch.executeTool(
+        runId,
+        makeCall('call-2', 'page_webmcp_call', { name: 'read_tool' })
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      orch.resolvePageActionDecision(runId, confirmationOf(events).confirmationId, true);
+      const failed = await pendingFailed;
+      expect(await getPageActionCheckpoint(runId)).toMatchObject({
+        status: 'uncertain_delivery',
+        actionName: 'page_webmcp_call',
+        toolCallId: 'call-2',
+        receipt: { disposition: 'delivered_unverified' },
+      });
+      expect(failed.result).toMatchObject({ ok: false, error: failure });
+      expect(completions()).toHaveLength(2);
+      expect(completions()[1]).toMatchObject({
+        receipt: failed.result.actionReceipt,
+        target: { label: 'read_tool', risk: 'high' },
+      });
+      expect(failed.result.actionReceipt).toMatchObject({
+        disposition: 'delivered_unverified',
+        evidence: { kind: 'webmcp_tool_failed' },
+      });
+
+      const retry = await orch.executeTool(
+        runId,
+        makeCall('retry', 'page_webmcp_call', { name: 'read_tool' })
+      );
+      expect(retry.result.error).toBe('PAGE_ACTION_INSPECTION_REQUIRED');
+      expect(calls.filter((c) => c.args?.approve === true)).toHaveLength(1);
+      await orch.executeTool(runId, makeCall('inspect', 'page_get_state', {}));
+      const next = await orch.executeTool(
+        runId,
+        makeCall('next', 'page_webmcp_call', { name: 'gone_tool' })
+      );
+      expect(next.result.error).toBe('WEBMCP_TOOL_UNAVAILABLE');
+    }
+  );
+
+  it.each([
+    [{ preDispatch: true }, 'not_delivered'],
+    [{ code: 'PAGE_ACTION_MESSAGE_FAILED', notDelivered: true }, 'not_delivered'],
+    [{ code: 'PAGE_ACTION_MESSAGE_FAILED' }, 'delivered_unverified'],
+    [{ preDispatch: false }, 'delivered_unverified'],
+  ])('records bridge failure %j as %s', async (failure, disposition) => {
+    const { orch, runId, events } = await startRun((action, args) => {
+      if (action === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
+      if (!args.approve) return { success: true, available: true, probe: true, annotations: {} };
+      throw Object.assign(new Error('bridge closed'), failure);
     });
-    await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
-
-    const missing = await orch.executeTool(
+    await orch.executeTool(runId, makeCall('state', 'page_get_state', {}));
+    const pending = orch.executeTool(
       runId,
-      makeCall('call-1', 'page_webmcp_call', { name: 'gone_tool' })
-    );
-    expect(missing.result).toMatchObject({ error: 'WEBMCP_TOOL_UNAVAILABLE' });
-    expect(missing.result.actionReceipt.disposition).toBe('not_delivered');
-    const completions = () =>
-      events.filter((event) => event.action === 'page_webmcp_call' && event.state === 'complete');
-    expect(completions()).toEqual([
-      expect.objectContaining({
-        receipt: missing.result.actionReceipt,
-        target: { label: 'gone_tool', risk: 'high' },
-      }),
-    ]);
-
-    const pendingFailed = orch.executeTool(
-      runId,
-      makeCall('call-2', 'page_webmcp_call', { name: 'read_tool' })
+      makeCall('bridge', 'page_webmcp_call', { name: 'write_tool' })
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
     orch.resolvePageActionDecision(runId, confirmationOf(events).confirmationId, true);
-    const failed = await pendingFailed;
-    expect(failed.result).toMatchObject({ ok: false, error: 'WEBMCP_TOOL_FAILED' });
-    expect(completions()).toHaveLength(2);
-    expect(completions()[1]).toMatchObject({
-      receipt: failed.result.actionReceipt,
-      target: { label: 'read_tool', risk: 'high' },
-    });
-    expect(failed.result.actionReceipt).toMatchObject({
-      disposition: 'not_delivered',
-      evidence: { kind: 'webmcp_tool_failed' },
-    });
+    const { result } = await pending;
+    expect(result.actionReceipt.disposition).toBe(disposition);
+    const saved = await getPageActionCheckpoint(runId);
+    if (disposition === 'not_delivered')
+      expect(saved?.status ?? 'cleared').toMatch(/^(paused|cleared)$/);
+    else
+      expect(saved).toMatchObject({
+        status: 'uncertain_delivery',
+        receipt: { disposition: 'delivered_unverified' },
+      });
   });
 
   it('never puts tool arguments into events, the journal, or the confirmation', async () => {

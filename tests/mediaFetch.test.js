@@ -6,6 +6,12 @@ describe('mediaFetch', () => {
     expect(isSafePublicHttpUrl('https://example.com/image.png')).toBe(true);
     expect(isSafePublicHttpUrl('http://127.0.0.1/image.png')).toBe(false);
     expect(isSafePublicHttpUrl('http://192.168.1.10/image.png')).toBe(false);
+    expect(isSafePublicHttpUrl('http://intranet/image.png')).toBe(false);
+    expect(isSafePublicHttpUrl('https://[2606:4700:4700::1111]/image.png')).toBe(true);
+    expect(isSafePublicHttpUrl('https://[::1]/image.png')).toBe(false);
+    expect(isSafePublicHttpUrl('https://[fc00::1]/image.png')).toBe(false);
+    expect(isSafePublicHttpUrl('https://[fe80::1]/image.png')).toBe(false);
+    expect(isSafePublicHttpUrl('https://[::ffff:127.0.0.1]/image.png')).toBe(false);
     expect(isSafePublicHttpUrl('file:///etc/passwd')).toBe(false);
   });
 

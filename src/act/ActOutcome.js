@@ -66,6 +66,44 @@ export function deriveActOutcome(run, terminalType = run?.status) {
     : { status: 'done', reason: null };
 }
 
+/**
+ * Challenge-widget hosts. Frame origins carry only scheme and host, so a
+ * generic provider host such as google.com is deliberately absent: it is
+ * matched by the challenge wording instead, which avoids blaming every
+ * embedded Google frame.
+ */
+const CAPTCHA_FRAME_HOST_PATTERN =
+  /(?:^|\.)(?:hcaptcha\.com|arkoselabs\.com|funcaptcha\.com|friendlycaptcha\.com|geetest\.com|captcha-delivery\.com|px-captcha\.com|humansecurity\.com|kasada\.io|awswaf\.com|mtcaptcha\.com|captchafox\.com|prosopo\.io|challenges\.cloudflare\.com)$/i;
+
+/**
+ * Wording that a real widget or interstitial shows. A bare mention of the
+ * word CAPTCHA is not evidence: an article or help page about CAPTCHAs must
+ * not turn a manual step into a CAPTCHA report.
+ */
+const CAPTCHA_TEXT_PATTERN =
+  /\bi['’]m not a robot\b|\bi am (?:a )?human\b|\bverify (?:that )?you are (?:a )?(?:human|robot)\b|\bchecking (?:your|the) browser\b|\bcomplete the (?:captcha|security check)\b|\bare you a robot\b/i;
+
+/**
+ * True when a frame origin belongs to a known challenge widget.
+ * @param {unknown} origin
+ * @returns {boolean}
+ */
+function isCaptchaFrameOrigin(origin) {
+  try {
+    return CAPTCHA_FRAME_HOST_PATTERN.test(new URL(String(origin)).hostname);
+  } catch (_) {
+    return false;
+  }
+}
+
+function urlOrigin(value) {
+  try {
+    return new URL(String(value || '')).origin;
+  } catch (_) {
+    return '';
+  }
+}
+
 /** Classify a pause from observed page signals, never from the model's explanation. */
 export function getActManualBlockReason(snapshot) {
   const controls = snapshot?.elements || [];
@@ -78,7 +116,12 @@ export function getActManualBlockReason(snapshot) {
     0,
     ACT_OUTCOME_MAX_TEXT_CHARS
   );
-  if (/\bcaptcha\b|verify (?:that )?you are (?:a )?human/i.test(text)) return 'captcha';
+  const topOrigin = urlOrigin(snapshot?.url);
+  const embeddedChallenge = controls.some((element) => {
+    const origin = String(element.frameOrigin || '');
+    return Boolean(topOrigin && origin && origin !== topOrigin && isCaptchaFrameOrigin(origin));
+  });
+  if (embeddedChallenge || CAPTCHA_TEXT_PATTERN.test(text)) return 'captcha';
   return 'needs_confirmation';
 }
 

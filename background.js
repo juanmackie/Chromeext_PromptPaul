@@ -30,7 +30,7 @@ import {
   getProfileToolSupport,
   resolvePreferredProfile,
 } from './src/utils/profileRouting.js';
-import { sanitizePageActionUrl } from './src/utils/pageDom.js';
+import { normalizePageActionHttpUrl, sanitizePageActionUrl } from './src/utils/pageDom.js';
 import {
   createPageActionSitePolicyStore,
   getPageActionSiteOrigin,
@@ -60,7 +60,7 @@ import {
   sanitizeAnalyticsLabel,
   sanitizeModelLabel,
 } from './src/background/usageAnalytics.js';
-import { isPageActionReadOnly } from './src/utils/pageActionPolicy.js';
+import { isPageActionReadOnly, isPrivateDestinationBlocked } from './src/utils/pageActionPolicy.js';
 import { createCodexAuthManager } from './src/utils/codexAuth.js';
 import { fetchAvailableModels } from './src/utils/modelDiscovery.js';
 import { HermesTransport, supportsHermesClientTools } from './src/orchestrator/HermesTransport.js';
@@ -709,7 +709,10 @@ const syncDynamicNotchScript = () => {
               persistAcrossSessions: true,
             },
           ]);
-        } else if (!registered[0].js.includes('content_script_act_feedback.js')) {
+        } else if (
+          registered[0].js?.length !== notchScripts.length ||
+          notchScripts.some((file, i) => registered[0].js[i] !== file)
+        ) {
           await chrome.scripting.updateContentScripts([
             { id: dynamicNotchScriptId, js: notchScripts },
           ]);
@@ -775,6 +778,9 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   pageActionReadinessCache.invalidate(tabId);
   actFeedbackInjectionPromises.delete(tabId);
   notchActMessageQueues.delete(tabId);
+  for (const [runId, tabs] of activeNotchRunTabs) {
+    if (tabs.delete(tabId) && !tabs.size) activeNotchRunTabs.delete(runId);
+  }
   for (const key of extractionDependencyPromises.keys()) {
     if (key.startsWith(`${tabId}:`)) extractionDependencyPromises.delete(key);
   }
@@ -1876,6 +1882,16 @@ const pageActionExecutor = async (tabId, actionName, args, options = {}) => {
       throw error;
     }
   };
+  // A public page may not steer Act into a private, loopback, or metadata host
+  // through a link, redirect, or tab. An intranet or local page keeps working.
+  const assertPublicDestination = (destination, source) => {
+    if (!destination || !isPrivateDestinationBlocked(destination, source)) return;
+    const error = new Error(
+      'Act stopped: this page reached a private or local address. A public page may only reach public http(s) destinations.'
+    );
+    error.code = 'PAGE_ACTION_PRIVATE_DESTINATION';
+    throw error;
+  };
   const { isCurrentSnapshot, route: frameRoute } = pageFrameCoordinator.resolveRoute(
     options.runId,
     args
@@ -1917,16 +1933,29 @@ const pageActionExecutor = async (tabId, actionName, args, options = {}) => {
     // Preserve the existing executor error path if the tab disappears before
     // the message can be sent.
   }
+  const initialTabUrl = normalizePageActionHttpUrl(previousUrl);
+  const destinationSourceUrl = () => {
+    const activeRun = runOrchestrator?.activeRuns?.get(options.runId);
+    const trusted =
+      normalizePageActionHttpUrl(activeRun?.pageActions?.trustedSourceUrl || '') ||
+      normalizePageActionHttpUrl(activeRun?.config?.sourceTabOrigin || '') ||
+      normalizePageActionHttpUrl(
+        activeRun?.pageActions?.documentUrl || activeRun?.pageActions?.snapshot?.url || ''
+      );
+    return trusted || initialTabUrl || '';
+  };
   let usedCachedReadiness = false;
   if (actionName === 'clearPageActionSession') pageActionReadinessCache.invalidate(tabId);
   else {
     await assertSiteAllowed(previousUrl);
+    assertPublicDestination(previousUrl, destinationSourceUrl());
     usedCachedReadiness = pageActionReadinessCache.get(tabId, previousUrl);
     if (!usedCachedReadiness) {
       pageActionReadinessCache.invalidate(tabId);
       await ensurePageActionContentScript(tabId, options.signal);
       const verifiedUrl = await getPageActionTabUrl(tabId);
       await assertSiteAllowed(verifiedUrl);
+      assertPublicDestination(verifiedUrl, destinationSourceUrl());
       await markPageActionReadiness(tabId, verifiedUrl);
       previousUrl = verifiedUrl;
     }
@@ -1939,6 +1968,10 @@ const pageActionExecutor = async (tabId, actionName, args, options = {}) => {
     targetFrameId = frameRoute?.frameId ?? 0
   ) => {
     await assertSiteAllowed();
+    if (actionName !== 'clearPageActionSession') {
+      const liveUrl = await getPageActionTabUrl(tabId).catch(() => '');
+      assertPublicDestination(liveUrl, destinationSourceUrl());
+    }
     let response;
     try {
       response = await sendPageActionMessage(
@@ -1964,8 +1997,13 @@ const pageActionExecutor = async (tabId, actionName, args, options = {}) => {
         await ensurePageActionContentScript(tabId, options.signal);
         const verifiedUrl = await getPageActionTabUrl(tabId);
         await assertSiteAllowed(verifiedUrl);
+        assertPublicDestination(verifiedUrl, destinationSourceUrl());
         previousUrl = verifiedUrl;
         await markPageActionReadiness(tabId, verifiedUrl);
+        assertPublicDestination(
+          await getPageActionTabUrl(tabId).catch(() => ''),
+          destinationSourceUrl()
+        );
         response = await sendPageActionMessage(
           tabId,
           messageOverride,
@@ -2091,6 +2129,7 @@ const pageActionExecutor = async (tabId, actionName, args, options = {}) => {
 
     const responseUrl = sanitizePageActionUrl(response?.snapshot?.url || '');
     if (responseUrl && previousUrl && responseUrl !== previousUrl) {
+      assertPublicDestination(responseUrl, destinationSourceUrl());
       pageActionReadinessCache.invalidate(tabId);
       return { ...response, navigated: true, navigationUrl: responseUrl };
     }
@@ -2103,6 +2142,9 @@ const pageActionExecutor = async (tabId, actionName, args, options = {}) => {
       throw _;
     }
     if (currentUrl) await assertSiteAllowed(currentUrl);
+    if (actionName !== 'clearPageActionSession') {
+      assertPublicDestination(currentUrl, destinationSourceUrl());
+    }
     if (currentUrl && previousUrl && currentUrl !== previousUrl) {
       const connected = await pingPageActionContentScript(tabId);
       if (connected.connected) {
@@ -2160,6 +2202,7 @@ const pageActionExecutor = async (tabId, actionName, args, options = {}) => {
     if (expectNavigation) {
       const navigation = await waitForPageActionNavigation(tabId, previousUrl, options.signal);
       await assertSiteAllowed(navigation.url);
+      assertPublicDestination(navigation.url, destinationSourceUrl());
       return { success: true, navigated: true, navigationUrl: navigation.url };
     }
     if (actionName === 'page_get_state' && currentUrl && currentUrl === previousUrl) {
@@ -2172,6 +2215,7 @@ const pageActionExecutor = async (tabId, actionName, args, options = {}) => {
     if (!currentUrl || !previousUrl || currentUrl === previousUrl) throw error;
     const navigation = await waitForPageActionNavigation(tabId, previousUrl, options.signal);
     await assertSiteAllowed(navigation.url);
+    assertPublicDestination(navigation.url, destinationSourceUrl());
     return {
       success: true,
       navigated: true,
@@ -3056,23 +3100,26 @@ function sendNotchActState(tabId, active, runId) {
   const operation = previous
     .catch(() => {})
     .then(async () => {
-      if (active) {
-        try {
-          await injectActFeedbackScript(tabId);
-        } catch (_) {
-          // Restricted or closing tabs cannot show the activity indicator.
-        }
+      const send = () =>
+        new Promise((resolve) => {
+          try {
+            chrome.tabs.sendMessage(
+              tabId,
+              { action: 'notchActRunState', active, runId },
+              (reply) => {
+                resolve(!chrome.runtime.lastError && reply?.received === true);
+              }
+            );
+          } catch (_) {
+            resolve(false);
+          }
+        });
+      // Registered documents already have the listener. Inject only if the
+      // current document did not acknowledge the start message.
+      if (!(await send()) && active) {
+        await injectActFeedbackScript(tabId);
+        await send();
       }
-      await new Promise((resolve) => {
-        try {
-          chrome.tabs.sendMessage(tabId, { action: 'notchActRunState', active, runId }, () => {
-            void chrome.runtime.lastError;
-            resolve();
-          });
-        } catch (_) {
-          resolve();
-        }
-      });
     });
   let settled;
   settled = operation
