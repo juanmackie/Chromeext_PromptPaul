@@ -257,26 +257,24 @@ test('shows an isolated quick-action notch, persists its position and dictates',
   await expect(actToggle).toHaveAttribute('aria-pressed', 'false');
   await expect(actForm).toBeHidden();
 
-  for (const [active, expected] of [
-    [true, 1],
-    [false, 0],
+  for (const [active, runId, expected] of [
+    [true, 'browser-glow-run', 1],
+    [true, 'newer-run', 1],
+    [false, 'browser-glow-run', 1],
+    [false, 'newer-run', 0],
   ]) {
     await shared.harness.evaluate(
-      ({ tabId, active }) =>
+      ({ tabId, active, runId }) =>
         new Promise((resolve) =>
-          chrome.tabs.sendMessage(
-            tabId,
-            { action: 'notchActRunState', active, runId: 'browser-glow-run' },
-            () => {
-              void chrome.runtime.lastError;
-              resolve();
-            }
-          )
+          chrome.tabs.sendMessage(tabId, { action: 'notchActRunState', active, runId }, () => {
+            void chrome.runtime.lastError;
+            resolve();
+          })
         ),
-      { tabId: targetTabId, active }
+      { tabId: targetTabId, active, runId }
     );
     await expect(target.locator('[data-prompt-paul-act-glow]')).toHaveCount(expected);
-    await expect(shell).toHaveAttribute('data-act-running', String(active));
+    await expect(shell).toHaveAttribute('data-act-running', String(expected === 1));
   }
 
   await notchHost.locator('[data-notch-action="openActions"]').click();

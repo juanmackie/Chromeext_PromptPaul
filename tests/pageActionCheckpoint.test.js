@@ -269,16 +269,16 @@ describe('pageActionCheckpoint', () => {
     expect(resumed.pageActions.snapshot).toBeNull();
     expect(resumed.pageActions.recoveryCheckpoint).toMatchObject({
       actionName: 'page_input',
-      evidence: 'unknown_delivery_after_worker_restart',
+      evidence: 'unknown_delivery_after_restart_or_task_change',
     });
     expect(resumed.pageActions.planner.subGoals[0]).toMatchObject({
       status: 'skipped',
       blockReason: 'The first page was unavailable.',
     });
-    expect(orchestrator._buildSystemPrompt(resumed, [])).toContain('explicitly resumed');
+    expect(orchestrator._buildSystemPrompt(resumed, [])).toContain('ACT RECOVERY');
     expect(orchestrator.getRunJournal(resumedId).pageActions.recovery).toMatchObject({
       actionName: 'page_input',
-      evidence: 'unknown_delivery_after_worker_restart',
+      evidence: 'unknown_delivery_after_restart_or_task_change',
     });
     expect((await orchestrator._buildTools(resumed)).map((tool) => tool.function.name)).toEqual([
       'page_get_state',

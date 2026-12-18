@@ -28,7 +28,9 @@ import {
   startRun,
   executeRun,
   abortRun,
+  pauseActRunForChange,
   resumeActRun,
+  resumeActCorrection,
   getRunAuth,
   refreshRunOwnerToken,
   setRunOwnerToken,
@@ -1190,7 +1192,11 @@ document.addEventListener('DOMContentLoaded', () => {
         continue;
       }
       if (event.type === 'page_task_progress') {
-        updatePageTaskProgress(chatArea, { ...event, runId });
+        updatePageTaskProgress(chatArea, { ...event, runId }, runId, {
+          onStop: handlePageTaskStop,
+          onChangeTask: handlePageTaskChange,
+          onResumeMission: (missionRunId) => resumeActCheckpoint({ runId: missionRunId }),
+        });
       } else if (event.type === 'page_action_state') {
         updatePageActionActivity(chatArea, { ...event, runId });
       } else if (event.type === 'page_action_warning' || event.type === 'page_action_notice') {
@@ -1305,6 +1311,7 @@ document.addEventListener('DOMContentLoaded', () => {
     await runWithResponseGuard(async () => {
       let pendingBubble = null;
       try {
+        if (composer.getActCorrection()) composer.clearActCorrection();
         const instruction = String(checkpoint.instruction || '').trim();
         if (instruction && !instruction.startsWith('[Sensitive task detail omitted.]')) {
           chatUI.addMessage('User', formatUserMessageForDisplay(instruction));
@@ -1350,6 +1357,37 @@ document.addEventListener('DOMContentLoaded', () => {
         throw error;
       }
     });
+  }
+
+  async function makeActCorrectionCall(correction, text) {
+    const instruction = String(text || '').trim();
+    const outcome = await runWithResponseGuard(async () => {
+      try {
+        if (!instruction) return false;
+        beginRunUi();
+        // Start the successor before adding its user turn. A rejected entry
+        // (missing page, changed origin, missing checkpoint) leaves the
+        // transcript clean so an explicit retry does not duplicate messages.
+        const resumed = await resumeActCorrection({
+          checkpointRunId: correction.runId,
+          instruction,
+        });
+        chatUI.addMessage('User', formatUserMessageForDisplay(instruction));
+        streamState.addMessageToHistory({ role: 'user', content: instruction });
+        const { messageDiv, contentElement, uniqueIdString } = chatUI.addMessage('LLM', '');
+        streamState.initStreamingElements(messageDiv, contentElement, uniqueIdString);
+        streamState.setRunId(resumed.runId);
+        messageDiv.dataset.runId = resumed.runId;
+        streamState.setSourceTabId(resumed.sourceTabId);
+        setPageActionsRunActive(true);
+        await executeRun(resumed.runId, []);
+        return true;
+      } catch (error) {
+        handleRunFailure(error, 'makeActCorrectionCall');
+        return false;
+      }
+    });
+    return outcome.started ? outcome.value === true : false;
   }
 
   // Gated Retry recovery for an Act run that ended with an unverified/in-flight
@@ -1518,6 +1556,27 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  function isCurrentProgressRun(targetRunId) {
+    return Boolean(targetRunId) && streamState.getRunId() === targetRunId;
+  }
+
+  function handlePageTaskStop(targetRunId) {
+    if (!isCurrentProgressRun(targetRunId)) return;
+    void stopApiRequest();
+  }
+
+  async function handlePageTaskChange(targetRunId) {
+    if (!isCurrentProgressRun(targetRunId)) return;
+    const response = await pauseActRunForChange(targetRunId);
+    if (!response?.success) {
+      loadingManager.showToast(response?.error || 'Could not pause this Act task.', 'warning');
+      return;
+    }
+    const instruction =
+      response.instruction || chatComposer.getLastUserPrompt(chatArea) || 'Continue the Act task.';
+    composer.prefillActCorrection({ instruction, runId: targetRunId });
+  }
+
   function getRunSourceTabId() {
     return tabId || panelTabId || null;
   }
@@ -1680,6 +1739,7 @@ document.addEventListener('DOMContentLoaded', () => {
     overflowMenu: document.getElementById('quick-actions-menu'),
     handlers: {
       onStop: () => stopApiRequest(),
+      onCancelActCorrection: () => composer.clearActCorrection(),
       onAnalyze: () => executePagePresetMode(lastUsedPreset),
       onMode: (modeKey) => executeSelectedTextMode(modeKey),
       onPrompt: (instruction, actionLabel) => {
@@ -1730,7 +1790,11 @@ document.addEventListener('DOMContentLoaded', () => {
   isPageActionsEnabled().then((enabled) => composer.setActEnabled(enabled));
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'session' && changes.pageActionsEnabled) {
-      composer.setActEnabled(Boolean(changes.pageActionsEnabled.newValue));
+      const enabled = Boolean(changes.pageActionsEnabled.newValue);
+      composer.setActEnabled(enabled);
+      if (!enabled && composer.getActCorrection()) {
+        composer.clearActCorrection({ clearInput: false });
+      }
     }
   });
 
@@ -2533,6 +2597,8 @@ document.addEventListener('DOMContentLoaded', () => {
           case 'page_task_progress':
             updatePageTaskProgress(chatArea, { ...event, runId }, runId, {
               onResumeMission: (missionRunId) => resumeActCheckpoint({ runId: missionRunId }),
+              onStop: handlePageTaskStop,
+              onChangeTask: handlePageTaskChange,
             });
             if (event.outcome && typeof event.outcome === 'object') {
               // Keep the terminal Act outcome facts available so the composer
@@ -2835,6 +2901,7 @@ document.addEventListener('DOMContentLoaded', () => {
     clearLocal: () => {
       chatUI.clearChat();
       composer.clearAnswerFollowup();
+      composer.clearActCorrection();
       streamState.startNewConversation();
       clearCurrentMediaData();
       clearSelectedTextState();
@@ -2997,6 +3064,7 @@ document.addEventListener('DOMContentLoaded', () => {
   ) {
     await runWithResponseGuard(async () => {
       try {
+        if (composer?.getActCorrection?.()) composer.clearActCorrection();
         clearCurrentMediaData();
         const config = await getApiConfigCached();
         const userMessage = composeUserPrompt(promptRequest);
@@ -3098,6 +3166,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const hasDocument = Boolean(pendingDocument);
 
     if ((hasText || hasMedia || hasDocument) && !userInput.disabled) {
+      const actCorrection = composer.getActCorrection();
+      if (actCorrection && hasText && !hasMedia && !hasDocument) {
+        const actEnabled = await isPageActionsEnabled();
+        if (!actEnabled) {
+          composer.clearActCorrection({ clearInput: false });
+        } else {
+          const accepted = await makeActCorrectionCall(actCorrection, message.trim());
+          if (accepted) {
+            composer.clearActCorrection();
+            userInput.value = '';
+          }
+          return;
+        }
+      }
+
       let requestedSkill = null;
       let effectiveMessage = hasText
         ? message
@@ -3210,6 +3293,7 @@ document.addEventListener('DOMContentLoaded', () => {
   ) {
     const outcome = await runWithResponseGuard(async () => {
       try {
+        if (composer?.getActCorrection?.()) composer.clearActCorrection();
         if (sourceTabIdOverride !== undefined) {
           if (!Number.isInteger(sourceTabIdOverride) || sourceTabIdOverride <= 0) {
             loadingManager.showToast(

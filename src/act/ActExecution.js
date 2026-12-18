@@ -54,6 +54,7 @@ import {
 import { isPageActionSensitiveOrigin } from '../utils/pageActionSitePolicies.js';
 import { buildIndexedPageRegions, diffPageActionSnapshots } from '../utils/pageActionScopeDiff.js';
 import { recordDevDiagnostic } from '../utils/devDiagnostics.js';
+import { isLiveRunStatus } from '../utils/runState.js';
 import {
   clearPageActionCheckpoint,
   getPageActionCheckpoint,
@@ -147,7 +148,9 @@ export class ActExecutionMethods {
       runId: run.id,
       sourceTabId: Number(run.sourceTabId) || null,
       targetTabId: Number(pageActions.targetTabId || run.sourceTabId) || null,
-      sourceTabOrigin: safeTabOrigin(pageActions.documentUrl || pageActions.snapshot?.url),
+      sourceTabOrigin: safeTabOrigin(
+        pageActions.documentUrl || pageActions.snapshot?.url || run.config?.sourceTabOrigin
+      ),
       profileId: run.config?.profileId,
       provider: run.config?.provider,
       instruction: this._getPageActionInstruction(run),
@@ -170,6 +173,12 @@ export class ActExecutionMethods {
 
   async _savePageActionCheckpoint(run, actionName, toolCall, actionHash) {
     if (!run?.pageActions?.enabled || !this._isPageActionMutation(actionName)) return;
+    // Remember the mutation synchronously before any storage await so a pause
+    // during pre-dispatch persistence still knows an action may be in flight.
+    run.pageActions.inFlightAction = {
+      actionName: String(actionName).slice(0, 64),
+      toolCallId: String(toolCall?.id || '').slice(0, 128),
+    };
     await savePageActionCheckpoint(
       this._buildActMissionRecord(run, {
         actionName,
@@ -182,44 +191,71 @@ export class ActExecutionMethods {
 
   async _settlePageActionCheckpoint(run, actionName, toolCall, actionHash, receipt) {
     if (!run?.id) return;
-    if (actionName === 'page_get_state') {
-      // A fresh inspection settles only the prior action's uncertainty; it
-      // does not finish the mission. Re-save it as paused (with any unknown
-      // delivery still explicit) whenever a record already exists for this
-      // run or work remains, so a worker restart can still resume it
-      // explicitly instead of losing it here. _shouldKeepActMission alone
-      // is not enough: for a non-planner run it flips false once this very
-      // inspection reverifies the prior action, mid-run.
-      const existing = await getPageActionCheckpoint(run.id);
-      if (existing || this._shouldKeepActMission(run)) {
-        await this._saveActMissionSnapshot(run, existing);
-      } else {
-        await clearPageActionCheckpoint(run.id);
+    const inFlight = run.pageActions?.inFlightAction;
+    try {
+      if (actionName === 'page_get_state') {
+        // A fresh inspection settles only the prior action's uncertainty; it
+        // does not finish the mission. Re-save it as paused (with any unknown
+        // delivery still explicit) whenever a record already exists for this
+        // run or work remains, so a worker restart can still resume it
+        // explicitly instead of losing it here. _shouldKeepActMission alone
+        // is not enough: for a non-planner run it flips false once this very
+        // inspection reverifies the prior action, mid-run.
+        const existing = await getPageActionCheckpoint(run.id);
+        if (existing || this._shouldKeepActMission(run)) {
+          await this._saveActMissionSnapshot(run, existing);
+        } else {
+          await clearPageActionCheckpoint(run.id);
+        }
+        return;
       }
-      return;
+      if (!this._isPageActionMutation(actionName)) return;
+      if (receipt?.disposition === 'delivered_unverified') {
+        await savePageActionCheckpoint(
+          this._buildActMissionRecord(run, {
+            actionName,
+            toolCallId: toolCall?.id,
+            actionHash,
+            snapshotId: run.pageActions.snapshot?.snapshotId,
+            status: 'uncertain_delivery',
+            receipt,
+          })
+        );
+        return;
+      }
+      // A verified mutation settles its own uncertainty but does not finish the
+      // mission. Keep the record while work remains so a worker death before
+      // the next inspection or termination still leaves an explicit resume.
+      if (this._shouldKeepActMission(run)) {
+        await this._saveActMissionSnapshot(run);
+        return;
+      }
+      await clearPageActionCheckpoint(run.id);
+    } finally {
+      if (
+        inFlight &&
+        inFlight.actionName === actionName &&
+        inFlight.toolCallId === String(toolCall?.id || '')
+      ) {
+        run.pageActions.inFlightAction = null;
+      }
     }
-    if (!this._isPageActionMutation(actionName)) return;
-    if (receipt?.disposition === 'delivered_unverified') {
-      await savePageActionCheckpoint(
-        this._buildActMissionRecord(run, {
-          actionName,
-          toolCallId: toolCall?.id,
-          actionHash,
-          snapshotId: run.pageActions.snapshot?.snapshotId,
-          status: 'uncertain_delivery',
-          receipt,
-        })
-      );
-      return;
+  }
+
+  _clearPageActionInFlight(run, actionName, toolCall) {
+    const inFlight = run?.pageActions?.inFlightAction;
+    if (
+      inFlight &&
+      inFlight.actionName === actionName &&
+      inFlight.toolCallId === String(toolCall?.id || '')
+    ) {
+      run.pageActions.inFlightAction = null;
     }
-    // A verified mutation settles its own uncertainty but does not finish the
-    // mission. Keep the record while work remains so a worker death before
-    // the next inspection or termination still leaves an explicit resume.
-    if (this._shouldKeepActMission(run)) {
-      await this._saveActMissionSnapshot(run);
-      return;
-    }
-    await clearPageActionCheckpoint(run.id);
+  }
+
+  async _settleTabFailure(run, actionName, toolCall, actionHash, actionReceipt) {
+    run.pageActions.lastActionReceipt = actionReceipt;
+    await this._settlePageActionCheckpoint(run, actionName, toolCall, actionHash, actionReceipt);
   }
 
   /**
@@ -232,6 +268,9 @@ export class ActExecutionMethods {
   _shouldKeepActMission(run) {
     const pageActions = run?.pageActions;
     if (!pageActions?.enabled || !run?.sourceTabId) return false;
+    // A task paused by the user for a change must stay resumable even when no
+    // checklist work remains: the corrected instruction continues it.
+    if (pageActions.pausedForCorrection === true) return true;
     const planner = pageActions.planner;
     // A fresh verified inspection settles the uncertainty of an earlier
     // unverified mutation, so it alone no longer keeps a mission.
@@ -278,6 +317,63 @@ export class ActExecutionMethods {
               : null),
       })
     );
+  }
+
+  /**
+   * Pause an active Act run for a user task change. Any possibly delivered
+   * mutation is kept uncertain, the bounded instruction is captured, and the
+   * existing abort lifecycle retires the run so pending approvals, user input,
+   * manual steps and late responses cannot act. The abort lifecycle saves the
+   * paused mission durably before emitting the terminal aborted event.
+   * @param {string} runId
+   * @returns {Promise<object>} Success `{ success, checkpointRunId, instruction }` or an error response.
+   */
+  async pauseActRunForChange(runId) {
+    const run = this.activeRuns.get(runId);
+    if (!run?.pageActions?.enabled || !isLiveRunStatus(run.status) || run.status === 'stopping') {
+      return { success: false, expired: true, error: 'This Act task is no longer running.' };
+    }
+    const instruction = this._getPageActionInstruction(run);
+    const inFlight = run.pageActions.inFlightAction || null;
+    const liveReceipt = String(run.pageActions.lastActionReceipt?.disposition || '');
+    const uncertain =
+      Boolean(inFlight) ||
+      (run.pageActions.reverifiedAfterUnverified !== true &&
+        ['in_flight', 'delivered_unverified'].includes(liveReceipt)) ||
+      Boolean(run.pageActions.recoveryCheckpoint);
+    if (uncertain) {
+      const actionName =
+        String(
+          inFlight?.actionName ||
+            run.pageActions.recoveryCheckpoint?.actionName ||
+            run.pageActions.currentActivityAction ||
+            'page action'
+        )
+          .trim()
+          .slice(0, 64) || 'page action';
+      const toolCallId = String(
+        inFlight?.toolCallId || run.pageActions.recoveryCheckpoint?.toolCallId || ''
+      )
+        .trim()
+        .slice(0, 128);
+      run.pageActions.recoveryCheckpoint = {
+        actionName,
+        toolCallId,
+        evidence: 'paused_during_action',
+        savedAt: Date.now(),
+      };
+      run.pageActions.lastActionReceipt = {
+        disposition: 'in_flight',
+        evidence: { kind: 'paused_during_action' },
+      };
+      run.pageActions.reverifiedAfterUnverified = false;
+    }
+    // Force the abort lifecycle to keep the paused mission even when the
+    // planner has no remaining checklist work. Abort synchronously first so
+    // no further action dispatches while any cleanup is pending.
+    run.pageActions.pausedForCorrection = true;
+    await this.abort(runId);
+    return { success: true, checkpointRunId: runId, instruction };
   }
 
   _actConfirmationDeps() {
@@ -355,14 +451,39 @@ export class ActExecutionMethods {
     // tool never spends it.
     const observationBudget = chargeBudget('observation');
     if (observationBudget) return observationBudget;
-    const risk = listing ? PAGE_ACTION_RISKS.READ_ONLY : PAGE_ACTION_RISKS.HIGH;
+    const target = {
+      label: listing ? 'page tools' : args.name,
+      risk: listing ? PAGE_ACTION_RISKS.READ_ONLY : PAGE_ACTION_RISKS.HIGH,
+    };
     this._emitEvent(run.id, {
       type: 'page_action_state',
       state: 'running',
       action: actionName,
-      target: { label: listing ? 'page tools' : args.name, risk },
+      target,
     });
+    const clearInFlight = () => {
+      const inFlight = run.pageActions.inFlightAction;
+      if (
+        inFlight &&
+        inFlight.actionName === actionName &&
+        inFlight.toolCallId === String(toolCall?.id || '')
+      ) {
+        run.pageActions.inFlightAction = null;
+      }
+    };
+    const complete = (result) => {
+      clearInFlight();
+      this._emitEvent(run.id, {
+        type: 'page_action_state',
+        state: 'complete',
+        action: actionName,
+        receipt: result.actionReceipt,
+        target,
+      });
+      return { success: true, result };
+    };
     const fail = (error) => {
+      clearInFlight();
       const message = error?.message || 'The page tool bridge failed.';
       recordDevDiagnostic('page_action_error', {
         runId,
@@ -411,14 +532,7 @@ export class ActExecutionMethods {
             evidence: { kind: 'webmcp_unavailable' },
           },
         };
-        this._emitEvent(run.id, {
-          type: 'page_action_state',
-          state: 'complete',
-          action: actionName,
-          receipt: result.actionReceipt,
-          target: { label: 'page tools', risk },
-        });
-        return { success: true, result };
+        return complete(result);
       }
       const tools = normalizeWebMcpToolList(listed.tools).filter(isWebMcpToolVisible);
       const result = {
@@ -433,14 +547,7 @@ export class ActExecutionMethods {
           evidence: { kind: 'webmcp_tool_list', matched: tools.length > 0 },
         },
       };
-      this._emitEvent(run.id, {
-        type: 'page_action_state',
-        state: 'complete',
-        action: actionName,
-        receipt: result.actionReceipt,
-        target: { label: 'page tools', risk },
-      });
-      return { success: true, result };
+      return complete(result);
     }
 
     let probe;
@@ -462,14 +569,7 @@ export class ActExecutionMethods {
           probe?.message || 'This page does not expose that WebMCP tool. List the tools first.',
         actionReceipt: { disposition: 'not_delivered', evidence: { kind: 'webmcp_tool_missing' } },
       };
-      this._emitEvent(run.id, {
-        type: 'page_action_state',
-        state: 'complete',
-        action: actionName,
-        receipt: result.actionReceipt,
-        target: { label: args.name, risk },
-      });
-      return { success: true, result };
+      return complete(result);
     }
     const liveTool = { name: args.name, annotations: probe.annotations };
     const decision = classifyWebMcpTool(liveTool);
@@ -511,6 +611,7 @@ export class ActExecutionMethods {
     // reconnect or restart can see that an unverified tool call was attempted.
     const actionHash = pageStateHash(JSON.stringify({ actionName, args }));
     await this._savePageActionCheckpoint(run, actionName, toolCall, actionHash);
+    this._assertPageActionRunActive(run);
     let executed;
     try {
       executed = await this.pageActionExecutor(
@@ -534,14 +635,7 @@ export class ActExecutionMethods {
         message: executed?.message || 'The page tool reported an error.',
         actionReceipt: { disposition: 'not_delivered', evidence: { kind: 'webmcp_tool_failed' } },
       };
-      this._emitEvent(run.id, {
-        type: 'page_action_state',
-        state: 'complete',
-        action: actionName,
-        receipt: result.actionReceipt,
-        target: { label: args.name, risk },
-      });
-      return { success: true, result };
+      return complete(result);
     }
     const bounded = boundWebMcpToolText(executed);
     const result = {
@@ -573,14 +667,7 @@ export class ActExecutionMethods {
     // The tool result is unverified. Clear any prior fresh-snapshot exemption so
     // the next state-changing action must inspect the page again.
     run.pageActions.freshActionSnapshotAfterUnverified = false;
-    this._emitEvent(run.id, {
-      type: 'page_action_state',
-      state: 'complete',
-      action: actionName,
-      receipt: result.actionReceipt,
-      target: { label: args.name, risk },
-    });
-    return { success: true, result };
+    return complete(result);
   }
 
   _isPageActionMutation(actionName) {
@@ -591,10 +678,13 @@ export class ActExecutionMethods {
   }
 
   _needsFreshPageInspection(run) {
+    const pageActions = run?.pageActions;
+    if (!pageActions) return false;
+    if (pageActions.recoveryCheckpoint) return true;
     return Boolean(
-      run?.pageActions?.lastActionReceipt?.disposition === 'delivered_unverified' &&
-      run.pageActions.reverifiedAfterUnverified !== true &&
-      run.pageActions.freshActionSnapshotAfterUnverified !== true
+      ['delivered_unverified', 'in_flight'].includes(pageActions.lastActionReceipt?.disposition) &&
+      pageActions.reverifiedAfterUnverified !== true &&
+      pageActions.freshActionSnapshotAfterUnverified !== true
     );
   }
 
@@ -1476,7 +1566,10 @@ export class ActExecutionMethods {
       limits: ACT_ACTION_BUDGETS,
     });
     if (!budget.ok) return budget;
-    if (isMutation) await this._savePageActionCheckpoint(run, actionName, toolCall, actionHash);
+    if (isMutation) {
+      await this._savePageActionCheckpoint(run, actionName, toolCall, actionHash);
+      this._assertPageActionRunActive(run);
+    }
     this._emitEvent(run.id, {
       type: 'page_action_state',
       state: 'running',
@@ -2018,6 +2111,14 @@ export class ActExecutionMethods {
         // covered. Record not_delivered, return the mutation slot, and leave the
         // no-progress streak alone so one covered control cannot lock the run out
         // of every other mutation.
+        const inFlight = run.pageActions.inFlightAction;
+        if (
+          inFlight &&
+          inFlight.actionName === actionName &&
+          inFlight.toolCallId === String(toolCall?.id || '')
+        ) {
+          run.pageActions.inFlightAction = null;
+        }
         refundPageActionBudget(run, budgetBucket);
         if (error.code === 'PAGE_STATE_STALE') {
           return this._staleSnapshotRecovery(run, toolCall);
@@ -2317,6 +2418,7 @@ export class ActExecutionMethods {
         })
       );
       await this._savePageActionCheckpoint(run, actionName, toolCall, actionHash);
+      this._assertPageActionRunActive(run);
       this._emitEvent(run.id, {
         type: 'page_action_state',
         state: 'running',
@@ -2365,6 +2467,11 @@ export class ActExecutionMethods {
           );
           failure.code = result?.tabError?.code || 'PAGE_ACTION_TAB_UNAVAILABLE';
           const recovery = this._quarantinePageActionTab(run, failure, result.openedTabId);
+          const actionReceipt = {
+            disposition: 'not_delivered',
+            evidence: { kind: 'tab_unavailable' },
+          };
+          await this._settleTabFailure(run, actionName, toolCall, actionHash, actionReceipt);
           return {
             success: true,
             result: {
@@ -2377,10 +2484,7 @@ export class ActExecutionMethods {
               message: background
                 ? 'The new tab did not become ready; it was skipped and the run can continue.'
                 : 'The current tab did not become ready; the run can continue with partial progress.',
-              actionReceipt: {
-                disposition: 'not_delivered',
-                evidence: { kind: 'tab_unavailable' },
-              },
+              actionReceipt,
             },
           };
         }
@@ -2435,6 +2539,11 @@ export class ActExecutionMethods {
         });
         if (this._isPageActionTabFailure(error)) {
           const recovery = this._quarantinePageActionTab(run, error);
+          const actionReceipt = {
+            disposition: 'not_delivered',
+            evidence: { kind: 'tab_unavailable' },
+          };
+          await this._settleTabFailure(run, actionName, toolCall, actionHash, actionReceipt);
           return {
             success: true,
             result: {
@@ -2445,17 +2554,25 @@ export class ActExecutionMethods {
               tabId: recovery.tabId,
               nextTargetTabId: recovery.nextTargetTabId,
               message: this._pageActionConnectionErrorMessage(),
-              actionReceipt: {
-                disposition: 'not_delivered',
-                evidence: { kind: 'tab_unavailable' },
-              },
+              actionReceipt,
             },
           };
         }
+        const actionReceipt = {
+          disposition: 'not_delivered',
+          evidence: { kind: 'tab_action_failed', code: error.code || 'PAGE_TAB_FAILED' },
+        };
+        await this._settleTabFailure(run, actionName, toolCall, actionHash, actionReceipt);
         return {
           success: true,
-          result: { error: error.code || 'PAGE_TAB_FAILED', message: error.message },
+          result: {
+            error: error.code || 'PAGE_TAB_FAILED',
+            message: error.message,
+            actionReceipt,
+          },
         };
+      } finally {
+        this._clearPageActionInFlight(run, actionName, toolCall);
       }
     }
     if (actionName === 'page_open_tab') {
@@ -2499,6 +2616,7 @@ export class ActExecutionMethods {
     if (!budget.ok) return budget;
     const actionHash = pageStateHash(JSON.stringify({ actionName, args }));
     await this._savePageActionCheckpoint(run, actionName, toolCall, actionHash);
+    this._assertPageActionRunActive(run);
     this._emitEvent(run.id, { type: 'page_action_state', state: 'running', action: actionName });
     try {
       const result = await this.pageTabExecutor(runId, actionName, args, {
@@ -2538,6 +2656,11 @@ export class ActExecutionMethods {
         );
         failure.code = result?.tabError?.code || 'PAGE_ACTION_TAB_UNAVAILABLE';
         const recovery = this._quarantinePageActionTab(run, failure, args.tabId);
+        const actionReceipt = {
+          disposition: 'not_delivered',
+          evidence: { kind: 'tab_unavailable' },
+        };
+        await this._settleTabFailure(run, actionName, toolCall, actionHash, actionReceipt);
         return {
           success: true,
           result: {
@@ -2548,7 +2671,7 @@ export class ActExecutionMethods {
             tabId: args.tabId,
             nextTargetTabId: recovery.nextTargetTabId,
             message: 'The selected tab did not become ready; the run stayed on a healthy tab.',
-            actionReceipt: { disposition: 'not_delivered', evidence: { kind: 'tab_unavailable' } },
+            actionReceipt,
           },
         };
       }
@@ -2558,6 +2681,11 @@ export class ActExecutionMethods {
         );
         failure.code = result?.tabError?.code || 'PAGE_ACTION_TAB_UNAVAILABLE';
         const recovery = this._quarantinePageActionTab(run, failure, result.openedTabId);
+        const actionReceipt = {
+          disposition: 'not_delivered',
+          evidence: { kind: 'tab_unavailable' },
+        };
+        await this._settleTabFailure(run, actionName, toolCall, actionHash, actionReceipt);
         return {
           success: true,
           result: {
@@ -2568,7 +2696,7 @@ export class ActExecutionMethods {
             tabId: result.openedTabId || null,
             nextTargetTabId: recovery.nextTargetTabId,
             message: 'The new tab did not become ready; it was skipped and the run can continue.',
-            actionReceipt: { disposition: 'not_delivered', evidence: { kind: 'tab_unavailable' } },
+            actionReceipt,
           },
         };
       }
@@ -2606,6 +2734,11 @@ export class ActExecutionMethods {
       });
       if (this._isPageActionTabFailure(error)) {
         const recovery = this._quarantinePageActionTab(run, error);
+        const actionReceipt = {
+          disposition: 'not_delivered',
+          evidence: { kind: 'tab_unavailable' },
+        };
+        await this._settleTabFailure(run, actionName, toolCall, actionHash, actionReceipt);
         return {
           success: true,
           result: {
@@ -2616,14 +2749,25 @@ export class ActExecutionMethods {
             tabId: recovery.tabId,
             nextTargetTabId: recovery.nextTargetTabId,
             message: this._pageActionConnectionErrorMessage(),
-            actionReceipt: { disposition: 'not_delivered', evidence: { kind: 'tab_unavailable' } },
+            actionReceipt,
           },
         };
       }
+      const actionReceipt = {
+        disposition: 'not_delivered',
+        evidence: { kind: 'tab_action_failed', code: error.code || 'PAGE_TAB_FAILED' },
+      };
+      await this._settleTabFailure(run, actionName, toolCall, actionHash, actionReceipt);
       return {
         success: true,
-        result: { error: error.code || 'PAGE_TAB_FAILED', message: error.message },
+        result: {
+          error: error.code || 'PAGE_TAB_FAILED',
+          message: error.message,
+          actionReceipt,
+        },
       };
+    } finally {
+      this._clearPageActionInFlight(run, actionName, toolCall);
     }
   }
 

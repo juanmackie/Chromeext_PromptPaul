@@ -424,6 +424,14 @@ describe('Act WebMCP tools', () => {
     );
     expect(missing.result).toMatchObject({ error: 'WEBMCP_TOOL_UNAVAILABLE' });
     expect(missing.result.actionReceipt.disposition).toBe('not_delivered');
+    const completions = () =>
+      events.filter((event) => event.action === 'page_webmcp_call' && event.state === 'complete');
+    expect(completions()).toEqual([
+      expect.objectContaining({
+        receipt: missing.result.actionReceipt,
+        target: { label: 'gone_tool', risk: 'high' },
+      }),
+    ]);
 
     const pendingFailed = orch.executeTool(
       runId,
@@ -433,6 +441,11 @@ describe('Act WebMCP tools', () => {
     orch.resolvePageActionDecision(runId, confirmationOf(events).confirmationId, true);
     const failed = await pendingFailed;
     expect(failed.result).toMatchObject({ ok: false, error: 'WEBMCP_TOOL_FAILED' });
+    expect(completions()).toHaveLength(2);
+    expect(completions()[1]).toMatchObject({
+      receipt: failed.result.actionReceipt,
+      target: { label: 'read_tool', risk: 'high' },
+    });
     expect(failed.result.actionReceipt).toMatchObject({
       disposition: 'not_delivered',
       evidence: { kind: 'webmcp_tool_failed' },

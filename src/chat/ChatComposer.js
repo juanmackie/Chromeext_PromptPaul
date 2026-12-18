@@ -547,7 +547,7 @@ export function buildDocumentPromptRequest(instruction, doc) {
  * @param {Array} [options.siteActions] - Initial page-scoped site suggestions.
  * @param {Object} options.handlers - Action callbacks: { onStop, onPrompt,
  *   onEdit, onMode, onPageMode, onAnalyze, onDetachPage, onPageSummary,
- *   onAskPage, onActPage }.
+ *   onAskPage, onActPage, onCancelActCorrection }.
  * @returns {Object} The composer controller with refresh(), setPageContext(),
  *   setSiteActions(), and setActEnabled() methods.
  */
@@ -560,6 +560,9 @@ export function initComposer(options) {
   let pendingDocumentConflict = null;
   let documentSentInRun = false;
   let pendingAnswerFollowup = null;
+  let pendingActCorrection = null;
+  let actCorrectionStrip = null;
+  let actCorrectionStripAttached = false;
 
   function clearAnswerFollowup() {
     pendingAnswerFollowup = null;
@@ -618,6 +621,75 @@ export function initComposer(options) {
     const request = buildAnswerFollowupRequest(pendingAnswerFollowup, instruction);
     if (!request) return null;
     return { request, sourceTabId: pendingAnswerFollowup.sourceTabId };
+  }
+
+  function ensureActCorrectionStrip() {
+    if (actCorrectionStrip || typeof document === 'undefined') return actCorrectionStrip;
+    const strip = document.createElement('div');
+    strip.id = 'act-correction-context';
+    strip.className = 'act-correction-context';
+    strip.dataset.actCorrectionContext = 'true';
+    const label = document.createElement('span');
+    label.textContent = 'Previous task stopped - edit the instruction and send, or Cancel.';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'act-correction-cancel';
+    cancel.dataset.cancelActCorrection = 'true';
+    cancel.textContent = 'Cancel';
+    cancel.setAttribute('aria-label', 'Cancel changing the task');
+    cancel.addEventListener('click', () => {
+      if (typeof handlers?.onCancelActCorrection === 'function') {
+        handlers.onCancelActCorrection();
+      } else {
+        clearActCorrection();
+      }
+    });
+    strip.appendChild(label);
+    strip.appendChild(cancel);
+    actCorrectionStrip = strip;
+    return strip;
+  }
+
+  function prefillActCorrection({ instruction, runId } = {}) {
+    if (!inputField) return false;
+    clearAnswerFollowup();
+    pendingActCorrection = {
+      instruction: String(instruction ?? '').slice(0, 4000),
+      runId: String(runId || '').slice(0, 128),
+    };
+    const strip = ensureActCorrectionStrip();
+    if (strip) {
+      if (!actCorrectionStripAttached && typeof tray?.appendChild === 'function') {
+        tray.appendChild(strip);
+        actCorrectionStripAttached = true;
+      }
+      strip.hidden = false;
+    }
+    inputField.value = pendingActCorrection.instruction;
+    inputField.dispatchEvent(new Event('input', { bubbles: true }));
+    inputField.focus();
+    syncTrayVisibility();
+    return true;
+  }
+
+  function getActCorrection() {
+    return pendingActCorrection;
+  }
+
+  function clearActCorrection({ clearInput = true } = {}) {
+    pendingActCorrection = null;
+    if (actCorrectionStrip) {
+      actCorrectionStrip.hidden = true;
+      if (typeof actCorrectionStrip.remove === 'function') actCorrectionStrip.remove();
+      actCorrectionStrip = null;
+      actCorrectionStripAttached = false;
+    }
+    if (clearInput && inputField) {
+      inputField.value = '';
+      inputField.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    syncTrayVisibility();
+    return true;
   }
   const useMutationObserver =
     typeof MutationObserver === 'function' &&
@@ -1010,6 +1082,9 @@ export function initComposer(options) {
     prefillAnswerFollowup,
     getAnswerFollowup,
     clearAnswerFollowup,
+    prefillActCorrection,
+    getActCorrection,
+    clearActCorrection,
     /** Mark the pending document as included in the run now starting. */
     beginDocumentSend() {
       if (pendingDocument) documentSentInRun = true;

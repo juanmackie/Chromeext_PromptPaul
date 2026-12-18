@@ -52,6 +52,11 @@ function destinationOrigin(url) {
   }
 }
 
+/** Stop a tab mutation once the run has been aborted. */
+function assertTabActionActive(signal) {
+  if (signal?.aborted) throw new DOMException('The run was aborted.', 'AbortError');
+}
+
 export class PageTabController {
   constructor(options = {}) {
     this.runs = new Map();
@@ -230,6 +235,7 @@ export class PageTabController {
 
   async execute(runId, actionName, args = {}) {
     const state = this._get(runId);
+    assertTabActionActive(args.signal);
     if (actionName === 'page_list_tabs') {
       const tabs = [];
       for (const { tabId, tab } of await this._getOwnedTabs(state)) {
@@ -264,6 +270,7 @@ export class PageTabController {
         error.code = 'PAGE_NAVIGATION_BLOCKED';
         throw error;
       }
+      assertTabActionActive(args.signal);
       await chrome.tabs.update(tabId, { url: parsed.href });
       return this._adoptOwnedTab(state, tabId, args, true);
     }
@@ -292,6 +299,7 @@ export class PageTabController {
           }
         }
         if (sameOriginTabId) {
+          assertTabActionActive(args.signal);
           await chrome.tabs.update(sameOriginTabId, { url: args.url });
           return this._adoptOwnedTab(state, sameOriginTabId, args, true);
         }
@@ -301,6 +309,7 @@ export class PageTabController {
         error.code = 'PAGE_TAB_LIMIT';
         throw error;
       }
+      assertTabActionActive(args.signal);
       const tab = await chrome.tabs.create({ url: args.url, active: args.background !== true });
       if (!tab?.id) throw new Error('The browser did not return the new tab id.');
       state.ownedTabIds.add(tab.id);
@@ -344,10 +353,12 @@ export class PageTabController {
 
     this._assertOwned(state, args.tabId);
     if (actionName === 'page_go_back') {
+      assertTabActionActive(args.signal);
       await chrome.tabs.goBack(Number(args.tabId));
       return this._adoptOwnedTab(state, Number(args.tabId), args, true);
     }
     if (actionName === 'page_switch_tab') {
+      assertTabActionActive(args.signal);
       state.targetTabId = Number(args.tabId);
       let ready = true;
       let tabError = null;
@@ -374,6 +385,7 @@ export class PageTabController {
         error.code = 'PAGE_TAB_SOURCE_CLOSE_BLOCKED';
         throw error;
       }
+      assertTabActionActive(args.signal);
       await chrome.tabs.remove(Number(args.tabId));
       state.ownedTabIds.delete(Number(args.tabId));
       state.tabStates.delete(Number(args.tabId));

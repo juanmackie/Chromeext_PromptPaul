@@ -642,7 +642,8 @@ body.dark-theme ::selection {
   overflow: hidden;
 }
 
-.answer-followup-context {
+.answer-followup-context,
+.act-correction-context {
   display: flex;
   flex: 1 1 18rem;
   align-items: center;
@@ -658,11 +659,13 @@ body.dark-theme ::selection {
   overflow-wrap: anywhere;
 }
 
-.answer-followup-context span {
+.answer-followup-context span,
+.act-correction-context span {
   min-width: 0;
 }
 
-.answer-followup-cancel {
+.answer-followup-cancel,
+.act-correction-cancel {
   flex: 0 0 auto;
   padding: 0.2rem 0.45rem;
   border: 1px solid var(--ext-border);
@@ -1223,6 +1226,13 @@ button:focus-visible {
 
 .page-task-progress-waiting {
   color: var(--ext-warning);
+}
+
+.page-task-progress-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
 }
 
 .page-task-progress-receipt {

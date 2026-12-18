@@ -232,6 +232,32 @@ export async function resumeActRun(checkpoint, options = {}) {
 }
 
 /**
+ * Start a corrected successor Act run from a paused task checkpoint. The
+ * background re-checks the saved profile, tab and origin before starting.
+ * @param {{checkpointRunId?: string, instruction?: string}} [correction]
+ * @returns {Promise<{runId: string, sourceTabId: number|null}>}
+ */
+export async function resumeActCorrection({ checkpointRunId, instruction } = {}) {
+  const normalizedCheckpointRunId = String(checkpointRunId || '').trim();
+  const normalizedInstruction = typeof instruction === 'string' ? instruction.trim() : '';
+  if (!normalizedCheckpointRunId) throw new Error('The Act checkpoint is invalid.');
+  if (!normalizedInstruction) {
+    throw new Error('Enter the changed instruction to continue the Act task.');
+  }
+  const response = await chrome.runtime.sendMessage({
+    action: 'resumeActCorrection',
+    checkpointRunId: normalizedCheckpointRunId,
+    instruction: normalizedInstruction,
+  });
+  if (!response?.success || !response.runId || !response.ownerToken) {
+    throw new Error(response?.error || 'The corrected Act task could not be started.');
+  }
+  runOwnerTokens.set(response.runId, response.ownerToken);
+  await setActiveRun(response.runId, response.sourceTabId ?? null);
+  return { runId: response.runId, sourceTabId: response.sourceTabId ?? null };
+}
+
+/**
  * Return the opaque token for a run-owned runtime request.
  * @param {string} runId - Active run ID.
  * @returns {string} Opaque owner token, or an empty string when unavailable.
@@ -368,5 +394,28 @@ export async function abortRun(runId) {
   } catch (error) {
     console.error('[ChatAPI] abortRun failed:', error.message);
     return false;
+  }
+}
+
+/**
+ * Ask the background worker to pause an active Act run for a task change.
+ * Background rejection resolves with `{ success: false, error }` instead of
+ * throwing so the progress card can keep the stopped task state.
+ * @param {string} runId - Run ID to pause.
+ * @returns {Promise<object>} Background response with the paused instruction.
+ */
+export async function pauseActRunForChange(runId) {
+  if (!runId) return { success: false, error: 'A run id is required.' };
+  try {
+    const response = await chrome.runtime.sendMessage({
+      action: 'pauseActRunForChange',
+      runId,
+      ownerToken: getRunOwnerToken(runId),
+    });
+    if (response?.success) clearRunOwnerToken(runId);
+    return response || { success: false, error: 'The Act task could not be paused.' };
+  } catch (error) {
+    console.error('[ChatAPI] pauseActRunForChange failed:', error.message);
+    return { success: false, error: error.message || 'The Act task could not be paused.' };
   }
 }

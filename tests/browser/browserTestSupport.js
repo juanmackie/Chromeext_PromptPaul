@@ -602,6 +602,8 @@ module.exports = {
   fixtureUrl: (server, name) => server.url(name),
   getBrandedExecutable,
   launchTestBrowser,
+  openAiSsePayload,
+  openAiToolCallSsePayload,
   openHarness,
   removeUserDataDir,
   resetExtensionState,

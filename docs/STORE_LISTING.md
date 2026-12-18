@@ -40,7 +40,7 @@ Analyze, explain, proofread, summarize, or run a custom instruction against sele
 Load the current page into the side panel, ask follow-up questions, and keep the page context attached to the conversation.
 
 **Experimental current-page actions (Act)**
-Act can inspect and interact with page controls through a bounded workflow. It is off by default and asks before high-risk actions.
+Act can inspect and interact with page controls through a bounded workflow. It is off by default and asks before high-risk actions. While a task is running, **Change task** beside **Stop** stops it immediately and opens the instruction for editing; sending continues on the same page with the remaining budgets.
 
 **Media-aware prompts**
 Work with images, video, and audio when your provider and model support them. Codex connections in this release support text and images; video and audio require a compatible API profile. Right-click media, ask, and get a response. YouTube workflows can include transcript context and visual moments when available.

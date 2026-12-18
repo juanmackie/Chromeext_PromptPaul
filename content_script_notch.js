@@ -21,47 +21,6 @@
   const PINNED_ACTIONS_KEY = 'pinnedQuickActions';
   const INSTRUCTIONS_KEY = 'instructions';
   const HOST_ATTRIBUTE = 'data-prompt-paul-notch-host';
-  const ACT_GLOW_HOST_ATTRIBUTE = 'data-prompt-paul-act-glow';
-  const ACT_GLOW_HOST_WINDOW_KEY = '__promptPaulActGlowHost';
-  const ACT_GLOW_STYLE = `
-    :host {
-      all: initial;
-      position: fixed;
-      inset: 0;
-      z-index: 2147483639;
-      display: block;
-      pointer-events: none;
-    }
-
-    .act-glow-frame {
-      position: absolute;
-      inset: 4px;
-      border: 3px solid rgba(34, 73, 233, 0.78);
-      border-radius: 10px;
-      box-shadow:
-        0 0 0 1px rgba(34, 73, 233, 0.34),
-        0 0 12px rgba(34, 73, 233, 0.64),
-        0 0 30px rgba(34, 73, 233, 0.28),
-        inset 0 0 14px rgba(34, 73, 233, 0.2);
-      animation: act-glow-pulse 1.8s ease-in-out infinite;
-    }
-
-    @keyframes act-glow-pulse {
-      0%,
-      100% {
-        opacity: 0.76;
-      }
-      50% {
-        opacity: 1;
-      }
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      .act-glow-frame {
-        animation: none;
-      }
-    }
-  `;
   const MAX_SELECTION_CHARS = 20_000;
   const MAX_PINNED_ACTIONS = 4;
   const ACTIONS = Object.freeze({
@@ -85,9 +44,6 @@
   let runtimeListener;
   let collapseTimer = null;
   let hoverTimer = null;
-  let glowHost = null;
-  let glowRunId = null;
-  let glowExpiryTimer = null;
   let actEnabled = false;
   let dictationRecognition = null;
   let dictationPanelReady = null;
@@ -1292,43 +1248,6 @@
     else delete feedback.dataset.tone;
   }
 
-  function setActGlow(active, runId) {
-    const nextRunId = String(runId || '');
-    const shell = shadow?.querySelector('.notch-shell');
-    if (!active) {
-      if (glowRunId && nextRunId && glowRunId !== nextRunId) return;
-      clearTimeout(glowExpiryTimer);
-      glowExpiryTimer = null;
-      shell?.setAttribute('data-act-running', 'false');
-      glowHost?.remove();
-      if (window[ACT_GLOW_HOST_WINDOW_KEY] === glowHost) {
-        window[ACT_GLOW_HOST_WINDOW_KEY] = null;
-      }
-      glowHost = null;
-      glowRunId = null;
-      return;
-    }
-    if (!nextRunId) return;
-    shell?.setAttribute('data-act-running', 'true');
-    if (!glowHost?.isConnected) {
-      glowHost = window[ACT_GLOW_HOST_WINDOW_KEY]?.isConnected
-        ? window[ACT_GLOW_HOST_WINDOW_KEY]
-        : null;
-    }
-    if (!glowHost) {
-      glowHost = document.createElement('div');
-      glowHost.setAttribute(ACT_GLOW_HOST_ATTRIBUTE, '');
-      glowHost.setAttribute('aria-hidden', 'true');
-      const glowShadow = glowHost.attachShadow({ mode: 'open' });
-      glowShadow.innerHTML = `<style>${ACT_GLOW_STYLE}</style><div class="act-glow-frame" aria-hidden="true"></div>`;
-      document.documentElement.appendChild(glowHost);
-      window[ACT_GLOW_HOST_WINDOW_KEY] = glowHost;
-    }
-    glowRunId = nextRunId;
-    clearTimeout(glowExpiryTimer);
-    glowExpiryTimer = setTimeout(() => setActGlow(false, nextRunId), 90_000);
-  }
-
   function readPinnedActions() {
     return new Promise((resolve) => {
       try {
@@ -1723,14 +1642,10 @@
     selectionListener = null;
     documentClickListener = null;
     keydownListener = null;
+    window.__promptPaulAttachActShell?.(null);
     host?.remove();
-    glowHost?.remove();
-    clearTimeout(glowExpiryTimer);
-    glowExpiryTimer = null;
     host = null;
     shadow = null;
-    glowHost = null;
-    glowRunId = null;
     expanded = false;
   }
 
@@ -1841,6 +1756,7 @@
       </div>
     `;
     document.documentElement.appendChild(host);
+    window.__promptPaulAttachActShell?.(shadow.querySelector('.notch-shell'));
     notchPositionDirty = false;
     applyNotchPlacement(notchPlacement);
     applyNotchPosition();
@@ -1944,13 +1860,9 @@
     }
   };
   chrome.storage.onChanged.addListener(storageListener);
-  runtimeListener = (request, _sender, sendResponse) => {
+  runtimeListener = (request) => {
     if (request?.action === 'notchPreferenceChanged') {
       applyEnabled(request.enabled === true);
-    }
-    if (request?.action === 'notchActRunState') {
-      setActGlow(request.active === true, request.runId);
-      sendResponse?.({ received: true });
     }
   };
   chrome.runtime.onMessage.addListener(runtimeListener);

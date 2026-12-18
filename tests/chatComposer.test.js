@@ -300,6 +300,116 @@ describe('composer controller', () => {
   });
 });
 
+describe('Act correction composer strip', () => {
+  function makeCorrectionElement(tag) {
+    return {
+      tagName: tag,
+      id: '',
+      className: '',
+      hidden: false,
+      dataset: {},
+      attributes: {},
+      children: [],
+      listeners: {},
+      textContent: '',
+      parentElement: null,
+      appendChild(child) {
+        child.parentElement = this;
+        this.children.push(child);
+        return child;
+      },
+      setAttribute(name, value) {
+        this.attributes[name] = value;
+      },
+      addEventListener(type, handler) {
+        (this.listeners[type] = this.listeners[type] || []).push(handler);
+      },
+      remove() {
+        if (!this.parentElement) return;
+        const index = this.parentElement.children.indexOf(this);
+        if (index >= 0) this.parentElement.children.splice(index, 1);
+        this.parentElement = null;
+      },
+    };
+  }
+
+  it('prefills the instruction and strip without network and clears on cancel', () => {
+    const realDocument = globalThis.document;
+    globalThis.document = { createElement: (tag) => makeCorrectionElement(tag) };
+    const runtimeSendMessage = vi.fn();
+    globalThis.chrome = { runtime: { sendMessage: runtimeSendMessage } };
+    try {
+      const tray = makeCorrectionElement('div');
+      tray.hidden = true;
+      const input = {
+        value: '',
+        dataset: {},
+        events: [],
+        focused: false,
+        setAttribute() {},
+        removeAttribute() {},
+        dispatchEvent(event) {
+          this.events.push(event);
+        },
+        focus() {
+          this.focused = true;
+        },
+      };
+      const handlers = { onCancelActCorrection: vi.fn() };
+      const controller = chatComposer.initComposer({
+        container: makeContainer('idle'),
+        tray,
+        row: null,
+        chatArea: null,
+        inputField: input,
+        overflowMenu: null,
+        handlers,
+      });
+
+      expect(
+        controller.prefillActCorrection({ instruction: 'Original instruction', runId: 'run-old' })
+      ).toBe(true);
+      expect(controller.getActCorrection()).toEqual({
+        instruction: 'Original instruction',
+        runId: 'run-old',
+      });
+      expect(input.value).toBe('Original instruction');
+      expect(input.focused).toBe(true);
+      expect(input.events).toHaveLength(1);
+      expect(input.events[0]).toMatchObject({ type: 'input', bubbles: true });
+      const strip = tray.children.find((child) => child.id === 'act-correction-context');
+      expect(strip).toBeTruthy();
+      expect(strip.hidden).toBe(false);
+      expect(strip.className).toBe('act-correction-context');
+      expect(strip.dataset.actCorrectionContext).toBe('true');
+      expect(strip.children[0].textContent).toBe(
+        'Previous task stopped - edit the instruction and send, or Cancel.'
+      );
+      const cancel = strip.children[1];
+      expect(cancel.className).toBe('act-correction-cancel');
+      expect(cancel.dataset.cancelActCorrection).toBe('true');
+      expect(cancel.textContent).toBe('Cancel');
+      expect(cancel.attributes['aria-label']).toBe('Cancel changing the task');
+      expect(tray.hidden).toBe(false);
+      expect(runtimeSendMessage).not.toHaveBeenCalled();
+
+      cancel.listeners.click[0]();
+      expect(handlers.onCancelActCorrection).toHaveBeenCalledTimes(1);
+
+      expect(controller.clearActCorrection()).toBe(true);
+      expect(controller.getActCorrection()).toBeNull();
+      expect(input.value).toBe('');
+      expect(input.events).toHaveLength(2);
+      expect(input.events[1]).toMatchObject({ type: 'input', bubbles: true });
+      expect(tray.children.some((child) => child.id === 'act-correction-context')).toBe(false);
+      expect(tray.hidden).toBe(true);
+    } finally {
+      globalThis.document = realDocument;
+      delete globalThis.chrome;
+    }
+  });
+});
+
 describe('recovery rows', () => {
   function setup(messages) {
     const chatArea = {

@@ -332,6 +332,54 @@ describe('background capability message handlers', () => {
     });
   });
 
+  it('records the resolved Act source tab origin for startRun', async () => {
+    const runOrchestrator = {
+      getRun: vi.fn(() => ({ sourceTabId: 12 })),
+      startRun: vi.fn(async () => 'run-1'),
+    };
+    const sendResponse = vi.fn();
+    const deps = runDependencies({
+      chrome: {
+        storage: {
+          local: { get: vi.fn(async () => ({})) },
+          session: { get: vi.fn(async () => ({})) },
+        },
+        tabs: {
+          get: vi.fn(async (tabId) => ({
+            id: tabId,
+            url: 'https://saved.example/form',
+          })),
+        },
+      },
+      resolveStoredRunConfig: vi.fn(async (config) => ({ ...config, provider: 'api' })),
+      runOrchestrator,
+      sendResponse,
+    });
+
+    expect(
+      handleRunMessage(
+        { action: 'startRun', config: { pageActions: true, sourceTabId: 12 } },
+        {},
+        deps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(runOrchestrator.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pageActions: true,
+        sourceTabId: 12,
+        sourceTabOrigin: 'https://saved.example',
+      }),
+      'owner-1'
+    );
+    expect(sendResponse).toHaveBeenCalledWith({
+      runId: 'run-1',
+      ownerToken: 'owner-1',
+      sourceTabId: 12,
+    });
+  });
+
   it('rejects unauthorized run execution before accessing run state', () => {
     const runOrchestrator = { getRun: vi.fn(), execute: vi.fn() };
     const sendResponse = vi.fn();
@@ -477,6 +525,11 @@ function actRunOrchestrator(run) {
     resolvePageManualIntervention: vi.fn(() => true),
     resolvePageActionDecision: vi.fn(() => true),
     abort: vi.fn(async () => true),
+    pauseActRunForChange: vi.fn(async () => ({
+      success: true,
+      checkpointRunId: 'run-1',
+      instruction: 'Do the task',
+    })),
   };
 }
 
@@ -732,7 +785,9 @@ describe('Act mission resume', () => {
           local: { get: vi.fn(async () => ({})) },
           session: { get: vi.fn(async () => ({})) },
         },
-        tabs: { get: vi.fn(async () => ({ id: 12 })) },
+        tabs: {
+          get: vi.fn(async (tabId) => ({ id: tabId, url: 'https://open.example/queue' })),
+        },
       },
       getPageActionCheckpoint: vi.fn(async () => ({
         runId: 'mission-1',
@@ -752,10 +807,10 @@ describe('Act mission resume', () => {
     ).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(deps.chrome.tabs.get).not.toHaveBeenCalled();
+    expect(deps.chrome.tabs.get).toHaveBeenCalledWith(21);
     expect(deps.resolvePanelTabId).toHaveBeenCalledWith(null, { rejectUnsupportedActive: true });
     expect(deps.resolveStoredRunConfig).toHaveBeenCalledWith(
-      expect.objectContaining({ sourceTabId: 21 })
+      expect.objectContaining({ sourceTabId: 21, sourceTabOrigin: 'https://open.example' })
     );
     expect(deps.sendResponse).toHaveBeenCalledWith(
       expect.objectContaining({ success: true, runId: 'new-run-2' })
@@ -856,6 +911,676 @@ describe('Act mission resume', () => {
     expect(deps.logger.warn).toHaveBeenCalledWith(
       expect.stringMatching(/Could not clear resumed Act mission/)
     );
+  });
+});
+
+function correctionCheckpoint(overrides = {}) {
+  return {
+    runId: 'mission-1',
+    sourceTabId: 12,
+    sourceTabOrigin: 'https://saved.example',
+    profileId: 'default',
+    instruction: 'Finish the form',
+    budgets: { observation: 4, navigation: 2, mutation: 1 },
+    planner: { active: true, subGoals: [{ description: 'Old step', status: 'in_progress' }] },
+    ...overrides,
+  };
+}
+
+function correctionDependencies(overrides = {}) {
+  return resumeDependencies({
+    chrome: {
+      storage: {
+        local: { get: vi.fn(async () => ({})) },
+        session: { get: vi.fn(async () => ({})) },
+      },
+      tabs: {
+        get: vi.fn(async (tabId) => ({
+          id: tabId,
+          title: 'Saved page',
+          url: 'https://saved.example/form',
+        })),
+      },
+    },
+    getPageActionCheckpoint: vi.fn(async () => correctionCheckpoint()),
+    runOrchestrator: {
+      activeRuns: new Map(),
+      startRun: vi.fn(async () => 'new-run'),
+      getRun: vi.fn(() => ({ sourceTabId: 12 })),
+    },
+    ...overrides,
+  });
+}
+
+describe('Act task correction messages', () => {
+  it('requires an extension page to pause a running Act task', () => {
+    const sendResponse = vi.fn();
+    const runOrchestrator = actRunOrchestrator({ sourceTabId: 7 });
+    const deps = actDependencies({ extensionPageSender: false, runOrchestrator, sendResponse });
+
+    expect(
+      handlePageActionMessage(
+        { action: 'pauseActRunForChange', runId: 'run-1' },
+        { origin: 'chrome-extension://prompt-paul' },
+        deps
+      )
+    ).toBe(true);
+    expect(runOrchestrator.pauseActRunForChange).not.toHaveBeenCalled();
+    expect(sendResponse).toHaveBeenCalledWith({
+      success: false,
+      error: 'Act task changes must come from Prompt Paul.',
+    });
+  });
+
+  it('reports an expired Act task before authorizing or pausing a missing run', () => {
+    const sendResponse = vi.fn();
+    const runOrchestrator = actRunOrchestrator({ sourceTabId: 7 });
+    runOrchestrator.activeRuns.delete('run-1');
+    const isAuthorizedRunRequest = vi.fn(() => true);
+    const deps = actDependencies({ runOrchestrator, sendResponse, isAuthorizedRunRequest });
+
+    expect(
+      handlePageActionMessage(
+        { action: 'pauseActRunForChange', runId: 'run-1' },
+        { origin: 'chrome-extension://prompt-paul' },
+        deps
+      )
+    ).toBe(true);
+    expect(isAuthorizedRunRequest).not.toHaveBeenCalled();
+    expect(runOrchestrator.pauseActRunForChange).not.toHaveBeenCalled();
+    expect(sendResponse).toHaveBeenCalledWith({
+      success: false,
+      expired: true,
+      error: 'This Act task is no longer running.',
+    });
+  });
+
+  it('rejects pauseActRunForChange when the sender does not own the run', () => {
+    const sendResponse = vi.fn();
+    const runOrchestrator = actRunOrchestrator({ sourceTabId: 7 });
+    const deps = actDependencies({
+      isAuthorizedRunRequest: vi.fn(() => false),
+      runOrchestrator,
+      sendResponse,
+    });
+
+    expect(
+      handlePageActionMessage(
+        { action: 'pauseActRunForChange', runId: 'run-1', ownerToken: 'wrong' },
+        { origin: 'chrome-extension://prompt-paul' },
+        deps
+      )
+    ).toBe(true);
+    expect(runOrchestrator.pauseActRunForChange).not.toHaveBeenCalled();
+    expect(sendResponse).toHaveBeenCalledWith({
+      success: false,
+      error: 'Act task change is not authorized.',
+    });
+  });
+
+  it('pauses an authorized running Act task and returns its instruction', async () => {
+    const sendResponse = vi.fn();
+    const runOrchestrator = actRunOrchestrator({ sourceTabId: 7 });
+    const paused = {
+      success: true,
+      checkpointRunId: 'run-1',
+      instruction: 'Archive Cedar only',
+    };
+    runOrchestrator.pauseActRunForChange.mockResolvedValue(paused);
+    const deps = actDependencies({ runOrchestrator, sendResponse });
+
+    expect(
+      handlePageActionMessage(
+        { action: 'pauseActRunForChange', runId: 'run-1', ownerToken: 'owner-1' },
+        { origin: 'chrome-extension://prompt-paul' },
+        deps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(runOrchestrator.pauseActRunForChange).toHaveBeenCalledWith('run-1');
+    expect(sendResponse).toHaveBeenCalledWith(paused);
+  });
+
+  it('reports pauseActRunForChange handler errors without throwing', async () => {
+    const sendResponse = vi.fn();
+    const runOrchestrator = actRunOrchestrator({ sourceTabId: 7 });
+    runOrchestrator.pauseActRunForChange.mockRejectedValue(new Error('pause failed'));
+    const deps = actDependencies({ runOrchestrator, sendResponse });
+
+    expect(
+      handlePageActionMessage(
+        { action: 'pauseActRunForChange', runId: 'run-1' },
+        { origin: 'chrome-extension://prompt-paul' },
+        deps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(sendResponse).toHaveBeenCalledWith({ success: false, error: 'pause failed' });
+  });
+
+  it('requires an extension page to resume a corrected Act task', () => {
+    const sendResponse = vi.fn();
+    const deps = correctionDependencies({
+      extensionPageSender: false,
+      rejectUnauthorizedMessage: (response, error) => {
+        response({ success: false, error });
+        return true;
+      },
+      sendResponse,
+    });
+
+    expect(
+      handleRunMessage(
+        {
+          action: 'resumeActCorrection',
+          checkpointRunId: 'mission-1',
+          instruction: 'Find Brisbane only',
+        },
+        {},
+        deps
+      )
+    ).toBe(true);
+    expect(deps.getPageActionCheckpoint).not.toHaveBeenCalled();
+    expect(deps.runOrchestrator.startRun).not.toHaveBeenCalled();
+    expect(sendResponse).toHaveBeenCalledWith({
+      success: false,
+      error: 'Act task correction must come from Prompt Paul.',
+    });
+  });
+
+  it('requires a checkpoint run id for resumeActCorrection', () => {
+    const sendResponse = vi.fn();
+    const deps = correctionDependencies({ sendResponse });
+
+    for (const checkpointRunId of ['', '   ', 42, null]) {
+      sendResponse.mockClear();
+      expect(
+        handleRunMessage(
+          { action: 'resumeActCorrection', checkpointRunId, instruction: 'Do it' },
+          {},
+          deps
+        )
+      ).toBe(true);
+      expect(sendResponse).toHaveBeenCalledWith({
+        success: false,
+        error: 'A checkpoint run id is required.',
+      });
+    }
+    expect(deps.getPageActionCheckpoint).not.toHaveBeenCalled();
+    expect(deps.runOrchestrator.startRun).not.toHaveBeenCalled();
+  });
+
+  it('rejects an empty corrected instruction before reading the checkpoint', () => {
+    for (const instruction of ['', '   ', undefined]) {
+      const sendResponse = vi.fn();
+      const deps = correctionDependencies({ sendResponse });
+
+      expect(
+        handleRunMessage(
+          { action: 'resumeActCorrection', checkpointRunId: 'mission-1', instruction },
+          {},
+          deps
+        )
+      ).toBe(true);
+      expect(deps.getPageActionCheckpoint).not.toHaveBeenCalled();
+      expect(sendResponse).toHaveBeenCalledWith({
+        success: false,
+        error: 'Enter the changed instruction to continue the Act task.',
+      });
+    }
+  });
+
+  it('rejects an oversized corrected instruction', () => {
+    const sendResponse = vi.fn();
+    const deps = correctionDependencies({ sendResponse });
+
+    expect(
+      handleRunMessage(
+        {
+          action: 'resumeActCorrection',
+          checkpointRunId: 'mission-1',
+          instruction: 'x'.repeat(4001),
+        },
+        {},
+        deps
+      )
+    ).toBe(true);
+    expect(deps.getPageActionCheckpoint).not.toHaveBeenCalled();
+    expect(sendResponse).toHaveBeenCalledWith({
+      success: false,
+      error: 'The changed instruction must be 4000 characters or fewer.',
+    });
+  });
+
+  it('rejects a missing paused checkpoint', async () => {
+    const deps = correctionDependencies({
+      getPageActionCheckpoint: vi.fn(async () => null),
+    });
+
+    expect(
+      handleRunMessage(
+        {
+          action: 'resumeActCorrection',
+          checkpointRunId: 'mission-1',
+          instruction: 'Find Brisbane only',
+        },
+        {},
+        deps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.sendResponse).toHaveBeenCalledWith({
+      success: false,
+      error: 'The paused Act task is no longer available. Send a new message to continue.',
+    });
+    expect(deps.runOrchestrator.startRun).not.toHaveBeenCalled();
+  });
+
+  it('rejects a checkpoint whose run is still active', async () => {
+    const deps = correctionDependencies({
+      runOrchestrator: {
+        activeRuns: new Map([['mission-1', { sourceTabId: 12 }]]),
+        startRun: vi.fn(async () => 'new-run'),
+        getRun: vi.fn(() => ({ sourceTabId: 12 })),
+      },
+    });
+
+    expect(
+      handleRunMessage(
+        {
+          action: 'resumeActCorrection',
+          checkpointRunId: 'mission-1',
+          instruction: 'Find Brisbane only',
+        },
+        {},
+        deps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.sendResponse).toHaveBeenCalledWith({
+      success: false,
+      error: 'This Act task is still running. Stop it before changing the task.',
+    });
+    expect(deps.resolveStoredRunConfig).not.toHaveBeenCalled();
+    expect(deps.runOrchestrator.startRun).not.toHaveBeenCalled();
+  });
+
+  it('rejects a checkpoint without its saved connection', async () => {
+    const deps = correctionDependencies({
+      getPageActionCheckpoint: vi.fn(async () => correctionCheckpoint({ profileId: '' })),
+    });
+
+    expect(
+      handleRunMessage(
+        {
+          action: 'resumeActCorrection',
+          checkpointRunId: 'mission-1',
+          instruction: 'Find Brisbane only',
+        },
+        {},
+        deps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.sendResponse).toHaveBeenCalledWith({
+      success: false,
+      error: 'The paused Act task is missing its saved connection. Send a new message to continue.',
+    });
+    expect(deps.resolveStoredRunConfig).not.toHaveBeenCalled();
+    expect(deps.runOrchestrator.startRun).not.toHaveBeenCalled();
+  });
+
+  it('rejects a checkpoint with no saved tab instead of binding the active tab', async () => {
+    const deps = correctionDependencies({
+      getPageActionCheckpoint: vi.fn(async () => correctionCheckpoint({ sourceTabId: null })),
+    });
+
+    expect(
+      handleRunMessage(
+        {
+          action: 'resumeActCorrection',
+          checkpointRunId: 'mission-1',
+          instruction: 'Find Brisbane only',
+        },
+        {},
+        deps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.chrome.tabs.get).not.toHaveBeenCalled();
+    expect(deps.resolvePanelTabId).not.toHaveBeenCalled();
+    expect(deps.sendResponse).toHaveBeenCalledWith({
+      success: false,
+      error:
+        'The paused Act task has no saved page. Return to the page and send the changed instruction again.',
+    });
+    expect(deps.runOrchestrator.startRun).not.toHaveBeenCalled();
+  });
+
+  it('rejects a corrected task when the saved tab is gone', async () => {
+    const deps = correctionDependencies({
+      chrome: {
+        storage: {
+          local: { get: vi.fn(async () => ({})) },
+          session: { get: vi.fn(async () => ({})) },
+        },
+        tabs: {
+          get: vi.fn(async () => {
+            throw new Error('No tab with id: 12');
+          }),
+        },
+      },
+    });
+
+    expect(
+      handleRunMessage(
+        {
+          action: 'resumeActCorrection',
+          checkpointRunId: 'mission-1',
+          instruction: 'Find Brisbane only',
+        },
+        {},
+        deps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.sendResponse).toHaveBeenCalledWith({
+      success: false,
+      error:
+        'The saved page for this Act task is no longer open. Reopen it and send the changed instruction again.',
+    });
+    expect(deps.resolveStoredRunConfig).not.toHaveBeenCalled();
+    expect(deps.runOrchestrator.startRun).not.toHaveBeenCalled();
+    expect(deps.clearPageActionCheckpoint).not.toHaveBeenCalled();
+  });
+
+  it('rejects a corrected task when the saved page shows a different origin', async () => {
+    const deps = correctionDependencies({
+      chrome: {
+        storage: {
+          local: { get: vi.fn(async () => ({})) },
+          session: { get: vi.fn(async () => ({})) },
+        },
+        tabs: {
+          get: vi.fn(async (tabId) => ({
+            id: tabId,
+            title: 'Other site',
+            url: 'https://other.example/login',
+          })),
+        },
+      },
+    });
+
+    expect(
+      handleRunMessage(
+        {
+          action: 'resumeActCorrection',
+          checkpointRunId: 'mission-1',
+          instruction: 'Find Brisbane only',
+        },
+        {},
+        deps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.sendResponse).toHaveBeenCalledWith({
+      success: false,
+      error:
+        'The saved page now shows a different site. Return to the original page and send the changed instruction again.',
+    });
+    expect(deps.resolveStoredRunConfig).not.toHaveBeenCalled();
+    expect(deps.runOrchestrator.startRun).not.toHaveBeenCalled();
+    expect(deps.clearPageActionCheckpoint).not.toHaveBeenCalled();
+  });
+
+  it('rejects a corrected task when the saved page origin cannot be verified', async () => {
+    for (const scenario of [
+      { checkpoint: correctionCheckpoint({ sourceTabOrigin: null }) },
+      {
+        checkpoint: correctionCheckpoint(),
+        chrome: {
+          storage: {
+            local: { get: vi.fn(async () => ({})) },
+            session: { get: vi.fn(async () => ({})) },
+          },
+          tabs: {
+            get: vi.fn(async (tabId) => ({ id: tabId, title: 'Saved page', url: 'about:blank' })),
+          },
+        },
+      },
+    ]) {
+      const deps = correctionDependencies({
+        getPageActionCheckpoint: vi.fn(async () => scenario.checkpoint),
+        ...(scenario.chrome ? { chrome: scenario.chrome } : {}),
+      });
+
+      expect(
+        handleRunMessage(
+          {
+            action: 'resumeActCorrection',
+            checkpointRunId: 'mission-1',
+            instruction: 'Find Brisbane only',
+          },
+          {},
+          deps
+        )
+      ).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(deps.sendResponse).toHaveBeenCalledWith({
+        success: false,
+        error:
+          'The saved page could not be verified. Return to the original page and send the changed instruction again.',
+      });
+      expect(deps.resolveStoredRunConfig).not.toHaveBeenCalled();
+      expect(deps.runOrchestrator.startRun).not.toHaveBeenCalled();
+    }
+  });
+
+  it('starts a corrected successor with the saved profile, edited instruction and paused checkpoint', async () => {
+    const deps = correctionDependencies();
+
+    expect(
+      handleRunMessage(
+        {
+          action: 'resumeActCorrection',
+          checkpointRunId: 'mission-1',
+          instruction: '  Find Brisbane only  ',
+        },
+        {},
+        deps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.chrome.tabs.get).toHaveBeenCalledWith(12);
+    expect(deps.resolveStoredRunConfig).toHaveBeenCalledWith({
+      profileId: 'default',
+      pageActions: true,
+      pageActionsMultiTab: true,
+      sourceTabId: 12,
+      sourceTabOrigin: 'https://saved.example',
+      tool_choice: 'auto',
+      webSearch: false,
+      messages: [{ role: 'user', content: 'Find Brisbane only' }],
+      actCheckpoint: expect.objectContaining({
+        runId: 'mission-1',
+        sourceTabId: 12,
+        sourceTabOrigin: 'https://saved.example',
+        profileId: 'default',
+        budgets: { observation: 4, navigation: 2, mutation: 1 },
+        planner: null,
+      }),
+    });
+    const configArg = deps.resolveStoredRunConfig.mock.calls[0][0];
+    expect(configArg.actCheckpoint.planner).toBeNull();
+    expect(deps.runOrchestrator.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profileId: 'default',
+        pageActions: true,
+        pageActionsMultiTab: true,
+        sourceTabId: 12,
+        tool_choice: 'auto',
+        webSearch: false,
+        messages: [{ role: 'user', content: 'Find Brisbane only' }],
+      }),
+      'owner-1'
+    );
+    expect(deps.clearPageActionCheckpoint).toHaveBeenCalledWith('mission-1');
+    expect(deps.sendResponse).toHaveBeenCalledWith({
+      success: true,
+      resumed: true,
+      runId: 'new-run',
+      ownerToken: 'owner-1',
+      sourceTabId: 12,
+    });
+  });
+
+  it('accepts a corrected instruction at the 4000 character bound', async () => {
+    const deps = correctionDependencies();
+    const instruction = 'x'.repeat(4000);
+
+    expect(
+      handleRunMessage(
+        { action: 'resumeActCorrection', checkpointRunId: 'mission-1', instruction },
+        {},
+        deps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.resolveStoredRunConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ messages: [{ role: 'user', content: instruction }] })
+    );
+    expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('tracks Hermes after a corrected Hermes task starts', async () => {
+    const trackFeatureUsed = vi.fn(async () => {});
+    const deps = correctionDependencies({
+      resolveStoredRunConfig: vi.fn(async (config) => ({ ...config, provider: 'hermes' })),
+      trackFeatureUsed,
+    });
+
+    expect(
+      handleRunMessage(
+        {
+          action: 'resumeActCorrection',
+          checkpointRunId: 'mission-1',
+          instruction: 'Find Brisbane only',
+        },
+        {},
+        deps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(trackFeatureUsed).toHaveBeenCalledExactlyOnceWith('hermes');
+    expect(deps.sendResponse).toHaveBeenCalledWith(
+      expect.objectContaining({ success: true, resumed: true, runId: 'new-run' })
+    );
+  });
+
+  it('rejects a duplicate concurrent correction resume of the same checkpoint', async () => {
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    let resolveStartRun;
+    const deps = correctionDependencies({
+      runOrchestrator: {
+        activeRuns: new Map(),
+        startRun: vi.fn(
+          () =>
+            new Promise((resolve) => {
+              resolveStartRun = resolve;
+            })
+        ),
+        getRun: vi.fn(() => ({ sourceTabId: 12 })),
+      },
+    });
+    const request = {
+      action: 'resumeActCorrection',
+      checkpointRunId: 'mission-1',
+      instruction: 'Find Brisbane only',
+    };
+
+    expect(handleRunMessage(request, {}, deps)).toBe(true);
+    expect(handleRunMessage(request, {}, deps)).toBe(true);
+    expect(deps.sendResponse).toHaveBeenCalledWith({
+      success: false,
+      error: expect.stringMatching(/already being resumed/),
+    });
+
+    await flush();
+    expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(1);
+    resolveStartRun('new-run');
+    await flush();
+    expect(deps.sendResponse).toHaveBeenCalledWith(
+      expect.objectContaining({ success: true, resumed: true, runId: 'new-run' })
+    );
+  });
+
+  it('releases the correction guard after a failed resume so the user can retry', async () => {
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const getPageActionCheckpoint = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(correctionCheckpoint());
+    const deps = correctionDependencies({ getPageActionCheckpoint });
+    const request = {
+      action: 'resumeActCorrection',
+      checkpointRunId: 'mission-1',
+      instruction: 'Find Brisbane only',
+    };
+
+    expect(handleRunMessage(request, {}, deps)).toBe(true);
+    await flush();
+    expect(deps.sendResponse).toHaveBeenCalledWith({
+      success: false,
+      error: 'The paused Act task is no longer available. Send a new message to continue.',
+    });
+
+    expect(handleRunMessage(request, {}, deps)).toBe(true);
+    await flush();
+    expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(1);
+    expect(deps.sendResponse).toHaveBeenCalledWith(
+      expect.objectContaining({ success: true, resumed: true })
+    );
+  });
+
+  it('reports success when only the corrected predecessor clear fails', async () => {
+    const warn = vi.fn();
+    const deps = correctionDependencies({
+      clearPageActionCheckpoint: vi.fn(async () => {
+        throw new Error('storage unavailable');
+      }),
+      logger: { error: vi.fn(), warn },
+    });
+
+    expect(
+      handleRunMessage(
+        {
+          action: 'resumeActCorrection',
+          checkpointRunId: 'mission-1',
+          instruction: 'Find Brisbane only',
+        },
+        {},
+        deps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(1);
+    expect(deps.sendResponse).toHaveBeenCalledWith(
+      expect.objectContaining({ success: true, resumed: true, runId: 'new-run' })
+    );
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/Could not clear corrected Act task/));
   });
 });
 

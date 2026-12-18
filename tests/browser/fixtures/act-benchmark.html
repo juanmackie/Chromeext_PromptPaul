@@ -361,12 +361,15 @@
         confirm.addEventListener('click', () => mark('confirmed', 'ORBIT-47'));
         root.append(confirm);
       } else if (kind === 'duplicate-row-buttons') {
+        const log = [];
         for (const name of ['Alder', 'Birch', 'Cedar']) {
           const row = el('section', { className: 'row', 'data-row': name });
           const label = el('span', {}, name);
           const archive = button('Archive');
           archive.addEventListener('click', () => {
             row.dataset.archived = 'true';
+            if (log.length < 20) log.push(name);
+            root.dataset.actionLog = log.join(',');
           });
           row.append(label, archive);
           root.append(row);

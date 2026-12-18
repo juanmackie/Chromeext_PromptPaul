@@ -3,6 +3,7 @@
  * @module ChatPageAutomation
  */
 
+import { isLiveRunStatus } from '../utils/runState.js';
 import { selectActRecoveryOutcome } from './ChatRunRecovery.js';
 
 const PAGE_ACTIONS_ENABLED_KEY = 'pageActionsEnabled';
@@ -159,8 +160,10 @@ const WAITING_LABELS = {
  * @param {HTMLElement|null} chatArea
  * @param {object} event
  * @param {string} [runId]
- * @param {object} [handlers] - { onResumeMission(missionRunId) } for a mission
- *   the run left behind; the click is the user's explicit choice to continue.
+ * @param {object} [handlers] - { onResumeMission(missionRunId), onStop(runId),
+ *   onChangeTask(runId) }. onResumeMission continues a mission the run left
+ *   behind; onStop stops the current run; onChangeTask pauses it so the user
+ *   can edit the instruction. Clicks are the user's explicit choice.
  * @returns {HTMLElement|null}
  */
 export function updatePageTaskProgress(chatArea, event = {}, runId = '', handlers = {}) {
@@ -190,6 +193,35 @@ export function updatePageTaskProgress(chatArea, event = {}, runId = '', handler
     waiting.className = 'page-task-progress-waiting';
     card.appendChild(waiting);
 
+    const controls = document.createElement('div');
+    controls.className = 'page-task-progress-controls';
+    const stopButton = document.createElement('button');
+    stopButton.type = 'button';
+    stopButton.className = 'btn btn-outline-danger btn-sm page-task-progress-stop';
+    stopButton.textContent = 'Stop';
+    stopButton.title = 'Stop this task';
+    stopButton.addEventListener('click', () => {
+      const current = card._pageTaskProgressHandlers || {};
+      stopButton.disabled = true;
+      changeTaskButton.disabled = true;
+      if (typeof current.onStop === 'function') current.onStop(runKey);
+    });
+    const changeTaskButton = document.createElement('button');
+    changeTaskButton.type = 'button';
+    changeTaskButton.className = 'btn btn-outline-primary btn-sm page-task-progress-change-task';
+    changeTaskButton.textContent = 'Change task';
+    changeTaskButton.title =
+      'Stop this task and edit the instruction before sending a corrected task';
+    changeTaskButton.addEventListener('click', () => {
+      const current = card._pageTaskProgressHandlers || {};
+      stopButton.disabled = true;
+      changeTaskButton.disabled = true;
+      if (typeof current.onChangeTask === 'function') current.onChangeTask(runKey);
+    });
+    controls.appendChild(stopButton);
+    controls.appendChild(changeTaskButton);
+    card.appendChild(controls);
+
     const receipt = document.createElement('p');
     receipt.className = 'page-task-progress-receipt';
     card.appendChild(receipt);
@@ -217,6 +249,9 @@ export function updatePageTaskProgress(chatArea, event = {}, runId = '', handler
 
   const status = card.querySelector('.page-task-progress-status');
   const waiting = card.querySelector('.page-task-progress-waiting');
+  const controls = card.querySelector('.page-task-progress-controls');
+  const stopButton = card.querySelector('.page-task-progress-stop');
+  const changeTaskButton = card.querySelector('.page-task-progress-change-task');
   const receipt = card.querySelector('.page-task-progress-receipt');
   const outcome = card.querySelector('.page-task-progress-outcome');
   const steps = card.querySelector('.page-task-progress-steps');
@@ -243,6 +278,20 @@ export function updatePageTaskProgress(chatArea, event = {}, runId = '', handler
       ? `⏳ ${WAITING_LABELS[event.waiting] || event.waiting}`
       : '';
     waiting.hidden = !event.waiting;
+  }
+
+  // Run controls: Stop and Change task stay available only while the run is
+  // live, and only when their handler exists. Reads the latest handlers object
+  // stored on the card so replay and live updates share one controls row.
+  card._pageTaskProgressHandlers = handlers || {};
+  if (controls) {
+    const current = card._pageTaskProgressHandlers;
+    const canStop = typeof current.onStop === 'function';
+    const canChangeTask = typeof current.onChangeTask === 'function';
+    const showControls = isLiveRunStatus(event.status) && (canStop || canChangeTask);
+    controls.hidden = !showControls;
+    if (stopButton) stopButton.disabled = !showControls || !canStop;
+    if (changeTaskButton) changeTaskButton.disabled = !showControls || !canChangeTask;
   }
 
   // Plain-language delivery for the current action. A verified single action is

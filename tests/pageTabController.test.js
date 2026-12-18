@@ -133,6 +133,45 @@ describe('PageTabController', () => {
     expect(chrome.tabs.update).not.toHaveBeenCalled();
   });
 
+  it('refuses tab mutations once the run signal is aborted', async () => {
+    await controller.execute('run-1', 'page_open_tab', {
+      url: 'https://other.example/path',
+      background: true,
+    });
+    chrome.tabs.update.mockClear();
+    chrome.tabs.create.mockClear();
+    chrome.tabs.remove.mockClear();
+    chrome.tabs.goBack = vi.fn();
+    const aborted = new AbortController();
+    aborted.abort();
+    const signal = aborted.signal;
+
+    await expect(
+      controller.execute('run-1', 'page_navigate_tab', {
+        tabId: 1,
+        url: 'https://example.com/next',
+        signal,
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(
+      controller.execute('run-1', 'page_open_tab', {
+        url: 'https://other.example/next',
+        background: true,
+        signal,
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(
+      controller.execute('run-1', 'page_go_back', { tabId: 1, signal })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(
+      controller.execute('run-1', 'page_close_tab', { tabId: 2, signal })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(chrome.tabs.update).not.toHaveBeenCalled();
+    expect(chrome.tabs.create).not.toHaveBeenCalled();
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
+    expect(chrome.tabs.goBack).not.toHaveBeenCalled();
+  });
+
   it('returns owned tab IDs for run cleanup', async () => {
     await controller.execute('run-1', 'page_open_tab', {
       url: 'https://other.example/path',

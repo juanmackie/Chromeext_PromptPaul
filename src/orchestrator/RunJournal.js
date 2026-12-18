@@ -226,7 +226,7 @@ export class RunJournal {
                     0,
                     64
                   ),
-                  evidence: 'unknown_delivery_after_worker_restart',
+                  evidence: 'unknown_delivery_after_restart_or_task_change',
                 }
               : null,
           }

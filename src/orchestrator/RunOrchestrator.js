@@ -322,7 +322,7 @@ class RunOrchestrator {
       ? {
           actionName: String(checkpoint.actionName || '').slice(0, 64),
           toolCallId: String(checkpoint.toolCallId || '').slice(0, 128),
-          evidence: 'unknown_delivery_after_worker_restart',
+          evidence: 'unknown_delivery_after_restart_or_task_change',
           savedAt: Number(checkpoint.savedAt) || null,
         }
       : null;
@@ -333,6 +333,9 @@ class RunOrchestrator {
     await savePageActionCheckpoint({
       ...checkpoint,
       runId: run.id,
+      // The successor can be a corrected task: keep the instruction the run
+      // will actually execute if the worker restarts before its first save.
+      instruction: this._getPageActionInstruction(run) || checkpoint.instruction,
       status: 'in_flight',
       outcome: null,
       savedAt: Date.now(),
@@ -2371,8 +2374,8 @@ class RunOrchestrator {
     if (!mind2webEval && run.pageActions?.recoveryCheckpoint) {
       const checkpoint = run.pageActions.recoveryCheckpoint;
       parts.push(
-        'ACT RECOVERY: This run was explicitly resumed after the worker restarted while a page ' +
-          `action (${checkpoint.actionName || 'unknown'}) had uncertain delivery. ` +
+        'ACT RECOVERY: This run continues an Act task where an earlier page action ' +
+          `(${checkpoint.actionName || 'unknown'}) had uncertain delivery. ` +
           'Do not repeat that action automatically. Call page_get_state first, compare the current ' +
           'state with the user goal, and ask for approval again before any state-changing action.'
       );

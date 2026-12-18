@@ -38,14 +38,14 @@
     },
     "dompurify": {
       "npmPackage": "dompurify",
-      "version": "3.4.17",
+      "version": "3.5.1",
       "license": "(MPL-2.0 OR Apache-2.0)",
       "source": "https://registry.npmjs.org/",
       "assets": [
         {
           "source": "node_modules/dompurify/dist/purify.min.js",
           "file": "libs/dompurify.min.js",
-          "sha256": "cd37898f9782adf54820c413191b5691803f0f137c799d6edcfd38523b4c2c31",
+          "sha256": "a13be6d8a4a810f42894a3112b219d642e403146100afee22d923a0ae9476d64",
           "kind": "bundle"
         },
         {

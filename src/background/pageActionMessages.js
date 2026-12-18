@@ -237,5 +237,31 @@ export function handlePageActionMessage(request, sender, dependencies) {
     return true;
   }
 
+  if (request.action === 'pauseActRunForChange') {
+    if (!extensionPageSender) {
+      return rejectUnauthorizedMessage(
+        sendResponse,
+        'Act task changes must come from Prompt Paul.'
+      );
+    }
+    if (!runOrchestrator.activeRuns?.has(request.runId)) {
+      sendResponse({
+        success: false,
+        expired: true,
+        error: 'This Act task is no longer running.',
+      });
+      return true;
+    }
+    if (!isAuthorizedRunRequest(request, sender)) {
+      sendResponse({ success: false, error: 'Act task change is not authorized.' });
+      return true;
+    }
+    runOrchestrator
+      .pauseActRunForChange(request.runId)
+      .then((result) => sendResponse(result))
+      .catch((error) => sendResponse({ success: false, error: error.message }));
+    return true;
+  }
+
   return null;
 }

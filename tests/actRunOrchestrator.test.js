@@ -63,6 +63,14 @@ describe('RunOrchestrator page actions', () => {
     return { id, function: { name, arguments: JSON.stringify(args) } };
   }
 
+  async function waitForEvent(events, type) {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      if (events.some((event) => event.type === type)) return;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    throw new Error(`Timed out waiting for ${type}`);
+  }
+
   it('continues unresolved checklist work before locking tools for final verification', async () => {
     const run = {
       id: 'planner-resume-run',
@@ -1482,6 +1490,612 @@ describe('RunOrchestrator page actions', () => {
     expect(events.indexOf(progressEvents.at(-1))).toBeLessThan(terminalIndex);
     expect(orch.activeRuns.has(runId)).toBe(false);
     expect(await listPageActionCheckpoints()).toMatchObject([{ runId, status: 'paused' }]);
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('reports an expired pause for a missing or disabled Act run', async () => {
+    resetPageActionCheckpointsForTests();
+    const orch = new RunOrchestrator(createStubSkillManager());
+    expect(await orch.pauseActRunForChange('missing-run')).toEqual({
+      success: false,
+      expired: true,
+      error: 'This Act task is no longer running.',
+    });
+    const runId = await orch.startRun({
+      pageActions: false,
+      sourceTabId: 7,
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Summarize this page' }],
+    });
+    expect(await orch.pauseActRunForChange(runId)).toEqual({
+      success: false,
+      expired: true,
+      error: 'This Act task is no longer running.',
+    });
+    expect(orch.activeRuns.has(runId)).toBe(true);
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('pauses an active run into a resumable checkpoint preserving work and instruction', async () => {
+    resetPageActionCheckpointsForTests();
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) => {
+        if (actionName === 'clearPageActionSession') return { success: true };
+        return { success: true, snapshot: makeSnapshot() };
+      },
+    });
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Archive Cedar' }],
+    });
+    const run = orch.activeRuns.get(runId);
+    run.pageActions.documentUrl = 'https://example.test/queue';
+    run.pageActions.budgets = { observation: 7, navigation: 3, mutation: 1 };
+    run.pageActions.planner = {
+      active: true,
+      originalInstruction: 'Archive Cedar',
+      currentSubGoalIndex: 0,
+      replanCount: 1,
+      subGoals: [
+        { description: 'Archive Cedar', status: 'in_progress' },
+        { description: 'Verify archived state', status: 'pending' },
+      ],
+    };
+
+    const result = await orch.pauseActRunForChange(runId);
+
+    expect(result).toEqual({ success: true, checkpointRunId: runId, instruction: 'Archive Cedar' });
+    await waitForEvent(events, 'aborted');
+    expect(orch.activeRuns.has(runId)).toBe(false);
+    expect(run.abortController.signal.aborted).toBe(true);
+    expect(await getPageActionCheckpoint(runId)).toMatchObject({
+      runId,
+      sourceTabId: 7,
+      targetTabId: 7,
+      sourceTabOrigin: 'https://example.test',
+      profileId: 'default',
+      provider: 'api',
+      instruction: 'Archive Cedar',
+      status: 'paused',
+      budgets: { observation: 7, navigation: 3, mutation: 1 },
+      planner: {
+        active: true,
+        currentSubGoalIndex: 0,
+        replanCount: 1,
+        subGoals: [
+          { description: 'Archive Cedar', status: 'in_progress' },
+          { description: 'Verify archived state', status: 'pending' },
+        ],
+      },
+      receipt: null,
+    });
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('marks pause uncertainty for an in-flight action and preserves its action identity', async () => {
+    resetPageActionCheckpointsForTests();
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) => {
+        if (actionName === 'clearPageActionSession') return { success: true };
+        return { success: true, snapshot: makeSnapshot() };
+      },
+    });
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Archive Cedar' }],
+    });
+    const run = orch.activeRuns.get(runId);
+    run.pageActions.currentActivityAction = 'page_click';
+    run.pageActions.inFlightAction = { actionName: 'page_click', toolCallId: 'call-old' };
+
+    const result = await orch.pauseActRunForChange(runId);
+
+    expect(result.success).toBe(true);
+    await waitForEvent(events, 'aborted');
+    expect(run.pageActions.recoveryCheckpoint).toMatchObject({
+      actionName: 'page_click',
+      toolCallId: 'call-old',
+      evidence: 'paused_during_action',
+      savedAt: expect.any(Number),
+    });
+    expect(run.pageActions.lastActionReceipt).toEqual({
+      disposition: 'in_flight',
+      evidence: { kind: 'paused_during_action' },
+    });
+    expect(run.pageActions.reverifiedAfterUnverified).toBe(false);
+    expect(await getPageActionCheckpoint(runId)).toMatchObject({
+      runId,
+      status: 'paused',
+      actionName: 'page_click',
+      toolCallId: 'call-old',
+      receipt: { disposition: 'in_flight' },
+    });
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('pauses immediately while a mutation is still pending and keeps it uncertain', async () => {
+    resetPageActionCheckpointsForTests();
+    let releaseClick;
+    let clickStarted;
+    const started = new Promise((resolve) => {
+      clickStarted = resolve;
+    });
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionPolicyProvider: async () => true,
+      pageActionExecutor: async (_tabId, actionName) => {
+        if (actionName === 'clearPageActionSession') return { success: true };
+        if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
+        if (actionName === 'page_click') {
+          clickStarted();
+          return new Promise((resolve) => {
+            releaseClick = resolve;
+          });
+        }
+        return { success: true };
+      },
+    });
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    orch._requestPageActionConfirmation = async () => true;
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Archive Cedar' }],
+    });
+    await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
+    const pendingClick = orch
+      .executeTool(
+        runId,
+        makeCall('click-in-flight', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
+      )
+      .then(
+        () => null,
+        (error) => error
+      );
+    await started;
+
+    const paused = await Promise.race([
+      orch.pauseActRunForChange(runId),
+      new Promise((resolve) => setTimeout(() => resolve({ timeout: true }), 500)),
+    ]);
+
+    expect(paused).toEqual({ success: true, checkpointRunId: runId, instruction: 'Archive Cedar' });
+    await waitForEvent(events, 'aborted');
+    expect(orch.activeRuns.has(runId)).toBe(false);
+    expect(await getPageActionCheckpoint(runId)).toMatchObject({
+      runId,
+      status: 'paused',
+      actionName: 'page_click',
+      toolCallId: 'click-in-flight',
+      receipt: { disposition: 'in_flight' },
+    });
+    releaseClick({ success: true, snapshot: makeSnapshot() });
+    await pendingClick;
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('does not dispatch a tab mutation when pause lands during pre-dispatch persistence', async () => {
+    resetPageActionCheckpointsForTests();
+    const tabCalls = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionPolicyProvider: async () => true,
+      pageActionDocumentProvider: async () => ({ url: 'https://example.test/form' }),
+      pageActionExecutor: async (_tabId, actionName) =>
+        actionName === 'page_get_state'
+          ? { success: true, snapshot: makeSnapshot() }
+          : { success: true },
+      pageTabExecutor: async (_runId, actionName, args) => {
+        tabCalls.push({ actionName, args });
+        return {
+          ready: true,
+          openedTabId: 9,
+          targetTabId: 9,
+          tab: { tabId: 9, url: args.url },
+        };
+      },
+    });
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Open reports.example for me.' }],
+    });
+    await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
+    const originalSave = orch._savePageActionCheckpoint.bind(orch);
+    orch._savePageActionCheckpoint = async (run, actionName, toolCall, actionHash) => {
+      await originalSave(run, actionName, toolCall, actionHash);
+      if (actionName === 'page_open_tab') await orch.pauseActRunForChange(run.id);
+    };
+
+    await expect(
+      orch.executeTool(
+        runId,
+        makeCall('open-after-pause', 'page_open_tab', {
+          url: 'https://reports.example/daily',
+        })
+      )
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(tabCalls).toEqual([]);
+    await waitForEvent(events, 'aborted');
+    expect(orch.activeRuns.has(runId)).toBe(false);
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('clears in-flight tracking when a mutation fails before dispatch', async () => {
+    resetPageActionCheckpointsForTests();
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionPolicyProvider: async () => true,
+      pageActionExecutor: async (_tabId, actionName) => {
+        if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
+        const error = new Error('The target is covered.');
+        error.code = 'PAGE_ACTION_TARGET_OCCLUDED';
+        error.preDispatch = true;
+        error.occluder = { tag: 'div', text: 'Overlay' };
+        throw error;
+      },
+    });
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    orch._requestPageActionConfirmation = async () => true;
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Archive Cedar' }],
+    });
+    await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
+    const result = await orch.executeTool(
+      runId,
+      makeCall('covered-click', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
+    );
+
+    expect(result.result.error).toBe('PAGE_ACTION_TARGET_OCCLUDED');
+    const run = orch.activeRuns.get(runId);
+    expect(run.pageActions.inFlightAction).toBeNull();
+    await orch.pauseActRunForChange(runId);
+    await waitForEvent(events, 'aborted');
+    expect(run.pageActions.recoveryCheckpoint).toBe(null);
+    expect(await getPageActionCheckpoint(runId)).toMatchObject({
+      runId,
+      status: 'paused',
+      receipt: null,
+    });
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('settles handled tab-action failures as not_delivered without stale in-flight tracking', async () => {
+    const cases = [
+      {
+        executor: async () => ({
+          ready: false,
+          tabError: { code: 'PAGE_ACTION_TAB_UNAVAILABLE', message: 'not ready' },
+        }),
+        expectedError: 'PAGE_TAB_UNAVAILABLE',
+      },
+      {
+        executor: async () => {
+          const error = new Error('Tab is not owned by this run.');
+          error.code = 'PAGE_TAB_NOT_OWNED';
+          throw error;
+        },
+        expectedError: 'PAGE_TAB_NOT_OWNED',
+      },
+    ];
+    for (const scenario of cases) {
+      resetPageActionCheckpointsForTests();
+      const events = [];
+      const orch = new RunOrchestrator(createStubSkillManager(), {
+        pageActionPolicyProvider: async () => true,
+        pageActionExecutor: async (_tabId, actionName) =>
+          actionName === 'page_get_state'
+            ? { success: true, snapshot: makeSnapshot() }
+            : { success: true },
+        pageTabExecutor: scenario.executor,
+      });
+      orch._emitEvent = (_runId, event) => events.push(event);
+      const runId = await orch.startRun({
+        pageActions: true,
+        sourceTabId: 7,
+        profileId: 'default',
+        provider: 'api',
+        tool_choice: 'auto',
+        messages: [{ role: 'user', content: 'Switch to that tab.' }],
+      });
+      await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
+      const result = await orch.executeTool(
+        runId,
+        makeCall('switch-1', 'page_switch_tab', { tabId: 9 })
+      );
+
+      expect(result.result.error).toBe(scenario.expectedError);
+      const run = orch.activeRuns.get(runId);
+      expect(run.pageActions.inFlightAction).toBeNull();
+      expect(run.pageActions.lastActionReceipt?.disposition).toBe('not_delivered');
+      // The pre-dispatch checkpoint write is settled (cleared) before pause,
+      // never left in_flight.
+      expect(await getPageActionCheckpoint(runId)).toBe(null);
+      await orch.pauseActRunForChange(runId);
+      await waitForEvent(events, 'aborted');
+      expect(run.pageActions.recoveryCheckpoint).toBe(null);
+      const pausedCheckpoint = await getPageActionCheckpoint(runId);
+      expect(pausedCheckpoint).toMatchObject({ runId, status: 'paused' });
+      expect(pausedCheckpoint.receipt?.disposition).not.toBe('in_flight');
+      expect(pausedCheckpoint.receipt?.disposition).not.toBe('delivered_unverified');
+    }
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('keeps the start-time origin when a pause happens before any snapshot', async () => {
+    resetPageActionCheckpointsForTests();
+    const orch = new RunOrchestrator(createStubSkillManager());
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      sourceTabOrigin: 'https://example.test:8443',
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Archive Cedar' }],
+    });
+    const run = orch.activeRuns.get(runId);
+    expect(run.pageActions.snapshot).toBe(null);
+    expect(run.pageActions.documentUrl).toBe(null);
+
+    const result = await orch.pauseActRunForChange(runId);
+
+    expect(result).toEqual({ success: true, checkpointRunId: runId, instruction: 'Archive Cedar' });
+    await waitForEvent(events, 'aborted');
+    expect(await getPageActionCheckpoint(runId)).toMatchObject({
+      runId,
+      status: 'paused',
+      sourceTabOrigin: 'https://example.test:8443',
+    });
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('marks pause uncertainty for an unverified live receipt', async () => {
+    resetPageActionCheckpointsForTests();
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) => {
+        if (actionName === 'clearPageActionSession') return { success: true };
+        return { success: true, snapshot: makeSnapshot() };
+      },
+    });
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Fill the form' }],
+    });
+    const run = orch.activeRuns.get(runId);
+    run.pageActions.lastActionReceipt = {
+      disposition: 'delivered_unverified',
+      evidence: { kind: 'snapshot_changed' },
+    };
+    run.pageActions.reverifiedAfterUnverified = false;
+    run.pageActions.currentActivityAction = 'page_input';
+
+    const result = await orch.pauseActRunForChange(runId);
+
+    expect(result.success).toBe(true);
+    await waitForEvent(events, 'aborted');
+    expect(run.pageActions.recoveryCheckpoint).toMatchObject({
+      actionName: 'page_input',
+      toolCallId: '',
+      evidence: 'paused_during_action',
+    });
+    expect(await getPageActionCheckpoint(runId)).toMatchObject({
+      runId,
+      status: 'paused',
+      actionName: 'page_input',
+      toolCallId: '',
+      receipt: { disposition: 'in_flight' },
+    });
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('does not mark pause uncertainty after a verified inspection', async () => {
+    resetPageActionCheckpointsForTests();
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) => {
+        if (actionName === 'clearPageActionSession') return { success: true };
+        return { success: true, snapshot: makeSnapshot() };
+      },
+    });
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Archive Cedar' }],
+    });
+    const run = orch.activeRuns.get(runId);
+    run.pageActions.lastActionReceipt = {
+      disposition: 'delivered_unverified',
+      evidence: { kind: 'snapshot_changed' },
+    };
+    run.pageActions.reverifiedAfterUnverified = false;
+
+    await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
+    expect(run.pageActions.reverifiedAfterUnverified).toBe(true);
+    expect(run.pageActions.recoveryCheckpoint).toBe(null);
+
+    const result = await orch.pauseActRunForChange(runId);
+
+    expect(result.success).toBe(true);
+    await waitForEvent(events, 'aborted');
+    expect(run.pageActions.recoveryCheckpoint).toBe(null);
+    expect(await getPageActionCheckpoint(runId)).toMatchObject({
+      runId,
+      status: 'paused',
+      actionName: '',
+      receipt: null,
+    });
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('pause aborts a run waiting for approval and invalidates the old confirmation', async () => {
+    resetPageActionCheckpointsForTests();
+    const calls = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) => {
+        calls.push(actionName);
+        if (actionName === 'clearPageActionSession') return { success: true };
+        return { success: true, snapshot: makeSnapshot() };
+      },
+    });
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Archive Cedar' }],
+    });
+    await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
+
+    const actionOutcome = orch
+      .executeTool(
+        runId,
+        makeCall('click-1', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
+      )
+      .then(
+        () => null,
+        (error) => error
+      );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const confirmation = events.find((event) => event.type === 'page_action_confirmation');
+    expect(confirmation).toBeTruthy();
+    expect(calls).not.toContain('page_click');
+
+    const result = await orch.pauseActRunForChange(runId);
+
+    expect(result).toEqual({ success: true, checkpointRunId: runId, instruction: 'Archive Cedar' });
+    const actionError = await actionOutcome;
+    expect(actionError?.name).toBe('AbortError');
+    expect(orch.resolvePageActionDecision(runId, confirmation.confirmationId, true)).toBe(false);
+    await waitForEvent(events, 'aborted');
+    expect(orch.activeRuns.has(runId)).toBe(false);
+    expect(await getPageActionCheckpoint(runId)).toMatchObject({ runId, status: 'paused' });
+
+    // A late tool call or approval decision after termination has no effect.
+    const lateResult = await orch.executeTool(
+      runId,
+      makeCall('click-late', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
+    );
+    expect(lateResult.result.error).toBe('PAGE_ACTIONS_DISABLED');
+    expect(calls).not.toContain('page_click');
+    expect(orch.resolvePageActionDecision(runId, confirmation.confirmationId, true)).toBe(false);
+    resetPageActionCheckpointsForTests();
+  });
+
+  it('restores consumed budgets and uncertain recovery from a paused checkpoint with a fresh planner', async () => {
+    resetPageActionCheckpointsForTests();
+    await savePageActionCheckpoint({
+      runId: 'prior-run',
+      status: 'paused',
+      sourceTabId: 7,
+      targetTabId: 7,
+      sourceTabOrigin: 'https://example.test/queue',
+      profileId: 'default',
+      provider: 'api',
+      instruction: 'Archive Cedar',
+      actionName: 'page_click',
+      toolCallId: 'call-old',
+      budgets: { observation: 4, navigation: 2, mutation: 1 },
+      planner: {
+        active: true,
+        currentSubGoalIndex: 1,
+        replanCount: 2,
+        subGoals: [
+          { description: 'Archive Cedar', status: 'completed' },
+          { description: 'Verify Cedar archived', status: 'in_progress' },
+          { description: 'Report result', status: 'pending' },
+        ],
+      },
+      receipt: { disposition: 'in_flight', evidence: { kind: 'paused_during_action' } },
+    });
+    const pausedCheckpoint = await getPageActionCheckpoint('prior-run');
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) => {
+        if (actionName === 'clearPageActionSession') return { success: true };
+        return { success: true, snapshot: makeSnapshot() };
+      },
+    });
+    orch._emitEvent = () => {};
+
+    const successorId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      profileId: 'default',
+      provider: 'api',
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Brisbane only, skip anything fixed since' }],
+      actCheckpoint: { ...pausedCheckpoint, planner: null },
+    });
+    const successor = orch.activeRuns.get(successorId);
+
+    expect(successor.pageActions.budgets).toEqual({ observation: 4, navigation: 2, mutation: 1 });
+    expect(successor.pageActions.actions).toBe(7);
+    expect(successor.pageActions.snapshot).toBe(null);
+    expect(successor.pageActions.documentUrl).toBe(null);
+    expect(successor.pageActions.lastActionReceipt).toBe(null);
+    expect(successor.pageActions.reverifiedAfterUnverified).toBe(false);
+    expect(successor.pageActions.recoveryCheckpoint).toEqual({
+      actionName: 'page_click',
+      toolCallId: 'call-old',
+      evidence: 'unknown_delivery_after_restart_or_task_change',
+      savedAt: expect.any(Number),
+    });
+    expect(successor.pageActions.planner).toMatchObject({
+      active: false,
+      originalInstruction: 'Brisbane only, skip anything fixed since',
+      subGoals: [],
+    });
+    expect(await getPageActionCheckpoint(successorId)).toMatchObject({
+      runId: successorId,
+      status: 'in_flight',
+      instruction: 'Brisbane only, skip anything fixed since',
+      sourceTabId: 7,
+      sourceTabOrigin: 'https://example.test',
+      budgets: { observation: 4, navigation: 2, mutation: 1 },
+      planner: null,
+      receipt: { disposition: 'in_flight' },
+      outcome: null,
+    });
+    expect(await getPageActionCheckpoint('prior-run')).toBe(null);
     resetPageActionCheckpointsForTests();
   });
 });

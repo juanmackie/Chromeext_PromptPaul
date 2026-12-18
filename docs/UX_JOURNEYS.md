@@ -156,20 +156,39 @@ Steps:
 6. Press Stop during approval or execution; the card disables, the run ends, the
    highlight is removed, and the next run starts cleanly. The **Act** toggle stays
    enabled for the session until you turn it off or the browser session ends.
-7. When Prompt Paul shows a **Manual step needed** card for a safe user-only
+7. While an Act run is active, confirm the progress card shows **Change task**
+   beside **Stop**. Choose **Change task**: the old run stops immediately
+   (pending approvals invalidate, the approval card disables, late responses are
+   ignored), a correction strip with **Cancel** appears, and the composer is
+   prefilled with the original instruction. Edit the instruction and confirm no
+   provider request is sent while editing; **Cancel** clears the strip and input
+   and leaves the task stopped. Send explicitly: one successor run starts via
+   the existing run lifecycle on the same page, origin, and scope with the same
+   permitted policy and remaining Act budgets, re-inspects the page fresh
+   (`page_get_state`), builds its checklist from the corrected instruction,
+   carries any possibly-landed earlier action as uncertain and never replays it,
+   and keeps existing high-risk confirmations. A stale reply or stale approval
+   decision produces no page writes, and a disconnected provider shows the
+   stopped/error state with an explicit **Retry** rather than writing or
+   retrying automatically. Compare with the old Stop → Edit → resend flow:
+   Change task prefills in one click while the old turn settles, sends no idle
+   provider request during editing, and keeps approvals and scope no weaker.
+   The unsupported/unknown model warning is unchanged, and ordinary chat with
+   Act off stays independent.
+8. When Prompt Paul shows a **Manual step needed** card for a safe user-only
    step, complete the visible consent or sign-in handoff in the active tab
    without sending secrets to chat, then choose **Resume**. Confirm that the old
    snapshot is invalidated and the run performs a fresh inspection before acting.
-8. After a mutation, check the activity result: `delivered_verified` includes
+9. After a mutation, check the activity result: `delivered_verified` includes
    bounded postcondition evidence; `delivered_unverified` stops repeat attempts
    until a fresh inspection; `not_delivered` reports that no supported effect was
    observed. Successful non-navigation mutations may also show bounded
    selector-free scope/diff evidence.
-9. Restart the extension worker during an in-flight mutation. Confirm the
-   recovery card does not resume automatically, warns that delivery is
-   uncertain, and offers **Resume Act** only as an explicit user action. Resume
-   starts a fresh run and performs `page_get_state` before any mutation.
-10. For a multi-step task, verify `page_update_plan` renders one active step.
+10. Restart the extension worker during an in-flight mutation. Confirm the
+    recovery card does not resume automatically, warns that delivery is
+    uncertain, and offers **Resume Act** only as an explicit user action. Resume
+    starts a fresh run and performs `page_get_state` before any mutation.
+11. For a multi-step task, verify `page_update_plan` renders one active step.
     Notes do not mark it complete, and planning does not suppress approvals.
     A simple one-step read must not invent unfinished work. At the end, check
     the runtime task outcome (`done`, `blocked`, `failed`) separately from the
@@ -177,7 +196,8 @@ Steps:
 
 Verification: axes 1 (no secret/action leakage), 3 (approval card themes), 4
 (snapshot refresh, session approval, manual intervention, receipts, checkpoint
-resume, and abort cleanup), 5 (Act-off parity and trusted-mode limits).
+resume, task correction handoff, and abort cleanup), 5 (Act-off parity and
+trusted-mode limits).
 
 ## Options surface checks
 

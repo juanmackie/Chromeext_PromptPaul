@@ -611,6 +611,11 @@ async function fetchMediaAsBase64(url) {
 const pageActionReadinessCache = createPageActionReadinessCache({ ttlMs: 60_000, maxEntries: 32 });
 const extractionDependencyPromises = new Map();
 const dynamicNotchScriptId = 'prompt-paul-notch';
+const notchScripts = [
+  'content_script_diagnostics.js',
+  'content_script_act_feedback.js',
+  'content_script_notch.js',
+];
 const actFeedbackInjectionPromises = new Map();
 const notchActMessageQueues = new Map();
 let dynamicNotchSyncQueue = Promise.resolve();
@@ -650,7 +655,7 @@ const injectNotchIntoOpenTabs = async () => {
             chrome.scripting.executeScript(
               {
                 target: { tabId: tab.id },
-                files: ['content_script_diagnostics.js', 'content_script_notch.js'],
+                files: notchScripts,
               },
               () => {
                 void chrome.runtime.lastError;
@@ -698,11 +703,15 @@ const syncDynamicNotchScript = () => {
             {
               id: dynamicNotchScriptId,
               matches: ['<all_urls>'],
-              js: ['content_script_diagnostics.js', 'content_script_notch.js'],
+              js: notchScripts,
               allFrames: false,
               runAt: 'document_idle',
               persistAcrossSessions: true,
             },
+          ]);
+        } else if (!registered[0].js.includes('content_script_act_feedback.js')) {
+          await chrome.scripting.updateContentScripts([
+            { id: dynamicNotchScriptId, js: notchScripts },
           ]);
         }
         await injectNotchIntoOpenTabs();

@@ -129,6 +129,7 @@ describe('ChatPageAutomation run-card reuse', () => {
       this.clientHeight = 0;
       this.textContent = '';
       this.querySelectorAllCalls = 0;
+      this.listeners = {};
     }
 
     appendChild(child) {
@@ -162,8 +163,13 @@ describe('ChatPageAutomation run-card reuse', () => {
     querySelector(selector) {
       const className = selector.startsWith('.') ? selector.slice(1) : '';
       for (const child of this.children) {
-        if (child.className === className) return child;
-        const nested = child.querySelector(selector);
+        if (
+          String(child.className || '')
+            .split(/\s+/)
+            .includes(className)
+        )
+          return child;
+        const nested = child.querySelector?.(selector);
         if (nested) return nested;
       }
       return null;
@@ -171,6 +177,14 @@ describe('ChatPageAutomation run-card reuse', () => {
 
     setAttribute(name, value) {
       this.attributes[name] = value;
+    }
+
+    addEventListener(type, handler) {
+      (this.listeners[type] = this.listeners[type] || []).push(handler);
+    }
+
+    click() {
+      (this.listeners.click || []).forEach((handler) => handler());
     }
 
     get childElementCount() {
@@ -205,6 +219,110 @@ describe('ChatPageAutomation run-card reuse', () => {
       if (originalDocument === undefined) delete globalThis.document;
       else globalThis.document = originalDocument;
     }
+  });
+
+  function withCardDocument(run) {
+    const originalDocument = globalThis.document;
+    globalThis.document = {
+      createElement: (tag) => new CardElement(tag),
+      createTextNode: (text) => ({ textContent: text, parentElement: null }),
+    };
+    try {
+      run();
+    } finally {
+      if (originalDocument === undefined) delete globalThis.document;
+      else globalThis.document = originalDocument;
+    }
+  }
+
+  it('shows Stop and Change task for a live progress event and calls each handler with the run id', () => {
+    withCardDocument(() => {
+      const chatArea = new CardElement('main');
+      const onStop = vi.fn();
+      const onChangeTask = vi.fn();
+      const card = updatePageTaskProgress(
+        chatArea,
+        { runId: 'run-live', status: 'running', currentAction: 'page_click' },
+        'run-live',
+        { onStop, onChangeTask }
+      );
+      const controls = card.querySelector('.page-task-progress-controls');
+      const stop = card.querySelector('.page-task-progress-stop');
+      const changeTask = card.querySelector('.page-task-progress-change-task');
+      expect(controls.hidden).toBe(false);
+      expect(stop.textContent).toBe('Stop');
+      expect(changeTask.textContent).toBe('Change task');
+      expect(stop.disabled).toBe(false);
+      expect(changeTask.disabled).toBe(false);
+
+      stop.click();
+      expect(onStop).toHaveBeenCalledWith('run-live');
+      expect(stop.disabled).toBe(true);
+      expect(changeTask.disabled).toBe(true);
+
+      const nextStop = vi.fn();
+      const nextChange = vi.fn();
+      updatePageTaskProgress(
+        chatArea,
+        { runId: 'run-live', status: 'executing_tool', currentAction: 'page_click' },
+        'run-live',
+        { onStop: nextStop, onChangeTask: nextChange }
+      );
+      expect(card.querySelector('.page-task-progress-stop')).toBe(stop);
+      expect(stop.disabled).toBe(false);
+      expect(changeTask.disabled).toBe(false);
+      changeTask.click();
+      expect(nextChange).toHaveBeenCalledWith('run-live');
+      expect(nextStop).not.toHaveBeenCalled();
+      expect(stop.disabled).toBe(true);
+      expect(changeTask.disabled).toBe(true);
+    });
+  });
+
+  it('hides and disables progress controls for terminal status or missing handlers', () => {
+    withCardDocument(() => {
+      const chatArea = new CardElement('main');
+      const handlers = { onStop: vi.fn(), onChangeTask: vi.fn() };
+      const card = updatePageTaskProgress(
+        chatArea,
+        { runId: 'run-controls', status: 'running' },
+        'run-controls',
+        handlers
+      );
+      const controls = card.querySelector('.page-task-progress-controls');
+      const stop = card.querySelector('.page-task-progress-stop');
+      const changeTask = card.querySelector('.page-task-progress-change-task');
+      expect(controls.hidden).toBe(false);
+
+      updatePageTaskProgress(
+        chatArea,
+        { runId: 'run-controls', status: 'aborted' },
+        'run-controls',
+        handlers
+      );
+      expect(controls.hidden).toBe(true);
+      expect(stop.disabled).toBe(true);
+      expect(changeTask.disabled).toBe(true);
+
+      const missingHandlers = updatePageTaskProgress(
+        chatArea,
+        { runId: 'run-no-handlers', status: 'running' },
+        'run-no-handlers'
+      );
+      expect(missingHandlers.querySelector('.page-task-progress-controls').hidden).toBe(true);
+      expect(missingHandlers.querySelector('.page-task-progress-stop').disabled).toBe(true);
+      expect(missingHandlers.querySelector('.page-task-progress-change-task').disabled).toBe(true);
+
+      const partial = updatePageTaskProgress(
+        chatArea,
+        { runId: 'run-partial', status: 'ready' },
+        'run-partial',
+        { onStop: vi.fn() }
+      );
+      expect(partial.querySelector('.page-task-progress-controls').hidden).toBe(false);
+      expect(partial.querySelector('.page-task-progress-stop').disabled).toBe(false);
+      expect(partial.querySelector('.page-task-progress-change-task').disabled).toBe(true);
+    });
   });
 });
 

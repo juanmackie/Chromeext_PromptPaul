@@ -1,17 +1,10 @@
 /**
- * @fileoverview On-demand Act activity indicator for pages without the notch runtime.
+ * @fileoverview Act activity indicator shared by the optional notch and on-demand injection.
  */
 (() => {
-  if (
-    window.top !== window ||
-    window.__promptPaulActFeedbackInstalled === true ||
-    window.__promptPaulNotchRuntimeInstalled === true
-  ) {
-    return;
-  }
+  if (window.top !== window || window.__promptPaulActFeedbackInstalled === true) return;
   window.__promptPaulActFeedbackInstalled = true;
 
-  const GLOW_HOST_WINDOW_KEY = '__promptPaulActGlowHost';
   const GLOW_HOST_ATTRIBUTE = 'data-prompt-paul-act-glow';
   const GLOW_STYLE = `
     :host {
@@ -51,6 +44,14 @@
   let glowRunId = null;
   let glowExpiryTimer = null;
 
+  // The notch can mount or unmount during an active run. Only update its own
+  // shell, never a page element that happens to have the same selector.
+  let shell = null;
+  window.__promptPaulAttachActShell = (element) => {
+    shell = element;
+    shell?.setAttribute('data-act-running', String(Boolean(glowRunId)));
+  };
+
   function setActGlow(active, runId) {
     const nextRunId = String(runId || '').slice(0, 128);
     if (!active) {
@@ -58,32 +59,30 @@
       clearTimeout(glowExpiryTimer);
       glowExpiryTimer = null;
       glowHost?.remove();
-      if (window[GLOW_HOST_WINDOW_KEY] === glowHost) window[GLOW_HOST_WINDOW_KEY] = null;
+      shell?.setAttribute('data-act-running', 'false');
       glowHost = null;
       glowRunId = null;
       return;
     }
     if (!nextRunId) return;
+    shell?.setAttribute('data-act-running', 'true');
     if (!glowHost?.isConnected) {
-      glowHost = window[GLOW_HOST_WINDOW_KEY]?.isConnected ? window[GLOW_HOST_WINDOW_KEY] : null;
-    }
-    if (!glowHost) {
       glowHost = document.createElement('div');
       glowHost.setAttribute(GLOW_HOST_ATTRIBUTE, '');
       glowHost.setAttribute('aria-hidden', 'true');
       const glowShadow = glowHost.attachShadow({ mode: 'open' });
       glowShadow.innerHTML = `<style>${GLOW_STYLE}</style><div class="act-glow-frame" aria-hidden="true"></div>`;
       document.documentElement.appendChild(glowHost);
-      window[GLOW_HOST_WINDOW_KEY] = glowHost;
     }
     glowRunId = nextRunId;
     clearTimeout(glowExpiryTimer);
     glowExpiryTimer = setTimeout(() => setActGlow(false, nextRunId), 90_000);
   }
 
-  chrome.runtime.onMessage.addListener((request) => {
+  chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     if (request?.action === 'notchActRunState') {
       setActGlow(request.active === true, request.runId);
+      sendResponse?.({ received: true });
     }
   });
 })();
