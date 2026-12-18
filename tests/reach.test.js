@@ -147,6 +147,54 @@ describe('readRunUrl', () => {
     expect(run.reach.reads).toBe(2);
   });
 
+  it('coalesces concurrent reads of one URL into a single extraction', async () => {
+    const run = {};
+    let reads = 0;
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const slowRead = async (url) => {
+      reads += 1;
+      await gate;
+      return { content: `Content from ${url}`, url };
+    };
+
+    const first = readRunUrl(run, 'https://example.com/shared', slowRead);
+    const second = readRunUrl(run, 'https://example.com/shared', slowRead);
+    release();
+    const [a, b] = await Promise.all([first, second]);
+
+    expect(reads).toBe(1);
+    expect(run.reach.reads).toBe(1);
+    expect(a).toEqual(b);
+    expect(a.success).toBe(true);
+  });
+
+  it('allows a retry after a coalesced read fails', async () => {
+    const run = {};
+    let fail = true;
+    const flakyRead = async (url) => {
+      if (fail) throw new Error('unavailable');
+      return { content: 'Recovered', url };
+    };
+
+    const [first, second] = await Promise.all([
+      readRunUrl(run, 'https://example.com/flaky', flakyRead),
+      readRunUrl(run, 'https://example.com/flaky', flakyRead),
+    ]);
+
+    expect(first.result.error).toBe('READ_URL_FAILED');
+    expect(second.result.error).toBe('READ_URL_FAILED');
+    expect(run.reach.readUrls.has('https://example.com/flaky')).toBe(false);
+
+    fail = false;
+    const retried = await readRunUrl(run, 'https://example.com/flaky', flakyRead);
+    expect(retried.success).toBe(true);
+    expect(retried.result.text).toBe('Recovered');
+    expect(run.reach.reads).toBe(2);
+  });
+
   it('reports truncation from extraction metadata, not the content suffix', async () => {
     const run = {};
     const result = await readRunUrl(run, 'https://example.com/short', async (url) => ({

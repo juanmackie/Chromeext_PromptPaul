@@ -59,12 +59,20 @@ export function findMessageUrls(text) {
 
 /**
  * Return this run's read state, creating it on first use.
+ * `readUrls` holds pages that were extracted successfully; `readsInFlight`
+ * holds the promise for an extraction still running so a duplicate request
+ * joins it instead of reading the same page again.
  * @param {object} run - Active run.
- * @returns {{reads: number, readUrls: Set<string>, autoReadCompleted: boolean}}
+ * @returns {{reads: number, readUrls: Set<string>, readsInFlight: Map<string, Promise<object>>, autoReadCompleted: boolean}}
  */
 export function getReachState(run) {
   if (!run.reach) {
-    run.reach = { reads: 0, readUrls: new Set(), autoReadCompleted: false };
+    run.reach = {
+      reads: 0,
+      readUrls: new Set(),
+      readsInFlight: new Map(),
+      autoReadCompleted: false,
+    };
   }
   return run.reach;
 }
@@ -145,6 +153,12 @@ export async function readRunUrl(run, rawUrl, readPage, options = {}) {
       { url }
     );
   }
+  // A concurrent request for the same URL shares the first extraction: one
+  // network read and one budget slot, governed by the first caller's signal.
+  // Checked before the budget so the joined caller is not refused by a slot
+  // the first caller already claimed.
+  const inFlight = state.readsInFlight.get(url);
+  if (inFlight) return inFlight;
   if (state.reads >= REACH_CAPS.maxReadsPerRun) {
     return failure(
       'READ_URL_LIMIT',
@@ -158,29 +172,38 @@ export async function readRunUrl(run, rawUrl, readPage, options = {}) {
   // as read: a failed attempt must be retryable while budget remains.
   state.reads += 1;
 
-  const { pages, outcomes } = await extractGroundingPages([{ id: url, url }], readPage, {
-    signal: options.signal,
-  });
-  const page = pages[0];
-  if (!page) {
-    return failure(
-      'READ_URL_FAILED',
-      `That page could not be read (${outcomes[0]?.status || 'failed'}).`,
-      {
-        url,
-      }
-    );
-  }
-  state.readUrls.add(url);
+  const readPromise = (async () => {
+    const { pages, outcomes } = await extractGroundingPages([{ id: url, url }], readPage, {
+      signal: options.signal,
+    });
+    const page = pages[0];
+    if (!page) {
+      return failure(
+        'READ_URL_FAILED',
+        `That page could not be read (${outcomes[0]?.status || 'failed'}).`,
+        {
+          url,
+        }
+      );
+    }
+    state.readUrls.add(url);
 
-  return {
-    success: true,
-    result: {
-      url: page.url,
-      title: page.title,
-      text: page.markdown,
-      chars: page.chars,
-      truncated: page.truncated === true,
-    },
-  };
+    return {
+      success: true,
+      result: {
+        url: page.url,
+        title: page.title,
+        text: page.markdown,
+        chars: page.chars,
+        truncated: page.truncated === true,
+      },
+    };
+  })();
+
+  state.readsInFlight.set(url, readPromise);
+  try {
+    return await readPromise;
+  } finally {
+    state.readsInFlight.delete(url);
+  }
 }
