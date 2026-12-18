@@ -147,7 +147,10 @@ describe('webFetchGrounding', () => {
     );
 
     expect(result.pages).toHaveLength(1);
-    expect(result.outcomes.map((outcome) => outcome.status)).toEqual(['success', 'budget_exhausted']);
+    expect(result.outcomes.map((outcome) => outcome.status)).toEqual([
+      'success',
+      'budget_exhausted',
+    ]);
   });
 
   it('caps each page at 8 KB and total at 24 KB', async () => {

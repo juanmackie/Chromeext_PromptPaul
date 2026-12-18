@@ -658,11 +658,18 @@ describe('tool execution and journal boundaries', () => {
 
   it('rejects malformed tool arguments instead of salvaging an inner object', () => {
     const orch = new RunOrchestrator(createStubSkillManager());
-    expect(() =>
+    let malformed;
+    try {
       orch._parseToolArguments(
         '{"snapshotId":"snap-1","index":14,"expect":{"type":"url_changes","text":"/archive/econ"}'
-      )
-    ).toThrow(/Invalid tool arguments format/u);
+      );
+    } catch (error) {
+      malformed = error;
+    }
+    expect(malformed).toMatchObject({
+      message: expect.stringMatching(/Invalid tool arguments format/u),
+      code: 'MALFORMED_TOOL_ARGUMENTS',
+    });
     expect(orch._parseToolArguments('arguments: {"query":"Economics"}')).toEqual({
       query: 'Economics',
     });

@@ -1788,6 +1788,8 @@ async function runAttempt({
       success: false,
       endStateMatches: false,
       outcomeDone: false,
+      evaluationObjective: task.mind2web ? 'first_action' : 'task_completion',
+      outcomeEvidence: 'missing',
       steps: 0,
       modelTurns: 0,
       tokens: null,

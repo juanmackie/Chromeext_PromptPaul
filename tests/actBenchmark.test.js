@@ -110,4 +110,35 @@ describe('Act benchmark outcome classification', () => {
     expect(actOutcomeClass(missed)).toBe('notDone');
     expect(summarizeActOutcomes([record, missed]).endStateOutcomeDisagreements).toBe(0);
   });
+
+  it('reads explicit objective and evidence instead of inferring them from task identity', () => {
+    const completionWithMissingEvidence = {
+      ...doneRecord,
+      taskId: 'plain-task',
+      evaluationObjective: 'task_completion',
+      outcomeEvidence: 'missing',
+      outcomeDone: true,
+      actOutcome: null,
+    };
+    expect(actOutcomeClass(completionWithMissingEvidence)).toBe('missing');
+
+    expect(
+      actOutcomeClass({
+        ...completionWithMissingEvidence,
+        outcomeEvidence: 'reported',
+        actOutcome: { status: 'done', reason: null },
+      })
+    ).toBe('done');
+
+    // The first-action objective is explicit even without a Mind2Web task id.
+    expect(
+      actOutcomeClass({
+        ...doneRecord,
+        taskId: 'plain-task',
+        evaluationObjective: 'first_action',
+        outcomeDone: true,
+        actOutcome: null,
+      })
+    ).toBe('done');
+  });
 });
