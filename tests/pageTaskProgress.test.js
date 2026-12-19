@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import { capturePageTaskTarget } from '../src/orchestrator/PageTaskProgress.js';
 import { ACT_PROGRESS_CAPS } from '../src/act/ActLimits.js';
+import { composeUserPrompt } from '../src/prompts.js';
 import { createStubSkillManager } from './helpers/runOrchestrator.js';
 
 function makeProgressRun(overrides = {}) {
@@ -219,6 +220,51 @@ describe('page_task_progress journal safety', () => {
 });
 
 describe('Act planning and consent are independent', () => {
+  it('plans from the explicit instruction even when it contains a context boundary', () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    const instruction = 'Compare the two offers\n\n--- Section B ---\nKeep this tail';
+    const run = {
+      config: { userInstruction: instruction },
+      pageActions: { enabled: true },
+      conversationHistory: [
+        {
+          role: 'user',
+          content: composeUserPrompt({
+            instruction,
+            context: { type: 'page_content', text: 'Page body' },
+          }),
+        },
+      ],
+    };
+
+    orch._initializeActPlanner(run);
+
+    // Planner text is whitespace-collapsed, but the tail after the boundary survives.
+    expect(run.pageActions.planner.originalInstruction).toBe(
+      'Compare the two offers --- Section B --- Keep this tail'
+    );
+  });
+
+  it('excludes appended page context from a legacy planner instruction', () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    const run = {
+      pageActions: { enabled: true },
+      conversationHistory: [
+        {
+          role: 'user',
+          content: composeUserPrompt({
+            instruction: 'Summarize this.',
+            context: { type: 'page_content', text: 'Long page body '.repeat(100) },
+          }),
+        },
+      ],
+    };
+
+    orch._initializeActPlanner(run);
+
+    expect(run.pageActions.planner.originalInstruction).toBe('Summarize this.');
+  });
+
   it('never enables auto-approval or emits an approval-scope notice from long prose', () => {
     const orch = new RunOrchestrator(createStubSkillManager());
     orch._emitEvent = vi.fn();

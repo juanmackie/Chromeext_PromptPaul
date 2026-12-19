@@ -299,6 +299,19 @@ export function buildAnswerFollowupIdentity(request, sourceTabId) {
   return { context, sourceTabId };
 }
 
+/**
+ * Identity bound to a rendered user turn so Retry/Edit replay the full
+ * originating instruction instead of the display-truncated text.
+ * @param {string|Object} promptRequest - Instruction text or prompt request.
+ * @returns {{instruction:string}|null}
+ */
+export function buildUserRequestIdentity(promptRequest) {
+  const instruction =
+    typeof promptRequest === 'string' ? promptRequest : promptRequest?.instruction;
+  const text = String(instruction || '').trim();
+  return text ? { instruction: text } : null;
+}
+
 /** @param {*} identity @param {string} instruction */
 export function buildAnswerFollowupRequest(identity, instruction) {
   if (
@@ -1022,7 +1035,7 @@ export function initComposer(options) {
         if (titleEl) titleEl.textContent = page.title || 'Page content';
         const type = page.type || 'Page content';
         if (details) {
-          const trunc = page.truncated || /trimmed/i.test(String(page.details || ''));
+          const trunc = page.truncated === true;
           const base = String(page.details || page.url || '')
             .replace(/\s*\(trimmed\)\s*/gi, '')
             .trim();
@@ -1129,4 +1142,5 @@ export const chatComposer = {
   buildDocumentPromptRequest,
   buildAnswerFollowupIdentity,
   buildAnswerFollowupRequest,
+  buildUserRequestIdentity,
 };

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_PROMPT_INSTRUCTION_CHARS } from '../src/prompts.js';
+import { GENERIC_ACT_CONTINUATION_INSTRUCTION } from '../src/utils/pageActionCheckpoint.js';
 import { isRuntimeMessageUndelivered } from '../src/utils/runtimeErrors.js';
 import {
   handleDevDiagnosticsMessage,
@@ -652,6 +653,32 @@ describe('Act mission resume', () => {
       expect.objectContaining({ sourceTabId: 12 })
     );
     expect(deps.clearPageActionCheckpoint).toHaveBeenCalledWith('mission-1');
+    expect(deps.sendResponse).toHaveBeenCalledWith(
+      expect.objectContaining({ success: true, runId: 'new-run' })
+    );
+  });
+
+  it('resumes a redacted mission with the generic continuation, never the placeholder', async () => {
+    const deps = resumeDependencies({
+      getPageActionCheckpoint: vi.fn(async () => ({
+        runId: 'mission-1',
+        sourceTabId: 12,
+        profileId: 'default',
+        instruction: '[Sensitive task detail omitted.]',
+      })),
+    });
+
+    expect(
+      handleRunMessage({ action: 'resumeActRun', checkpointRunId: 'mission-1' }, {}, deps)
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(deps.resolveStoredRunConfig).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userInstruction: GENERIC_ACT_CONTINUATION_INSTRUCTION,
+        messages: [{ role: 'user', content: GENERIC_ACT_CONTINUATION_INSTRUCTION }],
+      })
+    );
     expect(deps.sendResponse).toHaveBeenCalledWith(
       expect.objectContaining({ success: true, runId: 'new-run' })
     );
@@ -1410,6 +1437,7 @@ describe('Act task correction messages', () => {
       sourceTabOrigin: 'https://saved.example',
       tool_choice: 'auto',
       webSearch: false,
+      userInstruction: 'Find Brisbane only',
       messages: [{ role: 'user', content: 'Find Brisbane only' }],
       actCheckpoint: expect.objectContaining({
         runId: 'mission-1',

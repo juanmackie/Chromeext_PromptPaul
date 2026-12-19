@@ -316,7 +316,6 @@
     const metadata = metadataInput || getYouTubeMetadata(null);
     return {
       ...metadata,
-      type: 'youtube-error',
       data: `## Video: ${metadata.title}\n\n**Note: No transcript available (captions are disabled or not found).**\n\n**Description:**\n${metadata.description || 'No description available.'}`,
     };
   }
@@ -522,7 +521,7 @@
 
   function getCurrentVideoTime() {
     const video = document.querySelector('video');
-    return video && Number.isFinite(video.currentTime) ? Math.floor(video.currentTime) : 0;
+    return video && Number.isFinite(video.currentTime) ? Math.floor(video.currentTime) : null;
   }
 
   function getCurrentVideoDuration() {

@@ -2,10 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import {
   clearPageActionCheckpoint,
+  GENERIC_ACT_CONTINUATION_INSTRUCTION,
   getPageActionCheckpoint,
   listPageActionCheckpoints,
   PAGE_ACTION_CHECKPOINT_STORAGE_KEY,
   PAGE_ACTION_CHECKPOINT_TTL_MS,
+  REDACTED_TASK_DETAIL,
   resetPageActionCheckpointsForTests,
   savePageActionCheckpoint,
 } from '../src/utils/pageActionCheckpoint.js';
@@ -140,6 +142,122 @@ describe('pageActionCheckpoint', () => {
     expect(plan.subGoals[0].description).toBe('S0');
     expect(plan.currentSubGoalIndex).toBe(8);
     expect(plan.subGoals.filter((goal) => goal.status === 'in_progress')).toHaveLength(1);
+  });
+
+  it('round-trips bounded quota metadata without labels and restores it on resume', async () => {
+    await savePageActionCheckpoint({
+      runId: 'quota-run',
+      status: 'paused',
+      instruction: 'Review three articles',
+      planner: {
+        active: true,
+        subGoals: [{ description: 'Read articles', status: 'in_progress' }],
+        quota: {
+          target: 3,
+          done: [
+            { key: 'key-1', label: 'First article title', status: 'done', evidenceVersion: 2 },
+            { key: 'key-2', label: 'Second article title', status: 'skipped', evidenceVersion: 2 },
+          ],
+        },
+      },
+    });
+    const checkpoint = await getPageActionCheckpoint('quota-run');
+    expect(checkpoint.planner.quota).toEqual({
+      target: 3,
+      done: [
+        { key: 'key-1', status: 'done', evidenceVersion: 2 },
+        { key: 'key-2', status: 'skipped', evidenceVersion: 2 },
+      ],
+    });
+    expect(JSON.stringify(checkpoint)).not.toMatch(/article title/i);
+
+    const orchestrator = new RunOrchestrator(createSkillManager());
+    orchestrator._emitEvent = vi.fn();
+    const id = await orchestrator.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      messages: [{ role: 'user', content: checkpoint.instruction }],
+      actCheckpoint: checkpoint,
+    });
+    expect(orchestrator.getRun(id).pageActions.planner).toMatchObject({
+      quota: {
+        target: 3,
+        done: [
+          { key: 'key-1', status: 'done' },
+          { key: 'key-2', status: 'skipped' },
+        ],
+      },
+      evidenceVersion: 2,
+      lastUpdateEvidenceVersion: 2,
+    });
+  });
+
+  it('caps oversized quota metadata from storage', async () => {
+    await savePageActionCheckpoint({
+      runId: 'quota-big',
+      status: 'paused',
+      planner: {
+        active: true,
+        subGoals: [{ description: 'Work', status: 'in_progress' }],
+        quota: {
+          target: 999,
+          done: Array.from({ length: 60 }, (_, index) => ({
+            key: `k${index}`,
+            label: `Item ${index}`,
+            status: 'done',
+            evidenceVersion: 1,
+          })),
+        },
+      },
+    });
+    const checkpoint = await getPageActionCheckpoint('quota-big');
+    expect(checkpoint.planner.quota.target).toBe(50);
+    expect(checkpoint.planner.quota.done).toHaveLength(50);
+    expect(JSON.stringify(checkpoint)).not.toMatch(/Item \d/);
+  });
+
+  it('caps done and skipped quota entries separately without losing done progress', async () => {
+    const entries = [
+      ...Array.from({ length: 12 }, (_, index) => ({
+        key: `skip-${index}`,
+        status: 'skipped',
+        evidenceVersion: 1,
+      })),
+      ...Array.from({ length: 50 }, (_, index) => ({
+        key: `done-${index}`,
+        status: 'done',
+        evidenceVersion: 1,
+      })),
+    ];
+    await savePageActionCheckpoint({
+      runId: 'quota-mixed-cap',
+      status: 'paused',
+      instruction: 'Review fifty items',
+      planner: {
+        active: true,
+        subGoals: [{ description: 'Work', status: 'in_progress' }],
+        quota: { target: 50, done: entries },
+      },
+    });
+    const checkpoint = await getPageActionCheckpoint('quota-mixed-cap');
+    expect(checkpoint.planner.quota.done.filter((entry) => entry.status === 'done')).toHaveLength(
+      50
+    );
+    expect(
+      checkpoint.planner.quota.done.filter((entry) => entry.status === 'skipped')
+    ).toHaveLength(12);
+
+    const orchestrator = new RunOrchestrator(createSkillManager());
+    orchestrator._emitEvent = vi.fn();
+    const id = await orchestrator.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      messages: [{ role: 'user', content: checkpoint.instruction }],
+      actCheckpoint: checkpoint,
+    });
+    const restored = orchestrator.getRun(id).pageActions.planner.quota.done;
+    expect(restored.filter((entry) => entry.status === 'done')).toHaveLength(50);
+    expect(restored.filter((entry) => entry.status === 'skipped')).toHaveLength(12);
   });
   it('stores bounded execution metadata without note text or secrets', async () => {
     await savePageActionCheckpoint({
@@ -554,5 +672,35 @@ describe('pageActionCheckpoint', () => {
     expect(
       (await getPageActionCheckpoint('run-stored-attempts-both')).planner.subGoals[0].attempts
     ).toBe(3);
+  });
+
+  it('resumes a redacted instruction with the generic continuation, never the placeholder', async () => {
+    await savePageActionCheckpoint({
+      runId: 'run-sensitive',
+      status: 'paused',
+      instruction: 'Type the password hunter2 into the login form',
+      planner: {
+        active: true,
+        subGoals: [{ description: 'Enter the password', status: 'pending' }],
+      },
+    });
+
+    const checkpoint = await getPageActionCheckpoint('run-sensitive');
+    expect(checkpoint.instruction).toBe(GENERIC_ACT_CONTINUATION_INSTRUCTION);
+    // Only the instruction is normalized; other fields keep the placeholder.
+    expect(checkpoint.planner.subGoals[0].description).toBe(REDACTED_TASK_DETAIL);
+    expect(JSON.stringify(checkpoint)).not.toContain('hunter2');
+  });
+
+  it('treats a legacy redaction placeholder as redacted', async () => {
+    await savePageActionCheckpoint({
+      runId: 'run-legacy-redacted',
+      status: 'paused',
+      instruction: REDACTED_TASK_DETAIL,
+    });
+
+    expect((await getPageActionCheckpoint('run-legacy-redacted')).instruction).toBe(
+      GENERIC_ACT_CONTINUATION_INSTRUCTION
+    );
   });
 });

@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { composeUserPrompt } from '../src/prompts.js';
+import {
+  composeUserPrompt,
+  getMessageText,
+  getPromptInstruction,
+  resolveUserInstruction,
+} from '../src/prompts.js';
 import { buildCardPromptRequest, buildSmartPromptRequest } from '../src/chat/ChatPageActions.js';
 
 describe('composeUserPrompt', () => {
@@ -137,5 +142,48 @@ describe('composeUserPrompt', () => {
     });
 
     expect(result).toBe('Summarize.');
+  });
+});
+
+describe('user instruction resolution', () => {
+  it('keeps a structured instruction containing a context boundary intact', () => {
+    const instruction = 'Compare the two offers\n\n--- Section B ---\nKeep this tail';
+    const composed = composeUserPrompt({
+      instruction,
+      context: { type: 'page_content', text: 'Page body' },
+    });
+
+    expect(getPromptInstruction({ instruction })).toBe(instruction);
+    expect(
+      resolveUserInstruction({ userInstruction: instruction }, [
+        { role: 'user', content: composed },
+      ])
+    ).toBe(instruction);
+  });
+
+  it('excludes appended context from a legacy message without an explicit instruction', () => {
+    const composed = composeUserPrompt({
+      instruction: 'Summarize this.',
+      context: { type: 'page_content', text: 'Page body with https://example.com/link' },
+    });
+
+    expect(resolveUserInstruction({}, [{ role: 'user', content: composed }])).toBe(
+      'Summarize this.'
+    );
+    expect(resolveUserInstruction(null, [{ role: 'user', content: 'Plain ask' }])).toBe(
+      'Plain ask'
+    );
+    expect(resolveUserInstruction({}, [])).toBe('');
+  });
+
+  it('reads text parts from multimodal message content', () => {
+    expect(
+      getMessageText([
+        { type: 'text', text: 'First part' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } },
+        { type: 'input_text', text: 'second part' },
+      ])
+    ).toBe('First part second part');
+    expect(getMessageText(undefined)).toBe('');
   });
 });

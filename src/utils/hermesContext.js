@@ -3,9 +3,13 @@
  * @module hermesContext
  */
 
-import { estimateTextTokens, fitTextToTokenBudget } from './contextBudget.js';
+import {
+  estimateTextTokens,
+  fitTextToTokenBudget,
+  inferModelContextTokens,
+} from './contextBudget.js';
 
-const DEFAULT_MODEL_CONTEXT_TOKENS = 64000;
+const HERMES_COMPATIBLE_CONTEXT_TOKENS = 64000;
 const DEFAULT_OUTPUT_RESERVE_TOKENS = 8000;
 const DEFAULT_PROMPT_RESERVE_TOKENS = 7000;
 const MAX_UNKNOWN_MODEL_INPUT_TOKENS = 49000;
@@ -58,13 +62,8 @@ export function buildHermesTurn(messages, options = {}) {
  * @returns {number}
  */
 export function resolveHistoryBudget(options = {}) {
-  const modelId = String(options.modelId || '')
-    .trim()
-    .toLowerCase();
-  const modelContextTokens =
-    modelId && /(?:5\.5|5\.4|5\.2|gpt-5|gpt-4|claude-3|claude-4|pro)/u.test(modelId)
-      ? 128000
-      : DEFAULT_MODEL_CONTEXT_TOKENS;
+  // One shared model-context inference, so Hermes and DOM budgeting agree.
+  const modelContextTokens = inferModelContextTokens(options.modelId);
   const instructionTokens = estimateTextTokens(options.instructions || '');
   const available =
     modelContextTokens -
@@ -72,7 +71,9 @@ export function resolveHistoryBudget(options = {}) {
     DEFAULT_PROMPT_RESERVE_TOKENS -
     instructionTokens;
   const inputCeiling =
-    modelContextTokens > DEFAULT_MODEL_CONTEXT_TOKENS ? available : MAX_UNKNOWN_MODEL_INPUT_TOKENS;
+    modelContextTokens > HERMES_COMPATIBLE_CONTEXT_TOKENS
+      ? available
+      : MAX_UNKNOWN_MODEL_INPUT_TOKENS;
   return Math.max(2000, Math.min(inputCeiling, available));
 }
 

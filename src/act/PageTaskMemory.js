@@ -31,19 +31,27 @@ export function normalizePageTaskNote(args = {}) {
     };
   }
   const hasItem = Object.hasOwn(args, 'item');
+  const hasItemId = Object.hasOwn(args, 'itemId');
   if (Object.hasOwn(args, 'status') && !hasItem) {
     return { valid: false, error: 'A quota status requires an item label.' };
   }
+  if (hasItemId && !hasItem) {
+    return { valid: false, error: 'A quota item ID requires an item label.' };
+  }
   if (!hasItem) return { valid: true, value: { text } };
   const item = capPageText(args.item, 80);
+  const itemId = hasItemId ? capPageText(args.itemId, 80) : '';
   const status = args.status === undefined ? 'done' : String(args.status);
   if (!item || SENSITIVE_NOTE_PATTERN.test(item)) {
     return { valid: false, error: 'Quota item labels must be non-sensitive and non-empty.' };
   }
+  if (hasItemId && (!itemId || SENSITIVE_NOTE_PATTERN.test(itemId))) {
+    return { valid: false, error: 'Quota item IDs must be non-sensitive and non-empty.' };
+  }
   if (!['done', 'skipped'].includes(status)) {
     return { valid: false, error: 'Quota item status must be done or skipped.' };
   }
-  return { valid: true, value: { text, item, status } };
+  return { valid: true, value: { text, item, status, ...(itemId ? { itemId } : {}) } };
 }
 
 /**
@@ -53,9 +61,10 @@ export function normalizePageTaskNote(args = {}) {
  * @param {number|null} [tabId]
  * @param {string} [item]
  * @param {'done'|'skipped'} [status]
+ * @param {string} [itemId]
  * @returns {{count: number, note: object, quotaItem?: object}}
  */
-export function recordPageTaskNote(run, text, tabId = null, item, status = 'done') {
+export function recordPageTaskNote(run, text, tabId = null, item, status = 'done', itemId) {
   if (!Array.isArray(run.pageActions.notes)) run.pageActions.notes = [];
   const note = {
     text: capPageText(text, PAGE_TASK_MEMORY_CAPS.maxNoteChars),
@@ -64,7 +73,9 @@ export function recordPageTaskNote(run, text, tabId = null, item, status = 'done
   };
   run.pageActions.notes.push(note);
   run.pageActions.notes = run.pageActions.notes.slice(-PAGE_TASK_MEMORY_CAPS.maxNotes);
-  const quotaItem = item ? addActQuotaItem(run.pageActions.planner, item, status) : undefined;
+  const quotaItem = item
+    ? addActQuotaItem(run.pageActions.planner, item, status, itemId)
+    : undefined;
   return { count: run.pageActions.notes.length, note, quotaItem };
 }
 

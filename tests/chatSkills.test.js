@@ -75,6 +75,15 @@ describe('detectSkillIntent', () => {
   ])('ignores "%s"', (message, skills) => {
     expect(detectSkillIntent(message, skills)).toBeNull();
   });
+
+  it('does not silently pick between two skills with the same identity', () => {
+    expect(
+      detectSkillIntent('please use humanizer to rewrite this', [
+        { name: 'human-izer' },
+        { name: 'humanizer' },
+      ])
+    ).toBeNull();
+  });
 });
 
 describe('resolveSkillName', () => {
@@ -95,6 +104,23 @@ describe('resolveSkillName', () => {
   it('returns null without a skill list', () => {
     expect(resolveSkillName('humanizer', [])).toBeNull();
     expect(resolveSkillName('humanizer', null)).toBeNull();
+  });
+
+  it('returns null when two skills share a normalized name', () => {
+    const ambiguous = [{ name: 'human-izer' }, { name: 'humanizer' }];
+    expect(resolveSkillName('humanizer', ambiguous)).toBeNull();
+    expect(resolveSkillName('human-izer', ambiguous)).toBeNull();
+  });
+
+  it('returns null on a fuzzy tie instead of the first candidate', () => {
+    const tied = [{ name: 'summarizer' }, { name: 'summarized' }];
+    expect(resolveSkillName('summarize', tied)).toBeNull();
+  });
+
+  it('does not count one skill as its own tie across hyphen variants', () => {
+    expect(resolveSkillName('humanizer', [{ name: 'human-izer' }])).toEqual({
+      name: 'human-izer',
+    });
   });
 });
 

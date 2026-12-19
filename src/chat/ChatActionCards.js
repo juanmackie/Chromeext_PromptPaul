@@ -98,10 +98,16 @@ export function createYouTubeCurrentMomentPrompt(input) {
   const payload = input?.adapterPayload || {};
   const title = stringOr(payload.title, 'this video');
   const channel = stringOr(payload.channel, '');
-  const currentTimeSeconds = finiteNumberOr(payload.currentTimeSeconds, 0);
-  const timestamp = formatYouTubeMomentTimestamp(currentTimeSeconds);
+  const currentTimeSeconds =
+    typeof payload.currentTimeSeconds === 'number' && Number.isFinite(payload.currentTimeSeconds)
+      ? payload.currentTimeSeconds
+      : null;
+  const moment =
+    currentTimeSeconds === null
+      ? ''
+      : ` at ${formatYouTubeMomentTimestamp(currentTimeSeconds)} (${currentTimeSeconds} seconds)`;
   const channelLabel = channel ? ` by ${channel}` : '';
-  return `Explain what is happening at ${timestamp} (${currentTimeSeconds} seconds) in the YouTube video "${title}"${channelLabel}. Prioritize the exact moment currently playing, then include brief surrounding context.`;
+  return `Explain what is happening${moment} in the YouTube video "${title}"${channelLabel}. Prioritize the exact moment currently playing, then include brief surrounding context.`;
 }
 
 export function formatYouTubeMomentTimestamp(value) {
@@ -135,9 +141,4 @@ function card(id, title, prompt) {
 
 function stringOr(value, fallback) {
   return typeof value === 'string' && value.trim() ? value.trim() : fallback;
-}
-
-function finiteNumberOr(value, fallback) {
-  const parsed = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
 }

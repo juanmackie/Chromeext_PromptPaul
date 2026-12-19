@@ -4,7 +4,11 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { getActManualBlockReason } from '../src/act/ActOutcome.js';
+import {
+  deriveActOutcome,
+  getActManualBlockReason,
+  recordActOutcomeResult,
+} from '../src/act/ActOutcome.js';
 import { createPageFrameSnapshots } from '../src/act/PageFrameSnapshots.js';
 
 const snapshot = (overrides = {}) => ({
@@ -106,5 +110,64 @@ describe('getActManualBlockReason', () => {
       },
     ]);
     expect(getActManualBlockReason(embedded)).toBe('captcha');
+  });
+
+  it('does not treat skipped quota items as completed work', () => {
+    const pageActions = {
+      enabled: true,
+      snapshot: snapshot(),
+      finalVerificationCompleted: true,
+      lastActionReceipt: { disposition: 'delivered_verified' },
+      planner: {
+        active: true,
+        completedAt: Date.now(),
+        subGoals: [
+          {
+            description: 'Read articles',
+            status: 'completed',
+            completionEvidence: {
+              disposition: 'delivered_verified',
+              evidenceKind: 'snapshot_captured',
+            },
+          },
+        ],
+        quota: {
+          target: 2,
+          done: [
+            { key: 'a', status: 'skipped' },
+            { key: 'b', status: 'done' },
+          ],
+        },
+      },
+    };
+    expect(deriveActOutcome({ pageActions }, 'complete')).toEqual({
+      status: 'failed',
+      reason: 'ambiguous',
+    });
+    pageActions.planner.quota.done.push({ key: 'c', status: 'done' });
+    expect(deriveActOutcome({ pageActions }, 'complete')).toEqual({
+      status: 'done',
+      reason: null,
+    });
+  });
+});
+
+describe('recordActOutcomeResult', () => {
+  it('does not clear a block reason for an unsatisfied wait', () => {
+    const pageActions = { lastBlockReason: 'loop_detected' };
+    recordActOutcomeResult(pageActions, {
+      actionReceipt: {
+        disposition: 'delivered_unverified',
+        evidence: { kind: 'wait_condition', matched: false },
+      },
+    });
+    expect(pageActions.lastBlockReason).toBe('loop_detected');
+  });
+
+  it('clears a block reason for a fresh snapshot', () => {
+    const pageActions = { lastBlockReason: 'loop_detected', confirmationTimedOut: true };
+    recordActOutcomeResult(pageActions, { snapshot: { snapshotId: 'fresh' } });
+    expect(pageActions.lastBlockReason).toBeNull();
+    expect(pageActions.confirmationTimedOut).toBe(false);
   });
 });

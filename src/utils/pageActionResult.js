@@ -15,6 +15,11 @@ function isMalformedMind2WebControl(element) {
   return /<[^>]+>\s*(?:Image is not internal|Cannot convert SVG to code)/iu.test(value);
 }
 
+function omitInternalDomId(element) {
+  if (!element || typeof element !== 'object' || Array.isArray(element)) return element;
+  return Object.fromEntries(Object.entries(element).filter(([key]) => key !== 'domId'));
+}
+
 function compactResult(result) {
   if (!result || typeof result !== 'object' || Array.isArray(result)) return result;
   const compact = { ...result };
@@ -42,7 +47,7 @@ function compactResult(result) {
       formNotices: snapshot.formNotices,
       routeChanged: snapshot.routeChanged,
       regions: snapshot.regions?.map(({ id, elementCount }) => ({ id, elementCount })),
-      focusedElement: snapshot.focusedElement,
+      focusedElement: omitInternalDomId(snapshot.focusedElement),
       truncated: snapshot.truncated,
       links,
     };

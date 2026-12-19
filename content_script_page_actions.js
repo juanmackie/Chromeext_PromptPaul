@@ -903,6 +903,9 @@
       tag,
       role: capPageActionText(element.getAttribute('role') || '', PAGE_ACTION_MAX_ATTRIBUTE_CHARS),
       name: capPageActionText(element.getAttribute('name') || '', PAGE_ACTION_MAX_ATTRIBUTE_CHARS),
+      // A bounded, non-content identity hint for stable target memory. It is
+      // never rendered; the label stays the display name.
+      domId: capPageActionText(element.id || '', PAGE_ACTION_MAX_ATTRIBUTE_CHARS),
       label,
       title: sensitive ? '' : title,
       placeholder: sensitive
@@ -1856,9 +1859,13 @@
           satisfied,
           waitedMs: Math.min(timeoutMs, Math.round(performance.now() - startedAt)),
           ...(session.snapshotId ? { snapshotId: session.snapshotId } : {}),
-          actionReceipt: buildPageActionReceipt('delivered_verified', 'wait_condition', {
-            matched: satisfied,
-          }),
+          // A wait that timed out observed nothing: only a satisfied condition is
+          // delivered evidence. The model must inspect the page before claiming progress.
+          actionReceipt: buildPageActionReceipt(
+            satisfied ? 'delivered_verified' : 'delivered_unverified',
+            'wait_condition',
+            { matched: satisfied }
+          ),
         });
       if (matches() || timeoutMs === 0) {
         finish(matches());

@@ -97,6 +97,61 @@ function formatContextMetadata(metadata) {
 }
 
 /**
+ * Extract readable text from a user message content value. Multimodal
+ * messages carry an array of parts; only text parts can hold an instruction.
+ * @param {unknown} content - Message content: a string or an array of parts.
+ * @returns {string}
+ */
+export function getMessageText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((part) => part?.type === 'text' || part?.type === 'input_text')
+    .map((part) => String(part.text || part.content || ''))
+    .join(' ');
+}
+
+/**
+ * Explicit user instruction carried by a prompt request. Structured requests
+ * keep their instruction verbatim, even when it contains a context boundary.
+ * @param {string|{instruction?:string}|null|undefined} promptRequest
+ * @returns {string}
+ */
+export function getPromptInstruction(promptRequest) {
+  const text =
+    typeof promptRequest === 'string'
+      ? promptRequest
+      : promptRequest && typeof promptRequest === 'object'
+        ? promptRequest.instruction
+        : '';
+  return String(text || '')
+    .trim()
+    .slice(0, MAX_PROMPT_INSTRUCTION_CHARS);
+}
+
+/**
+ * Resolve the user-authored instruction for a run. The explicit instruction
+ * carried in the run config wins; runs started before that field existed fall
+ * back to the newest user message with the context composeUserPrompt appended
+ * cut off. Appended page/document text is never treated as user instruction.
+ * @param {{userInstruction?:string}|null|undefined} config - Run config.
+ * @param {Array<{role?:string, content?:unknown}>} [messages] - Conversation history.
+ * @returns {string}
+ */
+export function resolveUserInstruction(config, messages) {
+  const explicit = typeof config?.userInstruction === 'string' ? config.userInstruction.trim() : '';
+  if (explicit) return explicit.slice(0, MAX_PROMPT_INSTRUCTION_CHARS);
+  const latestUser = [...(Array.isArray(messages) ? messages : [])]
+    .reverse()
+    .find((message) => message?.role === 'user');
+  const text = getMessageText(latestUser?.content);
+  const separator = text.indexOf('\n\n--- ');
+  return (separator >= 0 ? text.slice(0, separator) : text)
+    .trim()
+    .slice(0, MAX_PROMPT_INSTRUCTION_CHARS);
+}
+
+/**
  * Compose a structured prompt request into the final user message sent to the LLM.
  * Context-bearing requests are wrapped with explicit boundaries so models can distinguish
  * user intent from source material.

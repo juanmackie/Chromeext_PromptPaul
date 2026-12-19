@@ -42,11 +42,12 @@ import {
   initWebSearchToggle,
   buildFinalResponseBody,
   buildRecoveredBody,
+  resolveAssistantHistoryContent,
   classifyToolExecutionResult,
 } from './src/chat/ChatGrounding.js';
 import { MediaType, getMediaAnalysisPrompt } from './src/chat/ChatMedia.js';
 import { trackInstructionUsage } from './src/chat/ChatUsageAnalytics.js';
-import { initChatModelStatus } from './src/chat/ChatModelStatus.js';
+import { initChatModelStatus, setEffectiveProfile } from './src/chat/ChatModelStatus.js';
 import { StreamStateManager } from './src/chat/ChatStream.js';
 import { prepareLoadedPageContext } from './src/chat/PageContext.js';
 import { extractPdfText } from './src/utils/pdfExtractor.js';
@@ -60,6 +61,7 @@ import {
   buildSummarizePrompt,
   PROOFREAD_PROMPT,
   composeUserPrompt,
+  getPromptInstruction,
 } from './src/prompts.js';
 import {
   buildCardPromptRequest,
@@ -91,11 +93,14 @@ import {
 import * as hermesChat from './src/chat/ChatHermes.js';
 import { initQuickActionsMenu } from './src/chat/ChatActionMenu.js';
 import { readCurrentPageSelection } from './src/chat/ChatSelection.js';
+import { PanelActionTracker } from './src/chat/PanelActionTracker.js';
+import { shouldReleaseSelectionTabId } from './src/chat/ChatTabOwnership.js';
 import {
   initializeDevDiagnostics,
   installDevErrorHandlers,
   recordDevDiagnostic,
 } from './src/utils/devDiagnostics.js';
+import { resolveResumeInstruction } from './src/utils/pageActionCheckpoint.js';
 
 void initializeDevDiagnostics('chat');
 installDevErrorHandlers('chat');
@@ -300,13 +305,22 @@ document.addEventListener('DOMContentLoaded', () => {
   function clearSelectedTextState() {
     composer?.clearAnswerFollowup?.();
     selectedText = null;
-    // Releasing the sticky selection also releases the source-tab identity
+    // Clearing the sticky selection normally releases the source-tab identity
     // that arrived with it (so the next live selection read follows the
-    // browser's active tab), but only when the selection handoff actually
-    // established the tab. A media/page/notch handoff owns the tab identity
-    // and must survive a later selection-chip clear.
+    // browser's active tab), but the tab is shared with page/media/document
+    // attachments: while one is still attached it keeps the identity and the
+    // selection simply stops owning it.
     if (selectionOwnsTabId) {
-      tabId = null;
+      if (
+        shouldReleaseSelectionTabId({
+          selectionOwnsTabId,
+          pageAttached: Boolean(lastLoadedPageRequest || lastLoadedPageContext),
+          mediaAttached: Boolean(streamState.getMediaData()),
+          documentAttached: Boolean(composer?.getPendingDocument?.()),
+        })
+      ) {
+        tabId = null;
+      }
       selectionOwnsTabId = false;
     }
     selectedTextDiv.textContent = '';
@@ -961,7 +975,9 @@ document.addEventListener('DOMContentLoaded', () => {
   // later selection-chip clear, so getRunSourceTabId keeps following it.
   let selectionOwnsTabId = false;
   let panelTabId = null; // Owning tab for this side panel (set from message sender)
-  let lastProcessedPanelActionId = null;
+  // Bounded set of recent panel action ids. A retried or queued delivery can
+  // repeat an action that already ran, and one scalar id forgot A once B came.
+  const processedPanelActions = new PanelActionTracker();
   let isResponseInFlight = false;
   let conversationControls = null;
   // Terminal Act outcome facts from the latest page_task_progress event, used by
@@ -1130,6 +1146,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function resetRunUi(runState) {
+    setEffectiveProfile(null);
     setPageActionsRunActive(false);
     userInput.disabled = false;
     sendButton.disabled = false;
@@ -1299,7 +1316,7 @@ document.addEventListener('DOMContentLoaded', () => {
       chatUI.addMessage('LLM', body);
       // History carries the model's answer, not the presentation appended for
       // display (truncation notice, sources), so later turns do not read it back.
-      const answer = String(event.content || '');
+      const answer = resolveAssistantHistoryContent(event);
       if (answer.trim()) streamState.addMessageToHistory({ role: 'assistant', content: answer });
     } else if (event.type === 'aborted') {
       chatUI.addMessage('System', 'Response stopped');
@@ -1316,9 +1333,16 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         if (composer.getActCorrection()) composer.clearActCorrection();
         const instruction = String(checkpoint.instruction || '').trim();
-        if (instruction && !instruction.startsWith('[Sensitive task detail omitted.]')) {
-          chatUI.addMessage('User', formatUserMessageForDisplay(instruction));
-          streamState.addMessageToHistory({ role: 'user', content: instruction });
+        if (instruction) {
+          // A redacted mission resumes with the generic continuation; its
+          // original detail is gone and is never reconstructed.
+          const resumeInstruction = resolveResumeInstruction(instruction);
+          chatUI.addMessage(
+            'User',
+            formatUserMessageForDisplay(resumeInstruction),
+            chatComposer.buildUserRequestIdentity(resumeInstruction)
+          );
+          streamState.addMessageToHistory({ role: 'user', content: resumeInstruction });
         }
         const { messageDiv, contentElement, uniqueIdString } = chatUI.addMessage('LLM', '');
         pendingBubble = messageDiv;
@@ -1375,7 +1399,11 @@ document.addEventListener('DOMContentLoaded', () => {
           checkpointRunId: correction.runId,
           instruction,
         });
-        chatUI.addMessage('User', formatUserMessageForDisplay(instruction));
+        chatUI.addMessage(
+          'User',
+          formatUserMessageForDisplay(instruction),
+          chatComposer.buildUserRequestIdentity(instruction)
+        );
         streamState.addMessageToHistory({ role: 'user', content: instruction });
         const { messageDiv, contentElement, uniqueIdString } = chatUI.addMessage('LLM', '');
         streamState.initStreamingElements(messageDiv, contentElement, uniqueIdString);
@@ -1815,12 +1843,8 @@ document.addEventListener('DOMContentLoaded', () => {
    */
 
   function applySetSelectedTextAction(request) {
-    if (request.actionId && request.actionId === lastProcessedPanelActionId) {
+    if (!processedPanelActions.accept(request.actionId)) {
       return false;
-    }
-
-    if (request.actionId) {
-      lastProcessedPanelActionId = request.actionId;
     }
 
     selectedText = request.selectedText || '';
@@ -1870,13 +1894,9 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function applySetMediaForAnalysisAction(request) {
-    if (request.actionId && request.actionId === lastProcessedPanelActionId) {
+    if (!processedPanelActions.accept(request.actionId)) {
       console.log('Chat: Ignoring duplicate setMediaForAnalysis actionId:', request.actionId);
       return false;
-    }
-
-    if (request.actionId) {
-      lastProcessedPanelActionId = request.actionId;
     }
 
     const mediaData = request.mediaData || {};
@@ -1955,8 +1975,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function applyNotchOpenActions(request) {
-    if (request.actionId && request.actionId === lastProcessedPanelActionId) return false;
-    if (request.actionId) lastProcessedPanelActionId = request.actionId;
+    if (!processedPanelActions.accept(request.actionId)) return false;
 
     tabId = request.tabId;
     selectionOwnsTabId = false;
@@ -1968,8 +1987,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function applyNotchInstructionAction(request) {
-    if (request.actionId && request.actionId === lastProcessedPanelActionId) return false;
-    if (request.actionId) lastProcessedPanelActionId = request.actionId;
+    if (!processedPanelActions.accept(request.actionId)) return false;
 
     const textPrompt = String(request.textPrompt || '')
       .trim()
@@ -2047,8 +2065,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function applyNotchPinnedAction(request) {
-    if (request.actionId && request.actionId === lastProcessedPanelActionId) return false;
-    if (request.actionId) lastProcessedPanelActionId = request.actionId;
+    if (!processedPanelActions.accept(request.actionId)) return false;
 
     const instructionId = String(request.instructionId || '').trim();
     if (!instructionId) {
@@ -2108,8 +2125,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function applyNotchSelectionAction(request) {
-    if (request.actionId && request.actionId === lastProcessedPanelActionId) return false;
-    if (request.actionId) lastProcessedPanelActionId = request.actionId;
+    if (!processedPanelActions.accept(request.actionId)) return false;
 
     const text = String(request.selectedText || '')
       .trim()
@@ -2134,8 +2150,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function applyNotchPageAction(request) {
-    if (request.actionId && request.actionId === lastProcessedPanelActionId) return false;
-    if (request.actionId) lastProcessedPanelActionId = request.actionId;
+    if (!processedPanelActions.accept(request.actionId)) return false;
 
     const response = request.pageData || {};
     if (response.isPdf) {
@@ -2288,7 +2303,7 @@ document.addEventListener('DOMContentLoaded', () => {
       renderMarkdownInto(contentElement, body);
       chatUI.clearProgressiveAnswer(messageDiv);
       // Persist the answer itself, never the appended sources or notice.
-      const answer = event.content || streamState.getStreamedText() || '';
+      const answer = resolveAssistantHistoryContent(event, streamState.getStreamedText());
       if (answer.trim()) streamState.addMessageToHistory({ role: 'assistant', content: answer });
     } else if (event.type === 'error') {
       chatUI.clearProgressiveAnswer(messageDiv);
@@ -2764,7 +2779,7 @@ document.addEventListener('DOMContentLoaded', () => {
             );
             // The rendered body adds sources and notices; history keeps only the
             // model's answer so presentation is never replayed as its own turn.
-            const answer = event.content || streamState.getStreamedText() || '';
+            const answer = resolveAssistantHistoryContent(event, streamState.getStreamedText());
 
             const completedMessageDiv = streamState.getCurrentStreamingMessageDiv();
             const sources = event.grounding?.sources || [];
@@ -2912,9 +2927,11 @@ document.addEventListener('DOMContentLoaded', () => {
       composer.clearActCorrection();
       streamState.startNewConversation();
       clearCurrentMediaData();
-      clearSelectedTextState();
       composer.clearPendingDocument();
       if (lastLoadedPageContext) detachPageContext(true);
+      // Clear attachments first so the selection clear can still release a
+      // selection-owned tab id in a full reset.
+      clearSelectedTextState();
     },
     onError: (error) =>
       loadingManager.showToast(`Could not start a new chat: ${error.message}`, 'error'),
@@ -3075,6 +3092,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (composer?.getActCorrection?.()) composer.clearActCorrection();
         clearCurrentMediaData();
         const config = await getApiConfigCached();
+        setEffectiveProfile(null);
         const userMessage = composeUserPrompt(promptRequest);
 
         const effectiveToolChoice =
@@ -3128,6 +3146,7 @@ document.addEventListener('DOMContentLoaded', () => {
           pageActionsMultiTab: pageActionsEnabled,
           mediaData: mediaData,
           requestedSkill,
+          userInstruction: getPromptInstruction(promptRequest),
           conversationId: streamState.getConversationId(),
           sourceTabId: getRunSourceTabId(),
         };
@@ -3321,6 +3340,7 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         }
         const config = await getApiConfigCached();
+        setEffectiveProfile(null);
         const userMessage = composeUserPrompt(promptRequest);
 
         // Adaptive model routing: check if media context needs a vision-capable model
@@ -3338,6 +3358,7 @@ document.addEventListener('DOMContentLoaded', () => {
             );
             if (routingResult.rerouted && routingResult.config) {
               effectiveConfig = routingResult.config;
+              setEffectiveProfile(routingResult.config);
               console.log(
                 `[Chat] Rerouted to vision-capable model: ${routingResult.config.modelName}`
               );
@@ -3398,6 +3419,7 @@ document.addEventListener('DOMContentLoaded', () => {
           pageActions: pageActionsEnabled,
           pageActionsMultiTab: pageActionsEnabled,
           requestedSkill,
+          userInstruction: getPromptInstruction(promptRequest),
           ...(promptRequest && promptRequest.answerFormat === 'cards'
             ? { answerFormat: 'cards' }
             : {}),

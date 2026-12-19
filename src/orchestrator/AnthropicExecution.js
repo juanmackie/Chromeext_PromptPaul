@@ -253,12 +253,20 @@ export class AnthropicExecutionMethods {
     } else if (event.type === 'content_block_start') {
       if (event.content_block.type === 'tool_use') {
         const tcName = event.content_block.name;
+        // Streamed tool input arrives as `input_json_delta` fragments. The
+        // empty `{}` placeholder Anthropic sends at block start would corrupt
+        // the appended JSON, so start from an empty buffer instead. A provider
+        // that sends the whole input up front (no deltas) is kept as-is.
+        const initialInput = event.content_block.input;
+        const hasInitialInput =
+          initialInput != null &&
+          !(typeof initialInput === 'object' && Object.keys(initialInput).length === 0);
         run.activeToolCall = {
           id: event.content_block.id,
           type: 'function',
           function: {
             name: tcName,
-            arguments: this._normalizeToolArguments(event.content_block.input),
+            arguments: hasInitialInput ? this._normalizeToolArguments(initialInput) : '',
           },
         };
 

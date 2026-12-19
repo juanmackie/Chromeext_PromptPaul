@@ -136,6 +136,7 @@ export function normalizePageElement(raw = {}, index = 0) {
     tag,
     role: capPageText(raw.role, PAGE_DOM_CAPS.maxAttributeChars),
     name: capPageText(raw.name, PAGE_DOM_CAPS.maxAttributeChars),
+    domId: capPageText(raw.domId, PAGE_DOM_CAPS.maxAttributeChars),
     label: capPageText(raw.label, PAGE_DOM_CAPS.maxAttributeChars),
     title: capPageText(raw.title, PAGE_DOM_CAPS.maxAttributeChars),
     placeholder: capPageText(raw.placeholder, PAGE_DOM_CAPS.maxAttributeChars),

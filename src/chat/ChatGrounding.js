@@ -226,6 +226,18 @@ export function buildFinalResponseBody(eventContent, streamedText, sources, comp
 }
 
 /**
+ * Resolve the assistant text persisted to conversation history. History keeps
+ * only the model's answer: the rendered body adds grounding sources and
+ * truncation notices that must never be replayed as the model's own turn.
+ * @param {object|null} event - Terminal run event carrying the raw answer.
+ * @param {string} [streamedText] - Text streamed before completion.
+ * @returns {string}
+ */
+export function resolveAssistantHistoryContent(event, streamedText = '') {
+  return String(event?.content || streamedText || '');
+}
+
+/**
  * Build the recovered body for a terminal journal event replayed after a
  * panel reconnect. When the journal truncated the original answer, prefix a
  * visible partial-notice so the recovered content is never shown as complete.
@@ -254,36 +266,9 @@ export function buildRecoveredBody(event, streamedText = '') {
 /**
  * Classify an orchestrator tool result, including errors nested inside the
  * standard `{ success, result }` execution envelope.
- * @param {*} executionResult
- * @returns {{status: 'success'|'error'|'no_results', error: string, message: string, payload: *}}
+ * Re-exported from the shared classifier so chat cards and the run loop agree.
  */
-export function classifyToolExecutionResult(executionResult) {
-  const outer = executionResult && typeof executionResult === 'object' ? executionResult : {};
-  const payload = Object.prototype.hasOwnProperty.call(outer, 'result') ? outer.result : outer;
-  const payloadObject = payload && typeof payload === 'object' ? payload : {};
-  const error = String(payloadObject.error || (outer.success === false ? outer.error || '' : ''));
-  const message = String(payloadObject.message || outer.message || error);
-
-  if (error === 'WEB_SEARCH_NO_RESULTS') {
-    return { status: 'no_results', error, message, payload };
-  }
-  if (error || outer.success === false) {
-    return { status: 'error', error: error || 'TOOL_ERROR', message, payload };
-  }
-  if (
-    Object.prototype.hasOwnProperty.call(payloadObject, 'query') &&
-    Array.isArray(payloadObject.sources) &&
-    payloadObject.sources.length === 0
-  ) {
-    return {
-      status: 'no_results',
-      error: 'WEB_SEARCH_NO_RESULTS',
-      message: 'Web search returned no usable sources.',
-      payload,
-    };
-  }
-  return { status: 'success', error: '', message: '', payload };
-}
+export { classifyToolExecutionResult } from '../utils/toolResultOutcome.js';
 
 /**
  * Validate and deduplicate source metadata.

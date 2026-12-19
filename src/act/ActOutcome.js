@@ -143,7 +143,9 @@ export function recordActOutcomeResult(pa, result = {}) {
   else if (result.error) pa.lastBlockReason ||= 'ambiguous';
   else if (
     !result.error &&
-    (result.snapshot || result.actionReceipt?.disposition === 'delivered_verified')
+    (result.snapshot ||
+      (result.actionReceipt?.disposition === 'delivered_verified' &&
+        result.actionReceipt?.evidence?.matched !== false))
   ) {
     pa.lastBlockReason = null;
     pa.confirmationTimedOut = false;

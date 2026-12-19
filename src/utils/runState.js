@@ -67,15 +67,6 @@ export function isLiveRunStatus(status) {
 }
 
 /**
- * True when a background run status does not mean a live run.
- * @param {string} status - Background run status value.
- * @returns {boolean} True unless `isLiveRunStatus(status)` is true.
- */
-export function isTerminalRunStatus(status) {
-  return !isLiveRunStatus(status);
-}
-
-/**
  * Returns true when the value is a recognized run state.
  * @param {string} value - Candidate run-state value.
  * @returns {boolean} True when value is a canonical run state.

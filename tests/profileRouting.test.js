@@ -10,6 +10,11 @@ import {
   modelSupportsVision,
   resolvePreferredProfile,
 } from '../src/utils/profileRouting.js';
+import {
+  initChatModelStatus,
+  resolveDisplayedProfile,
+  setEffectiveProfile,
+} from '../src/chat/ChatModelStatus.js';
 
 vi.mock('../loadingManager.js', () => ({
   loadingManager: {
@@ -113,6 +118,63 @@ describe('model vision support', () => {
         modelToolSupport: { modelName: 'old-model', endpoint, supportsVision: true },
       })
     ).toBe(false);
+  });
+
+  it('recognizes versioned Claude 4.x and Qwen-VL names in the fallback heuristic', () => {
+    for (const modelName of [
+      'claude-sonnet-4-5',
+      'claude-opus-4-1',
+      'claude-haiku-4-5',
+      'qwen2.5-vl-72b',
+      'qwen-vl-max',
+    ]) {
+      expect(modelSupportsVision(modelName)).toBe(true);
+    }
+    expect(modelSupportsVision('qwen2.5-72b')).toBe(false);
+  });
+});
+
+describe('sidebar model status', () => {
+  const profiles = [
+    usableApi('default', 'default-model'),
+    { id: 'broken', provider: 'api', modelName: 'broken-model' },
+    usableApi('selected', 'selected-model'),
+  ];
+
+  it('resolves the same effective profile the chat would run', () => {
+    expect(resolveDisplayedProfile(profiles, 'selected')).toMatchObject({ id: 'selected' });
+    expect(resolveDisplayedProfile(profiles, 'broken')).toMatchObject({ id: 'default' });
+  });
+
+  it('shows a vision reroute without changing the stored selection', () => {
+    const previousChrome = globalThis.chrome;
+    const stored = { profiles, lastSelectedProfileId: 'selected' };
+    globalThis.chrome = {
+      runtime: {},
+      storage: {
+        local: { get: (_keys, callback) => callback({ ...stored }) },
+        onChanged: { addListener: vi.fn() },
+      },
+    };
+    const elements = {
+      statusElement: { title: '', setAttribute: vi.fn() },
+      modeElement: { textContent: '' },
+      reasoningElement: { textContent: '' },
+      modelElement: { textContent: '' },
+    };
+    try {
+      initChatModelStatus(elements);
+      expect(elements.modelElement.textContent).toBe('selected-model');
+
+      setEffectiveProfile({ provider: 'api', modelName: 'gpt-4o' });
+
+      expect(elements.modelElement.textContent).toBe('gpt-4o');
+      expect(stored.lastSelectedProfileId).toBe('selected');
+    } finally {
+      setEffectiveProfile(null);
+      if (previousChrome === undefined) delete globalThis.chrome;
+      else globalThis.chrome = previousChrome;
+    }
   });
 });
 

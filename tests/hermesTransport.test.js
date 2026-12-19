@@ -498,7 +498,9 @@ describe('Hermes context preparation', () => {
     ]);
     expect(resolveHistoryBudget()).toBe(49000);
     expect(resolveHistoryBudget({ modelId: 'gpt-5.2' })).toBe(113000);
+    expect(resolveHistoryBudget({ modelId: 'gpt-4' })).toBe(113000);
     expect(resolveHistoryBudget({ modelId: 'mini-fast' })).toBe(49000);
+    expect(resolveHistoryBudget({ modelId: 'gpt-5-mini' })).toBe(49000);
     expect(bounded.conversationHistory[0].content.length).toBeLessThan(220_000);
   });
 });

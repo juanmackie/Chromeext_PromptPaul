@@ -53,6 +53,7 @@ export const ACT_PLANNER_LIMITS = Object.freeze({
   maxSubGoalChars: 200,
   maxReplans: 5,
   maxPromptChars: 6_000,
+  maxQuotaItems: 50,
 });
 
 export const ACT_WORKING_MEMORY_CAPS = Object.freeze({

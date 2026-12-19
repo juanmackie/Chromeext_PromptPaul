@@ -19,6 +19,11 @@ export const PAGE_ACTION_CHECKPOINT_CAPS = Object.freeze({
   maxGoals: 12,
   maxGoalChars: 200,
   maxInstructionChars: 2_000,
+  // Keep maxQuotaItems/maxQuotaSkippedItems in sync with
+  // ACT_PLANNER_LIMITS.maxQuotaItems/maxSubGoals in src/act/ActLimits.js.
+  maxQuotaItems: 50,
+  maxQuotaSkippedItems: 12,
+  maxQuotaKeyChars: 64,
 });
 
 /**
@@ -45,9 +50,39 @@ export const UNCERTAIN_PAGE_ACTION_CHECKPOINT_STATUSES = Object.freeze([
 const SENSITIVE_CHECKPOINT_TEXT =
   /password|passcode|one[-_ ]?time|otp|2fa|secret|api[-_ ]?key|access[-_ ]?token|credential|payment|credit\s+card|debit\s+card|card\s+number|cvv|cvc|ssn|social security|recovery\s+(?:code|key)|backup\s+code/i;
 
+/** Placeholder written when a saved instruction matched the sensitive-text guard. */
+export const REDACTED_TASK_DETAIL = '[Sensitive task detail omitted.]';
+
+/** Generic continuation used when the original instruction was redacted. */
+export const GENERIC_ACT_CONTINUATION_INSTRUCTION =
+  'The saved task detail was omitted because it contained sensitive information. Continue the interrupted Act task after inspecting the current page.';
+
+/**
+ * True when a saved instruction is the redaction placeholder (legacy records)
+ * instead of a usable task description.
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isRedactedInstruction(value) {
+  return String(value ?? '')
+    .trim()
+    .startsWith(REDACTED_TASK_DETAIL);
+}
+
+/**
+ * Instruction safe to show or resume: the saved text, or the generic
+ * continuation when the original detail was redacted. Never restores a secret.
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function resolveResumeInstruction(value) {
+  const text = String(value ?? '').trim();
+  return isRedactedInstruction(text) ? GENERIC_ACT_CONTINUATION_INSTRUCTION : text;
+}
+
 function safeCheckpointText(value, maxLength) {
   const text = capPageText(value, maxLength);
-  return SENSITIVE_CHECKPOINT_TEXT.test(text) ? '[Sensitive task detail omitted.]' : text;
+  return SENSITIVE_CHECKPOINT_TEXT.test(text) ? REDACTED_TASK_DETAIL : text;
 }
 
 /**
@@ -133,11 +168,54 @@ function storageSet(value) {
   });
 }
 
+/**
+ * Normalize and bound quota entries, capping done and skipped entries
+ * separately so a skipped entry cannot evict counted progress. Preserves order.
+ * @param {unknown} entries
+ * @returns {Array<{key: string, status: 'done'|'skipped', evidenceVersion: number}>}
+ */
+export function normalizeCheckpointQuotaEntries(entries) {
+  const done = [];
+  let doneCount = 0;
+  let skippedCount = 0;
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const status = entry?.status === 'skipped' ? 'skipped' : 'done';
+    if (status === 'done' && doneCount >= PAGE_ACTION_CHECKPOINT_CAPS.maxQuotaItems) continue;
+    if (status === 'skipped' && skippedCount >= PAGE_ACTION_CHECKPOINT_CAPS.maxQuotaSkippedItems)
+      continue;
+    const key = capPageText(entry?.key, PAGE_ACTION_CHECKPOINT_CAPS.maxQuotaKeyChars);
+    if (!key) continue;
+    if (status === 'done') doneCount += 1;
+    else skippedCount += 1;
+    done.push({
+      key,
+      status,
+      evidenceVersion: Math.max(0, Math.floor(Number(entry?.evidenceVersion) || 0)),
+    });
+  }
+  return done;
+}
+
+function normalizeCheckpointQuota(quota) {
+  if (!quota || typeof quota !== 'object' || Array.isArray(quota)) return null;
+  const target = Math.min(
+    PAGE_ACTION_CHECKPOINT_CAPS.maxQuotaItems,
+    Math.max(0, Math.floor(Number(quota.target) || 0))
+  );
+  if (!target) return null;
+  // Labels, item IDs and note text never enter a checkpoint.
+  return { target, done: normalizeCheckpointQuotaEntries(quota.done) };
+}
+
 function normalizeRecord(record = {}) {
   const runId = capPageText(record.runId, 128);
   if (!runId) return null;
   if (!PAGE_ACTION_CHECKPOINT_STATUSES.includes(capPageText(record.status, 32))) return null;
   const planner = record.planner && typeof record.planner === 'object' ? record.planner : null;
+  // The instruction is resumed as the next run's user message. A redacted
+  // instruction is replaced with the generic continuation here, once, so no
+  // consumer can echo the placeholder back as the task. Other fields keep the
+  // placeholder behavior.
   const subGoals = Array.isArray(planner?.subGoals)
     ? planner.subGoals.slice(0, PAGE_ACTION_CHECKPOINT_CAPS.maxGoals).map((goal) => ({
         description: safeCheckpointText(
@@ -180,9 +258,8 @@ function normalizeRecord(record = {}) {
     sourceTabOrigin: safeTabOrigin(record.sourceTabOrigin),
     profileId: capPageText(record.profileId, 128),
     provider: capPageText(record.provider, 32),
-    instruction: safeCheckpointText(
-      record.instruction,
-      PAGE_ACTION_CHECKPOINT_CAPS.maxInstructionChars
+    instruction: resolveResumeInstruction(
+      safeCheckpointText(record.instruction, PAGE_ACTION_CHECKPOINT_CAPS.maxInstructionChars)
     ),
     actionName: capPageText(record.actionName, 64),
     toolCallId: capPageText(record.toolCallId, 128),
@@ -197,6 +274,7 @@ function normalizeRecord(record = {}) {
           replanCount: Math.max(0, Math.floor(Number(planner.replanCount) || 0)),
           subGoals,
           notesCount: Math.max(0, Math.floor(Number(planner.notesCount) || 0)),
+          quota: normalizeCheckpointQuota(planner.quota),
         }
       : null,
     budgets: {

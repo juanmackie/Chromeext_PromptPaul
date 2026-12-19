@@ -13,6 +13,10 @@ const MAX_STRING_LENGTH = 2_000;
 const MAX_TOTAL_TEXT = 20_000;
 const MAX_SOURCE_IDS = 12;
 const OPEN_TAG = '```promptpaul-cards';
+// The only accepted envelope root. A bare payload is recognised (and hidden)
+// only when it has this exact root shape, never because some object happens to
+// contain a `version` or `blocks` key.
+const ENVELOPE_ROOT = /^\s*\{\s*"version"\s*:\s*1\s*,\s*"blocks"\s*:\s*\[/;
 const MISSING_READABLE_ANSWER = 'The response did not include a readable answer.';
 
 export const ANSWER_CARD_INSTRUCTIONS = [
@@ -235,11 +239,7 @@ export function normalizeAnswerCards(wireText, { sources = [] } = {}) {
         status: 'missing_fallback',
       };
     }
-    if (
-      located.status === 'missing' &&
-      bareEnvelope.startsWith('{') &&
-      /"(?:version|blocks)"\s*:/.test(bareEnvelope)
-    ) {
+    if (located.status === 'missing' && ENVELOPE_ROOT.test(bareEnvelope)) {
       return {
         content: MISSING_READABLE_ANSWER,
         answerCards: null,
@@ -323,9 +323,7 @@ export function createAnswerCardProgressiveParser({ sources = [] } = {}) {
     if (payloadBuffer.length > MAX_PAYLOAD_BYTES) return invalidate();
 
     if (!payloadReady) {
-      const rootMatch = /^\s*\{\s*"version"\s*:\s*1\s*,\s*"blocks"\s*:\s*\[/.exec(
-        payloadBuffer.slice(0, 512)
-      );
+      const rootMatch = ENVELOPE_ROOT.exec(payloadBuffer.slice(0, 512));
       if (!rootMatch) {
         if (payloadBuffer.length > 512) return invalidate();
         return null;
@@ -617,8 +615,7 @@ export function createAnswerCardDecoder() {
         hidden = false;
         hiddenLine = '';
       }
-      const bareEnvelope =
-        bareJsonCandidate && /^\s*\{/.test(buffer) && /"(?:version|blocks)"\s*:/.test(buffer);
+      const bareEnvelope = bareJsonCandidate && ENVELOPE_ROOT.test(buffer);
       const partial =
         !hidden &&
         ((buffer.length > 3 && OPEN_TAG.startsWith(buffer)) || buffer.startsWith(OPEN_TAG));

@@ -4,11 +4,13 @@
  */
 
 import { capPageText, pageStateHash, sanitizePageActionUrl } from '../utils/pageDom.js';
-import { ACT_WORKING_MEMORY_CAPS } from './ActLimits.js';
+import { ACT_PLANNER_LIMITS, ACT_WORKING_MEMORY_CAPS } from './ActLimits.js';
 
 export { ACT_WORKING_MEMORY_CAPS } from './ActLimits.js';
 
 const RECEIPTS = new Set(['delivered_verified', 'delivered_unverified', 'not_delivered']);
+const QUOTA_ENTRY_STATUSES = new Set(['done', 'skipped']);
+const RESOLVED_STEP_STATUSES = new Set(['completed', 'skipped']);
 const MUTATING_ACTIONS = new Set([
   'page_click',
   'page_select',
@@ -30,12 +32,25 @@ export function createActWorkingMemory() {
 export function makeActTargetKey(target = {}) {
   const label = capPageText(target.label || target.name || target.tag, 120);
   const href = target.href ? sanitizePageActionUrl(target.href) : '';
+  const role = capPageText(target.role, 48).toLowerCase();
+  const tag = capPageText(target.tag, 32).toLowerCase();
+  const type = capPageText(target.type, 32).toLowerCase();
+  const normalizeHint = (value) =>
+    capPageText(value, 96).toLowerCase().replace(/\s+/gu, ' ').trim();
+  const domId = normalizeHint(target.domId);
+  const name = normalizeHint(target.name);
+  const labelIdentity = label.toLowerCase().replace(/\s+/gu, ' ').trim();
+  // A stable element id distinguishes a relabeled control. Without an id,
+  // name alone is not unique for radio/checkbox groups, so include the label.
+  const nameIsShared =
+    ['radio', 'checkbox', 'option'].includes(role) || ['radio', 'checkbox'].includes(type);
   return pageStateHash(
     JSON.stringify({
-      role: capPageText(target.role, 48).toLowerCase(),
-      tag: capPageText(target.tag, 32).toLowerCase(),
-      label: label.toLowerCase().replace(/\s+/gu, ' ').trim(),
+      frameOrigin: capPageText(target.frameOrigin, 96).toLowerCase(),
+      role,
+      tag,
       href,
+      ...(domId ? { domId } : { name, ...(name && !nameIsShared ? {} : { label: labelIdentity }) }),
     })
   );
 }
@@ -126,26 +141,33 @@ export function recordActAction(memory, input = {}) {
   const activationCount = mutatingActivation
     ? previousActivations.length + 1
     : previousActivations.length;
+  // Toggle blocking needs a return to the prior state or the same before→after
+  // pair repeated. Generic opened/changed effects (a toast, a counter) stay
+  // display labels and never block a target on their own.
+  const priorClicks = memory.ledger
+    .slice(-5)
+    .filter(
+      (item) => item.targetKey === targetKey && item.action === 'page_click' && delivered(item)
+    );
+  const lastClick = priorClicks.at(-1);
+  const deliveredClick =
+    entry.action === 'page_click' &&
+    Boolean(targetKey) &&
+    delivered(entry) &&
+    Boolean(entry.beforeFingerprint) &&
+    Boolean(entry.afterFingerprint);
   const returnedToPriorState =
-    mutatingActivation &&
-    entry.action === 'page_click' &&
-    entry.beforeFingerprint &&
-    entry.afterFingerprint &&
-    previousActivations.length > 0 &&
-    previousActivations.at(-1).beforeFingerprint === entry.afterFingerprint &&
-    previousActivations.at(-1).afterFingerprint !== entry.afterFingerprint;
+    deliveredClick &&
+    Boolean(lastClick) &&
+    lastClick.beforeFingerprint === entry.afterFingerprint &&
+    lastClick.afterFingerprint !== entry.afterFingerprint;
   const repeatedToggle =
-    mutatingActivation &&
-    entry.action === 'page_click' &&
-    [...previousActivations, entry]
-      .slice(-6)
-      .filter(
-        (item) =>
-          item.targetKey === targetKey &&
-          MUTATING_ACTIONS.has(item.action) &&
-          delivered(item) &&
-          item.effect !== 'none'
-      ).length >= 3;
+    deliveredClick &&
+    priorClicks.filter(
+      (item) =>
+        item.beforeFingerprint === entry.beforeFingerprint &&
+        item.afterFingerprint === entry.afterFingerprint
+    ).length >= 2;
   const toggleDetected = Boolean(returnedToPriorState || repeatedToggle);
 
   memory.ledger.push(entry);
@@ -206,41 +228,78 @@ export function buildActWorkingMemoryPrompt(memory) {
   );
 }
 
-/** Count an item only once in an active bounded quota. */
-export function addActQuotaItem(planner, item, status = 'done') {
+/** Count quota entries that count as done; skipped entries never count. */
+export function countActQuotaDone(quota) {
+  return (Array.isArray(quota?.done) ? quota.done : []).filter((entry) => entry?.status === 'done')
+    .length;
+}
+
+/** Resolve the checklist over the live planner status vocabulary. */
+export function isActPlanResolved(planner) {
+  return (
+    Array.isArray(planner?.subGoals) &&
+    planner.subGoals.length > 0 &&
+    planner.subGoals.every((goal) => RESOLVED_STEP_STATUSES.has(goal?.status))
+  );
+}
+
+/** Recompute the terminal timestamp from the same predicates everywhere. */
+export function refreshActPlannerCompletion(planner) {
+  if (!planner || typeof planner !== 'object') return false;
+  if (isActPlanResolved(planner) && isActQuotaComplete(planner)) planner.completedAt ||= Date.now();
+  else planner.completedAt = null;
+  return Boolean(planner.completedAt);
+}
+
+/**
+ * Count an item only once in an active bounded quota.
+ * @param {object} planner
+ * @param {string} item
+ * @param {'done'|'skipped'} [status]
+ * @param {string} [itemId] Stable item identity; falls back to the label.
+ * @returns {{added: boolean, count: number, error?: string}}
+ */
+export function addActQuotaItem(planner, item, status = 'done', itemId = '') {
   const quota = planner?.quota;
-  if (!quota || !Array.isArray(quota.done) || !['done', 'skipped'].includes(status)) {
-    return { added: false, count: Number(quota?.done?.length) || 0 };
+  const count = countActQuotaDone(quota);
+  if (!quota || !Array.isArray(quota.done) || !QUOTA_ENTRY_STATUSES.has(status)) {
+    return { added: false, count };
   }
   const label = capPageText(item, ACT_WORKING_MEMORY_CAPS.maxLabelChars);
-  const key = pageStateHash(label.toLowerCase().replace(/\s+/gu, ' ').trim());
+  const identity = capPageText(itemId, ACT_WORKING_MEMORY_CAPS.maxLabelChars);
+  const key = pageStateHash(
+    (identity ? `id:${identity}` : label).toLowerCase().replace(/\s+/gu, ' ').trim()
+  );
   if (!label || !key || quota.done.some((entry) => entry.key === key)) {
-    return { added: false, count: quota.done.length };
+    return { added: false, count, error: 'PAGE_QUOTA_ITEM_DUPLICATE' };
   }
-  const target = Math.max(0, Math.min(12, Number(quota.target) || 0));
-  if (quota.done.length >= target) return { added: false, count: quota.done.length };
-  quota.done.push({ key, label, status });
+  const target = Math.max(0, Math.min(ACT_PLANNER_LIMITS.maxQuotaItems, Number(quota.target) || 0));
+  if (count >= target) return { added: false, count, error: 'PAGE_QUOTA_LIMIT' };
+  // Skipped items are display-only; bound them so they cannot grow the quota.
   if (
-    quota.done.length >= target &&
-    planner.subGoals?.every((goal) => goal.status === 'done' || goal.status === 'blocked')
+    status === 'skipped' &&
+    quota.done.filter((entry) => entry.status === 'skipped').length >=
+      ACT_PLANNER_LIMITS.maxSubGoals
   ) {
-    planner.completedAt = Date.now();
+    return { added: false, count, error: 'PAGE_QUOTA_LIMIT' };
   }
-  return { added: true, count: quota.done.length };
+  const evidenceVersion = Math.max(0, Math.floor(Number(planner.evidenceVersion) || 0));
+  const previous = quota.done.at(-1);
+  if (
+    evidenceVersion < 1 ||
+    (previous && evidenceVersion <= Number(previous.evidenceVersion || 0))
+  ) {
+    return { added: false, count, error: 'PAGE_QUOTA_EVIDENCE_REQUIRED' };
+  }
+  quota.done.push({ key, label, status, evidenceVersion });
+  refreshActPlannerCompletion(planner);
+  return { added: true, count: countActQuotaDone(quota) };
 }
 
 /** Testable quota completion predicate shared by planner and orchestrator. */
 export function isActQuotaComplete(planner) {
-  return (
-    !planner?.quota ||
-    (Array.isArray(planner.quota.done) && planner.quota.done.length >= planner.quota.target)
-  );
-}
-
-/** Whether an opaque route digest has already been visited. */
-export function hasActVisited(memory, kind, identity) {
-  return (
-    Array.isArray(memory?.visited) &&
-    memory.visited.includes(`${kind}:${String(identity || '').slice(0, 32)}`)
-  );
+  const quota = planner?.quota;
+  if (!quota) return true;
+  const target = Math.floor(Number(quota.target) || 0);
+  return target > 0 && Array.isArray(quota.done) && countActQuotaDone(quota) >= target;
 }

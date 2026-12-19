@@ -313,13 +313,9 @@ export function updatePageTaskProgress(chatArea, event = {}, runId = '', handler
   // best next recovery action, selected from ACTUAL runtime state. Rendered in
   // the run-scoped activity card and routed onto existing controls (approval /
   // clarification / manual Resume / Watch run / checkpoint Resume) rather than
-  // a parallel recovery UI. Bounded facts arrive in event.outcome; checkpoint
-  // presence is folded in when provided.
+  // a parallel recovery UI. Bounded facts arrive in event.outcome.
   if (outcome && event.outcome && typeof event.outcome === 'object') {
-    const computed = selectActRecoveryOutcome({
-      ...event.outcome,
-      hasCheckpoint: Boolean(event.outcome.hasCheckpoint),
-    });
+    const computed = selectActRecoveryOutcome(event.outcome);
     outcome.textContent = '';
     const lines = [];
     if (event.actOutcome && ['done', 'blocked', 'failed'].includes(event.actOutcome.status)) {

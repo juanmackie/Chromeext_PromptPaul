@@ -9,10 +9,9 @@ import {
   refundPageActionBudget,
   requestPageActionConfirmation,
 } from './ActActionSupport.js';
-import { recordPlannerEvidence, recordPlannerQuotaItem } from './ActPlanner.js';
+import { recordPlannerEvidence } from './ActPlanner.js';
 import {
   createActWorkingMemory,
-  hasActVisited,
   makeActTargetKey,
   markActVisited,
   recordActAction,
@@ -24,7 +23,6 @@ import {
   pageScrollStateKey,
   pageScrollVisitKey,
 } from './ActScrollState.js';
-import { normalizePageTaskNote } from './PageTaskMemory.js';
 import { getActManualBlockReason, recordActOutcomeResult } from './ActOutcome.js';
 import { hasReceiptConsistentProgress } from './ActPlanner.js';
 import {
@@ -64,10 +62,12 @@ import { isLiveRunStatus } from '../utils/runState.js';
 import {
   clearPageActionCheckpoint,
   getPageActionCheckpoint,
+  resolveResumeInstruction,
   safeTabOrigin,
   savePageActionCheckpoint,
 } from '../utils/pageActionCheckpoint.js';
 import { getPageActionSiteOrigin } from '../utils/pageActionSitePolicies.js';
+import { resolveUserInstruction } from '../prompts.js';
 
 const PAGE_ACTION_TAB_FAILURE_CODES = new Set([
   'PAGE_ACTION_NO_CONTENT_SCRIPT',
@@ -118,26 +118,14 @@ export class ActExecutionMethods {
 
   _getPageActionInstruction(run) {
     const plannerInstruction = run?.pageActions?.planner?.originalInstruction;
-    if (plannerInstruction) return String(plannerInstruction).slice(0, 2_000);
-    const messages = Array.isArray(run?.conversationHistory) ? run.conversationHistory : [];
-    let latest = null;
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      if (messages[index]?.role === 'user') {
-        latest = messages[index];
-        break;
-      }
+    if (plannerInstruction) {
+      // A checkpoint resumed before redaction was normalized can still carry
+      // the placeholder: never hand it to the planner as the task.
+      return resolveResumeInstruction(plannerInstruction).slice(0, 2_000);
     }
-    const content =
-      typeof latest?.content === 'string'
-        ? latest.content
-        : Array.isArray(latest?.content)
-          ? latest.content
-              .filter((part) => part?.type === 'text' || part?.type === 'input_text')
-              .map((part) => String(part.text || part.content || ''))
-              .join(' ')
-          : '';
-    const separator = content.indexOf('\n\n--- ');
-    return (separator >= 0 ? content.slice(0, separator) : content).slice(0, 2_000);
+    return resolveResumeInstruction(
+      resolveUserInstruction(run?.config, run?.conversationHistory)
+    ).slice(0, 2_000);
   }
 
   /**
@@ -170,6 +158,16 @@ export class ActExecutionMethods {
             replanCount: planner.replanCount,
             subGoals: planner.subGoals,
             notesCount: pageActions.notes?.length || 0,
+            quota: planner.quota
+              ? {
+                  target: planner.quota.target,
+                  done: (planner.quota.done || []).map((entry) => ({
+                    key: entry.key,
+                    status: entry.status,
+                    evidenceVersion: entry.evidenceVersion,
+                  })),
+                }
+              : null,
           }
         : null,
       receipt: pageActions.lastActionReceipt,
@@ -1710,7 +1708,6 @@ export class ActExecutionMethods {
     const requiresConfirmation =
       policy.risk === PAGE_ACTION_RISKS.HIGH ||
       (policy.requiresConfirmation && !safeLinkNavigation && !sessionApproval);
-    let explicitlyApproved = false;
     if (requiresConfirmation) {
       recordDevDiagnostic('page_action_approval_requested', {
         runId,
@@ -1741,7 +1738,6 @@ export class ActExecutionMethods {
           },
         };
       }
-      explicitlyApproved = true;
     }
 
     // Bind the run to the document the model first observes. If the active tab
@@ -1794,17 +1790,10 @@ export class ActExecutionMethods {
         ? { label: target.label || target.name || target.tag, risk: policy.risk }
         : null,
     });
-    // A confirmed or session-approved click may navigate even when the
-    // control's label does not match the conservative navigation-word
-    // heuristic (for example a Tasks icon). Treat that approval as permission
-    // for one transition; trusted-mode-only ordinary clicks do not get this
-    // fallback.
-    const expectedNavigation =
-      policy.navigation === true ||
-      ((actionName === 'page_click' ||
-        (actionName === 'page_keypress' && args.key === 'Enter') ||
-        (actionName === 'page_input' && args.submit === true)) &&
-        (explicitlyApproved || sessionApproval));
+    // Only a control the policy classifies as navigating, or an approval that
+    // the policy records as navigation, may change the document. Approval of a
+    // click is not itself navigation permission.
+    const expectedNavigation = policy.navigation === true;
     run.pageActions.navigationPending = expectedNavigation;
     let result;
     const previousSnapshot = run.pageActions.snapshot;
@@ -2115,26 +2104,6 @@ export class ActExecutionMethods {
       }
       if (actionName === 'page_get_state' && normalizedSnapshot?.routeId) {
         markActVisited(run.pageActions.memory, 'route', normalizedSnapshot.routeId);
-      }
-      const routeEntered = Boolean(
-        isMutation &&
-        normalizedSnapshot?.routeId &&
-        receipt.disposition === 'delivered_verified' &&
-        (navigationObserved || receipt.evidence?.kind === 'route_changed')
-      );
-      const routeWasVisited = routeEntered
-        ? hasActVisited(run.pageActions.memory, 'route', normalizedSnapshot.routeId)
-        : true;
-      if (routeEntered && !routeWasVisited && run.pageActions.planner?.quota) {
-        const routeLabel = actionTarget?.label || actionTarget?.name || normalizedSnapshot.title;
-        const safeQuotaItem = normalizePageTaskNote({
-          text: 'A verified page route was entered.',
-          item: routeLabel,
-          status: 'done',
-        });
-        if (safeQuotaItem.valid) {
-          recordPlannerQuotaItem(run.pageActions.planner, safeQuotaItem.value.item, 'done');
-        }
       }
       const memoryResult = recordActAction(run.pageActions.memory, {
         action: actionName,

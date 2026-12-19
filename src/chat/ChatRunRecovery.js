@@ -20,7 +20,7 @@ const ACTIVE_RUN_KEY = 'promptPaulActiveRunV1';
  * interrupted checkpoint exists (uncertain_delivery / in_flight) whose state on
  * the page is unknown. In those cases retrying could duplicate the change, so
  * the caller must route through the fresh-inspection recovery path instead.
- * @param {object} [state] - { unverified, hasCheckpoint, status, disposition }
+ * @param {object} [state] - { unverified, status, disposition }
  * @returns {boolean}
  */
 export function shouldGateActRetry(state = {}) {
@@ -28,7 +28,6 @@ export function shouldGateActRetry(state = {}) {
   const disposition = s.disposition || s.lastReceipt?.disposition;
   return Boolean(
     s.unverified === true ||
-    s.hasCheckpoint === true ||
     disposition === 'delivered_unverified' ||
     disposition === 'in_flight' ||
     s.status === 'in_flight' ||
@@ -47,7 +46,6 @@ export function shouldGateActRetry(state = {}) {
  * @param {boolean} [state.unverified] - last delivery could not be confirmed.
  * @param {boolean} [state.notDelivered] - last action was not delivered.
  * @param {boolean} [state.verified] - last delivery was verified.
- * @param {boolean} [state.hasCheckpoint] - an in-flight/uncertain checkpoint exists.
  * @param {boolean} [state.taskComplete] - all planner steps resolved.
  * @param {boolean} [state.active] - the run is still live.
  * @param {string|null} [state.waiting] - 'approval'|'answer'|'manual'|null.
@@ -94,7 +92,7 @@ export function selectActRecoveryOutcome(state = {}) {
   } else if (waiting === 'manual') {
     recoveryAction = 'resume';
     recoveryMessage = 'A manual step is paused. Complete it in the tab, then Resume.';
-  } else if (s.unverified === true || s.hasCheckpoint === true) {
+  } else if (s.unverified === true) {
     recoveryAction = 'fresh-inspection';
     recoveryMessage =
       'The last page action may or may not have applied. Re-running it could duplicate the change — inspect the page fresh before continuing.';
@@ -387,7 +385,6 @@ function renderMissionCard(chatArea, mission, onResume, onSettled) {
     ['in_flight', 'delivered_unverified'].includes(mission.receipt?.disposition);
   const next = selectActRecoveryOutcome({
     status: 'paused',
-    hasCheckpoint: uncertain,
     unverified: uncertain,
     completedSteps: completed,
     blockedSteps: blocked,

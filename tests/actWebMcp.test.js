@@ -455,6 +455,54 @@ describe('Act WebMCP tools', () => {
     expect(orch.activeRuns.get(runId).pageActions.siteBlocked).toBe(true);
   });
 
+  it('keeps an unverified delivery when a private destination stops the approved tool call', async () => {
+    const { orch, runId, calls, events } = await startRun((actionName, args) => {
+      if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
+      if (args.approve !== true)
+        return { success: true, available: true, probe: true, name: args.name, annotations: {} };
+      const error = new Error('private destination');
+      error.code = 'PAGE_ACTION_PRIVATE_DESTINATION';
+      throw error;
+    });
+    await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
+
+    const pending = orch.executeTool(
+      runId,
+      makeCall('call-1', 'page_webmcp_call', { name: 'write_tool' })
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    orch.resolvePageActionDecision(runId, confirmationOf(events).confirmationId, true);
+    const { result } = await pending;
+    expect(result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+
+    // The tool may have run before the block, so the receipt stays uncertain
+    // and the saved mission keeps the action identity for an explicit resume.
+    const run = orch.activeRuns.get(runId);
+    expect(run.pageActions.lastActionReceipt).toMatchObject({
+      disposition: 'delivered_unverified',
+      evidence: { kind: 'private_destination_blocked' },
+    });
+    expect(run.pageActions.recoveryCheckpoint).toMatchObject({
+      actionName: 'page_webmcp_call',
+      toolCallId: 'call-1',
+    });
+    expect(await getPageActionCheckpoint(runId)).toMatchObject({
+      status: 'uncertain_delivery',
+      actionName: 'page_webmcp_call',
+      toolCallId: 'call-1',
+      receipt: { disposition: 'delivered_unverified' },
+    });
+
+    const retry = await orch.executeTool(
+      runId,
+      makeCall('retry', 'page_webmcp_call', { name: 'write_tool' })
+    );
+    expect(retry.result.error).toBe('PAGE_ACTION_INSPECTION_REQUIRED');
+    expect(calls.filter((call) => call.args?.approve === true)).toHaveLength(1);
+    const inspect = await orch.executeTool(runId, makeCall('inspect', 'page_get_state', {}));
+    expect(inspect.result.error).toBe('PAGE_ACTION_PRIVATE_DESTINATION');
+  });
+
   it('forces an explicit card for a consequential tool and dispatches nothing on denial', async () => {
     const { orch, runId, calls, events } = await startRun((actionName, args) => {
       if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
@@ -621,6 +669,15 @@ describe('Act WebMCP tools', () => {
     orch.resolvePageActionDecision(runId, confirmationOf(events).confirmationId, true);
     const { result } = await pending;
     expect(result.actionReceipt.disposition).toBe(disposition);
+    // A bridge failure ends the activity indicator in its error state, not as
+    // a completed tool call with a receipt.
+    expect(
+      events
+        .filter(
+          (event) => event.type === 'page_action_state' && event.action === 'page_webmcp_call'
+        )
+        .map((event) => event.state)
+    ).toEqual(['running', 'error']);
     const saved = await getPageActionCheckpoint(runId);
     if (disposition === 'not_delivered')
       expect(saved?.status ?? 'cleared').toMatch(/^(paused|cleared)$/);

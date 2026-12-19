@@ -131,7 +131,13 @@ function isWhitespaceCodePoint(codePoint) {
   );
 }
 
-function inferModelContextTokens(modelId) {
+/**
+ * Infer a model's context window from its id. DOM budgeting and Hermes
+ * history budgeting both use this one inference; unknown ids keep the default.
+ * @param {string} [modelId]
+ * @returns {number}
+ */
+export function inferModelContextTokens(modelId) {
   const model = String(modelId || '')
     .trim()
     .toLowerCase();

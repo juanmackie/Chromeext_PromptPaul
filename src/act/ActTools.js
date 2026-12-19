@@ -455,6 +455,12 @@ const PAGE_TASK_MEMORY_TOOLS = [
         properties: {
           text: { type: 'string', maxLength: 800 },
           item: { type: 'string', maxLength: 80 },
+          itemId: {
+            type: 'string',
+            maxLength: 80,
+            description:
+              'Optional stable identifier so a reworded item label still counts the same item.',
+          },
           status: { type: 'string', enum: ['done', 'skipped'] },
         },
         required: ['text'],

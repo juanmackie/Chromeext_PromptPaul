@@ -18,6 +18,7 @@ import {
   buildDocumentPromptRequest,
   buildAnswerFollowupIdentity,
   buildAnswerFollowupRequest,
+  buildUserRequestIdentity,
 } from '../src/chat/ChatComposer.js';
 import { readCurrentPageSelection } from '../src/chat/ChatSelection.js';
 import { prepareLoadedPageContext } from '../src/chat/PageContext.js';
@@ -106,6 +107,19 @@ describe('answer follow-up identity', () => {
     expect(buildAnswerFollowupIdentity(request, null)).toBeNull();
     expect(buildAnswerFollowupIdentity({ ...request, context: null }, 42)).toBeNull();
     expect(buildAnswerFollowupIdentity({ ...request, answerFormat: undefined }, 42)).toBeNull();
+  });
+
+  it('keeps the full instruction identity beyond the display truncation cap', () => {
+    const instruction = `${'x'.repeat(300)}\nsecond line`;
+    const identity = buildUserRequestIdentity(instruction);
+
+    expect(identity).toEqual({ instruction });
+    expect(identity.instruction).toHaveLength(instruction.length);
+    expect(buildUserRequestIdentity({ instruction: '  Summarize  ' })).toEqual({
+      instruction: 'Summarize',
+    });
+    expect(buildUserRequestIdentity('')).toBeNull();
+    expect(buildUserRequestIdentity(null)).toBeNull();
   });
 });
 
@@ -254,6 +268,14 @@ describe('composer controller', () => {
     expect(titleEl.textContent).toBe('My Article (Medium)');
     expect(detailsEl.textContent).toContain('trimmed to fit context budget');
     expect(tray.hidden).toBe(false);
+
+    controller.setPageContext({
+      title: 'Trimmed URL',
+      details: 'https://example.com/trimmed',
+      truncated: false,
+    });
+    expect(detailsEl.textContent).toContain('https://example.com/trimmed');
+    expect(detailsEl.textContent).not.toContain('trimmed to fit context budget');
 
     controller.setPageContext(null);
     expect(strip.hidden).toBe(true);
@@ -451,6 +473,34 @@ describe('recovery rows', () => {
       });
       expect(handlers.onPrompt.mock.calls[0][1]).toBe('retry');
       expect(handlers.onEdit).toHaveBeenCalledWith('first', oldRequest);
+    } finally {
+      globalThis.document = realDocument;
+    }
+  });
+
+  it('retries a resumed turn with the full instruction, not the display text', () => {
+    const realDocument = globalThis.document;
+    globalThis.document = makeFakeDocument();
+    try {
+      const fullInstruction = `${'x'.repeat(300)}\nsecond line`;
+      const display = `${fullInstruction.split('\n')[0].slice(0, 240)}…`;
+      const messages = [
+        {
+          dataset: { prompt: display },
+          textContent: '',
+          requestIdentity: buildUserRequestIdentity(fullInstruction),
+        },
+      ];
+      const handlers = { onPrompt: vi.fn() };
+      const { chatArea, bubble } = setup(messages);
+      ensureRecoveryRow(bubble, { retry: true, edit: false }, handlers, chatArea);
+
+      bubble.children[0].children[0].listeners.click[0]();
+
+      expect(handlers.onPrompt).toHaveBeenCalledWith(
+        { instruction: display, request: { instruction: fullInstruction } },
+        'retry'
+      );
     } finally {
       globalThis.document = realDocument;
     }

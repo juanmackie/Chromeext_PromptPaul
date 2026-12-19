@@ -6,6 +6,7 @@
 import {
   generateSkillMarkdown,
   MAX_SKILL_MARKDOWN_CHARS,
+  normalizeSkillName,
   parseSkillMarkdown,
   validateMetadata,
 } from '../utils/skillParser.js';
@@ -24,6 +25,29 @@ function isValidJson(value) {
   } catch {
     return false;
   }
+}
+
+/**
+ * Find an existing skill whose normalized name resolves to the same identity
+ * as `name`. The skill name is the identifier, so human-izer / humanizer must
+ * not both be stored: the chat resolver treats hyphen-flattened names as exact
+ * matches and would report them as ambiguous.
+ * @param {Array<{name: string}>} skills - Existing skill records
+ * @param {string} name - Candidate skill name
+ * @returns {{name: string}|null} The conflicting skill, or null
+ */
+export function findNormalizedSkillNameConflict(skills, name) {
+  const normalized = normalizeSkillName(name).replace(/-/g, '');
+  if (!normalized) return null;
+  return (
+    (Array.isArray(skills) ? skills : []).find(
+      (skill) =>
+        skill &&
+        typeof skill.name === 'string' &&
+        skill.name !== name &&
+        normalizeSkillName(skill.name).replace(/-/g, '') === normalized
+    ) || null
+  );
 }
 
 export function setupSkillHandlers({ showStatus, setChromeStorage }) {
@@ -266,6 +290,15 @@ export function setupSkillHandlers({ showStatus, setChromeStorage }) {
           .slice(0, MAX_IMPORTED_RECORDS);
         // Check if updating
         const existingIndex = customSkills.findIndex((s) => s.name === name);
+        // A new name that normalizes onto an existing skill would make
+        // invocation ambiguous, so refuse it instead of storing both.
+        if (existingIndex === -1) {
+          const conflict = findNormalizedSkillNameConflict(customSkills, name);
+          if (conflict) {
+            showStatus(`A skill named '${conflict.name}' already resolves to the same name.`, true);
+            return;
+          }
+        }
 
         // Store in canonical format with skillMd field
         const newSkill = {

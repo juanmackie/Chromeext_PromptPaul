@@ -9,6 +9,11 @@
  * while normal text: including HTML like `<!DOCTYPE html>`: passes through
  * untouched.
  *
+ * An open tag is only treated as reasoning when it starts the answer (leading
+ * whitespace allowed) or after a genuine reasoning block was already seen. A
+ * plain answer that merely mentions the tag, such as
+ * `Use <thinking> to hide notes.`, stays answer content.
+ *
  * @module inlineReasoning
  */
 
@@ -33,6 +38,9 @@ const CLOSE_TAGS = ['</thinking>', '</think>'];
 export function createThinkParser() {
   let inThink = false;
   let sawThink = false;
+  // Answer content has begun. Once it has, a tag mentioned in prose is not a
+  // reasoning delimiter unless this response already produced a real block.
+  let started = false;
   let pending = '';
 
   function push(text) {
@@ -44,8 +52,12 @@ export function createThinkParser() {
     pending = '';
 
     const emit = (s) => {
-      if (inThink) reasoning += s;
-      else content += s;
+      if (inThink) {
+        reasoning += s;
+      } else {
+        content += s;
+        if (!started && /\S/.test(s)) started = true;
+      }
     };
 
     let i = 0;
@@ -56,6 +68,13 @@ export function createThinkParser() {
         break;
       }
       if (lt > i) emit(buf.slice(i, lt));
+
+      // Ordinary answer text: stop looking for open tags so prose that
+      // mentions one is not swallowed as reasoning.
+      if (!inThink && started && !sawThink) {
+        emit(buf.slice(lt));
+        break;
+      }
 
       const tags = inThink ? CLOSE_TAGS : OPEN_TAGS;
       const remainder = buf.slice(lt);

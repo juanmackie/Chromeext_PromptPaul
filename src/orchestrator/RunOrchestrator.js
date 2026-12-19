@@ -11,6 +11,7 @@
  */
 
 import { extractGroundingPages } from '../utils/webFetchGrounding.js';
+import { resolveUserInstruction } from '../prompts.js';
 import { claimAutoReadUrls, getReadUrlTool, readRunUrl } from '../reach/index.js';
 import { getRunJsTool, isSandboxAvailable, runSandboxCode } from '../sandbox/index.js';
 import {
@@ -40,11 +41,13 @@ import { waitForRetry } from '../utils/retryBackoff.js';
 import { withServiceWorkerKeepAlive } from './ServiceWorkerKeepAlive.js';
 import {
   ACT_ACTION_BUDGETS,
+  ACT_PLANNER_LIMITS,
   PAGE_ACTION_TURN_MUTATIONS,
   buildActWorkingMemoryPrompt,
   buildPageTaskMemoryPrompt,
   buildPlannerPromptBlock,
   compactPageTaskHistory,
+  countActQuotaDone,
   createActWorkingMemory,
   createPlannerState,
   deriveActOutcome,
@@ -81,6 +84,7 @@ import {
 } from '../utils/pageActionResult.js';
 import { recordDevDiagnostic } from '../utils/devDiagnostics.js';
 import { recordEvalTrace } from '../utils/evalTrace.js';
+import { classifyToolExecutionResult } from '../utils/toolResultOutcome.js';
 import { supportsHermesClientTools } from './HermesTransport.js';
 import { normalizePageActionSitePolicies } from '../utils/pageActionSitePolicies.js';
 import { installOpenAIExecutionMethods } from './OpenAIExecution.js';
@@ -89,6 +93,7 @@ import { installHermesExecutionMethods } from './HermesExecution.js';
 import { installCodexExecutionMethods } from './CodexExecution.js';
 import {
   clearPageActionCheckpoint,
+  normalizeCheckpointQuotaEntries,
   savePageActionCheckpoint,
   UNCERTAIN_PAGE_ACTION_CHECKPOINT_STATUSES,
 } from '../utils/pageActionCheckpoint.js';
@@ -212,24 +217,8 @@ class RunOrchestrator {
       run.pageActions.planner
     )
       return;
-    const messages = Array.isArray(run.conversationHistory) ? run.conversationHistory : [];
-    const lastUserMessage = [...messages].reverse().find((message) => message?.role === 'user');
-    const instructionText =
-      typeof lastUserMessage?.content === 'string'
-        ? lastUserMessage.content
-        : Array.isArray(lastUserMessage?.content)
-          ? lastUserMessage.content
-              .filter((part) => part?.type === 'text' || part?.type === 'input_text')
-              .map((part) => String(part.text || part.content || ''))
-              .join(' ')
-          : '';
-    // composeUserPrompt appends page/document context to the same user
-    // message. Do not let a long page body activate the planner for a short
-    // instruction such as “summarize this”.
-    const contextSeparator = instructionText.indexOf('\n\n--- ');
-    const plannerInstruction =
-      contextSeparator >= 0 ? instructionText.slice(0, contextSeparator) : instructionText;
-    if (plannerInstruction.trim()) run.pageActions.planner = createPlannerState(plannerInstruction);
+    const plannerInstruction = resolveUserInstruction(run.config, run.conversationHistory);
+    if (plannerInstruction) run.pageActions.planner = createPlannerState(plannerInstruction);
   }
 
   async _restoreActCheckpoint(run, checkpoint) {
@@ -281,6 +270,22 @@ class RunOrchestrator {
         planner.evidenceVersion = 0;
         planner.lastUpdateEvidenceVersion = 0;
         planner.completedAt = null;
+      }
+    }
+    // Counted progress survives a resume as metadata only: target and opaque
+    // item keys/statuses, never labels or note text.
+    if (planner && checkpoint.planner?.quota && typeof checkpoint.planner.quota === 'object') {
+      const target = Math.min(
+        ACT_PLANNER_LIMITS.maxQuotaItems,
+        Math.max(0, Math.floor(Number(checkpoint.planner.quota.target) || 0))
+      );
+      const done = normalizeCheckpointQuotaEntries(checkpoint.planner.quota.done);
+      if (target > 0) {
+        planner.quota = { target, done };
+        // Evidence versions are run-local: rebase above the restored items so
+        // the next delivered evidence can count the next item.
+        planner.evidenceVersion = Math.max(0, ...done.map((entry) => entry.evidenceVersion));
+        planner.lastUpdateEvidenceVersion = planner.evidenceVersion;
       }
     }
     const budgets = checkpoint.budgets || {};
@@ -473,7 +478,7 @@ class RunOrchestrator {
       run.pageActions?.evalDryRunMutationIntercepted &&
       run.pageActions?.evalDryRunFinalInspectionComplete &&
       !run.recoveryAttempted &&
-      /<tool_call>[\s\S]{0,4000}<\/tool_call>/i.test(run.accumulatedText || '')
+      this._hasRecoverableToolMarkup(run.accumulatedText || '')
     );
   }
 
@@ -482,8 +487,48 @@ class RunOrchestrator {
       !run?.recoveryAttempted &&
       !run?.activeToolCall &&
       !(run?.activeToolCalls && run.activeToolCalls.size > 0) &&
-      /<tool_call>[\s\S]{0,4000}<\/tool_call>/i.test(run?.accumulatedText || '')
+      this._hasRecoverableToolMarkup(run?.accumulatedText || '')
     );
+  }
+
+  /**
+   * True when the answer really is tool-call markup emitted as text rather
+   * than prose that merely mentions the markup format. A block counts only
+   * when it is terminal (nothing but whitespace after it) or its payload looks
+   * like an actual tool call, and never inside a fenced code block.
+   * @param {string} text - accumulated answer text.
+   * @returns {boolean}
+   * @private
+   */
+  _hasRecoverableToolMarkup(text) {
+    const pattern = /<tool_call>([\s\S]{0,4000}?)<\/tool_call>/gi;
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      if (this._isInsideFencedCode(text, match.index)) continue;
+      const after = text.slice(match.index + match[0].length);
+      if (!after.trim()) return true;
+      if (this._toolMarkupPayloadIsCall(match[1])) return true;
+    }
+    return false;
+  }
+
+  _isInsideFencedCode(text, index) {
+    const fences = text.slice(0, index).match(/^[ \t]*(?:`{3,}|~{3,})/gm);
+    return Boolean(fences && fences.length % 2 === 1);
+  }
+
+  _toolMarkupPayloadIsCall(payload) {
+    const text = String(payload || '').trim();
+    if (!text) return false;
+    if (/<function\s*=\s*[A-Za-z_][\w.-]*/i.test(text)) return true;
+    const parsed = this._tryParseJson(text);
+    if (!parsed.ok || !parsed.value || typeof parsed.value !== 'object') return false;
+    const call = parsed.value.function ?? parsed.value;
+    const name = call.name ?? parsed.value.tool;
+    const hasArguments = call.arguments != null || call.input != null || call.parameters != null;
+    // An illustrative `{"name":"page_click"}` in prose is not a real call;
+    // a call carries its arguments too.
+    return typeof name === 'string' && name.trim().length > 0 && hasArguments;
   }
 
   _toolMarkupRecoveryPrompt() {
@@ -1085,10 +1130,8 @@ class RunOrchestrator {
       // for automatic and model-requested reads. The slot is claimed once per
       // run: continuation turns and navigations never re-read an old message.
       if (this._readUrlAvailable(run) && !run.resilience?.wrapUp) {
-        const latestUserMessage = [...run.conversationHistory]
-          .reverse()
-          .find((message) => message.role === 'user');
-        for (const url of claimAutoReadUrls(run, latestUserMessage?.content)) {
+        const instruction = resolveUserInstruction(run.config, run.conversationHistory);
+        for (const url of claimAutoReadUrls(run, instruction)) {
           const toolCall = {
             id: `${run.id}-auto-read-${run.reach.reads}`,
             type: 'function',
@@ -1603,7 +1646,8 @@ class RunOrchestrator {
           normalizedNote.value.text,
           run.pageActions.targetTabId || run.sourceTabId || null,
           normalizedNote.value.item,
-          normalizedNote.value.status
+          normalizedNote.value.status,
+          normalizedNote.value.itemId
         );
         // Notes and counted-item bookkeeping do not advance model checklist steps.
         this._emitPageTaskProgress(run);
@@ -1612,9 +1656,10 @@ class RunOrchestrator {
           result: {
             recorded: true,
             noteCount: recorded.count,
-            quotaProgress: recorded.quotaItem
+            quotaProgress: recorded.quotaItem?.added
               ? `${recorded.quotaItem.count}/${run.pageActions.planner?.quota?.target || 0}`
               : undefined,
+            quotaError: recorded.quotaItem?.error,
             message: 'Task note recorded for this run only.',
           },
         };
@@ -2574,27 +2619,18 @@ class RunOrchestrator {
         });
         if (!this.activeRuns.has(run.id) || run.abortController.signal.aborted) return;
 
-        // Reset the consecutive-failure counter after a genuinely successful
-        // tool turn. Multi-step page automation (inspect -> act -> re-inspect)
-        // legitimately spans many tool turns; only repeated failing turns
-        // should count toward the retry cap.
-        const inner =
-          result && typeof result === 'object' && result.result && typeof result.result === 'object'
-            ? result.result
-            : null;
+        // One shared classification owns the nested `{ success, result }`
+        // envelope for both this retry/accounting boundary and the chat card.
+        const toolOutcome = classifyToolExecutionResult(result);
+        const inner = toolOutcome.payload;
         if (
           stateChangingPageTool &&
           ['delivered_verified', 'delivered_unverified'].includes(inner?.actionReceipt?.disposition)
         ) {
           pageMutationDelivered = true;
         }
-        const handledTabFailure = inner?.handled === true && inner?.scope === 'tab';
-        const errored = (result?.success === false || Boolean(inner?.error)) && !handledTabFailure;
-        const nonFailureActOutcome =
-          run.pageActions?.enabled &&
-          (inner?.error === 'PAGE_ACTION_DENIED' ||
-            inner?.actionReceipt?.disposition === 'not_delivered');
-        if (!errored || nonFailureActOutcome) {
+        const nonFailureActOutcome = run.pageActions?.enabled && toolOutcome.actOutcomeNotFailure;
+        if (!toolOutcome.executionFailed || nonFailureActOutcome) {
           run.toolCallIterations = 0;
         }
 
@@ -2755,7 +2791,7 @@ class RunOrchestrator {
       Array.isArray(quota.done) &&
       Number.isFinite(Number(quota.target));
     const quotaNudge = quotaPending
-      ? ` The task counts ${quota.target} items and only ${quota.done.length} are recorded done: for each finished item call page_record_note with its item label and done status.`
+      ? ` The task counts ${quota.target} items and only ${countActQuotaDone(quota)} are recorded done: for each finished item call page_record_note with its item label and done status.`
       : '';
     run.conversationHistory.push({
       role: 'user',
@@ -3102,6 +3138,25 @@ class RunOrchestrator {
     return typeof args === 'string' ? args : JSON.stringify(args);
   }
 
+  /**
+   * Merge a streamed tool-argument fragment into the accumulated arguments.
+   *
+   * Both callers (OpenAI `tool_calls[].function.arguments`, Anthropic
+   * `input_json_delta.partial_json`) stream incremental JSON fragments, so a
+   * fragment is appended verbatim. The fragment contents are never used to
+   * guess a prefix/suffix overlap: a fragment may legitimately repeat the end
+   * of the buffer (the closing brace of a nested object) or the first
+   * characters of a string value.
+   *
+   * Only genuine replays are collapsed: an identical fragment, or a cumulative
+   * snapshot that repeats the whole buffer. Some OpenAI-compatible gateways
+   * send cumulative arguments instead of deltas.
+   *
+   * @param {string|object|null} existingArgs - arguments accumulated so far.
+   * @param {string|object|null} incomingArgs - next provider fragment.
+   * @returns {string} merged arguments.
+   * @private
+   */
   _mergeToolArguments(existingArgs, incomingArgs) {
     const existing = this._normalizeToolArguments(existingArgs);
     const incoming = this._normalizeToolArguments(incomingArgs);
@@ -3109,43 +3164,14 @@ class RunOrchestrator {
     if (!existing) return incoming;
     if (!incoming) return existing;
     if (incoming === existing) return existing;
-    if (incoming.startsWith(existing)) return incoming;
-
-    const existingParsed = this._tryParseJson(existing);
-    const incomingParsed = this._tryParseJson(incoming);
-    if (existingParsed.ok && incomingParsed.ok) {
-      return incoming;
-    }
-
-    // Streamed argument fragments may legitimately repeat the end of the
-    // buffer: the closing brace of a nested object repeats the brace of the
-    // object inside it. Keep a repeated tail only while the buffer still has
-    // open structure to close, so a real final `}` is never dropped.
-    //
-    // Accepted trade-off: while the buffer is still open, the first of two
-    // identical closing fragments is appended rather than dropped (the second is
-    // still suppressed once the structure closes). No provider in the measured
-    // runs re-sends a fragment - the dropped-fragment rule had no test behind it -
-    // whereas dropping the real brace broke every nested `expect` argument, so the
-    // trade favours keeping the data. Watch the MALFORMED_TOOL_ARGUMENTS count
-    // after a rollout to confirm it.
-    if (existing.endsWith(incoming)) {
+    if (incoming.startsWith(existing)) {
       const appended = existing + incoming;
-      const closesStructure = /^[}\]]+$/.test(incoming);
-      const openDepth = this._jsonStructuralDepth(existing);
-      if (
-        closesStructure &&
-        openDepth !== null &&
-        (openDepth.depth > 0 || openDepth.inString) &&
-        this._jsonStructuralDepth(appended) !== null
-      )
-        return appended;
-      return existing;
-    }
-
-    const overlap = this._getStringOverlap(existing, incoming);
-    if (overlap > 0) {
-      return existing + incoming.slice(overlap);
+      // Treat the fragment as a cumulative snapshot only when it is a complete
+      // JSON value and appending it would not be valid JSON. A real incremental
+      // delta can start with the current buffer (for example a nested object
+      // whose key repeats the enclosing prefix), and appending keeps the shape.
+      if (this._tryParseJson(incoming).ok && !this._tryParseJson(appended).ok) return incoming;
+      return appended;
     }
 
     return existing + incoming;
@@ -3206,42 +3232,6 @@ class RunOrchestrator {
     } catch (error) {
       return { ok: false, error };
     }
-  }
-
-  _getStringOverlap(left, right) {
-    const maxLength = Math.min(left.length, right.length);
-    for (let size = maxLength; size > 0; size--) {
-      if (left.slice(-size) === right.slice(0, size)) {
-        return size;
-      }
-    }
-    return 0;
-  }
-
-  /**
-   * Track JSON bracket depth outside strings so a streamed closing brace that
-   * repeats the previous character is only merged when it still closes
-   * something. Returns null once the text closes a bracket it never opened.
-   * @param {string} text - accumulated tool arguments.
-   * @returns {{depth: number, inString: boolean}|null}
-   */
-  _jsonStructuralDepth(text) {
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    for (const char of text) {
-      if (inString) {
-        if (escaped) escaped = false;
-        else if (char === '\\') escaped = true;
-        else if (char === '"') inString = false;
-        continue;
-      }
-      if (char === '"') inString = true;
-      else if (char === '{' || char === '[') depth += 1;
-      else if (char === '}' || char === ']') depth -= 1;
-      if (depth < 0) return null;
-    }
-    return { depth, inString };
   }
 
   _generateRunId() {

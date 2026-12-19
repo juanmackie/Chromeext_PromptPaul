@@ -75,6 +75,9 @@ describe('contextBudget', () => {
 
       const fastBudget = resolveDomContextBudget({ modelId: 'spark-fast' });
       expect(fastBudget.modelContextTokens).toBe(64000);
+
+      const miniBudget = resolveDomContextBudget({ modelId: 'gpt-5-mini' });
+      expect(miniBudget.modelContextTokens).toBe(64000);
     });
 
     it('scales per-context with context count', () => {

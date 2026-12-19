@@ -3,7 +3,11 @@
  * @module runMessages
  */
 
-import { safeTabOrigin } from '../utils/pageActionCheckpoint.js';
+import {
+  GENERIC_ACT_CONTINUATION_INSTRUCTION,
+  resolveResumeInstruction,
+  safeTabOrigin,
+} from '../utils/pageActionCheckpoint.js';
 
 // One background owner per mission handoff: a second panel resuming the
 // same checkpoint while the first resume is in flight is rejected instead
@@ -227,8 +231,7 @@ export function handleRunMessage(request, sender, dependencies) {
         const sourceTabOrigin =
           checkpoint.sourceTabOrigin || (await resolveTabOrigin(chrome, sourceTabId)) || '';
         const instruction =
-          checkpoint.instruction ||
-          'Continue the interrupted Act task after inspecting the current page.';
+          resolveResumeInstruction(checkpoint.instruction) || GENERIC_ACT_CONTINUATION_INSTRUCTION;
         const effectiveConfig = await resolveStoredRunConfig({
           profileId: checkpoint.profileId,
           pageActions: true,
@@ -237,6 +240,7 @@ export function handleRunMessage(request, sender, dependencies) {
           sourceTabOrigin,
           tool_choice: 'auto',
           webSearch: false,
+          userInstruction: instruction,
           messages: [{ role: 'user', content: instruction }],
           actCheckpoint: checkpoint,
         });
@@ -376,6 +380,7 @@ export function handleRunMessage(request, sender, dependencies) {
           sourceTabOrigin: currentOrigin,
           tool_choice: 'auto',
           webSearch: false,
+          userInstruction: instruction,
           messages: [{ role: 'user', content: instruction }],
           actCheckpoint: { ...checkpoint, planner: null },
         });

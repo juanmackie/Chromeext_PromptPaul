@@ -18,6 +18,7 @@ import { setupSkillHandlers } from './src/options/OptionsSkills.js';
 import { setupInstructionHandlers as setupOptionsInstructionHandlers } from './src/options/OptionsInstructions.js';
 import { setupToolHandlers as setupOptionsToolHandlers } from './src/options/OptionsTools.js';
 import { MAX_IMPORT_FILE_BYTES, MAX_IMPORTED_RECORDS } from './src/options/OptionsLimits.js';
+import { prepareProfileWrite } from './src/options/OptionsProfiles.js';
 import {
   BACKUP_LOCAL_KEYS,
   BACKUP_SYNC_KEYS,
@@ -234,7 +235,7 @@ async function resolveCodexProfileId() {
 }
 
 async function ensureCodexProfile(profileId) {
-  let profiles = await getStoredProfiles();
+  const profiles = await getStoredProfiles();
   let profile = profiles.find((entry) => entry.id === profileId);
   if (!profile) {
     profile = {
@@ -259,10 +260,17 @@ async function ensureCodexProfile(profileId) {
   }
 
   // P2-07: keep the profiles write-back capped at the same bound restore accepts.
-  profiles = profiles.slice(0, MAX_IMPORTED_RECORDS);
+  const prepared = prepareProfileWrite(profiles, profile);
+  if (!prepared.ok) {
+    throw new Error(
+      `Profile limit (${MAX_IMPORTED_RECORDS}) reached. Delete an unused profile before connecting Codex.`
+    );
+  }
   await new Promise((resolve, reject) => {
-    chrome.storage.local.set({ profiles, lastSelectedProfileId: profileId }, () =>
-      chrome.runtime.lastError ? reject(new Error(chrome.runtime.lastError.message)) : resolve()
+    chrome.storage.local.set(
+      { profiles: prepared.profiles, lastSelectedProfileId: profileId },
+      () =>
+        chrome.runtime.lastError ? reject(new Error(chrome.runtime.lastError.message)) : resolve()
     );
   });
   return profile;

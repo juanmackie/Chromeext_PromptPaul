@@ -19,6 +19,7 @@
 
 import { isSafePublicHttpUrl } from '../utils/mediaFetch.js';
 import { extractGroundingPages } from '../utils/webFetchGrounding.js';
+import { getMessageText } from '../prompts.js';
 
 /** Bounded limits for URL reading. */
 export const REACH_CAPS = Object.freeze({
@@ -39,12 +40,13 @@ const TRAILING_PUNCTUATION = /[.,;:!?)\]}>'"]+$/;
 
 /**
  * Find the bounded set of public HTTP(S) URLs written in one message.
- * Private, loopback, and non-HTTP targets are dropped rather than reported.
- * @param {unknown} text - User message text.
+ * Multimodal content is reduced to its text parts first. Private, loopback,
+ * and non-HTTP targets are dropped rather than reported.
+ * @param {unknown} content - User message content: text or multimodal parts.
  * @returns {string[]} Up to `maxAutoUrls` unique URLs, in message order.
  */
-export function findMessageUrls(text) {
-  const message = String(text ?? '').slice(0, REACH_CAPS.maxMessageChars);
+export function findMessageUrls(content) {
+  const message = getMessageText(content).slice(0, REACH_CAPS.maxMessageChars);
   const urls = [];
   const seen = new Set();
   for (const match of message.match(URL_PATTERN) || []) {

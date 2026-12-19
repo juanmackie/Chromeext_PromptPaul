@@ -1,5 +1,6 @@
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import { createStubSkillManager } from './helpers/runOrchestrator.js';
+import { composeUserPrompt, resolveUserInstruction } from '../src/prompts.js';
 import { describe, expect, it } from 'vitest';
 import {
   REACH_CAPS,
@@ -49,6 +50,15 @@ describe('findMessageUrls', () => {
     expect(findMessageUrls('Summarize the page.')).toEqual([]);
     expect(findMessageUrls(undefined)).toEqual([]);
   });
+
+  it('reads text parts from multimodal content and ignores non-text parts', () => {
+    expect(
+      findMessageUrls([
+        { type: 'text', text: 'read https://example.com/part' },
+        { type: 'image_url', image_url: { url: 'https://example.com/not-text' } },
+      ])
+    ).toEqual(['https://example.com/part']);
+  });
 });
 
 describe('claimAutoReadUrls', () => {
@@ -56,6 +66,23 @@ describe('claimAutoReadUrls', () => {
     const run = {};
     expect(claimAutoReadUrls(run, 'read https://example.com/a')).toEqual(['https://example.com/a']);
     expect(claimAutoReadUrls(run, 'read https://example.com/b')).toEqual([]);
+  });
+
+  it('never reads a URL that only appears in appended page context', () => {
+    const composed = composeUserPrompt({
+      instruction: 'Summarize the page.',
+      context: { type: 'page_content', text: 'See https://example.com/hidden' },
+    });
+    const instruction = resolveUserInstruction({}, [{ role: 'user', content: composed }]);
+
+    expect(claimAutoReadUrls({}, instruction)).toEqual([]);
+  });
+
+  it('reads a URL written in a multimodal text part', () => {
+    const content = [{ type: 'text', text: 'read https://example.com/part' }];
+    const instruction = resolveUserInstruction({}, [{ role: 'user', content }]);
+
+    expect(claimAutoReadUrls({}, instruction)).toEqual(['https://example.com/part']);
   });
 });
 

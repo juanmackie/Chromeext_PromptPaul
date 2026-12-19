@@ -484,6 +484,27 @@ describe('inline reasoning parser', () => {
       reasoning: '',
       inThink: false,
     },
+    {
+      name: 'splits a leading inline reasoning block from the answer',
+      deltas: ['<thi', 'nk>plan</thi', 'nk>answer'],
+      content: 'answer',
+      reasoning: 'plan',
+      inThink: false,
+    },
+    {
+      name: 'keeps prose that mentions a thinking tag as content',
+      deltas: ['Use <thinking> to hide notes.', ' Then continue.'],
+      content: 'Use <thinking> to hide notes. Then continue.',
+      reasoning: '',
+      inThink: false,
+    },
+    {
+      name: 'keeps a think tag mentioned after normal text as content',
+      deltas: ['Answer first. <think> not a delimiter'],
+      content: 'Answer first. <think> not a delimiter',
+      reasoning: '',
+      inThink: false,
+    },
   ])('$name', ({ deltas, content, reasoning, inThink }) => {
     const result = runParser(deltas);
     expect(result.content).toBe(content);
@@ -675,6 +696,56 @@ describe('tool execution and journal boundaries', () => {
     });
   });
 
+  describe('streamed tool argument fragments', () => {
+    const mergeAll = (orch, fragments) =>
+      fragments.reduce((args, fragment) => orch._mergeToolArguments(args, fragment), '');
+
+    it('appends a repeated character inside a string value', () => {
+      const orch = new RunOrchestrator(createStubSkillManager());
+      const merged = mergeAll(orch, ['{"q":"a', 'a', '"}']);
+      expect(merged).toBe('{"q":"aa"}');
+      expect(JSON.parse(merged)).toEqual({ q: 'aa' });
+    });
+
+    it('appends a fragment that repeats the buffer prefix inside a value', () => {
+      const orch = new RunOrchestrator(createStubSkillManager());
+      expect(mergeAll(orch, ['{"code":"ab', 'ab"}'])).toBe('{"code":"abab"}');
+    });
+
+    it('keeps a complete object when the next fragment is not JSON', () => {
+      const orch = new RunOrchestrator(createStubSkillManager());
+      const merged = orch._mergeToolArguments('{"a":1}', '2');
+      expect(merged.startsWith('{"a":1}')).toBe(true);
+      expect(merged).toBe('{"a":1}2');
+    });
+
+    it('keeps nested closing braces, whether repeated in one fragment or split', () => {
+      const orch = new RunOrchestrator(createStubSkillManager());
+      const single = mergeAll(orch, ['{"expect":{"type":"url","value":1', '}}']);
+      expect(JSON.parse(single)).toEqual({ expect: { type: 'url', value: 1 } });
+      const split = mergeAll(orch, ['{"expect":{"type":"url",', '"value":1}', '}']);
+      expect(JSON.parse(split)).toEqual({ expect: { type: 'url', value: 1 } });
+    });
+
+    it('assembles a normal multi-fragment tool argument', () => {
+      const orch = new RunOrchestrator(createStubSkillManager());
+      const merged = mergeAll(orch, ['{"path":"src/a.js",', '"line":3,', '"text":"x"}']);
+      expect(JSON.parse(merged)).toEqual({ path: 'src/a.js', line: 3, text: 'x' });
+    });
+
+    it('appends a delta that starts with the accumulated buffer', () => {
+      const orch = new RunOrchestrator(createStubSkillManager());
+      const merged = orch._mergeToolArguments('{"a":', '{"a":1}}');
+      expect(JSON.parse(merged)).toEqual({ a: { a: 1 } });
+    });
+
+    it('collapses only exact replays and cumulative snapshots', () => {
+      const orch = new RunOrchestrator(createStubSkillManager());
+      expect(orch._mergeToolArguments('{"a":1}', '{"a":1}')).toBe('{"a":1}');
+      expect(orch._mergeToolArguments('{"a":', '{"a":1}')).toBe('{"a":1}');
+    });
+  });
+
   it.each([
     [
       'page_user_input_request',
@@ -862,6 +933,42 @@ describe('evaluation dry-run recovery', () => {
     run.recoveryAttempted = false;
     run.accumulatedText = 'A plain final answer without markup.';
     expect(orch._shouldRecoverToolMarkup(run)).toBe(false);
+  });
+
+  it('recovers trailing tool markup but not prose or fenced examples that mention it', () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    const run = (accumulatedText) => ({
+      accumulatedText,
+      recoveryAttempted: false,
+      activeToolCall: null,
+      activeToolCalls: new Map(),
+    });
+
+    expect(
+      orch._shouldRecoverToolMarkup(
+        run('Done with the page. <tool_call>{"name":"page_click"}</tool_call>  ')
+      )
+    ).toBe(true);
+    expect(
+      orch._shouldRecoverToolMarkup(
+        run(
+          'Here is the markup format: <tool_call>{"name":"page_click"}</tool_call> Use it when needed.'
+        )
+      )
+    ).toBe(false);
+    expect(
+      orch._shouldRecoverToolMarkup(
+        run('Example:\n```html\n<tool_call>{"name":"page_click"}</tool_call>\n```\nThat is all.')
+      )
+    ).toBe(false);
+    // A real call in the middle of the answer is still recovered.
+    expect(
+      orch._shouldRecoverToolMarkup(
+        run(
+          'Trying this now <tool_call>{"name":"page_click","arguments":{}}</tool_call> and then I will summarize.'
+        )
+      )
+    ).toBe(true);
   });
 });
 

@@ -86,6 +86,15 @@ export function buildPageActionReceipt(
       evidence: { kind: 'scroll_position', changed },
     };
   }
+  // An unexpected navigation overrides any executor-supplied receipt: the
+  // action may already have landed, so the result cannot be verified.
+  if (unexpectedNavigation) {
+    return {
+      disposition: 'delivered_unverified',
+      evidence: { kind: 'page_changed_during_action', changed: true },
+    };
+  }
+
   const supplied = result?.actionReceipt;
   if (supplied && typeof supplied === 'object') {
     const disposition = String(supplied.disposition || '');
@@ -119,13 +128,6 @@ export function buildPageActionReceipt(
     return {
       disposition: 'delivered_verified',
       evidence: { kind: 'read_only_observation', changed: Boolean(nextSnapshot) },
-    };
-  }
-
-  if (unexpectedNavigation) {
-    return {
-      disposition: 'delivered_unverified',
-      evidence: { kind: 'page_changed_during_action', changed: true },
     };
   }
 

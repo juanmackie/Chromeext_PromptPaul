@@ -9,6 +9,8 @@
  * @module ChatSkills
  */
 
+import { normalizeSkillName } from '../utils/skillParser.js';
+
 /**
  * Compute Levenshtein distance between two strings.
  * @param {string} a
@@ -33,56 +35,53 @@ function levenshtein(a, b) {
 }
 
 /**
- * Normalize a skill name for matching: lowercase, strip non-alphanumeric (keep hyphens).
- * @param {string} name
- * @returns {string}
- */
-function normalizeName(name) {
-  return name.toLowerCase().replace(/[^a-z0-9-]/g, '');
-}
-
-/**
  * Resolve a user-provided skill query against the available skills list.
  * Tries exact match first (normalized), then falls back to edit-distance matching
  * (Levenshtein ≤1, or ≤2 for names ≥6 chars) to catch typos like humaniser→humanizer.
+ * Ambiguous matches (two skills with the same normalized name, or a fuzzy tie)
+ * return null instead of silently picking the first.
  * @param {string} query - User-provided name
  * @param {Array} availableSkills - List of available skills
  * @returns {Object|null} - The matching skill object, or null
  */
 export function resolveSkillName(query, availableSkills) {
   if (!query || !availableSkills || availableSkills.length === 0) return null;
-  const q = normalizeName(query);
+  const q = normalizeSkillName(query);
+  const qFlat = q.replace(/-/g, '');
 
-  // Exact (normalized) match
-  const exact = availableSkills.find(
-    (s) =>
-      normalizeName(s.name) === q || normalizeName(s.name).replace(/-/g, '') === q.replace(/-/g, '')
-  );
-  if (exact) return exact;
+  // Exact (normalized) match. Two skills that collapse to the same normalized
+  // name are indistinguishable here, so report ambiguity rather than the first.
+  const exactMatches = availableSkills.filter((s) => {
+    const sn = normalizeSkillName(s.name);
+    return sn === q || sn.replace(/-/g, '') === qFlat;
+  });
+  if (exactMatches.length > 1) return null;
+  if (exactMatches.length === 1) return exactMatches[0];
 
-  // Fuzzy edit-distance match
+  // Fuzzy edit-distance match. Each skill is measured once (its best of the raw
+  // and hyphen-flattened comparison) so it cannot tie with itself, and an equal
+  // best distance across different skills is ambiguous.
   const threshold = q.length >= 6 ? 2 : 1;
   let best = null;
   let bestDist = Infinity;
+  let tied = false;
   for (const s of availableSkills) {
-    const sn = normalizeName(s.name);
-    const dist = levenshtein(q, sn);
-    if (dist <= threshold && dist < bestDist) {
+    const sn = normalizeSkillName(s.name);
+    const snFlat = sn.replace(/-/g, '');
+    let dist = levenshtein(q, sn);
+    if (snFlat !== sn) {
+      dist = Math.min(dist, levenshtein(qFlat, snFlat));
+    }
+    if (dist > threshold) continue;
+    if (dist < bestDist) {
       bestDist = dist;
       best = s;
-    }
-    // Also try without hyphens
-    const snFlat = sn.replace(/-/g, '');
-    const qFlat = q.replace(/-/g, '');
-    if (snFlat !== sn) {
-      const distFlat = levenshtein(qFlat, snFlat);
-      if (distFlat <= threshold && distFlat < bestDist) {
-        bestDist = distFlat;
-        best = s;
-      }
+      tied = false;
+    } else if (dist === bestDist && s !== best) {
+      tied = true;
     }
   }
-  return best;
+  return tied ? null : best;
 }
 
 /**
@@ -202,13 +201,15 @@ export function detectSkillIntent(message, availableSkills) {
     if (match) {
       const requestedSkill = match[1].toLowerCase();
       const remainder = match[2] || '';
-      const q = normalizeName(requestedSkill);
-      const foundSkill =
-        availableSkills.find(
-          (s) =>
-            normalizeName(s.name) === q ||
-            normalizeName(s.name).replace(/-/g, '') === q.replace(/-/g, '')
-        ) || null;
+      const q = normalizeSkillName(requestedSkill);
+      const qFlat = q.replace(/-/g, '');
+      // Exact-only match, but never the silent first pick when two skills
+      // collapse to the same identity.
+      const matches = availableSkills.filter(
+        (s) =>
+          normalizeSkillName(s.name) === q || normalizeSkillName(s.name).replace(/-/g, '') === qFlat
+      );
+      const foundSkill = matches.length === 1 ? matches[0] : null;
       if (foundSkill) {
         console.log(`Chat: Detected loose skill intent for '${foundSkill.name}'`);
         return {

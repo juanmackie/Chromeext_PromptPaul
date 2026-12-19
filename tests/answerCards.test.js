@@ -128,6 +128,17 @@ describe('answer card stream decoding', () => {
     expect(prose.push('{"message":"hello"}')).toBe('');
     expect(prose.finish()).toBe('{"message":"hello"}');
 
+    const ordinaryJson = '{"blocks":[1,2]}';
+    const ordinary = createAnswerCardDecoder();
+    expect(ordinary.push(ordinaryJson)).toBe('');
+    expect(ordinary.finish()).toBe(ordinaryJson);
+    expect(normalizeAnswerCards(ordinaryJson).content).toBe(ordinaryJson);
+
+    const otherVersion = '{"version":2,"blocks":[]}';
+    const versioned = createAnswerCardDecoder();
+    expect(versioned.push(otherVersion)).toBe('');
+    expect(versioned.finish()).toBe(otherVersion);
+
     const resumed = createAnswerCardDecoder();
     const misplaced = `Answer\n${fence}promptpaul-cards\n{"version":1}\n${fence}\nMore after tools`;
     expect(

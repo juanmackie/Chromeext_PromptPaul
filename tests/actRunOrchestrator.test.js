@@ -1498,6 +1498,106 @@ describe('RunOrchestrator page actions', () => {
     expect(executorCalls).toEqual(['page_get_state', 'page_get_state']);
   });
 
+  it('does not count entering a new route as quota progress', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionPolicyProvider: async () => true,
+      pageActionDocumentProvider: async () => ({ url: 'https://example.test/form' }),
+      pageActionExecutor: async (_tabId, actionName) => {
+        if (actionName === 'page_get_state') {
+          return { success: true, snapshot: { ...makeSnapshot(), routeId: 'aaaaaaaa' } };
+        }
+        return {
+          success: true,
+          snapshot: {
+            ...makeSnapshot(),
+            url: 'https://example.test/details',
+            routeId: 'bbbbbbbb',
+          },
+          actionReceipt: {
+            disposition: 'delivered_verified',
+            evidence: { kind: 'route_changed' },
+          },
+        };
+      },
+    });
+    orch._emitEvent = () => {};
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    const run = orch.activeRuns.get(runId);
+    run.pageActions.planner = {
+      active: false,
+      subGoals: [],
+      quota: { target: 2, done: [] },
+      evidenceVersion: 0,
+      lastUpdateEvidenceVersion: 0,
+    };
+    await orch.executeTool(runId, makeCall('state-route', 'page_get_state', {}));
+    const result = await orch.executeTool(
+      runId,
+      makeCall('input-route', 'page_input', {
+        snapshotId: 'page-snap-1',
+        index: 0,
+        text: 'hi',
+      })
+    );
+    expect(result.success).toBe(true);
+    expect(run.pageActions.planner.quota.done).toEqual([]);
+    // Route memory is kept even though it no longer credits the quota.
+    expect(run.pageActions.memory.visited).toContain('route:bbbbbbbb');
+  });
+
+  it('records quota items only with fresh evidence and honors itemId identity', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async () => ({ success: true, snapshot: makeSnapshot() }),
+    });
+    orch._emitEvent = () => {};
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Review 3 articles' }],
+    });
+    const call = (id, name, args) => orch.executeTool(runId, makeCall(id, name, args));
+    expect(orch.activeRuns.get(runId).pageActions.planner.quota.target).toBe(3);
+
+    await call('state-1', 'page_get_state', {});
+    expect(
+      (
+        await call('note-1', 'page_record_note', {
+          text: 'First article',
+          item: 'Article A',
+          itemId: 'a1',
+        })
+      ).result.quotaProgress
+    ).toBe('1/3');
+    expect(
+      (
+        await call('note-2', 'page_record_note', {
+          text: 'Second article',
+          item: 'Article B',
+          itemId: 'b1',
+        })
+      ).result.quotaError
+    ).toBe('PAGE_QUOTA_EVIDENCE_REQUIRED');
+
+    await call('state-2', 'page_get_state', {});
+    const duplicate = await call('note-3', 'page_record_note', {
+      text: 'Same item, reworded',
+      item: 'Article A revised',
+      itemId: 'a1',
+    });
+    expect(duplicate.result.quotaProgress).toBeUndefined();
+    expect(duplicate.result.quotaError).toBe('PAGE_QUOTA_ITEM_DUPLICATE');
+    expect(
+      (
+        await call('note-4', 'page_record_note', {
+          text: 'Second article again',
+          item: 'Article B',
+          itemId: 'b1',
+        })
+      ).result.quotaProgress
+    ).toBe('2/3');
+  });
+
   it('keeps an unexpected navigation unverified and forces a fresh snapshot', async () => {
     let currentUrl = 'https://example.test/form';
     const orch = new RunOrchestrator(createStubSkillManager(), {
@@ -1508,7 +1608,15 @@ describe('RunOrchestrator page actions', () => {
           return { success: true, snapshot: { ...makeSnapshot(), url: currentUrl } };
         }
         currentUrl = 'https://other.test/elsewhere';
-        return { success: true, navigated: true, navigationUrl: currentUrl };
+        return {
+          success: true,
+          navigated: true,
+          navigationUrl: currentUrl,
+          actionReceipt: {
+            disposition: 'delivered_verified',
+            evidence: { kind: 'navigation_observed' },
+          },
+        };
       },
     });
     orch._emitEvent = () => {};
@@ -1524,9 +1632,59 @@ describe('RunOrchestrator page actions', () => {
       })
     );
     expect(result.result.pageChanged).toBe(true);
-    expect(result.result.actionReceipt).toMatchObject({ disposition: 'delivered_unverified' });
+    expect(result.result.actionReceipt).toMatchObject({
+      disposition: 'delivered_unverified',
+      evidence: { kind: 'page_changed_during_action' },
+    });
     expect(orch.activeRuns.get(runId).pageActions.snapshot).toBeNull();
     expect(orch._getEffectiveToolChoice(orch.activeRuns.get(runId))).toBe('auto');
+  });
+
+  it('treats navigation from an approved non-link click as unexpected', async () => {
+    let currentUrl = 'https://example.test/form';
+    const events = [];
+    const snapshot = () => ({
+      ...makeSnapshot(),
+      content: '[0] <input label="Search">\n[1] <button label="Toggle details">',
+      elements: [
+        { index: 0, tag: 'input', label: 'Search', type: 'text', sensitive: false },
+        {
+          index: 1,
+          tag: 'button',
+          label: 'Toggle details',
+          text: 'Toggle details',
+          sensitive: false,
+        },
+      ],
+    });
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionDocumentProvider: async () => ({ url: currentUrl }),
+      pageActionExecutor: async (_tabId, actionName) => {
+        if (actionName === 'page_get_state') {
+          return { success: true, snapshot: { ...snapshot(), url: currentUrl } };
+        }
+        currentUrl = 'https://other.test/elsewhere';
+        return { success: true, navigated: true, navigationUrl: currentUrl };
+      },
+    });
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    await orch.executeTool(runId, makeCall('state-approved', 'page_get_state', {}));
+
+    const pending = orch.executeTool(
+      runId,
+      makeCall('click-approved', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const confirmation = events.find((event) => event.type === 'page_action_confirmation');
+    expect(confirmation).toBeTruthy();
+    expect(orch.resolvePageActionDecision(runId, confirmation.confirmationId, true)).toBe(true);
+
+    const result = await pending;
+    expect(result.result.actionReceipt).toMatchObject({ disposition: 'delivered_unverified' });
+    expect(result.result.snapshot).toBeUndefined();
+    expect(result.result.notice).toContain('Call page_get_state');
+    expect(orch.activeRuns.get(runId).pageActions.snapshot).toBeNull();
   });
 
   it('serializes state-changing page calls from one provider turn', async () => {

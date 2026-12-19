@@ -11,12 +11,13 @@ const VISION_MODEL_PATTERNS = [
   /gpt-4\.\d+-turbo/i,
   /claude-3/i,
   /claude-4/i,
+  /claude-(?:opus|sonnet|haiku)-\d/i,
   /gemini-pro-vision/i,
   /gemini-2\.\d+-flash/i,
   /gemini-2\.\d+-pro/i,
   /llava/i,
   /cogvlm/i,
-  /qwen-vl/i,
+  /qwen[\d.]*-vl/i,
   /internlm-xcomposer/i,
 ];
 

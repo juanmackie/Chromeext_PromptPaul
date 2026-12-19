@@ -16,6 +16,7 @@ import {
 } from '../src/chat/ChatRunRecovery.js';
 import {
   clearPageActionCheckpoint,
+  GENERIC_ACT_CONTINUATION_INSTRUCTION,
   getPageActionCheckpoint,
   listPageActionCheckpoints,
   resetPageActionCheckpointsForTests,
@@ -61,7 +62,6 @@ describe('Act retry gating', () => {
       { status: 'uncertain_delivery' },
       { lastReceipt: { disposition: 'delivered_unverified' } },
       { disposition: 'in_flight' },
-      { hasCheckpoint: true, verified: true },
       { verified: true, completedSteps: 5, unverified: true },
     ]) {
       expect(shouldGateActRetry(outcome)).toBe(true);
@@ -77,6 +77,7 @@ describe('Act retry gating', () => {
       { disposition: 'delivered_verified' },
       { notDelivered: true, status: 'complete' },
       { lastReceipt: { disposition: 'not_delivered' }, status: 'complete' },
+      { status: 'paused', verified: true },
     ]) {
       expect(shouldGateActRetry(outcome)).toBe(false);
     }
@@ -117,9 +118,13 @@ describe('Act recovery outcome selection', () => {
     expect(unverified).toMatchObject({ recoveryAction: 'fresh-inspection', gated: true });
     expect(unverified.unresolved).toContain('unverified-mutation');
 
-    expect(selectActRecoveryOutcome({ hasCheckpoint: true }).recoveryAction).toBe(
+    expect(selectActRecoveryOutcome({ status: 'paused' }).recoveryAction).not.toBe(
       'fresh-inspection'
     );
+    expect(selectActRecoveryOutcome({ status: 'paused', unverified: true })).toMatchObject({
+      recoveryAction: 'fresh-inspection',
+      gated: true,
+    });
     expect(selectActRecoveryOutcome({ status: 'error', blockedSteps: 2 }).recoveryAction).toBe(
       'fresh-inspection'
     );
@@ -293,6 +298,29 @@ describe('Act mission inbox and exact recovery identity', () => {
     };
     return visit(card);
   }
+
+  function textOf(node) {
+    return [node.textContent || '', ...(node.children || []).map(textOf)].join(' ');
+  }
+
+  it('shows the generic continuation for a redacted mission, never the placeholder', async () => {
+    delete globalThis.chrome;
+    resetPageActionCheckpointsForTests();
+    await seedMission('mission-redacted', Date.now(), 'Enter the password hunter2');
+    const chatArea = installFakeDocument();
+
+    await restoreRunJournal(
+      chatArea,
+      vi.fn(async () => {}),
+      vi.fn(),
+      vi.fn()
+    );
+
+    const text = textOf(missionCards(chatArea)[0]);
+    expect(text).toContain(GENERIC_ACT_CONTINUATION_INSTRUCTION);
+    expect(text).not.toContain('Sensitive task detail');
+    expect(text).not.toContain('hunter2');
+  });
 
   it('returns every eligible checkpoint newest first, excluding only the active run pointer', async () => {
     await seedOlderAndNewerMissions();

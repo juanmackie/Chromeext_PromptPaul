@@ -10,6 +10,7 @@ import {
   buildBodyWithSources,
   buildFinalResponseBody,
   buildRecoveredBody,
+  resolveAssistantHistoryContent,
   normalizeSources,
   classifyToolExecutionResult,
 } from '../src/chat/ChatGrounding.js';
@@ -133,6 +134,17 @@ describe('final answer notices', () => {
     expect(buildFinalResponseBody('', '', [])).toBe('');
   });
 
+  it('persists the raw answer, not the rendered body or streamed append', () => {
+    expect(
+      resolveAssistantHistoryContent(
+        { content: 'Raw answer' },
+        'Streamed text\n\nRetrieved sources (not cited in the answer)'
+      )
+    ).toBe('Raw answer');
+    expect(resolveAssistantHistoryContent({ content: '' }, 'Streamed text')).toBe('Streamed text');
+    expect(resolveAssistantHistoryContent(null)).toBe('');
+  });
+
   it('marks a journal-truncated recovered answer and keeps its sources', () => {
     const truncated = buildRecoveredBody({
       content: 'partial answer',
@@ -177,5 +189,31 @@ describe('tool result classification', () => {
         result: { query: 'weather', sources: [{ id: 'src-1' }] },
       }).status
     ).toBe('success');
+  });
+
+  it('classifies nested page-tool errors and domain outcomes once', () => {
+    expect(
+      classifyToolExecutionResult({
+        success: true,
+        result: { error: 'PAGE_STATE_STALE', message: 'Inspect the page again.' },
+      })
+    ).toMatchObject({ status: 'error', error: 'PAGE_STATE_STALE', executionFailed: true });
+
+    expect(
+      classifyToolExecutionResult({
+        success: true,
+        result: { error: 'PAGE_ACTION_TAB_GONE', handled: true, scope: 'tab' },
+      })
+    ).toMatchObject({ status: 'error', executionFailed: false, handledTabFailure: true });
+
+    expect(
+      classifyToolExecutionResult({
+        success: true,
+        result: {
+          error: 'PAGE_ACTION_DENIED',
+          actionReceipt: { disposition: 'not_delivered' },
+        },
+      })
+    ).toMatchObject({ status: 'error', executionFailed: true, actOutcomeNotFailure: true });
   });
 });

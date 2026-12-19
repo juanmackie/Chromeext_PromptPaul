@@ -13,6 +13,19 @@ const MAX_COMPATIBILITY_LENGTH = 500;
 export const MAX_SKILL_MARKDOWN_CHARS = 100_000;
 
 /**
+ * Normalize a skill name for identity comparisons: lowercase and strip
+ * everything except ASCII letters, digits, and hyphens. Shared by chat skill
+ * matching and Options-page uniqueness validation so both agree on identity.
+ * @param {string} name
+ * @returns {string}
+ */
+export function normalizeSkillName(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '');
+}
+
+/**
  * Parses SKILL.md frontmatter and body according to Agent Skills conventions.
  * @param {string} markdown - Full SKILL.md content
  * @param {Object} [options] - Parse options
