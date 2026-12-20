@@ -55,6 +55,12 @@ import { friendlyRuntimeErrorMessage } from './src/utils/runtimeErrors.js';
 import { RUN_STATES, setRunState } from './src/utils/runState.js';
 import { chatComposer } from './src/chat/ChatComposer.js';
 import { buildEffectivePromptRequest } from './src/chat/ChatContextAssembly.js';
+import { openWorkflowSkillDialog } from './src/chat/ChatWorkflowSkillDialog.js';
+import {
+  buildWorkflowSkillDraft,
+  buildWorkflowSkillMarkdown,
+  formatPermissionPreview,
+} from './src/chat/ChatWorkflowSkills.js';
 import { initChatSetupGuide } from './src/chat/ChatSetupGuide.js';
 import {
   createSubmissionDraft,
@@ -335,6 +341,51 @@ document.addEventListener('DOMContentLoaded', () => {
         'info'
       );
     }
+  }
+
+  /**
+   * Offer to save one finished workflow as a reusable skill. The draft holds the
+   * user's instruction and the names of tools the run used; the dialog shows a
+   * permission preview and never reads page content or credentials.
+   * @param {{instruction:string, runId:string|null}} input
+   */
+  function openSaveWorkflowSkillDialog({ instruction, runId }) {
+    const toolsUsed = Array.from(toolsUsedByRun.get(runId) || []);
+    const draft = buildWorkflowSkillDraft({ instruction, toolsUsed });
+    openWorkflowSkillDialog({
+      host: inputArea,
+      draft,
+      permissionPreview: formatPermissionPreview({ toolsUsed }),
+      onSave: async (current) => {
+        const built = buildWorkflowSkillMarkdown(current);
+        if (!built.valid) return { success: false, error: built.error };
+        const response = await new Promise((resolve) => {
+          chrome.runtime.sendMessage(
+            { action: 'saveCustomSkill', skillMd: built.skillMd },
+            (result) => {
+              if (chrome.runtime.lastError) {
+                resolve({
+                  success: false,
+                  error: friendlyRuntimeErrorMessage(chrome.runtime.lastError.message),
+                });
+              } else {
+                resolve(result || { success: false, error: 'No response from the background.' });
+              }
+            }
+          );
+        });
+        if (response?.success) {
+          loadingManager.showToast(
+            `Saved skill "${response.name}"${response.updated ? ' (updated)' : ''}. Edit it in Options.`,
+            'success'
+          );
+        }
+        return response;
+      },
+      onRun: async (current, saved) => {
+        await makeApiCall({ instruction: current.instructions }, 'auto', saved.name);
+      },
+    });
   }
 
   async function showSiteSuggestions(url, platform = null, platformInfo = null) {
@@ -1058,6 +1109,22 @@ document.addEventListener('DOMContentLoaded', () => {
   // The same facts keyed by run id, so a delayed recovery row for an older
   // response can never be attributed to a newer run's outcome.
   const actOutcomesByRunId = new Map();
+  // Tool names each recent run actually used, for the save-as-skill permission
+  // preview. Bounded to the latest runs and tool names; names only, no results.
+  const toolsUsedByRun = new Map();
+  const MAX_TRACKED_RUN_TOOLS = 20;
+  const MAX_TOOLS_PER_RUN = 20;
+  function recordToolUsed(runId, toolName) {
+    const id = String(runId || '').trim();
+    const name = String(toolName || '').trim();
+    if (!id || !name) return;
+    const used = toolsUsedByRun.get(id) || new Set();
+    if (used.size < MAX_TOOLS_PER_RUN) used.add(name.slice(0, 80));
+    toolsUsedByRun.set(id, used);
+    while (toolsUsedByRun.size > MAX_TRACKED_RUN_TOOLS) {
+      toolsUsedByRun.delete(toolsUsedByRun.keys().next().value);
+    }
+  }
   let progressiveAnswerTurn = null;
   let progressiveAnswerSeen = false;
   const inputArea = document.getElementById('input-area');
@@ -1954,6 +2021,12 @@ document.addEventListener('DOMContentLoaded', () => {
       },
       onDetachPage: () => detachPageContext(),
       onPinContext: () => pinAttachedContext(),
+      onSaveSkill: (instruction, request, runId) => {
+        const sourceRequest = request?.promptRequest || request;
+        const fullInstruction =
+          typeof sourceRequest?.instruction === 'string' ? sourceRequest.instruction : instruction;
+        openSaveWorkflowSkillDialog({ instruction: fullInstruction, runId });
+      },
     },
   });
 
@@ -2836,6 +2909,9 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             streamState.startNewTurn();
             streamState.setActiveToolCall(event.toolCall);
+            if (!isSkillLoaderTool(event.toolCall?.function?.name)) {
+              recordToolUsed(runId, event.toolCall?.function?.name);
+            }
             if (streamState.getCurrentStreamingContentElement()) {
               if (event.capability === 'skill' || isSkillLoaderTool(event.toolCall.function.name)) {
                 renderMarkdownInto(

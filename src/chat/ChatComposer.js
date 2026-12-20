@@ -474,6 +474,14 @@ export function ensureRecoveryRow(messageDiv, options, handlers, chatArea, actOu
     row.appendChild(cont);
   }
 
+  if (options.saveSkill === true && typeof handlers.onSaveSkill === 'function') {
+    const save = makeRecoveryButton('Save as skill', 'Save this workflow as a reusable skill');
+    save.addEventListener('click', () => {
+      handlers.onSaveSkill(instruction, request, messageDiv?.dataset?.runId || null);
+    });
+    row.appendChild(save);
+  }
+
   messageDiv.appendChild(row);
 }
 
@@ -1006,7 +1014,8 @@ export function initComposer(options) {
     chatArea.querySelectorAll?.('[data-inline-stop]')?.forEach((button) => button.remove());
     if (state.runState === RUN_STATES.COMPLETE) {
       const bubble = getLastAssistantBubble(chatArea);
-      if (bubble) renderRecovery(bubble, { retry: true, edit: true, continue: true });
+      if (bubble)
+        renderRecovery(bubble, { retry: true, edit: true, continue: true, saveSkill: true });
     } else if (state.runState === RUN_STATES.ERROR || state.runState === RUN_STATES.STOPPED) {
       const bubble = getLastAssistantBubble(chatArea);
       if (bubble) renderRecovery(bubble, { retry: true, edit: true, continue: false });

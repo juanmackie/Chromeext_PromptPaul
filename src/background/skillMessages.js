@@ -52,5 +52,16 @@ export function handleSkillMessage(request, sender, dependencies) {
     return true;
   }
 
+  if (request.action === 'saveCustomSkill') {
+    if (!extensionPageSender) {
+      return rejectUnauthorizedMessage(sendResponse);
+    }
+    skillManager
+      .saveCustomSkill(request.skillMd)
+      .then((result) => sendResponse(result))
+      .catch((error) => sendResponse({ success: false, error: error.message }));
+    return true;
+  }
+
   return null;
 }

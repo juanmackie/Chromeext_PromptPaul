@@ -11,7 +11,8 @@
  * @requires ./src/utils/validation.js
  */
 
-import { parseSkillMarkdown } from './src/utils/skillParser.js';
+import { findNormalizedSkillNameConflict, parseSkillMarkdown } from './src/utils/skillParser.js';
+import { MAX_IMPORTED_RECORDS } from './src/options/OptionsLimits.js';
 import { getCurrentPageSupport } from './src/utils/permissionGuards.js';
 import {
   classifyRuntimeMessageError,
@@ -1167,6 +1168,43 @@ class SkillManager {
     } catch (e) {
       console.error('Failed to load custom skills:', e);
     }
+  }
+
+  /**
+   * Persist one canonical SKILL.md as a custom skill. The name is the
+   * identifier: an existing record with the same name is replaced, while a
+   * name that normalizes onto another skill is refused so invocation stays
+   * unambiguous. Stored in the same bounded `customSkills` list the Options
+   * editor uses; the storage listener reloads the catalog.
+   * @param {string} skillMd
+   * @returns {Promise<{success:boolean,name?:string,updated?:boolean,error?:string}>}
+   */
+  async saveCustomSkill(skillMd) {
+    const parsed = parseSkillMarkdown(typeof skillMd === 'string' ? skillMd : '');
+    if (!parsed.valid) return { success: false, error: parsed.error };
+    const result = await chrome.storage.local.get(['customSkills']);
+    const customSkills = (Array.isArray(result.customSkills) ? result.customSkills : [])
+      .filter((skill) => skill && typeof skill.skillMd === 'string')
+      .slice(0, MAX_IMPORTED_RECORDS);
+    const index = customSkills.findIndex((skill) => skill.name === parsed.metadata.name);
+    if (index === -1) {
+      const conflict = findNormalizedSkillNameConflict(customSkills, parsed.metadata.name);
+      if (conflict) {
+        return {
+          success: false,
+          error: `A skill named '${conflict.name}' already resolves to the same name.`,
+        };
+      }
+    }
+    const record = {
+      name: parsed.metadata.name,
+      skillMd,
+      lastUpdated: new Date().toISOString(),
+    };
+    if (index > -1) customSkills[index] = record;
+    else customSkills.push(record);
+    await chrome.storage.local.set({ customSkills: customSkills.slice(0, MAX_IMPORTED_RECORDS) });
+    return { success: true, name: record.name, updated: index > -1 };
   }
 
   _invalidateCache() {

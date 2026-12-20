@@ -102,6 +102,39 @@ describe('background capability message handlers', () => {
     expect(sendResponse).toHaveBeenCalledWith({ skills: undefined, slashCommands: undefined });
   });
 
+  it('saves a workflow skill for extension pages and refuses other senders', async () => {
+    const sendResponse = vi.fn();
+    const skillManager = {
+      saveCustomSkill: vi.fn(async () => ({ success: true, name: 'archive-builds' })),
+    };
+    const deps = {
+      extensionPageSender: true,
+      rejectUnauthorizedMessage: vi.fn(),
+      sendResponse,
+      skillManager,
+    };
+    const skillMd = '---\nname: "archive-builds"\ndescription: "Archives builds."\n---\n\nArchive.';
+
+    expect(handleSkillMessage({ action: 'saveCustomSkill', skillMd }, {}, deps)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(skillManager.saveCustomSkill).toHaveBeenCalledWith(skillMd);
+    expect(sendResponse).toHaveBeenCalledWith({ success: true, name: 'archive-builds' });
+
+    const deniedResponse = vi.fn();
+    const denied = {
+      extensionPageSender: false,
+      rejectUnauthorizedMessage: (response) => {
+        response({ error: 'Unauthorized' });
+        return false;
+      },
+      sendResponse: deniedResponse,
+      skillManager,
+    };
+    expect(handleSkillMessage({ action: 'saveCustomSkill', skillMd }, {}, denied)).toBe(false);
+    expect(skillManager.saveCustomSkill).toHaveBeenCalledTimes(1);
+    expect(deniedResponse).toHaveBeenCalledWith({ error: 'Unauthorized' });
+  });
+
   it('binds panel selection handoff to its sender tab', () => {
     const sendResponse = vi.fn();
     const openPromptPaulForSelection = vi.fn();

@@ -26,6 +26,29 @@ export function normalizeSkillName(name) {
 }
 
 /**
+ * Find an existing skill whose normalized name resolves to the same identity
+ * as `name`. The skill name is the identifier, so human-izer / humanizer must
+ * not both be stored: the chat resolver treats hyphen-flattened names as exact
+ * matches and would report them as ambiguous.
+ * @param {Array<{name: string}>} skills - Existing skill records
+ * @param {string} name - Candidate skill name
+ * @returns {{name: string}|null} The conflicting skill, or null
+ */
+export function findNormalizedSkillNameConflict(skills, name) {
+  const normalized = normalizeSkillName(name).replace(/-/g, '');
+  if (!normalized) return null;
+  return (
+    (Array.isArray(skills) ? skills : []).find(
+      (skill) =>
+        skill &&
+        typeof skill.name === 'string' &&
+        skill.name !== name &&
+        normalizeSkillName(skill.name).replace(/-/g, '') === normalized
+    ) || null
+  );
+}
+
+/**
  * Parses SKILL.md frontmatter and body according to Agent Skills conventions.
  * @param {string} markdown - Full SKILL.md content
  * @param {Object} [options] - Parse options
