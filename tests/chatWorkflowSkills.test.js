@@ -9,8 +9,10 @@ import { describe, expect, it } from 'vitest';
 import {
   buildWorkflowSkillDraft,
   buildWorkflowSkillMarkdown,
+  containsWorkflowSecret,
   formatPermissionPreview,
   normalizeWorkflowTools,
+  redactWorkflowSensitiveText,
   suggestWorkflowSkillName,
   validateWorkflowSkillDraft,
 } from '../src/chat/ChatWorkflowSkills.js';
@@ -66,6 +68,35 @@ describe('buildWorkflowSkillDraft', () => {
     expect(draft.name).toBe('my-skill');
     expect(draft.description).toBe('Does one thing.');
   });
+
+  it('never copies a URL or credential from the first line into generated fields', () => {
+    const instruction =
+      'Use sk-test-1234567890abcdef at https://example.com/private?token=abc to archive builds.';
+    const draft = buildWorkflowSkillDraft({ instruction });
+    // The instruction itself is what the user asked to reuse; it stays intact.
+    expect(draft.instructions).toBe(instruction);
+    for (const field of [draft.name, draft.description]) {
+      expect(field).not.toContain('sk-test-1234567890abcdef');
+      expect(field).not.toContain('example.com');
+    }
+    expect(draft.description).not.toMatch(/https?:\/\//);
+  });
+
+  it('refuses to save a credential pasted anywhere in the draft', () => {
+    const draft = buildWorkflowSkillDraft({
+      instruction: 'sk-test-1234567890abcdef archive the failed builds',
+    });
+    const validation = validateWorkflowSkillDraft(draft);
+    expect(validation.valid).toBe(false);
+    expect(validation.error).toMatch(/credential or secret/i);
+    expect(buildWorkflowSkillMarkdown(draft)).toMatchObject({ valid: false });
+    // A URL alone is ordinary workflow text and stays savable.
+    expect(
+      validateWorkflowSkillDraft(
+        buildWorkflowSkillDraft({ instruction: 'Open https://example.com and read the changelog.' })
+      ).valid
+    ).toBe(true);
+  });
 });
 
 describe('formatPermissionPreview', () => {
@@ -76,6 +107,26 @@ describe('formatPermissionPreview', () => {
     expect(preview).toContain('no page content');
     expect(preview).toContain('high-risk action always asks');
     expect(formatPermissionPreview({}).length).toBeGreaterThan(0);
+  });
+});
+
+describe('credential handling', () => {
+  it('detects credential shapes but not ordinary words', () => {
+    expect(containsWorkflowSecret('sk-test-1234567890abcdef')).toBe(true);
+    expect(containsWorkflowSecret('Authorization: Bearer abcdef0123456789')).toBe(true);
+    expect(containsWorkflowSecret('api_key = fixture-not-a-real-key')).toBe(true);
+    expect(containsWorkflowSecret('Fill the password field and submit.')).toBe(false);
+    expect(containsWorkflowSecret('Archive the failed builds.')).toBe(false);
+  });
+
+  it('redacts URLs and credentials from generated text', () => {
+    const redacted = redactWorkflowSensitiveText(
+      'sk-test-1234567890abcdef see https://example.com/x?token=1 and password: hunter2'
+    );
+    expect(redacted).not.toContain('sk-test-1234567890abcdef');
+    expect(redacted).not.toContain('example.com');
+    expect(redacted).not.toContain('hunter2');
+    expect(redacted).toContain('[link]');
   });
 });
 

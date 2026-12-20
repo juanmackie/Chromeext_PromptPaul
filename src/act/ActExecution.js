@@ -1728,23 +1728,44 @@ export class ActExecutionMethods {
       }
     }
 
-    // Already-satisfied mutations are a no-op: do not interrupt for approval and
-    // do not dispatch anything. The model gets a not_delivered receipt and can
-    // continue with the remaining steps.
+    // Already-satisfied mutations are a no-op: do not interrupt for approval
+    // and do not dispatch anything. The snapshot can be stale (the control may
+    // change on the same page), so ask the content script to re-check the live
+    // target first. It refuses a changed control with PAGE_STATE_STALE instead
+    // of reporting the action as done.
     if (isMutation && isAlreadySatisfiedPageAction(actionName, args, target)) {
-      return {
-        success: true,
-        result: {
-          alreadySatisfied: true,
-          pageChanged: false,
-          message:
-            'The current snapshot already shows this control with the requested value. No page action was dispatched and no approval was needed. Continue with the next step, or call page_get_state after other actions.',
-          actionReceipt: {
-            disposition: 'not_delivered',
-            evidence: { kind: 'already_satisfied' },
+      let probe;
+      try {
+        probe = await this.pageActionExecutor(currentTargetTabId, actionName, args, {
+          runId,
+          signal: run.abortController.signal,
+          expectNavigation: false,
+          skipIfSatisfied: true,
+        });
+      } catch (error) {
+        if (error?.code === 'PAGE_STATE_STALE') return this._staleSnapshotRecovery(run, toolCall);
+        // The probe is only an optimisation: another pre-dispatch failure falls
+        // through to the normal confirmation path and its error handling.
+        probe = null;
+      }
+      if (probe?.alreadySatisfied === true) {
+        return {
+          success: true,
+          result: {
+            alreadySatisfied: true,
+            pageChanged: false,
+            message:
+              'The live control already has the requested value. No page action was dispatched and no approval was needed. Continue with the next step, or call page_get_state after other actions.',
+            actionReceipt: {
+              disposition: 'not_delivered',
+              evidence: { kind: 'already_satisfied' },
+            },
           },
-        },
-      };
+        };
+      }
+      // A response that is not a no-op means the live target no longer matches
+      // the snapshot: never treat it as satisfied and never dispatch twice.
+      if (probe) return this._staleSnapshotRecovery(run, toolCall);
     }
 
     let safeLinkNavigation = false;

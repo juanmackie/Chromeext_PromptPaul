@@ -1965,6 +1965,7 @@ const pageActionExecutor = async (tabId, actionName, args, options = {}) => {
           runId: options.runId,
           pageAction: actionName,
           args: frameArgs,
+          ...(options.skipIfSatisfied === true ? { skipIfSatisfied: true } : {}),
           blockedOrigins,
         };
   const expectNavigation = options.expectNavigation === true;

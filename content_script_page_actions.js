@@ -1528,6 +1528,50 @@
     throw error;
   }
 
+  /**
+   * Re-check a mutation the worker's snapshot already showed as satisfied.
+   * getPageActionTarget has just proved the live fingerprint (which includes
+   * the value) still matches the snapshot, so a control that changed after the
+   * snapshot never reaches this point. Compare the raw live value as a second
+   * guard; false means the caller must not dispatch or report completion.
+   */
+  function checkPageActionAlreadySatisfied(action, args, element) {
+    if (action === 'page_input') {
+      if (args?.submit === true || String(args?.mode || 'replace') === 'append') return false;
+      const text = typeof args?.text === 'string' ? args.text : '';
+      const live =
+        element.tagName === 'INPUT' || element.tagName === 'TEXTAREA'
+          ? String(element.value ?? '')
+          : element.isContentEditable
+            ? String(element.innerText ?? element.textContent ?? '')
+            : '';
+      return text.length > 0 && live === text;
+    }
+    if (action === 'page_select') {
+      const option = String(args?.option || '')
+        .trim()
+        .toLowerCase();
+      const live = String(
+        element.tagName === 'SELECT'
+          ? element.selectedOptions[0]?.textContent || ''
+          : element.value || ''
+      )
+        .trim()
+        .toLowerCase();
+      return Boolean(option) && live === option;
+    }
+    if (action === 'page_set_value') {
+      const value = String(args?.value ?? '')
+        .trim()
+        .toLowerCase();
+      const live = String(element.getAttribute('aria-valuenow') ?? element.value ?? '')
+        .trim()
+        .toLowerCase();
+      return Boolean(value) && live === value;
+    }
+    return false;
+  }
+
   function dispatchPageActionInput(element, text, mode = 'replace') {
     const tag = element.tagName.toLowerCase();
     if (element.disabled || element.readOnly || element.getAttribute('aria-disabled') === 'true') {
@@ -2452,6 +2496,27 @@
       throw error;
     }
     if (record.sensitive) throw new Error('Sensitive controls are blocked.');
+    // The worker only sends this flag when its snapshot already showed the
+    // requested value, so it can skip an approval card. The target check above
+    // is the authority on whether that snapshot is still current: a changed
+    // control throws PAGE_STATE_STALE instead of being reported as done.
+    if (request.skipIfSatisfied === true) {
+      if (!checkPageActionAlreadySatisfied(action, request.args || {}, record.ref)) {
+        const error = new Error(
+          'The target changed since the snapshot. Call page_get_state again.'
+        );
+        error.code = 'PAGE_STATE_STALE';
+        error.preDispatch = true;
+        throw error;
+      }
+      return {
+        success: true,
+        alreadySatisfied: true,
+        pageChanged: false,
+        message: 'The live control already has the requested value. Nothing was dispatched.',
+        actionReceipt: buildPageActionReceipt('not_delivered', 'already_satisfied'),
+      };
+    }
     const beforeUrl = sanitizePageActionUrl(window.location.href);
     const beforeChecked =
       typeof record.checked === 'boolean' || record.checked === 'mixed' ? record.checked : null;

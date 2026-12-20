@@ -2,13 +2,15 @@
  * @fileoverview Inline dialog for saving one finished workflow as a custom
  * skill. It edits only the name, description, and instruction text; the tool
  * list is a read-only permission preview. Nothing is captured from the page,
- * the conversation context, credentials, or earlier approvals.
+ * the conversation context, or earlier approvals, and credential-shaped text
+ * is warned about and refused at save time.
  * @module ChatWorkflowSkillDialog
  */
 
 import {
   MAX_WORKFLOW_DESCRIPTION_CHARS,
   MAX_WORKFLOW_INSTRUCTION_CHARS,
+  containsWorkflowSecret,
 } from './ChatWorkflowSkills.js';
 
 function makeField(documentRef, tag, attributes = {}) {
@@ -88,9 +90,21 @@ export function openWorkflowSkillDialog({ host, draft, permissionPreview, onSave
     makeField(document, 'p', {
       class: 'workflow-skill-capture-note',
       'data-skill-capture-note': 'true',
-      text: 'Only the instruction text and tool names are saved. Page content, attachments, credentials, and approvals are not captured.',
+      text: 'The instruction text and tool names are saved. Name and description are generated with URLs and credentials removed. Page content, attachments, and approvals are not captured.',
     })
   );
+  const secretWarning = makeField(document, 'p', {
+    class: 'workflow-skill-error',
+    'data-skill-secret-warning': 'true',
+    text: 'This instruction looks like it contains a credential or secret. Remove it before saving; skills are stored as plain text.',
+    hidden: 'hidden',
+  });
+  section.appendChild(secretWarning);
+  const refreshSecretWarning = () => {
+    secretWarning.hidden = containsWorkflowSecret(instructionsInput.value) ? false : 'hidden';
+  };
+  instructionsInput.addEventListener('input', refreshSecretWarning);
+  refreshSecretWarning();
 
   const errorLine = makeField(document, 'p', {
     class: 'workflow-skill-error',

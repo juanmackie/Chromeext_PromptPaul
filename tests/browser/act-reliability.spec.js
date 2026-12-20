@@ -110,6 +110,38 @@ test('an already-satisfied field skips confirmation while a real change still co
   }
 });
 
+test('a control changed after the snapshot is never reported as already satisfied', async () => {
+  const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=prefilled-form');
+  const target = await shared.context.newPage();
+  await target.goto(url);
+  await target.bringToFront();
+  const started = await startAndInspect(shared.harness, url, 'stale-noop');
+
+  try {
+    const name = started.snapshot.elements.find((entry) => entry.label === 'Name');
+    expect(name, JSON.stringify(started.snapshot.elements)).toBeTruthy();
+    const field = target.locator('input[aria-label="Name"]');
+    await expect(field).toHaveValue('Ada');
+
+    // Same document and URL: only the control's value changes after the snapshot.
+    await field.fill('Grace');
+    const editsAfterFill = await field.getAttribute('data-edits');
+
+    const stale = await executeTool(started.runId, 'stale-noop', 'page_input', {
+      snapshotId: started.snapshot.snapshotId,
+      index: name.index,
+      text: 'Ada',
+    });
+    expect(stale.result.alreadySatisfied).toBeUndefined();
+    expect(stale.result.error).toBe('PAGE_STATE_STALE');
+    // The stale snapshot must never overwrite the newer value or claim completion.
+    await expect(field).toHaveValue('Grace');
+    expect(await field.getAttribute('data-edits')).toBe(editsAfterFill);
+  } finally {
+    await abortRun(shared.harness, started.runId);
+  }
+});
+
 test('shadow-DOM waits, nested shadow scrolling, and busy settlement are observed', async () => {
   test.setTimeout(60_000);
   const shadowUrl = fixtureUrl(fixtureServer, 'act-benchmark.html?case=shadow-control');

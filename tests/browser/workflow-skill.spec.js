@@ -171,18 +171,25 @@ test('saves a finished workflow as an editable skill and can run it in one actio
   await expect(instructions).toHaveValue(instruction);
   await expect(dialog.locator('[data-skill-permissions]')).toContainText('grants no approvals');
   await expect(dialog.locator('[data-skill-capture-note]')).toContainText(
-    'credentials, and approvals are not captured'
+    'Name and description are generated with URLs and credentials removed'
+  );
+  await expect(dialog.locator('[data-skill-capture-note]')).toContainText(
+    'approvals are not captured'
   );
 
   await nameInput.fill('archive-builds');
   await dialog.locator('[data-skill-description]').fill('Archives failed builds.');
+  // Every editable field is real input: the saved skill uses the edits, not the draft.
+  const editedInstruction = 'Archive failed builds, then summarize the failures in one paragraph.';
+  await instructions.fill(editedInstruction);
   await dialog.locator('[data-skill-save]').click();
   await expect(dialog).toHaveCount(0);
 
   const saved = await storedSkills();
   expect(saved).toHaveLength(1);
   expect(saved[0].name).toBe('archive-builds');
-  expect(saved[0].skillMd).toContain(instruction);
+  expect(saved[0].skillMd).toContain(editedInstruction);
+  expect(saved[0].skillMd).not.toContain(instruction);
   expect(saved[0].skillMd).not.toMatch(/https?:\/\//);
 
   // A second workflow can be saved and started in one action. The successor
@@ -203,4 +210,41 @@ test('saves a finished workflow as an editable skill and can run it in one actio
   expect(systemPrompt).toContain('release-notes-check');
   expect(systemPrompt).toContain('Check the newest release notes.');
   expect((await storedSkills()).map((skill) => skill.name)).toContain('release-notes-check');
+});
+
+test('a credential pasted into the instruction is warned about and never saved', async () => {
+  test.setTimeout(120_000);
+  const chat = await openChat();
+  // Synthetic credential shape, never a real key.
+  const credential = 'sk-test-1234567890abcdef';
+  await sendAndWait(chat, `${credential} archive the failed builds`, 1);
+  await chat
+    .locator('.llm-message')
+    .last()
+    .locator('.message-actions button')
+    .filter({ hasText: 'Save as skill' })
+    .click();
+
+  const dialog = chat.locator('[data-workflow-skill-dialog]');
+  await expect(dialog).toBeVisible();
+  const name = await dialog.locator('[data-skill-name]').inputValue();
+  const description = await dialog.locator('[data-skill-description]').inputValue();
+  expect(name).not.toContain(credential);
+  expect(description).not.toContain(credential);
+  await expect(dialog.locator('[data-skill-secret-warning]')).toBeVisible();
+
+  await dialog.locator('[data-skill-save]').click();
+  await expect(dialog.locator('[data-skill-error]')).toContainText('credential or secret');
+  await expect(dialog).toBeVisible();
+  expect(await storedSkills()).toHaveLength(0);
+
+  // The editable instruction is the recovery path: removing the credential enables saving.
+  await dialog.locator('[data-skill-instructions]').fill('Archive the failed builds.');
+  await expect(dialog.locator('[data-skill-secret-warning]')).toBeHidden();
+  await dialog.locator('[data-skill-save]').click();
+  await expect(dialog).toHaveCount(0);
+  const saved = await storedSkills();
+  expect(saved).toHaveLength(1);
+  expect(saved[0].skillMd).toContain('Archive the failed builds.');
+  expect(saved[0].skillMd).not.toContain(credential);
 });

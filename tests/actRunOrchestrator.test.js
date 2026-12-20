@@ -123,6 +123,7 @@ describe('RunOrchestrator page actions', () => {
 
   it('skips already-satisfied mutations without confirmation or dispatch', async () => {
     let executed = 0;
+    let probed = 0;
     let confirmations = 0;
     const snapshot = {
       ...makeSnapshot(),
@@ -166,7 +167,13 @@ describe('RunOrchestrator page actions', () => {
     };
     const orch = new RunOrchestrator(createStubSkillManager(), {
       pageActionPolicyProvider: async () => false,
-      pageActionExecutor: async () => {
+      pageActionExecutor: async (_tabId, _actionName, _args, options = {}) => {
+        // The live-target probe is not a dispatch: the content script answers
+        // from the current control and only dispatches on the normal path.
+        if (options.skipIfSatisfied === true) {
+          probed += 1;
+          return { success: true, alreadySatisfied: true, pageChanged: false };
+        }
         executed += 1;
         return { success: true, snapshot };
       },
@@ -199,6 +206,7 @@ describe('RunOrchestrator page actions', () => {
         },
       });
     }
+    expect(probed).toBe(3);
     expect(executed).toBe(0);
     expect(confirmations).toBe(0);
     expect(run.pageActions.budgets.mutation).toBe(0);

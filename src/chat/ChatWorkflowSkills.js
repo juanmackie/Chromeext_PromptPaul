@@ -2,8 +2,10 @@
  * @fileoverview Turns one successful chat or Act instruction into a reusable
  * custom skill draft. The draft captures only what the user wrote and the
  * names of the tools the run used: never page text, selections, documents,
- * URLs, credentials, approvals, or provider output. Permission text is a
- * preview, not a grant; the skill carries no approvals.
+ * approvals, or provider output. Generated name and description fields have
+ * URLs and credential-shaped values removed, and a credential in any saved
+ * field is refused. Permission text is a preview, not a grant; the skill
+ * carries no approvals.
  * @module ChatWorkflowSkills
  */
 
@@ -18,6 +20,50 @@ export const MAX_WORKFLOW_TOOLS = 20;
 export const MAX_WORKFLOW_NAME_CHARS = 64;
 export const MAX_WORKFLOW_DESCRIPTION_CHARS = 1024;
 const MAX_TOOL_NAME_CHARS = 80;
+const URL_PATTERN = /\bhttps?:\/\/[^\s<>"'`]+/gi;
+// Credential-shaped values only: a known key prefix, a bearer header, or an
+// explicit "key = value" assignment. Plain words such as "password field" do
+// not match, so ordinary instructions are not refused.
+const SECRET_PATTERNS = [
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/i,
+  /\b(?:sk|pk|rk|ak)-[A-Za-z0-9_-]{16,}\b/,
+  /\bAIza[A-Za-z0-9_-]{20,}\b/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/,
+  /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|password|passwd|secret|token)\s*[:=]\s*["']?[^\s"',;]{4,}/i,
+];
+
+/**
+ * Whether text contains a credential-shaped value that must never be saved in
+ * a skill.
+ * @param {unknown} text
+ * @returns {boolean}
+ */
+export function containsWorkflowSecret(text) {
+  const value = String(text || '');
+  return SECRET_PATTERNS.some((pattern) => pattern.test(value));
+}
+
+/**
+ * Remove URLs and credential-shaped values from text used to generate a field.
+ * This is for generated name/description text only; instruction text stays as
+ * the user wrote it and is refused at save time when it contains a secret.
+ * @param {unknown} text
+ * @returns {string}
+ */
+export function redactWorkflowSensitiveText(text) {
+  return String(text || '')
+    .replace(URL_PATTERN, '[link]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [redacted]')
+    .replace(/\b(?:sk|pk|rk|ak)-[A-Za-z0-9_-]{16,}\b/g, '[redacted]')
+    .replace(/\bAIza[A-Za-z0-9_-]{20,}\b/g, '[redacted]')
+    .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, '[redacted]')
+    .replace(/\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g, '[redacted]')
+    .replace(
+      /\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|password|passwd|secret|token)\s*[:=]\s*["']?)[^\s"',;]{4,}/gi,
+      '$1[redacted]'
+    );
+}
 
 /**
  * Valid, lowercase skill name derived from the instruction's first words.
@@ -68,12 +114,14 @@ export function buildWorkflowSkillDraft({ instruction, toolsUsed = [], name, des
     .trim()
     .slice(0, MAX_WORKFLOW_INSTRUCTION_CHARS);
   const tools = normalizeWorkflowTools(toolsUsed);
-  const firstLine = instructions.split(/\r?\n/)[0] || '';
+  // Generated fields never inherit a URL or credential from the instruction.
+  const generatedSource = redactWorkflowSensitiveText(instructions);
+  const firstLine = generatedSource.split(/\r?\n/)[0] || '';
   return {
     name:
       String(name || '')
         .trim()
-        .slice(0, MAX_WORKFLOW_NAME_CHARS) || suggestWorkflowSkillName(instructions),
+        .slice(0, MAX_WORKFLOW_NAME_CHARS) || suggestWorkflowSkillName(generatedSource),
     description:
       String(description || '')
         .trim()
@@ -99,7 +147,7 @@ export function formatPermissionPreview({ toolsUsed } = {}) {
       : 'This workflow used no page, search, or code tools.';
   return [
     toolsLine,
-    'Saving grants no approvals and carries no page content, selected text, documents, URLs, credentials, or session permission.',
+    'Saving grants no approvals and carries no page content, selected text, documents, or session permission.',
     'Each run still asks for its own confirmations, and a high-risk action always asks.',
   ].join(' ');
 }
@@ -120,6 +168,13 @@ export function validateWorkflowSkillDraft(draft) {
   if (!instructions) return { valid: false, error: 'Instructions are required.' };
   if (instructions.length > MAX_WORKFLOW_INSTRUCTION_CHARS) {
     return { valid: false, error: 'Instructions are too long.' };
+  }
+  if (containsWorkflowSecret(`${name}\n${description}\n${instructions}`)) {
+    return {
+      valid: false,
+      error:
+        'Remove the credential or secret from the name, description, or instruction before saving.',
+    };
   }
   return validateMetadata({
     name,
