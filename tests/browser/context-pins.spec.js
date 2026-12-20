@@ -190,6 +190,11 @@ test('a pinned source survives detaching the page and rides along with the next 
   await expect(chat.locator('.llm-message').last()).toContainText('Fixture reply.', {
     timeout: 20000,
   });
+  // The terminal event carries the local timing summary: numbers only.
+  const timingLine = chat.locator('.llm-message').last().locator('.run-timing-summary');
+  await expect(timingLine).toBeVisible();
+  await expect(timingLine).toContainText('total');
+  await expect(timingLine).toContainText('model call');
 
   expect(providerServer.state.chatRequests).toHaveLength(1);
   const prompt = lastChatPrompt();

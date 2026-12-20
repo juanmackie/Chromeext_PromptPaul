@@ -3,6 +3,7 @@
  * @module HermesExecution
  */
 import { buildHermesTurn } from '../utils/hermesContext.js';
+import { recordEvalTrace } from '../utils/evalTrace.js';
 import {
   extractHermesOutputText,
   mapHermesRemoteRunStatus,
@@ -143,6 +144,14 @@ class HermesExecutionMethods {
     if (!profile.id || !profile.hermesEndpoint) {
       throw new Error('Configure a Hermes gateway endpoint in Options before sending a prompt.');
     }
+    run.evalProviderCallCount = (run.evalProviderCallCount || 0) + 1;
+    const providerCallIndex = run.evalProviderCallCount;
+    const providerStartedAt = Date.now();
+    recordEvalTrace(run.id, {
+      kind: 'provider_timing',
+      eventType: 'request_started',
+      providerCallIndex,
+    });
     const activeProfileRun = this.hermesProfileRuns.get(profile.id);
     if (activeProfileRun && activeProfileRun !== run.id) {
       throw new Error('A Hermes response is already running for this profile.');
@@ -356,7 +365,20 @@ class HermesExecutionMethods {
         signal: run.abortController.signal,
         onEvent,
       });
+      recordEvalTrace(run.id, {
+        kind: 'provider_timing',
+        eventType: 'stream_completed',
+        providerCallIndex,
+        durationMs: Date.now() - providerStartedAt,
+      });
     } catch (error) {
+      recordEvalTrace(run.id, {
+        kind: 'provider_timing',
+        eventType: 'stream_failed',
+        providerCallIndex,
+        durationMs: Date.now() - providerStartedAt,
+        error: error?.code || error?.message || 'provider stream failed',
+      });
       if (error instanceof DOMException && error.name === 'AbortError') throw error;
       if (error?.code === 'REPETITIVE_OUTPUT') throw error;
       streamError = error;

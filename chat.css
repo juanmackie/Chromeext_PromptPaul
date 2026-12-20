@@ -2412,3 +2412,12 @@ td {
 .setup-suggestions .setup-suggestion {
   margin: 0 0.2rem 0.2rem 0;
 }
+
+/* Local run timing: numbers only, muted, under the finished answer. */
+.run-timing-summary {
+  margin-top: 0.3rem;
+  font-size: var(--ext-font-size-xs);
+  color: var(--ext-muted-foreground);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}

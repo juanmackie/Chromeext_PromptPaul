@@ -1055,3 +1055,62 @@ describe('run_js sandbox tool', () => {
     expect(result).toMatchObject({ success: true, result: { error: 'SANDBOX_UNAVAILABLE' } });
   });
 });
+
+describe('local run timing', () => {
+  it('summarizes bounded durations and counts without content', () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    const run = {
+      timing: {
+        startedAt: Date.now() - 1500,
+        providerMs: 900.4,
+        toolMs: 100.6,
+        providerCalls: 2,
+        toolCalls: 1,
+        firstTokenMs: 250.2,
+        failures: 1,
+      },
+      resilience: { apiCallCount: 3, providerRetries: 2 },
+    };
+    const timing = orch._getRunTiming(run);
+    expect(timing).toMatchObject({
+      providerMs: 900,
+      toolMs: 101,
+      firstTokenMs: 250,
+      providerCalls: 3,
+      toolCalls: 1,
+      retries: 2,
+      failures: 1,
+    });
+    expect(timing.totalMs).toBeGreaterThanOrEqual(1500);
+    expect(JSON.stringify(timing)).not.toMatch(/[a-z]{3,}\s[a-z]{3,}/i);
+  });
+
+  it('keeps an unknown first token honest and counts a failed dispatch', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    const run = {
+      timing: { startedAt: Date.now(), providerMs: 0, providerCalls: 0, firstTokenMs: null },
+    };
+    expect(orch._getRunTiming(run).firstTokenMs).toBeNull();
+
+    await expect(
+      orch._withProviderTiming(run, async () => {
+        throw new Error('provider exploded');
+      })
+    ).rejects.toThrow('provider exploded');
+    expect(run.timing.providerCalls).toBe(1);
+    expect(run.timing.providerMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it('records the first visible answer token once', () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    orch.answerWireRuntime = { append: vi.fn() };
+    const run = { timing: { startedAt: Date.now() - 100, firstTokenMs: null } };
+
+    orch._appendAnswerWire(run, 'hello');
+    const first = run.timing.firstTokenMs;
+    expect(first).toBeGreaterThanOrEqual(100);
+    orch._appendAnswerWire(run, ' again');
+    expect(run.timing.firstTokenMs).toBe(first);
+    expect(orch.answerWireRuntime.append).toHaveBeenCalledTimes(2);
+  });
+});

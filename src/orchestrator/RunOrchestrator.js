@@ -659,6 +659,17 @@ class RunOrchestrator {
       tokenLimitReached: false,
       recoveryAttempted: false,
       recoverySucceeded: false,
+      // Local timing summary for the terminal event: model/tool split, first
+      // visible answer token, and call counts. Numbers only, never content.
+      timing: {
+        startedAt: Date.now(),
+        providerMs: 0,
+        toolMs: 0,
+        providerCalls: 0,
+        toolCalls: 0,
+        firstTokenMs: null,
+        failures: 0,
+      },
       // Per-run web-search state. `outcome` is the single lifecycle
       // encoding (idle -> searching -> succeeded/no_results/failed);
       // claimed/past-attempt is derived from it plus `attempts`, never
@@ -915,7 +926,59 @@ class RunOrchestrator {
   }
 
   _appendAnswerWire(run, delta) {
+    if (run?.timing && run.timing.firstTokenMs === null && String(delta || '').trim()) {
+      run.timing.firstTokenMs = Math.max(0, Date.now() - run.timing.startedAt);
+    }
     this.answerWireRuntime.append(run, delta);
+  }
+
+  /**
+   * Attribute one provider dispatch to the run's local timing summary even
+   * when the dispatch throws or is aborted.
+   * @param {object} run
+   * @param {() => Promise<*>} dispatch
+   * @returns {Promise<*>}
+   */
+  async _withProviderTiming(run, dispatch) {
+    const startedAt = Date.now();
+    try {
+      return await dispatch();
+    } finally {
+      if (run?.timing) {
+        run.timing.providerMs += Date.now() - startedAt;
+        run.timing.providerCalls += 1;
+      }
+    }
+  }
+
+  /**
+   * Bounded local timing summary for the side panel. Durations are wall-clock
+   * milliseconds and counts are integers; no prompt, page, or model text is
+   * included.
+   * @param {object} run
+   * @returns {{totalMs:number,providerMs:number,toolMs:number,firstTokenMs:number|null,providerCalls:number,toolCalls:number,retries:number,failures:number}}
+   */
+  _getRunTiming(run) {
+    const timing = run?.timing || {};
+    const startedAt = Number(timing.startedAt) || Date.now();
+    const rawFirstToken = timing.firstTokenMs;
+    const firstTokenMs =
+      rawFirstToken === null || rawFirstToken === undefined || rawFirstToken === ''
+        ? Number.NaN
+        : Number(rawFirstToken);
+    return {
+      totalMs: Math.max(0, Date.now() - startedAt),
+      providerMs: Math.max(0, Math.round(Number(timing.providerMs) || 0)),
+      toolMs: Math.max(0, Math.round(Number(timing.toolMs) || 0)),
+      firstTokenMs: Number.isFinite(firstTokenMs) ? Math.max(0, Math.round(firstTokenMs)) : null,
+      providerCalls: Math.max(
+        0,
+        Math.floor(Number(run?.resilience?.apiCallCount ?? timing.providerCalls) || 0)
+      ),
+      toolCalls: Math.max(0, Math.floor(Number(timing.toolCalls) || 0)),
+      retries: Math.max(0, Math.floor(Number(run?.resilience?.providerRetries) || 0)),
+      failures: Math.max(0, Math.floor(Number(timing.failures) || 0)),
+    };
   }
 
   _finishAnswerWireTurn(run) {
@@ -1080,7 +1143,7 @@ class RunOrchestrator {
 
     try {
       if (run.config.provider === 'hermes') {
-        await this._executeHermes(run);
+        await this._withProviderTiming(run, () => this._executeHermes(run));
         recordDevDiagnostic('provider_turn_completed', {
           runId,
           provider: run.config.provider,
@@ -1156,13 +1219,15 @@ class RunOrchestrator {
       const tools = run.resilience.wrapUp ? [] : await this._buildTools(run);
 
       // Execute based on provider
-      if (run.config.provider === 'codex') {
-        await this._executeCodex(run, tools);
-      } else if (this._isAnthropicEndpoint(run.config.llmEndpoint)) {
-        await this._executeAnthropic(run, tools);
-      } else {
-        await this._executeOpenAI(run, tools);
-      }
+      await this._withProviderTiming(run, async () => {
+        if (run.config.provider === 'codex') {
+          await this._executeCodex(run, tools);
+        } else if (this._isAnthropicEndpoint(run.config.llmEndpoint)) {
+          await this._executeAnthropic(run, tools);
+        } else {
+          await this._executeOpenAI(run, tools);
+        }
+      });
       run.resilience.providerRetries = 0;
       recordDevDiagnostic('provider_turn_completed', {
         runId,
@@ -1194,6 +1259,7 @@ class RunOrchestrator {
         error: finalError,
         durationMs: Date.now() - executionStartedAt,
       });
+      if (run.timing) run.timing.failures += 1;
       console.error(
         `[Orchestrator] Execute error:`,
         finalError.name
@@ -1271,6 +1337,8 @@ class RunOrchestrator {
       }
     }
     run.status = event.type === 'aborted' ? 'stopped' : event.type;
+    // Local timing summary travels with the terminal event; numbers only.
+    event.timing = this._getRunTiming(run);
     if (run.pageActions?.pendingConfirmation) {
       run.pageActions.pendingConfirmation.reject();
       run.pageActions.pendingConfirmation = null;
@@ -1734,8 +1802,16 @@ class RunOrchestrator {
         durationMs: Date.now() - toolStartedAt,
       });
 
+      if (run?.timing) {
+        run.timing.toolMs += Date.now() - toolStartedAt;
+        run.timing.toolCalls += 1;
+      }
       return { success: true, result };
     } catch (error) {
+      if (run?.timing) {
+        run.timing.toolMs += Date.now() - toolStartedAt;
+        run.timing.toolCalls += 1;
+      }
       if (
         run?.pageActions?.enabled &&
         error?.code === 'PAGE_ACTION_SITE_BLOCKED' &&

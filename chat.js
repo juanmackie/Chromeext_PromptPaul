@@ -111,6 +111,12 @@ import { resolveResumeInstruction } from './src/utils/pageActionCheckpoint.js';
 
 void initializeDevDiagnostics('chat');
 installDevErrorHandlers('chat');
+// Panel-open timing is measured locally from module evaluation to the end of
+// DOM initialization and reported only to the opt-in local diagnostics tracer.
+const PANEL_OPENED_AT =
+  typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
 // ── Lazy Module Loaders ───────────────────────────────────────────
 // Non-critical modules are loaded on demand to reduce initial startup cost.
 /** @type {import('./src/chat/ChatSkills.js') | null} */
@@ -586,6 +592,9 @@ document.addEventListener('DOMContentLoaded', () => {
         `Trimmed to fit context budget (${prepared.fitted.includedTokens}/${prepared.fitted.originalTokens} estimated tokens).`
       );
     }
+    if (Number.isFinite(Number(response.loadMs))) {
+      statusParts.push(`Page read in ${Math.max(0, Math.round(Number(response.loadMs)))} ms.`);
+    }
     chatUI.addMessage('System', statusParts.join(' '));
     syncChatAreaHeight();
   }
@@ -595,7 +604,9 @@ document.addEventListener('DOMContentLoaded', () => {
     loadingManager.hideToast(loadingToast);
     const pdfToast = loadingManager.showToast('Reading PDF…', 'info');
     try {
+      const pdfStartedAt = Date.now();
       const { text, title, numPages, truncated } = await extractPdfText(response.pdfUrl);
+      const pdfMs = Date.now() - pdfStartedAt;
       loadingManager.hideToast(pdfToast);
       applyLoadedPageContent({
         success: true,
@@ -607,6 +618,7 @@ document.addEventListener('DOMContentLoaded', () => {
         platform: 'pdf',
         platformInfo: null,
         readStrategy: 'auto',
+        loadMs: Number(response.loadMs || 0) + pdfMs,
       });
       if (truncated) {
         chatUI.addMessage(
@@ -629,6 +641,7 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         loadingToast = loadingManager.showToast('Loading tab content...', 'info');
 
+        const loadStartedAt = Date.now();
         const response = await new Promise((resolve, reject) => {
           chrome.runtime.sendMessage({ action: 'getLoadContent' }, (res) => {
             if (chrome.runtime.lastError) {
@@ -640,11 +653,12 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         if (response && response.action === 'loadContentResponse') {
+          const loadMs = Date.now() - loadStartedAt;
           if (response.isPdf) {
-            await loadPdfContent(response, loadingToast);
+            await loadPdfContent({ ...response, loadMs }, loadingToast);
           } else if (response.success && response.content) {
             loadingManager.hideToast(loadingToast);
-            applyLoadedPageContent(response);
+            applyLoadedPageContent({ ...response, loadMs });
           } else {
             loadingManager.hideToast(loadingToast);
             const errorMsg = response.error || 'Content not available';
@@ -1370,7 +1384,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const body = buildRecoveredBody(event);
       // Journals persist readable text and grounding metadata only; cards are
       // a live terminal projection and are intentionally not recovered.
-      chatUI.addMessage('LLM', body);
+      const recoveredMessage = chatUI.addMessage('LLM', body);
+      chatUI.appendRunTiming(recoveredMessage?.messageDiv, event.timing, event.completion);
       // History carries the model's answer, not the presentation appended for
       // display (truncation notice, sources), so later turns do not read it back.
       const answer = resolveAssistantHistoryContent(event);
@@ -2967,6 +2982,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 preserveViewport: Boolean(event.answerCards),
                 wasNearBottom,
               });
+              chatUI.appendRunTiming(completedMessageDiv, event.timing, event.completion);
             }
 
             if (answer.trim()) {
@@ -2999,6 +3015,11 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!settleStreamingBubble(interruptedAnswerText('Response stopped'))) {
               chatUI.addMessage('System', 'Response stopped');
             }
+            chatUI.appendRunTiming(
+              streamState.getCurrentStreamingMessageDiv(),
+              event.timing,
+              event.completion
+            );
             resetRunUi(RUN_STATES.STOPPED);
             finalizeSubmittedDraft(runId, 'aborted');
 
@@ -3021,6 +3042,11 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!settleStreamingBubble(interruptedAnswerText(`❌ Error: ${event.error}`))) {
               chatUI.addMessage('System', `❌ Error: ${event.error}`);
             }
+            chatUI.appendRunTiming(
+              streamState.getCurrentStreamingMessageDiv(),
+              event.timing,
+              event.completion
+            );
             resetRunUi(RUN_STATES.ERROR);
             finalizeSubmittedDraft(runId, 'error');
             userInput.focus();
@@ -3995,5 +4021,12 @@ document.addEventListener('DOMContentLoaded', () => {
         });
       }
     });
+  });
+  recordDevDiagnostic('panel_ready', {
+    openMs: Math.round(
+      (typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now()) - PANEL_OPENED_AT
+    ),
   });
 }); // End of DOMContentLoaded

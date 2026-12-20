@@ -15,6 +15,7 @@ import { loadingManager } from '../../loadingManager.js';
 import { renderMarkdown } from '../utils/domSanitizer.js';
 import { attachCopyListeners, postProcessRenderedContent } from './ChatClipboard.js';
 import { updateAnswerCards } from './ChatAnswerRenderer.js';
+import { formatRunTiming } from './RunTimingSummary.js';
 
 /**
  * ChatUI class - Manages all UI operations for the chat interface
@@ -188,6 +189,31 @@ class ChatUI {
   showOneOffArea() {
     if (this.chatMainArea) this.chatMainArea.style.display = 'none';
     if (this.oneoffInstructionArea) this.oneoffInstructionArea.style.display = 'block';
+  }
+
+  /**
+   * Append the bounded local timing line to a finished answer bubble. The line
+   * is numbers only (durations, counts, tokens) and replaces any earlier copy
+   * for the same bubble so a terminal event is never duplicated.
+   * @param {HTMLElement|null} messageDiv
+   * @param {object|null} timing Terminal event timing record.
+   * @param {object|null} [completion] Terminal completion metadata with usage.
+   * @returns {boolean} Whether a line was written.
+   */
+  appendRunTiming(messageDiv, timing, completion = null) {
+    if (!messageDiv || typeof document === 'undefined') return false;
+    const text = formatRunTiming(timing, completion);
+    if (!text) return false;
+    if (typeof messageDiv.querySelector === 'function') {
+      const existing = messageDiv.querySelector('[data-run-timing]');
+      if (existing) existing.remove();
+    }
+    const line = document.createElement('div');
+    line.className = 'run-timing-summary';
+    line.dataset.runTiming = 'true';
+    line.textContent = text;
+    messageDiv.appendChild(line);
+    return true;
   }
 
   /**
