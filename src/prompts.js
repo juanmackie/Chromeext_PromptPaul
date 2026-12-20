@@ -56,7 +56,7 @@ export function buildAnalyzePrompt(contextLabel) {
  * @returns {string}
  */
 export const MAX_PROMPT_INSTRUCTION_CHARS = 20_000;
-const MAX_PROMPT_CONTEXT_CHARS = 200_000;
+export const MAX_PROMPT_CONTEXT_CHARS = 200_000;
 const MAX_PROMPT_CONTEXTS = 8;
 const MAX_CONTEXT_STATUS_CHARS = 600;
 

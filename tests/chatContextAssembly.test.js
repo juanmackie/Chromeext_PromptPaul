@@ -182,12 +182,14 @@ describe('buildEffectivePromptRequest', () => {
     expect(effective.contextSources).toBeUndefined();
   });
 
-  it('never forwards an all-whitespace source at its raw size', () => {
+  it.each(['context', 'contexts'])('drops whitespace-only %s from the retry request', (key) => {
     const raw = '\n'.repeat(100_000);
-    const request = { instruction: 'summarize', context: { type: 'page_content', text: raw } };
+    const source = { type: 'page_content', text: raw };
+    const request = { instruction: 'summarize', [key]: key === 'contexts' ? [source] : source };
     const effective = buildEffectivePromptRequest({ promptRequest: request, totalTokens: 500 });
 
     expect(effective.context).toBeUndefined();
+    expect(effective.contexts).toBeUndefined();
     expect(effective.contextStatus).toContain('Omitted for budget');
     expect(effective.contextSources).toHaveLength(1);
     expect(effective.contextSources[0]).toMatchObject({ omitted: true, includedTokens: 0 });
@@ -196,6 +198,24 @@ describe('buildEffectivePromptRequest', () => {
     const composed = composeUserPrompt(effective);
     expect(composed).not.toContain(raw);
     expect(composed.length).toBeLessThan(1_000);
+  });
+
+  it('discloses the prompt character cap even when the token budget fits', () => {
+    const text = 'a'.repeat(200_000);
+    const assemble = (value) =>
+      buildEffectivePromptRequest({
+        promptRequest: { instruction: 'summarize', context: { type: 'page_content', text: value } },
+        modelId: 'claude-4',
+      });
+    expect(assemble(text).contextStatus).toBeUndefined();
+    const effective = assemble(text + 'b'.repeat(50_000));
+    expect(effective.contextStatus).toContain('Truncated');
+    expect(effective.context.text).toBe(text);
+    expect(effective.contextSources[0]).toMatchObject({
+      truncated: true,
+      includedTokens: estimateTextTokens(text),
+    });
+    expect(composeUserPrompt(effective)).toContain(effective.contextStatus);
   });
 
   it('bounds a source whose normalized copy fits but raw whitespace does not', () => {

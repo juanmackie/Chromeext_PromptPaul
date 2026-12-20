@@ -563,6 +563,7 @@ class RunOrchestrator {
   }
 
   _prepareEmptyResponseRecovery(run, prompt) {
+    this._traceCompletionUsage(run);
     run.recoveryAttempted = true;
     run.conversationHistory.push({
       role: 'user',

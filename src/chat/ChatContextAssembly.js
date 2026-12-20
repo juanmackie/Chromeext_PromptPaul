@@ -6,6 +6,7 @@
  * @module ChatContextAssembly
  */
 
+import { MAX_PROMPT_CONTEXT_CHARS } from '../prompts.js';
 import {
   estimateTextTokens,
   fitTextToTokenBudget,
@@ -317,7 +318,13 @@ export function allocateContextMaterial({
 
   const allocated = normalized.map((entry) => {
     const allocatedTokens = allocations.get(entry) || 0;
-    const fitted = fitTextToTokenBudget(entry.text, allocatedTokens);
+    // Apply the same per-source cap as composeUserPrompt before reporting usage.
+    const trimmed = entry.text.trim();
+    const exceedsCharLimit = trimmed.length > MAX_PROMPT_CONTEXT_CHARS;
+    const fitted = fitTextToTokenBudget(
+      trimmed.slice(0, MAX_PROMPT_CONTEXT_CHARS),
+      allocatedTokens
+    );
     const omitted =
       entry.text.trim().length > 0 && fitted.includedTokens === 0 && entry.originalTokens > 0;
     // Fitting normalizes whitespace and line endings. If the raw text needs more
@@ -326,7 +333,8 @@ export function allocateContextMaterial({
     const rawExceedsAllocation =
       !omitted && estimateTextTokens(entry.text) > Math.max(0, allocatedTokens);
     const truncated =
-      Boolean(fitted.truncated || entry.truncated || rawExceedsAllocation) && !omitted;
+      Boolean(fitted.truncated || entry.truncated || rawExceedsAllocation || exceedsCharLimit) &&
+      !omitted;
     return {
       ...entry,
       text: fitted.text,
@@ -455,16 +463,14 @@ export function buildEffectivePromptRequest({
       .join(', ')}.`.slice(0, MAX_CONTEXT_STATUS_CHARS);
     const effective = {
       ...request,
-      ...(markerContexts.length > 0
-        ? { contexts: markerContexts.map((entry) => ({ type: entry.type })) }
-        : {}),
+      contexts: markerContexts.map((entry) => ({ type: entry.type })),
       contextStatus: omittedStatus,
       contextSources: buildContextSources(
         unusableBase.map((entry) => ({ ...entry, includedTokens: 0, omitted: true }))
       ),
     };
     delete effective.context;
-    if (!effective.contexts || effective.contexts.length === 0) delete effective.contexts;
+    if (effective.contexts.length === 0) delete effective.contexts;
     return effective;
   }
 

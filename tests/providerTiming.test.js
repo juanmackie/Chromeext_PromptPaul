@@ -154,6 +154,37 @@ describe('provider timing across routes', () => {
     expect(complete?.completion?.usage).toEqual({ inputTokens: 1234, outputTokens: 42 });
   });
 
+  it('traces both the empty Anthropic response and its recovery exactly once', async () => {
+    const response = (input, output) =>
+      sseEventsResponse([
+        { type: 'message_start', message: { usage: { input_tokens: input } } },
+        {
+          type: 'message_delta',
+          delta: { stop_reason: 'end_turn' },
+          usage: { output_tokens: output },
+        },
+        { type: 'message_stop' },
+      ]);
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(response(100, 5))
+      .mockResolvedValueOnce(response(130, 8));
+    const orch = new RunOrchestratorClass(createStubSkillManager());
+    orch._emitEvent = () => {};
+    const run = baseRun('anthropic-recovery', {
+      llmEndpoint: 'https://api.anthropic.com/v1/messages',
+      apiKey: 'fixture-key',
+      evalTaskId: 'task-recovery',
+    });
+    run.hasReasoning = true;
+    await orch._executeAnthropic(run, []);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(trace.filter((step) => step.kind === 'usage').map((step) => step.tokenUsage)).toEqual([
+      { inputTokens: 100, outputTokens: 5 },
+      { inputTokens: 130, outputTokens: 8 },
+    ]);
+  });
+
   it('records an Anthropic stream failure so the benchmark can exclude it', async () => {
     global.fetch = async () => failingStreamResponse();
     const orch = new RunOrchestratorClass(createStubSkillManager());
