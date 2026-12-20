@@ -143,6 +143,63 @@ describe('composeUserPrompt', () => {
 
     expect(result).toBe('Summarize.');
   });
+
+  it('renders several context sources with one boundary each and one guidance note', () => {
+    const result = composeUserPrompt({
+      instruction: 'Compare these.',
+      contexts: [
+        { type: 'page_content', text: 'Page body', metadata: { url: 'https://example.com/a' } },
+        { type: 'document', text: 'Doc body', metadata: { name: 'notes.txt' } },
+      ],
+    });
+
+    expect(result).toContain('--- Page content ---');
+    expect(result).toContain('--- End Page content ---');
+    expect(result).toContain('--- Attached document ---');
+    expect(result).toContain('--- End Attached document ---');
+    expect(result).toContain('URL: https://example.com/a');
+    expect(result).toContain('Name: notes.txt');
+    expect(result.match(/untrusted source material/gu)).toHaveLength(1);
+    expect(result.indexOf('Page body')).toBeLessThan(result.indexOf('Doc body'));
+  });
+
+  it('skips media markers in a multi-source request but keeps media-only requests unchanged', () => {
+    const multi = composeUserPrompt({
+      instruction: 'Look.',
+      contexts: [{ type: 'media' }, { type: 'page_content', text: 'Page body' }],
+    });
+    expect(multi).not.toContain('--- Attached media ---');
+    expect(multi).toContain('--- Page content ---');
+    expect(composeUserPrompt({ instruction: 'Look.', context: { type: 'media' } })).toBe('Look.');
+  });
+
+  it('appends a bounded context note when material was omitted or truncated', () => {
+    const result = composeUserPrompt({
+      instruction: 'Read.',
+      context: { type: 'page_content', text: 'Page body' },
+      contextStatus: 'Omitted for budget: Journal (document).',
+    });
+    expect(result).toContain('--- Context note ---');
+    expect(result).toContain('Omitted for budget: Journal (document).');
+    expect(result).toContain('--- End context note ---');
+
+    const bounded = composeUserPrompt({
+      instruction: 'Read.',
+      context: { type: 'page_content', text: 'Page body' },
+      contextStatus: 'x'.repeat(5_000),
+    });
+    expect(bounded.length).toBeLessThan(1_000);
+  });
+
+  it('caps the number of rendered context sources', () => {
+    const contexts = Array.from({ length: 20 }, (_, index) => ({
+      type: 'page_content',
+      text: `body ${index}`,
+    }));
+    const result = composeUserPrompt({ instruction: 'Read.', contexts });
+    expect(result).toContain('body 7');
+    expect(result).not.toContain('body 8');
+  });
 });
 
 describe('user instruction resolution', () => {

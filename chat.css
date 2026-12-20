@@ -676,6 +676,84 @@ body.dark-theme ::selection {
   cursor: pointer;
 }
 
+/* Pinned context: one chip per explicitly pinned source, each with its own
+   unpin control. Compact and single-line so a long page title cannot grow
+   the composer. */
+.pinned-context-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.pinned-context-strip[hidden] {
+  display: none !important;
+}
+
+.pinned-context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.15rem 0.2rem 0.15rem 0.5rem;
+  border: 1px solid var(--ext-border);
+  border-radius: var(--ext-radius-interactive);
+  background: var(--ext-muted);
+  color: var(--ext-foreground);
+  font-size: var(--ext-font-size-xs);
+}
+
+.pinned-context-label {
+  min-width: 0;
+  max-width: 22rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pinned-context-unpin {
+  flex: 0 0 auto;
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  border: 1px solid var(--ext-border);
+  border-radius: 50%;
+  background: var(--ext-card);
+  color: var(--ext-foreground);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pinned-context-unpin:hover {
+  border-color: var(--ext-primary);
+  color: var(--ext-primary);
+}
+
+/* Per-message citation list: what context was sent, what was cut, and what
+   was left out. Bounded text only; it never repeats the context body. */
+.user-context-sources {
+  margin-top: 0.3rem;
+  font-size: var(--ext-font-size-xs);
+  color: var(--ext-muted-foreground);
+}
+
+.user-context-sources summary {
+  cursor: pointer;
+}
+
+.user-context-sources ul {
+  margin: 0.25rem 0 0 1rem;
+  padding: 0;
+}
+
+.user-context-sources li {
+  margin: 0.1rem 0;
+  overflow-wrap: anywhere;
+}
+
 #context-tray .attachment-copy {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

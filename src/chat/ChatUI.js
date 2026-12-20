@@ -191,6 +191,46 @@ class ChatUI {
   }
 
   /**
+   * Render the bounded citation list for context sent with a user message.
+   * Reads the assembly's `contextSources` manifest (identity and budget
+   * counters only, never context text) and shows omissions and truncation
+   * explicitly. A request without a manifest renders nothing.
+   * @param {HTMLElement} messageDiv
+   * @param {object|null} requestIdentity Prompt request or `{promptRequest}` wrapper.
+   */
+  renderContextSources(messageDiv, requestIdentity) {
+    if (!messageDiv || typeof document === 'undefined') return;
+    const request = requestIdentity?.promptRequest || requestIdentity;
+    const sources = Array.isArray(request?.contextSources) ? request.contextSources : [];
+    if (sources.length === 0) return;
+    const omitted = sources.filter((source) => source.omitted).length;
+    const truncated = sources.filter((source) => source.truncated).length;
+    const details = document.createElement('details');
+    details.className = 'user-context-sources';
+    const summary = document.createElement('summary');
+    const notes = [
+      `${sources.length} source${sources.length === 1 ? '' : 's'}`,
+      omitted ? `${omitted} omitted` : '',
+      truncated ? `${truncated} truncated` : '',
+    ].filter(Boolean);
+    summary.textContent = `Context sent: ${notes.join(' \u00b7 ')}`;
+    const list = document.createElement('ul');
+    for (const source of sources) {
+      const item = document.createElement('li');
+      const status = source.omitted
+        ? 'omitted'
+        : source.truncated
+          ? `truncated to ${source.includedTokens} of ${source.originalTokens} est. tokens`
+          : `${source.includedTokens} est. tokens`;
+      item.textContent = `${source.label} (${source.sourceKind}) - ${status}`;
+      if (source.url) item.textContent += ` - ${source.url}`;
+      list.appendChild(item);
+    }
+    details.append(summary, list);
+    messageDiv.appendChild(details);
+  }
+
+  /**
    * Add a message to the chat area
    * @param {string} sender - 'User', 'Assistant', or 'System'
    * @param {string} message - Message content (can contain Markdown)
@@ -219,6 +259,7 @@ class ChatUI {
       messageDiv.textContent = 'You: ' + message;
       messageDiv.dataset.prompt = message || '';
       if (requestIdentity) messageDiv.requestIdentity = requestIdentity;
+      this.renderContextSources(messageDiv, requestIdentity);
     } else if (sender === 'System') {
       messageDiv.classList.add('system-message');
       messageDiv.textContent = 'System: ' + message;

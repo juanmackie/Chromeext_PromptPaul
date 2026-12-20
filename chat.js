@@ -54,6 +54,7 @@ import { extractPdfText } from './src/utils/pdfExtractor.js';
 import { friendlyRuntimeErrorMessage } from './src/utils/runtimeErrors.js';
 import { RUN_STATES, setRunState } from './src/utils/runState.js';
 import { chatComposer } from './src/chat/ChatComposer.js';
+import { buildEffectivePromptRequest } from './src/chat/ChatContextAssembly.js';
 import { initChatSetupGuide } from './src/chat/ChatSetupGuide.js';
 import {
   createSubmissionDraft,
@@ -284,6 +285,52 @@ document.addEventListener('DOMContentLoaded', () => {
     );
   }
 
+  /**
+   * Pin the currently attached sources for the rest of this panel session so
+   * a later task can reuse them. The text stays in composer memory; nothing
+   * is written to storage, a run record, or a journal.
+   */
+  function pinAttachedContext() {
+    const entries = [];
+    const selected = getSelectedText();
+    if (selected) {
+      entries.push({ type: 'selected_text', text: selected, label: 'Selected text' });
+    }
+    const pendingDocument = composer?.getPendingDocument?.();
+    if (pendingDocument) {
+      entries.push({
+        type: 'document',
+        text: pendingDocument.text,
+        metadata: { name: pendingDocument.name },
+        label: pendingDocument.name,
+        truncated: pendingDocument.truncated === true,
+      });
+    }
+    if (lastLoadedPageRequest) {
+      entries.push({
+        type: 'page_content',
+        text: lastLoadedPageRequest.text,
+        metadata: lastLoadedPageRequest.metadata,
+        label: lastLoadedPageRequest.metadata?.title || 'Page content',
+        truncated: lastLoadedPageRequest.truncated === true,
+      });
+    }
+    const added = composer?.pinContexts?.(entries) || 0;
+    if (added > 0) {
+      loadingManager.showToast(
+        `${added} source${added === 1 ? '' : 's'} pinned for this session. Unpin from the context tray.`,
+        'info'
+      );
+    } else if (entries.length === 0) {
+      loadingManager.showToast('Attach a page, selection, or document before pinning.', 'warning');
+    } else {
+      loadingManager.showToast(
+        'Those sources are already pinned or the pin limit is reached.',
+        'info'
+      );
+    }
+  }
+
   async function showSiteSuggestions(url, platform = null, platformInfo = null) {
     if (!url) {
       composer?.setSiteActions?.([]);
@@ -507,6 +554,7 @@ document.addEventListener('DOMContentLoaded', () => {
     lastLoadedPageContext = prepared.pageContext;
     lastLoadedPageRequest = {
       text: prepared.fitted.text,
+      truncated: prepared.fitted.truncated,
       sourceTabId:
         Number.isInteger(response.sourceTabId) && response.sourceTabId > 0
           ? response.sourceTabId
@@ -1890,6 +1938,7 @@ document.addEventListener('DOMContentLoaded', () => {
         userInput.focus();
       },
       onDetachPage: () => detachPageContext(),
+      onPinContext: () => pinAttachedContext(),
     },
   });
 
@@ -3204,7 +3253,13 @@ document.addEventListener('DOMContentLoaded', () => {
         if (composer?.getActCorrection?.()) composer.clearActCorrection();
         const config = await getApiConfigCached();
         setEffectiveProfile(null);
-        const userMessage = composeUserPrompt(promptRequest);
+        const effectiveRequest = buildEffectivePromptRequest({
+          promptRequest,
+          pinnedContexts: composer?.getPinnedContexts?.() || [],
+          hasMedia: true,
+          modelId: config.modelName,
+        });
+        const userMessage = composeUserPrompt(effectiveRequest);
 
         const effectiveToolChoice =
           tool_choice === undefined || tool_choice === null || tool_choice === ''
@@ -3230,7 +3285,7 @@ document.addEventListener('DOMContentLoaded', () => {
           pageActionsMultiTab: pageActionsEnabled,
           mediaData: mediaData,
           requestedSkill,
-          userInstruction: getPromptInstruction(promptRequest),
+          userInstruction: getPromptInstruction(effectiveRequest),
           conversationId: streamState.getConversationId(),
           sourceTabId: getRunSourceTabId(),
         };
@@ -3249,7 +3304,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (userMessage) {
           addedUserDiv = chatUI.addMessage('User', formatUserMessageForDisplay(userMessage), {
-            promptRequest,
+            promptRequest: effectiveRequest,
             mediaData,
           }).messageDiv;
           if (userHistoryMessage) {
@@ -3524,7 +3579,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         const config = await getApiConfigCached();
         setEffectiveProfile(null);
-        const userMessage = composeUserPrompt(promptRequest);
 
         // Adaptive model routing: check if media context needs a vision-capable model
         const mediaData = streamState.getMediaData();
@@ -3562,6 +3616,16 @@ document.addEventListener('DOMContentLoaded', () => {
         // rejected start leaves the draft, attachments, and transcript intact.
         const webSearchEnabled = await isWebSearchEnabled();
         const pageActionsEnabled = await isPageActionsEnabled();
+        // Merge the base request context with explicit session pins inside one
+        // token budget. The effective request is what retry replays and what
+        // the user-message citation list reads.
+        const effectiveRequest = buildEffectivePromptRequest({
+          promptRequest,
+          pinnedContexts: composer?.getPinnedContexts?.() || [],
+          hasMedia: Boolean(mediaData),
+          modelId: effectiveConfig.modelName,
+        });
+        const userMessage = composeUserPrompt(effectiveRequest);
         const runConfig = {
           provider: effectiveConfig.provider || 'api',
           profileId: effectiveConfig.profileId || effectiveConfig.id,
@@ -3579,8 +3643,8 @@ document.addEventListener('DOMContentLoaded', () => {
           pageActions: pageActionsEnabled,
           pageActionsMultiTab: pageActionsEnabled,
           requestedSkill,
-          userInstruction: getPromptInstruction(promptRequest),
-          ...(promptRequest && promptRequest.answerFormat === 'cards'
+          userInstruction: getPromptInstruction(effectiveRequest),
+          ...(effectiveRequest && effectiveRequest.answerFormat === 'cards'
             ? { answerFormat: 'cards' }
             : {}),
           conversationId: streamState.getConversationId(),
@@ -3614,7 +3678,7 @@ document.addEventListener('DOMContentLoaded', () => {
           addedUserDiv = chatUI.addMessage(
             'User',
             formatUserMessageForDisplay(userMessage),
-            promptRequest
+            effectiveRequest
           ).messageDiv;
           if (userHistoryMessage) {
             streamState.addMessageToHistory(userHistoryMessage);
@@ -3631,7 +3695,7 @@ document.addEventListener('DOMContentLoaded', () => {
         messageDiv.dataset.runId = runId;
         streamState.setSourceTabId(runConfig.sourceTabId);
         messageDiv.answerFollowupIdentity = chatComposer.buildAnswerFollowupIdentity(
-          promptRequest,
+          effectiveRequest,
           runConfig.sourceTabId
         );
         if (pageActionsEnabled) setPageActionsRunActive(true);

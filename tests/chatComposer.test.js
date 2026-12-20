@@ -29,7 +29,13 @@ function makeElement(id, hidden = true) {
 }
 
 function makeTray(...items) {
-  return { children: items };
+  return {
+    children: items,
+    appendChild(child) {
+      this.children.push(child);
+      return child;
+    },
+  };
 }
 
 function makeContainer(runState) {
@@ -37,19 +43,31 @@ function makeContainer(runState) {
 }
 
 function makeFakeDocument() {
-  const makeEl = () => ({
-    dataset: {},
-    children: [],
-    appendChild(child) {
-      this.children.push(child);
-      return child;
-    },
-    setAttribute() {},
-    addEventListener(type, fn) {
-      this.listeners = this.listeners || {};
-      (this.listeners[type] = this.listeners[type] || []).push(fn);
-    },
-  });
+  const makeEl = () => {
+    const el = {
+      dataset: {},
+      children: [],
+      appendChild(child) {
+        this.children.push(child);
+        return child;
+      },
+      setAttribute() {},
+      addEventListener(type, fn) {
+        this.listeners = this.listeners || {};
+        (this.listeners[type] = this.listeners[type] || []).push(fn);
+      },
+    };
+    let text = '';
+    Object.defineProperty(el, 'textContent', {
+      get: () => text,
+      set: (value) => {
+        text = String(value);
+        // The real DOM replaces children when textContent is assigned.
+        if (text === '') el.children.length = 0;
+      },
+    });
+    return el;
+  };
   return { createElement: (tag) => Object.assign(makeEl(), { tagName: tag }) };
 }
 
@@ -142,7 +160,8 @@ describe('composer actions', () => {
     const visible = getQuickActions(both);
     const overflow = getOverflowActions(both);
     expect(visible).toHaveLength(4);
-    expect(overflow).toHaveLength(4);
+    expect(overflow).toHaveLength(5);
+    expect(overflow.some((action) => action.id === 'pin-context')).toBe(true);
   });
 
   it('shows starter actions only while no context is attached', () => {
@@ -175,7 +194,7 @@ describe('composer actions', () => {
     ];
     const labels = getQuickActions({ hasPageContext: true }, githubSite).map((a) => a.label);
     expect(labels[0]).toBe('Review risks');
-    expect(labels).toEqual(['Review risks', 'Summarize page', 'Technical', 'Summary cards']);
+    expect(labels).toEqual(['Review risks', 'Summarize page', 'Technical', 'Pin context']);
   });
 
   it('puts the distinctive YouTube site action first in the visible row', () => {
@@ -767,5 +786,135 @@ describe('run state vocabulary', () => {
     expect(setRunState(unknown, 'not-a-state')).toBe('idle');
     expect(getRunState(unknown)).toBe('idle');
     expect(setRunState(null, RUN_STATES.RUNNING)).toBe('idle');
+  });
+});
+
+describe('session context pins', () => {
+  function makeController(tray, handlers = {}) {
+    return chatComposer.initComposer({
+      container: makeContainer('idle'),
+      tray,
+      row: {
+        innerHTML: '',
+        hidden: true,
+        children: [],
+        appendChild(child) {
+          this.children.push(child);
+          return child;
+        },
+      },
+      chatArea: { querySelectorAll: () => [] },
+      inputField: null,
+      handlers,
+    });
+  }
+
+  it('offers the pin action only while context is attached', () => {
+    expect(getContextActions({}).some((action) => action.id === 'pin-context')).toBe(false);
+    expect(
+      getContextActions({ hasSelectedText: true }).some((action) => action.id === 'pin-context')
+    ).toBe(true);
+    expect(
+      getContextActions({ hasPageContext: true }).some((action) => action.id === 'pin-context')
+    ).toBe(true);
+    expect(
+      getContextActions({ hasDocument: true }).some((action) => action.id === 'pin-context')
+    ).toBe(true);
+  });
+
+  it('pins bounded sources, dedupes by identity, caps the list, and unpins one at a time', () => {
+    const realDocument = globalThis.document;
+    globalThis.document = makeFakeDocument();
+    try {
+      const tray = makeTray(makeElement('page-context-strip', true));
+      const controller = makeController(tray);
+      const page = {
+        type: 'page_content',
+        text: 'page body',
+        metadata: { url: 'https://example.com/a' },
+        label: 'Page',
+      };
+      const documentSource = { type: 'document', text: 'doc body', label: 'doc.txt' };
+      expect(controller.getPinnedContexts()).toEqual([]);
+
+      expect(controller.pinContexts([page, documentSource])).toBe(2);
+      expect(controller.pinContexts([{ ...page, text: 'second copy' }])).toBe(0);
+      expect(controller.pinContexts([{ type: 'selected_text', text: 'selection' }])).toBe(1);
+      expect(controller.pinContexts([{ type: 'selected_text', text: 'over limit' }])).toBe(0);
+
+      const pinned = controller.getPinnedContexts();
+      expect(pinned).toHaveLength(3);
+      expect(pinned[0].text).toBe('page body');
+      expect(pinned[1].text).toBe('doc body');
+      // Returned copies cannot mutate the composer's pin state.
+      pinned[0].text = 'mutated';
+      expect(controller.getPinnedContexts()[0].text).toBe('page body');
+
+      const strip = tray.children.find((child) => child.id === 'pinned-context-strip');
+      expect(strip.hidden).toBe(false);
+      expect(strip.children).toHaveLength(3);
+
+      expect(controller.unpinContext(pinned[1].sourceKey)).toBe(true);
+      expect(controller.unpinContext('missing')).toBe(false);
+      expect(controller.getPinnedContexts()).toHaveLength(2);
+      expect(controller.clearPinnedContexts()).toBe(true);
+      expect(controller.getPinnedContexts()).toEqual([]);
+      expect(strip.hidden).toBe(true);
+    } finally {
+      globalThis.document = realDocument;
+    }
+  });
+
+  it('keeps pins in memory only and bounds each pinned source', () => {
+    const realDocument = globalThis.document;
+    globalThis.document = makeFakeDocument();
+    const storageSet = vi.fn();
+    globalThis.chrome = { storage: { local: { set: storageSet, get: vi.fn() } } };
+    try {
+      const controller = makeController(makeTray());
+      controller.pinContexts([
+        {
+          type: 'page_content',
+          text: 'x'.repeat(100_000),
+          metadata: { url: 'https://e.example/' },
+        },
+      ]);
+      expect(controller.getPinnedContexts()[0].text.length).toBe(60_000);
+      expect(storageSet).not.toHaveBeenCalled();
+    } finally {
+      globalThis.document = realDocument;
+    }
+  });
+
+  it('routes the pin action to the handler', () => {
+    const realDocument = globalThis.document;
+    globalThis.document = makeFakeDocument();
+    let called = 0;
+    try {
+      const row = {
+        innerHTML: '',
+        hidden: true,
+        children: [],
+        appendChild(child) {
+          this.children.push(child);
+          return child;
+        },
+      };
+      const controller = chatComposer.initComposer({
+        container: makeContainer('idle'),
+        tray: makeTray(makeElement('page-context-strip', false)),
+        row,
+        chatArea: { querySelectorAll: () => [] },
+        inputField: null,
+        handlers: { onPinContext: () => (called += 1) },
+      });
+      controller.refresh();
+      const chip = row.children.find((child) => child.textContent === 'Pin context');
+      expect(chip).toBeDefined();
+      chip.listeners.click.forEach((listener) => listener());
+      expect(called).toBe(1);
+    } finally {
+      globalThis.document = realDocument;
+    }
   });
 });
