@@ -127,6 +127,29 @@ describe('answer follow-up identity', () => {
     expect(buildAnswerFollowupIdentity({ ...request, answerFormat: undefined }, 42)).toBeNull();
   });
 
+  it('carries assembled multi-source contexts through a follow-up', () => {
+    const request = {
+      instruction: 'Compare these',
+      answerFormat: 'cards',
+      context: { type: 'page_content', text: 'Page body' },
+      contexts: [
+        { type: 'page_content', text: 'Page body' },
+        { type: 'document', text: 'Document body' },
+      ],
+    };
+    const identity = buildAnswerFollowupIdentity(request, 7);
+    expect(identity.contexts).toHaveLength(2);
+    const followup = buildAnswerFollowupRequest(identity, 'Go deeper');
+    expect(followup.context).toBe(request.context);
+    expect(followup.contexts).toEqual(request.contexts);
+    // A single-source request keeps the original compact identity.
+    const single = buildAnswerFollowupIdentity(
+      { answerFormat: 'cards', context: request.context },
+      7
+    );
+    expect(single).toEqual({ context: request.context, sourceTabId: 7 });
+  });
+
   it('keeps the full instruction identity beyond the display truncation cap', () => {
     const instruction = `${'x'.repeat(300)}\nsecond line`;
     const identity = buildUserRequestIdentity(instruction);
