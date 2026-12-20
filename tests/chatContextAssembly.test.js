@@ -10,7 +10,6 @@ import {
   buildContextSources,
   buildEffectivePromptRequest,
   contextSourceKey,
-  listRequestContexts,
   MAX_CONTEXT_STATUS_CHARS,
   sanitizeContextMetadata,
   sanitizeContextUrl,
@@ -158,11 +157,6 @@ describe('buildEffectivePromptRequest', () => {
     label: 'notes.txt',
   };
 
-  it('returns the request exactly when asked', () => {
-    const request = { instruction: 'x', context: page };
-    expect(buildEffectivePromptRequest({ promptRequest: request, exact: true })).toBe(request);
-  });
-
   it('leaves plain instructions and single small contexts alone', () => {
     expect(buildEffectivePromptRequest({ promptRequest: 'hello' })).toBe('hello');
     const request = { instruction: 'summarize', context: page };
@@ -233,19 +227,5 @@ describe('citation manifest', () => {
       expect(source).not.toHaveProperty('text');
       expect(JSON.stringify(source)).not.toContain('SECRET BODY');
     }
-  });
-
-  it('lists request contexts including omitted ones and skips markers', () => {
-    const contexts = listRequestContexts({
-      contexts: [
-        { type: 'media' },
-        { type: 'page_content', text: 'kept', metadata: { url: 'https://e.example/a' } },
-        { type: 'document', text: '', omitted: true, metadata: { name: 'gone.txt' } },
-        { type: 'previous_response' },
-      ],
-    });
-    expect(contexts.map((context) => context.type)).toEqual(['page_content', 'document']);
-    expect(contexts[1].omitted).toBe(true);
-    expect(contexts[0].metadata.url).toBe('https://e.example/a');
   });
 });

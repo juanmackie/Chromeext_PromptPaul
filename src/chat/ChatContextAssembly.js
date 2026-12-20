@@ -155,7 +155,6 @@ function normalizeEntry(raw, options = {}) {
   const truncated = raw.truncated === true || options.truncated === true;
   const sourceKey = cleanText(raw.sourceKey, 120) || contextSourceKey({ type, text, metadata });
   return {
-    id: cleanText(raw.id || raw.pinId, 80) || sourceKind,
     type,
     sourceKind,
     label,
@@ -163,13 +162,11 @@ function normalizeEntry(raw, options = {}) {
     metadata,
     truncated,
     omitted: raw.omitted === true,
-    chars: text.length,
     originalTokens: Number.isFinite(Number(raw.originalTokens))
       ? Math.max(0, Math.floor(Number(raw.originalTokens)))
       : estimateTextTokens(text),
     includedTokens: null,
     sourceKey,
-    pinId: raw.pinId || null,
   };
 }
 
@@ -376,7 +373,6 @@ function baseSourceKind(context) {
  * @param {boolean} [input.hasMedia]
  * @param {string|null} [input.modelId]
  * @param {number} [input.totalTokens] Optional explicit budget for tests.
- * @param {boolean} [input.exact] - `true` to preserve the request exactly.
  * @returns {string|object} Effective prompt request.
  */
 export function buildEffectivePromptRequest({
@@ -386,9 +382,7 @@ export function buildEffectivePromptRequest({
   hasMedia = false,
   modelId = null,
   totalTokens = null,
-  exact = false,
 }) {
-  if (exact) return promptRequest;
   const request =
     typeof promptRequest === 'string'
       ? { instruction: promptRequest }
@@ -432,7 +426,6 @@ export function buildEffectivePromptRequest({
         text: pin?.text,
         metadata: pin?.metadata,
         truncated: pin?.truncated,
-        pinId: pin?.id,
       },
       'pinned'
     );
@@ -484,27 +477,4 @@ export function buildEffectivePromptRequest({
   };
   if (!primary) delete effective.context;
   return effective;
-}
-
-/**
- * Extract bounded context entries from an effective prompt request for
- * citations. Includes omitted entries so users see what was left out.
- * @param {object|null} promptRequest
- * @returns {Array<object>}
- */
-export function listRequestContexts(promptRequest) {
-  return requestBaseContexts(promptRequest)
-    .map((context) => normalizeEntry(context, { sourceKind: baseSourceKind(context) }))
-    .filter(Boolean)
-    .filter((entry) => !MARKER_TYPES.has(entry.type))
-    .map((entry) => ({
-      type: entry.type,
-      sourceKind: entry.sourceKind,
-      label: entry.label,
-      text: entry.text,
-      metadata: entry.metadata,
-      truncated: entry.truncated,
-      omitted: entry.omitted,
-      chars: entry.chars,
-    }));
 }

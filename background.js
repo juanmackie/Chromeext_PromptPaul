@@ -1204,6 +1204,10 @@ class SkillManager {
     if (index > -1) customSkills[index] = record;
     else customSkills.push(record);
     await chrome.storage.local.set({ customSkills: customSkills.slice(0, MAX_IMPORTED_RECORDS) });
+    // Await the reload so a caller that starts the skill immediately after the
+    // save response resolves sees it in the catalog (the storage listener and
+    // this call share one reload lock).
+    await this.loadSkills();
     return { success: true, name: record.name, updated: index > -1 };
   }
 
