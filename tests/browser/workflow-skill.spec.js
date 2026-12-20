@@ -242,9 +242,26 @@ test('saves a finished workflow as an editable skill and can run it in one actio
   const systemPrompt = providerServer.state.chatRequests[2].messages[0].content;
   expect(systemPrompt).toContain('release-notes-check');
   expect(systemPrompt).toContain('Check the newest release notes.');
-  // With no run input the skill is the only instruction: no extra user turn
-  // repeats the stored instruction back to the model.
-  expect(providerServer.state.chatRequests[2].messages.at(-1).role).toBe('assistant');
+  // With no run input the skill still needs a fresh user turn: the previous
+  // assistant answer must never be the last message (Hermes rejects it, and
+  // Anthropic reads it as a prefill). The neutral instruction is sent once and
+  // never repeats the stored skill instruction or an earlier workflow intent.
+  const runMessages = providerServer.state.chatRequests[2].messages;
+  const lastMessage = runMessages.at(-1);
+  expect(lastMessage.role).toBe('user');
+  expect(lastMessage.content.trim()).not.toBe('');
+  expect(lastMessage.content).not.toContain('Check the newest release notes.');
+  expect(lastMessage.content).not.toContain(instruction);
+  expect(
+    runMessages.filter(
+      (message) => message.role === 'user' && message.content === lastMessage.content
+    )
+  ).toHaveLength(1);
+  expect(
+    runMessages.filter(
+      (message) => message.role === 'user' && message.content === 'Check the newest release notes.'
+    )
+  ).toHaveLength(1);
   expect((await storedSkills()).map((skill) => skill.name)).toContain('release-notes-check');
 
   // A different per-run input is sent exactly once as the user turn while the
@@ -264,8 +281,13 @@ test('saves a finished workflow as an editable skill and can run it in one actio
   await expect.poll(() => providerServer.state.chatRequests.length).toBe(5);
   const triageMessages = providerServer.state.chatRequests[4].messages;
   expect(triageMessages[0].content).toContain('Triage the open bugs.');
-  const lastUser = [...triageMessages].reverse().find((message) => message.role === 'user');
-  expect(lastUser.content).toBe('Only summarize the blockers.');
+  expect(triageMessages.at(-1).role).toBe('user');
+  expect(triageMessages.at(-1).content).toBe('Only summarize the blockers.');
+  expect(
+    triageMessages.filter(
+      (message) => message.role === 'user' && message.content === 'Only summarize the blockers.'
+    )
+  ).toHaveLength(1);
   const savedTriage = (await storedSkills()).find((skill) => skill.name === 'bug-triage');
   expect(savedTriage.skillMd).toContain('Triage the open bugs.');
   expect(savedTriage.skillMd).not.toContain('Only summarize the blockers.');

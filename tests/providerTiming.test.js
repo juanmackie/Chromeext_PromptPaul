@@ -49,6 +49,26 @@ function sseResponse(data) {
   };
 }
 
+function sseEventsResponse(events) {
+  let delivered = false;
+  const value = new TextEncoder().encode(
+    events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
+  );
+  return {
+    ok: true,
+    status: 200,
+    body: {
+      getReader: () => ({
+        read: async () => {
+          if (delivered) return { done: true };
+          delivered = true;
+          return { done: false, value };
+        },
+      }),
+    },
+  };
+}
+
 function failingStreamResponse() {
   return {
     ok: true,
@@ -107,6 +127,31 @@ describe('provider timing across routes', () => {
       'first_stream_chunk',
       'stream_completed',
     ]);
+  });
+
+  it('records one merged usage step for partial Anthropic snapshots', async () => {
+    global.fetch = async () =>
+      sseEventsResponse([
+        { type: 'message_start', message: { usage: { input_tokens: 1234, output_tokens: 1 } } },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 42 } },
+        { type: 'message_stop' },
+      ]);
+    const orch = new RunOrchestratorClass(createStubSkillManager());
+    const terminal = [];
+    orch._emitEvent = (_runId, event) => terminal.push(event);
+    const run = baseRun('anthropic-usage', {
+      llmEndpoint: 'https://api.anthropic.com/v1/messages',
+      apiKey: 'fixture-key',
+      evalTaskId: 'task-usage',
+    });
+
+    await orch._executeAnthropic(run, []);
+
+    const usageSteps = trace.filter((entry) => entry.runId === run.id && entry.kind === 'usage');
+    expect(usageSteps).toHaveLength(1);
+    expect(usageSteps[0].tokenUsage).toEqual({ inputTokens: 1234, outputTokens: 42 });
+    const complete = terminal.find((event) => event.type === 'complete');
+    expect(complete?.completion?.usage).toEqual({ inputTokens: 1234, outputTokens: 42 });
   });
 
   it('records an Anthropic stream failure so the benchmark can exclude it', async () => {

@@ -4,10 +4,21 @@
  * counts, and token usage when the provider reported it. Numbers only; no
  * prompt, page, model text, endpoint, or credential ever enters the line.
  *
+ * Token usage and cost describe the final model turn, not the whole run: the
+ * timing counters are cumulative, but providers report usage per call and a
+ * multi-call run would need an invented total. When a run made more than one
+ * model call the usage segment is labelled `final turn`.
+ *
  * Cost is reported only when a caller supplies a real amount. The extension
  * ships no price table, so it never estimates one.
  * @module RunTimingSummary
  */
+
+import {
+  firstUsageAmount,
+  normalizeUsageAmount,
+  normalizeUsageCurrency,
+} from '../utils/usageAmount.js';
 
 export const MAX_TIMING_SUMMARY_CHARS = 300;
 
@@ -19,8 +30,8 @@ export const MAX_TIMING_SUMMARY_CHARS = 300;
  */
 export function formatDuration(value) {
   if (value === null || value === undefined || value === '') return '';
-  const ms = Number(value);
-  if (!Number.isFinite(ms) || ms < 0) return '';
+  const ms = normalizeUsageAmount(value);
+  if (ms === null) return '';
   if (ms < 1000) return `${Math.round(ms)}ms`;
   const seconds = ms / 1000;
   const roundedSeconds = Math.round(seconds);
@@ -33,8 +44,8 @@ export function formatDuration(value) {
 }
 
 function formatCount(value) {
-  const count = Number(value);
-  if (!Number.isFinite(count) || count < 0) return '';
+  const count = normalizeUsageAmount(value);
+  if (count === null) return '';
   const rounded = Math.round(count);
   if (rounded < 1000) return String(rounded);
   const thousands = rounded / 1000;
@@ -71,15 +82,24 @@ export function formatRunTiming(timing, completion = null, cost = null) {
   const failures = Number(timing.failures) || 0;
   if (failures > 0) parts.push(plural(failures, 'failure'));
 
+  const usage = [];
   const input = formatCount(completion?.usage?.inputTokens);
   const output = formatCount(completion?.usage?.outputTokens);
-  if (input || output) {
-    parts.push(`${input || '0'} in / ${output || '0'} out tokens`);
+  const tokens = [input ? `${input} in` : '', output ? `${output} out` : ''].filter(Boolean);
+  if (tokens.length > 0) usage.push(`${tokens.join(' / ')} tokens`);
+  const amount = firstUsageAmount(cost?.amount, completion?.usage?.cost);
+  if (amount !== null) {
+    const currency =
+      normalizeUsageCurrency(cost?.currency) ||
+      normalizeUsageCurrency(completion?.usage?.currency) ||
+      'USD';
+    usage.push(`${currency} ${amount.toFixed(amount < 1 ? 4 : 2)}`);
   }
-  const amount = Number(cost?.amount ?? completion?.usage?.cost);
-  if (Number.isFinite(amount) && amount >= 0) {
-    const currency = String(cost?.currency || completion?.usage?.currency || 'USD').slice(0, 8);
-    parts.push(`${currency} ${amount.toFixed(amount < 1 ? 4 : 2)}`);
+  if (usage.length > 0) {
+    const segment = usage.join(' \u00b7 ');
+    // Durations and counts cover the whole run; tokens and cost cover only the
+    // last model call, so never present them as if they were run totals.
+    parts.push(providerCalls > 1 ? `final turn: ${segment}` : segment);
   }
 
   return parts.join(' \u00b7 ').slice(0, MAX_TIMING_SUMMARY_CHARS);

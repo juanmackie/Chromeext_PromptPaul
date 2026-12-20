@@ -390,6 +390,54 @@ describe('completion metadata', () => {
     expect(orch._getCompletionMetadata(run).usage).toBeDefined();
   });
 
+  it('merges partial Anthropic usage snapshots without summing them', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    orch._emitEvent = () => {};
+    const run = {
+      id: 'usage-merge',
+      config: {},
+      accumulatedText: '',
+      thinkParser: createThinkParser(),
+    };
+
+    await orch._processAnthropicEvent(run, {
+      type: 'message_start',
+      message: { usage: { input_tokens: 1234, output_tokens: 1, cost: 0.25, currency: 'USD' } },
+    });
+    await orch._processAnthropicEvent(run, {
+      type: 'message_delta',
+      delta: { stop_reason: 'end_turn' },
+      usage: { output_tokens: 42 },
+    });
+
+    // The delta corrects the output count; input and cost are kept, never added.
+    expect(orch._getCompletionMetadata(run).usage).toEqual({
+      inputTokens: 1234,
+      outputTokens: 42,
+      cost: 0.25,
+      currency: 'USD',
+    });
+  });
+
+  it('rejects malformed usage amounts but keeps explicit zero', () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    const run = { id: 'usage-validation', config: {} };
+
+    orch._recordCompletionUsage(run, { input_tokens: '10', output_tokens: 2, cost: '0.5' });
+    expect(run.completionUsage).toEqual({ inputTokens: 10, outputTokens: 2, cost: 0.5 });
+
+    orch._recordCompletionUsage(run, {
+      input_tokens: '   ',
+      output_tokens: true,
+      cost: false,
+      currency: true,
+    });
+    expect(run.completionUsage).toEqual({ inputTokens: 10, outputTokens: 2, cost: 0.5 });
+
+    orch._recordCompletionUsage(run, { input_tokens: 0, output_tokens: 0, cost: 0 });
+    expect(run.completionUsage).toEqual({ inputTokens: 0, outputTokens: 0, cost: 0 });
+  });
+
   it('reserves explicit output capacity only for reasoning models', () => {
     const orch = new RunOrchestrator(createStubSkillManager());
     const openAiBody = {};
@@ -608,6 +656,35 @@ describe('conversation history persistence', () => {
     const payload = orch._stripInternalContextMarkers([live]);
     expect(payload[0].content).toContain(pageBody);
     expect(payload[0]._promptPaulContext).toBeUndefined();
+  });
+
+  it('resets provider usage at each turn instead of merging across turns', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    const seen = [];
+    let turn = 0;
+    orch._executeOpenAI = async (run) => {
+      seen.push(run.completionUsage);
+      turn += 1;
+      orch._recordCompletionUsage(
+        run,
+        turn === 1
+          ? { prompt_tokens: 100, completion_tokens: 10, cost: 0.01 }
+          : { prompt_tokens: 200, completion_tokens: 20 }
+      );
+    };
+    const runId = await orch.startRun({
+      llmEndpoint: 'https://api.openai.com/v1/chat/completions',
+      apiKey: 'sk-test',
+      modelName: 'gpt-4o',
+    });
+
+    await orch.execute(runId, { messages: [{ role: 'user', content: 'First turn' }] });
+    await orch.execute(runId, { messages: [{ role: 'user', content: 'Second turn' }] }, true);
+
+    // Each turn starts clean, so the second turn's usage is not merged with the
+    // first turn's tokens or cost.
+    expect(seen).toEqual([null, null]);
+    expect(orch.getRun(runId).completionUsage).toEqual({ inputTokens: 200, outputTokens: 20 });
   });
 
   it('carries the original user message into the tool-call continuation request', async () => {

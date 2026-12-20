@@ -320,11 +320,18 @@ export function allocateContextMaterial({
     const fitted = fitTextToTokenBudget(entry.text, allocatedTokens);
     const omitted =
       entry.text.trim().length > 0 && fitted.includedTokens === 0 && entry.originalTokens > 0;
-    const truncated = Boolean(fitted.truncated || entry.truncated) && !omitted;
+    // Fitting normalizes whitespace and line endings. If the raw text needs more
+    // tokens than the source was actually granted, the sent copy cannot hold the
+    // original, so report truncation even when the normalized copy fits.
+    const rawExceedsAllocation =
+      !omitted && estimateTextTokens(entry.text) > Math.max(0, allocatedTokens);
+    const truncated =
+      Boolean(fitted.truncated || entry.truncated || rawExceedsAllocation) && !omitted;
     return {
       ...entry,
       text: fitted.text,
       includedTokens: fitted.includedTokens,
+      rawExceedsAllocation,
       truncated,
       omitted,
       metadata: entry.metadata || null,
@@ -431,10 +438,34 @@ export function buildEffectivePromptRequest({
     );
   }
 
+  const unusableBase = normalizedBase.filter(
+    (entry) => !MARKER_TYPES.has(entry.type) && entry.text.length > 0 && !entry.text.trim()
+  );
   if (material.length === 0) {
-    // Keep the original shape for plain, media-only, or previous-response-only
-    // requests; no new context budget note is needed.
-    return typeof promptRequest === 'string' ? promptRequest : { ...request };
+    if (unusableBase.length === 0) {
+      // Keep the original shape for plain, media-only, or previous-response-only
+      // requests; no new context budget note is needed.
+      return typeof promptRequest === 'string' ? promptRequest : { ...request };
+    }
+    // A whitespace-only source has no usable material. Never forward its raw
+    // size: report it as omitted and send only bounded marker contexts.
+    const omittedStatus = `Omitted for budget: ${unusableBase
+      .slice(0, 6)
+      .map((entry) => `${entry.label} (${entry.sourceKind})`)
+      .join(', ')}.`.slice(0, MAX_CONTEXT_STATUS_CHARS);
+    const effective = {
+      ...request,
+      ...(markerContexts.length > 0
+        ? { contexts: markerContexts.map((entry) => ({ type: entry.type })) }
+        : {}),
+      contextStatus: omittedStatus,
+      contextSources: buildContextSources(
+        unusableBase.map((entry) => ({ ...entry, includedTokens: 0, omitted: true }))
+      ),
+    };
+    delete effective.context;
+    if (!effective.contexts || effective.contexts.length === 0) delete effective.contexts;
+    return effective;
   }
 
   const allocation = allocateContextMaterial({
@@ -449,13 +480,18 @@ export function buildEffectivePromptRequest({
     normalizedBase.length > 1 ||
     material.some((entry) => entry.sourceKind === 'pinned');
   const hasStatus = Boolean(allocation.status);
+  const single = allocation.entries.length === 1 ? allocation.entries[0] : null;
+  // Preserving the raw copy is only safe when the raw text itself fits the
+  // allocation; a normalized copy may fit while the original is far larger.
+  const rawFitsAllocation = Boolean(single) && single.rawExceedsAllocation !== true;
   const stayedSingle =
     !extraSources &&
     !hasStatus &&
     materialBase.length === 1 &&
     allocation.entries.length === 1 &&
-    !allocation.entries[0].truncated &&
-    !allocation.entries[0].omitted;
+    !single.truncated &&
+    !single.omitted &&
+    rawFitsAllocation;
   if (stayedSingle) {
     return typeof promptRequest === 'string' ? promptRequest : { ...request };
   }

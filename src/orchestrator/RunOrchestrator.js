@@ -84,6 +84,7 @@ import {
 } from '../utils/pageActionResult.js';
 import { recordDevDiagnostic } from '../utils/devDiagnostics.js';
 import { recordEvalTrace } from '../utils/evalTrace.js';
+import { firstUsageAmount, normalizeUsageCurrency } from '../utils/usageAmount.js';
 import { classifyToolExecutionResult } from '../utils/toolResultOutcome.js';
 import { supportsHermesClientTools } from './HermesTransport.js';
 import { normalizePageActionSitePolicies } from '../utils/pageActionSitePolicies.js';
@@ -414,27 +415,40 @@ class RunOrchestrator {
    * @param {object|null} usage
    */
   _recordCompletionUsage(run, usage) {
-    if (!usage || typeof usage !== 'object') return;
+    if (!run || !usage || typeof usage !== 'object' || Array.isArray(usage)) return;
 
-    const inputTokens = Number(usage.prompt_tokens ?? usage.input_tokens);
-    const outputTokens = Number(usage.completion_tokens ?? usage.output_tokens);
-    const normalized = {};
-    if (Number.isFinite(inputTokens)) normalized.inputTokens = inputTokens;
-    if (Number.isFinite(outputTokens)) normalized.outputTokens = outputTokens;
+    // Providers stream usage as partial snapshots: Anthropic sends input tokens
+    // with `message_start` and the final output count with `message_delta`.
+    // Merge only the valid fields each snapshot carries; a later snapshot is a
+    // correction, never an increment to add to the earlier one.
+    const merged = { ...(run.completionUsage || {}) };
+    const inputTokens = firstUsageAmount(usage.prompt_tokens, usage.input_tokens);
+    const outputTokens = firstUsageAmount(usage.completion_tokens, usage.output_tokens);
+    if (inputTokens !== null) merged.inputTokens = inputTokens;
+    if (outputTokens !== null) merged.outputTokens = outputTokens;
     // A provider-reported amount is forwarded verbatim; no price table exists,
     // so an absent cost stays absent instead of being estimated.
-    const rawCost = usage.cost ?? usage.total_cost;
-    const cost = Number(rawCost);
-    if (rawCost !== null && rawCost !== undefined && Number.isFinite(cost) && cost >= 0) {
-      normalized.cost = cost;
-      const currency = typeof usage.currency === 'string' ? usage.currency.trim() : '';
-      if (currency) normalized.currency = currency.slice(0, 8);
+    const cost = firstUsageAmount(usage.cost, usage.total_cost);
+    if (cost !== null) {
+      merged.cost = cost;
+      const currency = normalizeUsageCurrency(usage.currency);
+      if (currency) merged.currency = currency;
     }
-    if (Object.keys(normalized).length > 0) {
-      run.completionUsage = normalized;
-      if (run.config?.evalTaskId) {
-        recordEvalTrace(run.id, { kind: 'usage', tokenUsage: normalized });
-      }
+    if (Object.keys(merged).length > 0) run.completionUsage = merged;
+  }
+
+  /**
+   * Record the turn's merged usage in the evaluation trace exactly once.
+   * The trace is appended at turn end, not on every partial provider snapshot,
+   * so a consumer that sums usage steps cannot double count one call.
+   * @param {object} run
+   * @private
+   */
+  _traceCompletionUsage(run) {
+    if (!run?.completionUsage || run.completionUsageTraced === true) return;
+    run.completionUsageTraced = true;
+    if (run.config?.evalTaskId) {
+      recordEvalTrace(run.id, { kind: 'usage', tokenUsage: { ...run.completionUsage } });
     }
   }
 
@@ -565,6 +579,7 @@ class RunOrchestrator {
     run.thinkParser = createThinkParser();
     run.completionReason = null;
     run.completionUsage = null;
+    run.completionUsageTraced = false;
     run.outputSafetyCheckLength = 0;
   }
 
@@ -664,6 +679,7 @@ class RunOrchestrator {
       hasReasoning: false,
       completionReason: null,
       completionUsage: null,
+      completionUsageTraced: false,
       completionProvider: null,
       tokenLimitReached: false,
       recoveryAttempted: false,
@@ -1092,6 +1108,7 @@ class RunOrchestrator {
     run.hasReasoning = false;
     run.completionReason = null;
     run.completionUsage = null;
+    run.completionUsageTraced = false;
     run.completionProvider = null;
     run.tokenLimitReached = false;
     run.recoveryAttempted = false;
@@ -1317,6 +1334,9 @@ class RunOrchestrator {
       return;
     }
     terminating.add(run);
+    // Error and abort paths reach the terminal event without a finalize call;
+    // record any merged usage once here (a completed finalize already did).
+    this._traceCompletionUsage(run);
     let keepMission = false;
     if (event.type !== 'complete') this._invalidateAnswerCards(run);
     if (run.pageActions?.enabled) {
@@ -2599,6 +2619,7 @@ class RunOrchestrator {
    * Execute Anthropic-style streaming
    */
   async _finalizeToolCall(run) {
+    this._traceCompletionUsage(run);
     this._finishAnswerWireTurn(run);
     this._normalizeAnswerWireForHistory(run);
     run.status = 'executing_tool';
@@ -2951,6 +2972,7 @@ class RunOrchestrator {
    * Finalize text response
    */
   async _finalizeTextResponse(run) {
+    this._traceCompletionUsage(run);
     this._finishAnswerWireTurn(run);
     try {
       this._checkOutputSafety(run, true);

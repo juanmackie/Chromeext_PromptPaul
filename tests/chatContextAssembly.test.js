@@ -14,6 +14,8 @@ import {
   sanitizeContextMetadata,
   sanitizeContextUrl,
 } from '../src/chat/ChatContextAssembly.js';
+import { estimateTextTokens } from '../src/utils/contextBudget.js';
+import { composeUserPrompt } from '../src/prompts.js';
 
 describe('context sanitization', () => {
   it('keeps only HTTP(S) URLs and strips query and fragment', () => {
@@ -178,6 +180,38 @@ describe('buildEffectivePromptRequest', () => {
     expect(effective.contexts).toBeUndefined();
     expect(effective.contextStatus).toBeUndefined();
     expect(effective.contextSources).toBeUndefined();
+  });
+
+  it('never forwards an all-whitespace source at its raw size', () => {
+    const raw = '\n'.repeat(100_000);
+    const request = { instruction: 'summarize', context: { type: 'page_content', text: raw } };
+    const effective = buildEffectivePromptRequest({ promptRequest: request, totalTokens: 500 });
+
+    expect(effective.context).toBeUndefined();
+    expect(effective.contextStatus).toContain('Omitted for budget');
+    expect(effective.contextSources).toHaveLength(1);
+    expect(effective.contextSources[0]).toMatchObject({ omitted: true, includedTokens: 0 });
+
+    // The composed prompt cannot reinsert the oversized original.
+    const composed = composeUserPrompt(effective);
+    expect(composed).not.toContain(raw);
+    expect(composed.length).toBeLessThan(1_000);
+  });
+
+  it('bounds a source whose normalized copy fits but raw whitespace does not', () => {
+    const raw = `hello${'\n'.repeat(100_000)}`;
+    const request = { instruction: 'summarize', context: { type: 'page_content', text: raw } };
+    const effective = buildEffectivePromptRequest({ promptRequest: request, totalTokens: 500 });
+
+    expect(effective.context.text).toBe('hello');
+    expect(effective.contextStatus).toContain('Truncated');
+    expect(effective.contextSources[0].truncated).toBe(true);
+    expect(effective.contextSources[0].includedTokens).toBeLessThan(10);
+
+    const composed = composeUserPrompt(effective);
+    expect(composed).toContain('hello');
+    expect(composed).not.toContain(raw);
+    expect(estimateTextTokens(composed)).toBeLessThan(500);
   });
 
   it('merges an explicit pin beside the base context without duplicating it', () => {

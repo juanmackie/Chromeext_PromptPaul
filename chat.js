@@ -383,7 +383,17 @@ document.addEventListener('DOMContentLoaded', () => {
         return response;
       },
       onRun: async (current, saved, runInput) => {
-        await makeApiCall({ instruction: runInput }, 'auto', saved.name);
+        // The saved skill already carries its instructions into the system
+        // prompt. An empty per-run input would leave the previous assistant
+        // message as the last turn (Hermes rejects it; Anthropic reads it as a
+        // prefill), so send a short neutral instruction instead of replaying
+        // the stored or earlier intent.
+        const perRunInput = String(runInput || '').trim();
+        await makeApiCall(
+          { instruction: perRunInput || 'Apply the saved skill to this conversation.' },
+          'auto',
+          saved.name
+        );
       },
     });
   }

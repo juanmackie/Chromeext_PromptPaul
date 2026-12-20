@@ -503,4 +503,19 @@ describe('Hermes context preparation', () => {
     expect(resolveHistoryBudget({ modelId: 'gpt-5-mini' })).toBe(49000);
     expect(bounded.conversationHistory[0].content.length).toBeLessThan(220_000);
   });
+
+  it('needs a fresh user turn after a prior assistant answer and keeps that history', () => {
+    const history = [
+      { role: 'user', content: 'Check the newest release notes.' },
+      { role: 'assistant', content: 'The newest notes are summarized.' },
+    ];
+    // An assistant-last history is not a request: Hermes has no user message to
+    // answer, so the caller must supply a fresh instruction.
+    expect(() => buildHermesTurn(history)).toThrow('Hermes requires a user message.');
+
+    const neutral = 'Apply the saved skill to this conversation.';
+    const result = buildHermesTurn([...history, { role: 'user', content: neutral }]);
+    expect(result.input).toBe(neutral);
+    expect(result.conversationHistory).toEqual(history);
+  });
 });
