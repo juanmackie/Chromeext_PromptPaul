@@ -445,3 +445,24 @@ describe('Hermes approval card lifecycle', () => {
     expect(settleHermesApprovals(outstanding, 'complete')).toBe(0);
   });
 });
+
+describe('Hermes provider timing accounting', () => {
+  it('counts the dispatch even though Hermes bypasses the provider budget claim', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    orch._executeHermes = async () => {};
+    const runId = await orch.startRun({
+      provider: 'hermes',
+      profileId: 'hermes-profile',
+      hermesEndpoint: 'http://127.0.0.1:8642',
+      modelName: 'hermes-agent',
+      messages: [{ role: 'user', content: 'Check the page' }],
+    });
+    const run = orch.activeRuns.get(runId);
+
+    await orch.execute(runId, {});
+
+    expect(run.resilience.apiCallCount).toBe(0);
+    expect(orch._getRunTiming(run)).toMatchObject({ providerCalls: 1, retries: 0 });
+    orch.activeRuns.delete(runId);
+  });
+});

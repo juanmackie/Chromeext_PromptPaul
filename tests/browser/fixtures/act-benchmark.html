@@ -316,6 +316,37 @@
         control.addEventListener('click', () => mark('selection', 'blue'));
         shadow.append(control);
         root.append(host);
+      } else if (kind === 'shadow-nested-scroll') {
+        const host = el('benchmark-scroll');
+        const shadow = host.attachShadow({ mode: 'open' });
+        const panel = el('div', {
+          id: 'shadow-scroll',
+          tabindex: '0',
+          'aria-label': 'Shadow activity panel',
+        });
+        panel.style.cssText = 'height: 160px; overflow: auto; border: 1px solid #777;';
+        for (let index = 0; index < 30; index += 1)
+          panel.append(el('p', {}, `Shadow activity ${index}`));
+        const choose = button('Select Shadow Cedar');
+        choose.addEventListener('click', () => mark('shadowSelection', 'cedar'));
+        panel.append(choose);
+        shadow.append(panel);
+        root.append(host);
+      } else if (kind === 'shadow-busy-settle') {
+        const host = el('benchmark-busy');
+        const shadow = host.attachShadow({ mode: 'open' });
+        const start = button('Start shadow work');
+        start.addEventListener('click', () => {
+          const busy = el('div', { role: 'progressbar', 'aria-busy': 'true' }, 'Working');
+          busy.id = 'shadow-busy';
+          shadow.append(busy);
+          setTimeout(() => {
+            busy.remove();
+            mark('shadowBusyDone', 'true');
+          }, 900);
+        });
+        shadow.append(start);
+        root.append(host);
       } else if (kind === 'iframe-form') {
         const frame = el('iframe', { title: 'Contact form', src: '?case=iframe-child' });
         root.append(frame);

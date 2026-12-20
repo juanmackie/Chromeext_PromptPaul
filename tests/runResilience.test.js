@@ -50,6 +50,27 @@ function streamResponse(content) {
   };
 }
 
+function streamResponseWithUsage(content, usage) {
+  let delivered = false;
+  return {
+    ok: true,
+    body: {
+      getReader: () => ({
+        read: async () => {
+          if (delivered) return { done: true };
+          delivered = true;
+          return {
+            done: false,
+            value: new TextEncoder().encode(
+              `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: 'stop' }], usage })}\n\n`
+            ),
+          };
+        },
+      }),
+    },
+  };
+}
+
 describe('run resilience helpers', () => {
   it('keeps reasoning models above the normal request timeout floor', () => {
     expect(getProviderTimeoutMs('o3-mini', 120_000)).toBe(300_000);
@@ -344,6 +365,44 @@ describe('RunOrchestrator long-run controls', () => {
     }
 
     expect(calls).toBe(2);
-    expect(events.find((event) => event.type === 'complete')?.content).toBe('Recovered answer.');
+    const complete = events.find((event) => event.type === 'complete');
+    expect(complete?.content).toBe('Recovered answer.');
+    // The successful retry reset the per-turn retry budget, but the summary
+    // still reports both the retry and both dispatches.
+    expect(complete?.timing).toMatchObject({ retries: 1, providerCalls: 2 });
+    expect(orch.activeRuns.size).toBe(0);
+  });
+
+  it('forwards provider-reported usage on an ordinary completion', async () => {
+    const originalFetch = global.fetch;
+    global.fetch = async () =>
+      streamResponseWithUsage('Plain answer.', {
+        prompt_tokens: 10,
+        completion_tokens: 2,
+        cost: 0.001,
+      });
+    const events = [];
+    const orch = new RunOrchestrator(skillManager);
+    orch._emitEvent = (_runId, event) => events.push(event);
+
+    try {
+      const runId = await orch.startRun({
+        provider: 'api',
+        llmEndpoint: 'https://provider.example/v1/chat/completions',
+        apiKey: 'test-key',
+        modelName: 'gpt-4o',
+        messages: [{ role: 'user', content: 'Answer' }],
+      });
+      await orch.execute(runId, {});
+    } finally {
+      global.fetch = originalFetch;
+    }
+
+    const complete = events.find((event) => event.type === 'complete');
+    expect(complete?.completion?.usage).toEqual({
+      inputTokens: 10,
+      outputTokens: 2,
+      cost: 0.001,
+    });
   });
 });

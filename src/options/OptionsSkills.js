@@ -4,13 +4,18 @@
  */
 
 import {
+  findNormalizedSkillNameConflict,
   generateSkillMarkdown,
   MAX_SKILL_MARKDOWN_CHARS,
-  normalizeSkillName,
   parseSkillMarkdown,
   validateMetadata,
 } from '../utils/skillParser.js';
 import { escapeHtml } from '../utils/domSanitizer.js';
+import { planCustomSkillWrite } from '../utils/skillStorage.js';
+
+// Re-exported so the Options skill editor and the background save path share
+// one identity rule.
+export { findNormalizedSkillNameConflict };
 import { readBoundedResponseText } from '../utils/streamSafety.js';
 import {
   MAX_IMPORT_FILE_BYTES,
@@ -27,32 +32,22 @@ function isValidJson(value) {
   }
 }
 
-/**
- * Find an existing skill whose normalized name resolves to the same identity
- * as `name`. The skill name is the identifier, so human-izer / humanizer must
- * not both be stored: the chat resolver treats hyphen-flattened names as exact
- * matches and would report them as ambiguous.
- * @param {Array<{name: string}>} skills - Existing skill records
- * @param {string} name - Candidate skill name
- * @returns {{name: string}|null} The conflicting skill, or null
- */
-export function findNormalizedSkillNameConflict(skills, name) {
-  const normalized = normalizeSkillName(name).replace(/-/g, '');
-  if (!normalized) return null;
-  return (
-    (Array.isArray(skills) ? skills : []).find(
-      (skill) =>
-        skill &&
-        typeof skill.name === 'string' &&
-        skill.name !== name &&
-        normalizeSkillName(skill.name).replace(/-/g, '') === normalized
-    ) || null
-  );
-}
-
 export function setupSkillHandlers({ showStatus, setChromeStorage }) {
   const saveSkillBtn = document.getElementById('saveSkill');
   const clearSkillFormBtn = document.getElementById('clearSkillForm');
+  let builtInSkillsPromise = null;
+
+  function loadBuiltInSkills() {
+    if (!builtInSkillsPromise) {
+      builtInSkillsPromise = fetch(chrome.runtime.getURL('skills/skills.json'))
+        .then((response) => response.json())
+        .catch((e) => {
+          console.warn('Failed to load built-in skills:', e);
+          return [];
+        });
+    }
+    return builtInSkillsPromise;
+  }
 
   function normalizeStoredSkill(skill) {
     if (!skill || typeof skill !== 'object' || typeof skill.skillMd !== 'string') return null;
@@ -70,13 +65,8 @@ export function setupSkillHandlers({ showStatus, setChromeStorage }) {
 
   // Load and display skills
   function loadSkills() {
-    // Load built-in skills first
-    const builtInSkillsPromise = fetch(chrome.runtime.getURL('skills/skills.json'))
-      .then((response) => response.json())
-      .catch((e) => {
-        console.warn('Failed to load built-in skills:', e);
-        return [];
-      });
+    // Built-in skills are fetched once and shared with the save validation.
+    const builtInSkillsPromise = loadBuiltInSkills();
 
     // Load custom skills
     const customSkillsPromise = new Promise((resolve) => {
@@ -283,22 +273,11 @@ export function setupSkillHandlers({ showStatus, setChromeStorage }) {
         return;
       }
 
-      chrome.storage.local.get(['customSkills'], (result) => {
-        let customSkills = (Array.isArray(result.customSkills) ? result.customSkills : [])
+      chrome.storage.local.get(['customSkills'], async (result) => {
+        const customSkills = (Array.isArray(result.customSkills) ? result.customSkills : [])
           .map(normalizeStoredSkill)
           .filter(Boolean)
           .slice(0, MAX_IMPORTED_RECORDS);
-        // Check if updating
-        const existingIndex = customSkills.findIndex((s) => s.name === name);
-        // A new name that normalizes onto an existing skill would make
-        // invocation ambiguous, so refuse it instead of storing both.
-        if (existingIndex === -1) {
-          const conflict = findNormalizedSkillNameConflict(customSkills, name);
-          if (conflict) {
-            showStatus(`A skill named '${conflict.name}' already resolves to the same name.`, true);
-            return;
-          }
-        }
 
         // Store in canonical format with skillMd field
         const newSkill = {
@@ -307,18 +286,18 @@ export function setupSkillHandlers({ showStatus, setChromeStorage }) {
           lastUpdated: new Date().toISOString(),
         };
 
-        const isUpdate = existingIndex > -1;
-        if (isUpdate) {
-          customSkills[existingIndex] = newSkill;
-        } else {
-          customSkills.push(newSkill);
+        const plan = planCustomSkillWrite(customSkills, newSkill, {
+          builtInSkills: await loadBuiltInSkills(),
+          maxRecords: MAX_IMPORTED_RECORDS,
+        });
+        if (!plan.ok) {
+          showStatus(plan.error, true);
+          return;
         }
 
-        setChromeStorage(chrome.storage.local, {
-          customSkills: customSkills.slice(0, MAX_IMPORTED_RECORDS),
-        })
+        setChromeStorage(chrome.storage.local, { customSkills: plan.skills })
           .then(() => {
-            showStatus(isUpdate ? 'Skill updated.' : 'Skill added.');
+            showStatus(plan.updated ? 'Skill updated.' : 'Skill added.');
             loadSkills();
             clearSkillForm();
           })

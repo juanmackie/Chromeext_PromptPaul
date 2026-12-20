@@ -12,6 +12,8 @@
  */
 
 import { parseSkillMarkdown } from './src/utils/skillParser.js';
+import { planCustomSkillWrite } from './src/utils/skillStorage.js';
+import { MAX_IMPORTED_RECORDS } from './src/options/OptionsLimits.js';
 import { getCurrentPageSupport } from './src/utils/permissionGuards.js';
 import {
   classifyRuntimeMessageError,
@@ -1041,6 +1043,7 @@ class SkillManager {
     this._metadataCache = null;
     this._cacheExpiry = 0;
     this._reloadLock = null;
+    this._builtInSkillNames = new Set();
   }
 
   async init() {
@@ -1083,20 +1086,22 @@ class SkillManager {
   async _doLoadSkills() {
     // Build new map before swapping to avoid exposing empty state
     const newSkills = new Map();
+    const builtInNames = new Set();
 
     await Promise.all([
-      this._loadBuiltInSkillsInto(newSkills),
+      this._loadBuiltInSkillsInto(newSkills, builtInNames),
       this._loadCustomSkillsInto(newSkills),
     ]);
 
     // Atomic swap
     this.skills = newSkills;
+    this._builtInSkillNames = builtInNames;
     this._invalidateCache();
 
     console.log('SkillManager: Loaded skills:', Array.from(this.skills.keys()));
   }
 
-  async _loadBuiltInSkillsInto(targetMap) {
+  async _loadBuiltInSkillsInto(targetMap, nameSet = null) {
     try {
       const url = chrome.runtime.getURL('skills/skills.json');
       const response = await fetch(url);
@@ -1116,6 +1121,7 @@ class SkillManager {
           const parsed = parseSkillMarkdown(markdown, { expectedDirectoryName });
 
           if (parsed.valid) {
+            nameSet?.add(parsed.metadata.name);
             targetMap.set(parsed.metadata.name, {
               metadata: parsed.metadata,
               parsed: parsed,
@@ -1167,6 +1173,42 @@ class SkillManager {
     } catch (e) {
       console.error('Failed to load custom skills:', e);
     }
+  }
+
+  /**
+   * Persist one canonical SKILL.md as a custom skill. The name is the
+   * identifier: an existing record with the same name is replaced, while a
+   * name that normalizes onto another skill is refused so invocation stays
+   * unambiguous. Stored in the same bounded `customSkills` list the Options
+   * editor uses; the storage listener reloads the catalog.
+   * @param {string} skillMd
+   * @returns {Promise<{success:boolean,name?:string,updated?:boolean,error?:string}>}
+   */
+  async saveCustomSkill(skillMd) {
+    const parsed = parseSkillMarkdown(typeof skillMd === 'string' ? skillMd : '');
+    if (!parsed.valid) return { success: false, error: parsed.error };
+    const result = await chrome.storage.local.get(['customSkills']);
+    const customSkills = (Array.isArray(result.customSkills) ? result.customSkills : [])
+      .filter((skill) => skill && typeof skill.skillMd === 'string')
+      .slice(0, MAX_IMPORTED_RECORDS);
+    const record = {
+      name: parsed.metadata.name,
+      skillMd,
+      lastUpdated: new Date().toISOString(),
+    };
+    const plan = planCustomSkillWrite(customSkills, record, {
+      builtInSkills: Array.from(this._builtInSkillNames, (name) => ({ name })),
+      maxRecords: MAX_IMPORTED_RECORDS,
+    });
+    // A full list or a shadowed built-in identity is refused before the write:
+    // never report success for a record the bounded list would drop.
+    if (!plan.ok) return { success: false, error: plan.error };
+    await chrome.storage.local.set({ customSkills: plan.skills });
+    // Await the reload so a caller that starts the skill immediately after the
+    // save response resolves sees it in the catalog (the storage listener and
+    // this call share one reload lock).
+    await this.loadSkills();
+    return { success: true, name: record.name, updated: plan.updated };
   }
 
   _invalidateCache() {
@@ -1923,6 +1965,7 @@ const pageActionExecutor = async (tabId, actionName, args, options = {}) => {
           runId: options.runId,
           pageAction: actionName,
           args: frameArgs,
+          ...(options.skipIfSatisfied === true ? { skipIfSatisfied: true } : {}),
           blockedOrigins,
         };
   const expectNavigation = options.expectNavigation === true;

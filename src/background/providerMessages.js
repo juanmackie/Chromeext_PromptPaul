@@ -3,6 +3,9 @@
  * @module providerMessages
  */
 
+import { isProfileUsable, resolvePreferredProfile } from '../utils/profileRouting.js';
+import { redactProviderErrorMessage } from '../utils/runResilience.js';
+
 /** Route provider account messages using injected platform and credential dependencies. */
 export function handleProviderMessage(request, sender, dependencies) {
   const {
@@ -93,6 +96,109 @@ export function handleProviderMessage(request, sender, dependencies) {
       .logout(request.profileId)
       .then(() => sendResponse({ success: true }))
       .catch((error) => sendResponse({ success: false, error: error.message }));
+    return true;
+  }
+
+  if (request.action === 'verifyProfileConnection') {
+    if (!extensionPageSender) {
+      return rejectUnauthorizedMessage(sendResponse);
+    }
+    chrome.storage.local.get(['profiles', 'lastSelectedProfileId'], (result) => {
+      const profiles = Array.isArray(result?.profiles) ? result.profiles : [];
+      const requestedId = typeof request.profileId === 'string' ? request.profileId.trim() : '';
+      const profile = requestedId
+        ? profiles.find((entry) => entry.id === requestedId)
+        : resolvePreferredProfile({
+            selectedProfile: profiles.find(
+              (entry) => entry.id === (result?.lastSelectedProfileId || 'default')
+            ),
+            defaultProfile: profiles.find((entry) => entry.id === 'default'),
+          });
+      if (!profile) {
+        sendResponse({ success: false, error: 'Choose a saved connection profile first.' });
+        return;
+      }
+      const endpoint =
+        profile.provider === 'hermes'
+          ? getHermesEndpoint(profile)
+          : String(profile.llmEndpoint || '').trim();
+      let endpointHost = '';
+      try {
+        endpointHost = new URL(endpoint).hostname;
+      } catch (_) {
+        endpointHost = '';
+      }
+      const modelName = String(profile.modelName || '').slice(0, 120);
+      const provider = ['api', 'codex', 'hermes'].includes(profile.provider)
+        ? profile.provider
+        : 'api';
+      const fail = (error) =>
+        sendResponse({
+          success: false,
+          error: redactProviderErrorMessage(error?.message || 'The connection check failed.').slice(
+            0,
+            200
+          ),
+        });
+      if (provider === 'hermes') {
+        if (!isProfileUsable(profile)) {
+          fail(new Error('Save the Hermes gateway endpoint before checking the connection.'));
+          return;
+        }
+        hermesTransport
+          .checkConnection({ ...profile, hermesEndpoint: getHermesEndpoint(profile) })
+          .then((check) =>
+            sendResponse({
+              success: true,
+              result: {
+                connected: true,
+                provider: 'hermes',
+                modelName,
+                endpointHost,
+                healthWarning: check?.healthWarning || null,
+                clientToolsAvailable: supportsHermesClientTools(check?.capabilities),
+              },
+            })
+          )
+          .catch(fail);
+        return;
+      }
+      if (!isProfileUsable(profile)) {
+        fail(
+          new Error(
+            provider === 'codex'
+              ? 'Save a Codex profile and choose a model before checking the connection.'
+              : 'Save a complete API profile (endpoint, key, and model) before checking.'
+          )
+        );
+        return;
+      }
+      const authPromise =
+        provider === 'codex' ? codexAuthManager.getValidAuth(profile.id) : Promise.resolve(null);
+      authPromise
+        .then(async (auth) => {
+          if (provider === 'codex' && !auth?.accessToken) {
+            throw new Error('Connect this Codex profile in Options before checking.');
+          }
+          const models = await fetchAvailableModels({
+            profile,
+            auth,
+            clientVersion: chrome.runtime?.getManifest?.()?.version || '0.0.0',
+            timeoutMs: 12_000,
+          });
+          sendResponse({
+            success: true,
+            result: {
+              connected: true,
+              provider,
+              modelName,
+              endpointHost,
+              modelCount: Array.isArray(models) ? Math.min(models.length, 200) : 0,
+            },
+          });
+        })
+        .catch(fail);
+    });
     return true;
   }
 

@@ -3,6 +3,7 @@
  * @module CodexExecution
  */
 import { getProviderTimeoutMs } from '../utils/runResilience.js';
+import { recordEvalTrace } from '../utils/evalTrace.js';
 import { buildCodexRequest, streamCodexResponse } from './CodexTransport.js';
 
 class CodexExecutionMethods {
@@ -16,6 +17,14 @@ class CodexExecutionMethods {
     }
 
     run.completionProvider = 'codex';
+    run.evalProviderCallCount = (run.evalProviderCallCount || 0) + 1;
+    const providerCallIndex = run.evalProviderCallCount;
+    const providerStartedAt = Date.now();
+    recordEvalTrace(run.id, {
+      kind: 'provider_timing',
+      eventType: 'request_started',
+      providerCallIndex,
+    });
     const eligibleSkills = this.skillManager.getEligibleSnapshot();
     const systemPrompt = this._buildSystemPrompt(run, eligibleSkills);
     this._compactProviderHistory(run);
@@ -29,6 +38,7 @@ class CodexExecutionMethods {
     });
 
     try {
+      let firstEventRecorded = false;
       for await (const event of streamCodexResponse({
         accessToken: auth.accessToken,
         accountId: auth.accountId,
@@ -37,9 +47,31 @@ class CodexExecutionMethods {
         signal: run.abortController.signal,
         timeoutMs: getProviderTimeoutMs(run.config.modelName, this.runResilience.requestTimeoutMs),
       })) {
+        if (!firstEventRecorded) {
+          firstEventRecorded = true;
+          recordEvalTrace(run.id, {
+            kind: 'provider_timing',
+            eventType: 'first_stream_event',
+            providerCallIndex,
+            durationMs: Date.now() - providerStartedAt,
+          });
+        }
         this._processCodexEvent(run, event);
       }
+      recordEvalTrace(run.id, {
+        kind: 'provider_timing',
+        eventType: 'stream_completed',
+        providerCallIndex,
+        durationMs: Date.now() - providerStartedAt,
+      });
     } catch (error) {
+      recordEvalTrace(run.id, {
+        kind: 'provider_timing',
+        eventType: 'stream_failed',
+        providerCallIndex,
+        durationMs: Date.now() - providerStartedAt,
+        error: error?.code || error?.message || 'provider stream failed',
+      });
       throw this._markProviderError(error);
     }
 

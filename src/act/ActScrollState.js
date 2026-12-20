@@ -11,6 +11,7 @@ export function pageScrollPositionKey(snapshot) {
   return JSON.stringify({
     window: { x: snapshot.scroll?.x ?? null, y: snapshot.scroll?.y ?? null },
     containers: (snapshot.scrollContainers || []).map((entry) => ({
+      key: entry.key ?? entry.index,
       index: entry.index,
       top: entry.top,
       left: entry.left,
@@ -54,11 +55,15 @@ export function pageScrollLocationKey(run) {
 /** Return whether the viewport or an observed scroll container moved. */
 export function hasObservedPageScrollMovement(previousSnapshot, nextSnapshot) {
   if (!previousSnapshot || !nextSnapshot) return false;
+  const keyOf = (entry) => entry.key ?? entry.index;
   const previousPositions = new Map(
-    (previousSnapshot.scrollContainers || []).map((entry) => [entry.index, [entry.top, entry.left]])
+    (previousSnapshot.scrollContainers || []).map((entry) => [
+      keyOf(entry),
+      [entry.top, entry.left],
+    ])
   );
   const nextPositions = new Map(
-    (nextSnapshot.scrollContainers || []).map((entry) => [entry.index, [entry.top, entry.left]])
+    (nextSnapshot.scrollContainers || []).map((entry) => [keyOf(entry), [entry.top, entry.left]])
   );
   if (
     previousSnapshot.scroll?.x !== nextSnapshot.scroll?.x ||

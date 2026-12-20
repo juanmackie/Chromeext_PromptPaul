@@ -196,6 +196,41 @@ describe('ChatPageAutomation run-card reuse', () => {
     }
   }
 
+  it('shows completed and remaining planner work with blocked or skipped steps', () => {
+    withCardDocument(() => {
+      const chatArea = new CardElement('main');
+      const card = updatePageTaskProgress(
+        chatArea,
+        {
+          runId: 'run-plan',
+          status: 'running',
+          hasPlanner: true,
+          steps: [
+            { index: 0, label: 'Open form', status: 'completed' },
+            { index: 1, label: 'Fill fields', status: 'completed' },
+            { index: 2, label: 'Review summary', status: 'current' },
+            { index: 3, label: 'Submit', status: 'pending' },
+            { index: 4, label: 'Confirm receipt', status: 'blocked' },
+          ],
+        },
+        'run-plan'
+      );
+      const summary = card.querySelector('.page-task-progress-work-summary');
+      expect(summary.hidden).toBe(false);
+      expect(summary.textContent).toContain('Completed 2/5: Open form; Fill fields');
+      expect(summary.textContent).toContain('Remaining 2: Review summary; Submit');
+      expect(summary.textContent).toContain('Blocked/skipped 1: Confirm receipt');
+
+      updatePageTaskProgress(
+        chatArea,
+        { runId: 'run-plan', status: 'complete', hasPlanner: false, steps: [] },
+        'run-plan'
+      );
+      expect(summary.hidden).toBe(true);
+      expect(summary.textContent).toBe('');
+    });
+  });
+
   it('reuses progress and activity cards without rescanning the transcript', () => {
     const originalDocument = globalThis.document;
     globalThis.document = {

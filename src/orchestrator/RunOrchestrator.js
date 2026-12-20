@@ -84,6 +84,7 @@ import {
 } from '../utils/pageActionResult.js';
 import { recordDevDiagnostic } from '../utils/devDiagnostics.js';
 import { recordEvalTrace } from '../utils/evalTrace.js';
+import { firstUsageAmount, normalizeUsageCurrency } from '../utils/usageAmount.js';
 import { classifyToolExecutionResult } from '../utils/toolResultOutcome.js';
 import { supportsHermesClientTools } from './HermesTransport.js';
 import { normalizePageActionSitePolicies } from '../utils/pageActionSitePolicies.js';
@@ -414,18 +415,40 @@ class RunOrchestrator {
    * @param {object|null} usage
    */
   _recordCompletionUsage(run, usage) {
-    if (!usage || typeof usage !== 'object') return;
+    if (!run || !usage || typeof usage !== 'object' || Array.isArray(usage)) return;
 
-    const inputTokens = Number(usage.prompt_tokens ?? usage.input_tokens);
-    const outputTokens = Number(usage.completion_tokens ?? usage.output_tokens);
-    const normalized = {};
-    if (Number.isFinite(inputTokens)) normalized.inputTokens = inputTokens;
-    if (Number.isFinite(outputTokens)) normalized.outputTokens = outputTokens;
-    if (Object.keys(normalized).length > 0) {
-      run.completionUsage = normalized;
-      if (run.config?.evalTaskId) {
-        recordEvalTrace(run.id, { kind: 'usage', tokenUsage: normalized });
-      }
+    // Providers stream usage as partial snapshots: Anthropic sends input tokens
+    // with `message_start` and the final output count with `message_delta`.
+    // Merge only the valid fields each snapshot carries; a later snapshot is a
+    // correction, never an increment to add to the earlier one.
+    const merged = { ...(run.completionUsage || {}) };
+    const inputTokens = firstUsageAmount(usage.prompt_tokens, usage.input_tokens);
+    const outputTokens = firstUsageAmount(usage.completion_tokens, usage.output_tokens);
+    if (inputTokens !== null) merged.inputTokens = inputTokens;
+    if (outputTokens !== null) merged.outputTokens = outputTokens;
+    // A provider-reported amount is forwarded verbatim; no price table exists,
+    // so an absent cost stays absent instead of being estimated.
+    const cost = firstUsageAmount(usage.cost, usage.total_cost);
+    if (cost !== null) {
+      merged.cost = cost;
+      const currency = normalizeUsageCurrency(usage.currency);
+      if (currency) merged.currency = currency;
+    }
+    if (Object.keys(merged).length > 0) run.completionUsage = merged;
+  }
+
+  /**
+   * Record the turn's merged usage in the evaluation trace exactly once.
+   * The trace is appended at turn end, not on every partial provider snapshot,
+   * so a consumer that sums usage steps cannot double count one call.
+   * @param {object} run
+   * @private
+   */
+  _traceCompletionUsage(run) {
+    if (!run?.completionUsage || run.completionUsageTraced === true) return;
+    run.completionUsageTraced = true;
+    if (run.config?.evalTaskId) {
+      recordEvalTrace(run.id, { kind: 'usage', tokenUsage: { ...run.completionUsage } });
     }
   }
 
@@ -540,6 +563,7 @@ class RunOrchestrator {
   }
 
   _prepareEmptyResponseRecovery(run, prompt) {
+    this._traceCompletionUsage(run);
     run.recoveryAttempted = true;
     run.conversationHistory.push({
       role: 'user',
@@ -556,6 +580,7 @@ class RunOrchestrator {
     run.thinkParser = createThinkParser();
     run.completionReason = null;
     run.completionUsage = null;
+    run.completionUsageTraced = false;
     run.outputSafetyCheckLength = 0;
   }
 
@@ -655,10 +680,23 @@ class RunOrchestrator {
       hasReasoning: false,
       completionReason: null,
       completionUsage: null,
+      completionUsageTraced: false,
       completionProvider: null,
       tokenLimitReached: false,
       recoveryAttempted: false,
       recoverySucceeded: false,
+      // Local timing summary for the terminal event: model/tool split, first
+      // visible answer token, and call counts. Numbers only, never content.
+      timing: {
+        startedAt: Date.now(),
+        providerMs: 0,
+        toolMs: 0,
+        providerCalls: 0,
+        toolCalls: 0,
+        firstTokenMs: null,
+        retries: 0,
+        failures: 0,
+      },
       // Per-run web-search state. `outcome` is the single lifecycle
       // encoding (idle -> searching -> succeeded/no_results/failed);
       // claimed/past-attempt is derived from it plus `attempts`, never
@@ -915,7 +953,60 @@ class RunOrchestrator {
   }
 
   _appendAnswerWire(run, delta) {
+    if (run?.timing && run.timing.firstTokenMs === null && String(delta || '').trim()) {
+      run.timing.firstTokenMs = Math.max(0, Date.now() - run.timing.startedAt);
+    }
     this.answerWireRuntime.append(run, delta);
+  }
+
+  /**
+   * Attribute one provider dispatch to the run's local timing summary even
+   * when the dispatch throws or is aborted.
+   * @param {object} run
+   * @param {() => Promise<*>} dispatch
+   * @returns {Promise<*>}
+   */
+  async _withProviderTiming(run, dispatch) {
+    const startedAt = Date.now();
+    try {
+      return await dispatch();
+    } finally {
+      if (run?.timing) {
+        run.timing.providerMs += Date.now() - startedAt;
+        run.timing.providerCalls += 1;
+      }
+    }
+  }
+
+  /**
+   * Bounded local timing summary for the side panel. Durations are wall-clock
+   * milliseconds and counts are integers; no prompt, page, or model text is
+   * included.
+   * @param {object} run
+   * @returns {{totalMs:number,providerMs:number,toolMs:number,firstTokenMs:number|null,providerCalls:number,toolCalls:number,retries:number,failures:number}}
+   */
+  _getRunTiming(run) {
+    const timing = run?.timing || {};
+    const startedAt = Number(timing.startedAt) || Date.now();
+    const rawFirstToken = timing.firstTokenMs;
+    const firstTokenMs =
+      rawFirstToken === null || rawFirstToken === undefined || rawFirstToken === ''
+        ? Number.NaN
+        : Number(rawFirstToken);
+    return {
+      totalMs: Math.max(0, Date.now() - startedAt),
+      providerMs: Math.max(0, Math.round(Number(timing.providerMs) || 0)),
+      toolMs: Math.max(0, Math.round(Number(timing.toolMs) || 0)),
+      firstTokenMs: Number.isFinite(firstTokenMs) ? Math.max(0, Math.round(firstTokenMs)) : null,
+      providerCalls: Math.max(
+        0,
+        Math.floor(Number(run?.resilience?.apiCallCount) || 0),
+        Math.floor(Number(timing.providerCalls) || 0)
+      ),
+      toolCalls: Math.max(0, Math.floor(Number(timing.toolCalls) || 0)),
+      retries: Math.max(0, Math.floor(Number(timing.retries) || 0)),
+      failures: Math.max(0, Math.floor(Number(timing.failures) || 0)),
+    };
   }
 
   _finishAnswerWireTurn(run) {
@@ -957,6 +1048,11 @@ class RunOrchestrator {
     }
     const attempt = run.resilience.providerRetries;
     run.resilience.providerRetries += 1;
+    // The retry budget resets after a successful turn, but the timing summary
+    // reports every retry this run made, so keep its own cumulative count.
+    if (run.timing) {
+      run.timing.retries = Math.max(0, Math.floor(Number(run.timing.retries) || 0)) + 1;
+    }
     await waitForRetry(attempt, {
       baseMs: 250,
       maxMs: 4_000,
@@ -1013,6 +1109,7 @@ class RunOrchestrator {
     run.hasReasoning = false;
     run.completionReason = null;
     run.completionUsage = null;
+    run.completionUsageTraced = false;
     run.completionProvider = null;
     run.tokenLimitReached = false;
     run.recoveryAttempted = false;
@@ -1080,7 +1177,7 @@ class RunOrchestrator {
 
     try {
       if (run.config.provider === 'hermes') {
-        await this._executeHermes(run);
+        await this._withProviderTiming(run, () => this._executeHermes(run));
         recordDevDiagnostic('provider_turn_completed', {
           runId,
           provider: run.config.provider,
@@ -1156,13 +1253,15 @@ class RunOrchestrator {
       const tools = run.resilience.wrapUp ? [] : await this._buildTools(run);
 
       // Execute based on provider
-      if (run.config.provider === 'codex') {
-        await this._executeCodex(run, tools);
-      } else if (this._isAnthropicEndpoint(run.config.llmEndpoint)) {
-        await this._executeAnthropic(run, tools);
-      } else {
-        await this._executeOpenAI(run, tools);
-      }
+      await this._withProviderTiming(run, async () => {
+        if (run.config.provider === 'codex') {
+          await this._executeCodex(run, tools);
+        } else if (this._isAnthropicEndpoint(run.config.llmEndpoint)) {
+          await this._executeAnthropic(run, tools);
+        } else {
+          await this._executeOpenAI(run, tools);
+        }
+      });
       run.resilience.providerRetries = 0;
       recordDevDiagnostic('provider_turn_completed', {
         runId,
@@ -1194,6 +1293,7 @@ class RunOrchestrator {
         error: finalError,
         durationMs: Date.now() - executionStartedAt,
       });
+      if (run.timing) run.timing.failures += 1;
       console.error(
         `[Orchestrator] Execute error:`,
         finalError.name
@@ -1235,6 +1335,9 @@ class RunOrchestrator {
       return;
     }
     terminating.add(run);
+    // Error and abort paths reach the terminal event without a finalize call;
+    // record any merged usage once here (a completed finalize already did).
+    this._traceCompletionUsage(run);
     let keepMission = false;
     if (event.type !== 'complete') this._invalidateAnswerCards(run);
     if (run.pageActions?.enabled) {
@@ -1271,6 +1374,8 @@ class RunOrchestrator {
       }
     }
     run.status = event.type === 'aborted' ? 'stopped' : event.type;
+    // Local timing summary travels with the terminal event; numbers only.
+    event.timing = this._getRunTiming(run);
     if (run.pageActions?.pendingConfirmation) {
       run.pageActions.pendingConfirmation.reject();
       run.pageActions.pendingConfirmation = null;
@@ -1734,8 +1839,16 @@ class RunOrchestrator {
         durationMs: Date.now() - toolStartedAt,
       });
 
+      if (run?.timing) {
+        run.timing.toolMs += Date.now() - toolStartedAt;
+        run.timing.toolCalls += 1;
+      }
       return { success: true, result };
     } catch (error) {
+      if (run?.timing) {
+        run.timing.toolMs += Date.now() - toolStartedAt;
+        run.timing.toolCalls += 1;
+      }
       if (
         run?.pageActions?.enabled &&
         error?.code === 'PAGE_ACTION_SITE_BLOCKED' &&
@@ -2507,6 +2620,7 @@ class RunOrchestrator {
    * Execute Anthropic-style streaming
    */
   async _finalizeToolCall(run) {
+    this._traceCompletionUsage(run);
     this._finishAnswerWireTurn(run);
     this._normalizeAnswerWireForHistory(run);
     run.status = 'executing_tool';
@@ -2859,6 +2973,7 @@ class RunOrchestrator {
    * Finalize text response
    */
   async _finalizeTextResponse(run) {
+    this._traceCompletionUsage(run);
     this._finishAnswerWireTurn(run);
     try {
       this._checkOutputSafety(run, true);
@@ -2939,6 +3054,7 @@ class RunOrchestrator {
     if (
       completion.hasReasoning ||
       completion.recovered ||
+      completion.usage ||
       (!run.accumulatedText.trim() && completion.reason)
     ) {
       event.completion = completion;

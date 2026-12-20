@@ -102,21 +102,23 @@
       .slice(0, maxLength);
   }
 
-  function isPageActionIgnored(element) {
-    // closest() stops at a shadow boundary. Carry exclusions through its host.
-    if (!element || element.nodeType !== Node.ELEMENT_NODE) return true;
-    // Include inert here because checkVisibility() does not report it.
+  function hasPageActionAncestor(element, selector) {
+    // closest() stops at a shadow boundary. Walk through shadow hosts too.
     let ancestor = element;
-    while (ancestor?.nodeType === Node.ELEMENT_NODE) {
-      if (
-        ancestor.matches(
-          '[data-page-agent-ignore], [data-browser-use-ignore], [aria-hidden="true"], [inert], [hidden]'
-        )
-      )
-        return true;
-      ancestor = ancestor.parentElement || ancestor.getRootNode()?.host;
+    while (ancestor) {
+      if (ancestor.nodeType === Node.ELEMENT_NODE && ancestor.matches(selector)) return true;
+      ancestor = ancestor.parentElement || ancestor.getRootNode?.()?.host;
     }
     return false;
+  }
+
+  function isPageActionIgnored(element) {
+    if (!element || element.nodeType !== Node.ELEMENT_NODE) return true;
+    // Include inert here because checkVisibility() does not report it.
+    return hasPageActionAncestor(
+      element,
+      '[data-page-agent-ignore], [data-browser-use-ignore], [aria-hidden="true"], [inert], [hidden]'
+    );
   }
 
   function isPageActionVisible(element) {
@@ -291,6 +293,41 @@
       if (node.tagName === 'SLOT') children.unshift(...node.assignedNodes({ flatten: true }));
       for (let index = children.length - 1; index >= 0; index -= 1) pending.push(children[index]);
     }
+  }
+
+  const PAGE_ACTION_BUSY_SELECTOR = '[aria-busy="true"], [role="progressbar"]';
+
+  function collectPageActionRoots(root = document) {
+    const roots = [root];
+    const seen = new Set(roots);
+    let scanned = 0;
+    for (let index = 0; index < roots.length && roots.length < 64; index += 1) {
+      const current = roots[index];
+      if (typeof current.querySelectorAll !== 'function') continue;
+      for (const element of current.querySelectorAll('*')) {
+        scanned += 1;
+        if (scanned > 20_000) break;
+        if (element.shadowRoot && !seen.has(element.shadowRoot)) {
+          seen.add(element.shadowRoot);
+          roots.push(element.shadowRoot);
+          if (roots.length >= 64) break;
+        }
+      }
+      if (scanned > 20_000) break;
+    }
+    return roots;
+  }
+
+  function collectPageActionBusyElements(roots = collectPageActionRoots()) {
+    const found = [];
+    for (const root of roots) {
+      if (typeof root.querySelectorAll !== 'function') continue;
+      for (const element of root.querySelectorAll(PAGE_ACTION_BUSY_SELECTOR)) {
+        found.push(element);
+        if (found.length >= 200) return found;
+      }
+    }
+    return found;
   }
 
   function getPageActionElementId(session, element) {
@@ -1147,14 +1184,15 @@
    *
    * @returns {object[]}
    */
-  function collectPageActionScrollContainers() {
+  function collectPageActionScrollContainers(session = null) {
     return Array.from(walkPageActionNodes())
       .filter((element) => {
         if (element.nodeType !== Node.ELEMENT_NODE || isPageActionIgnored(element)) return false;
         if (!isPageActionVisible(element)) return false;
         // The window scrolls the document; reporting html/body would duplicate it.
         if (element === document.documentElement || element === document.body) return false;
-        if (element.closest('nav, [role="navigation"], [aria-hidden="true"]')) return false;
+        if (hasPageActionAncestor(element, 'nav, [role="navigation"], [aria-hidden="true"]'))
+          return false;
         return (
           element.scrollHeight > element.clientHeight + 80 ||
           element.scrollWidth > element.clientWidth + 80
@@ -1162,6 +1200,7 @@
       })
       .map((element) => ({
         element,
+        ...(session ? { key: String(getPageActionElementId(session, element)) } : {}),
         label: capPageActionText(getPageActionLabel(element), 120),
         top: Math.max(0, Math.round(element.scrollTop || 0)),
         left: Math.max(0, Math.round(element.scrollLeft || 0)),
@@ -1244,9 +1283,10 @@
     const routeChanged = Boolean(session.routeId && session.routeId !== routeId);
     const title = capPageActionText(document.title || '', 240);
     const readableContent = '';
-    const scrollContainers = collectPageActionScrollContainers().map(
-      ({ index, label, top, left, vertical, horizontal }) => ({
+    const scrollContainers = collectPageActionScrollContainers(session).map(
+      ({ index, key, label, top, left, vertical, horizontal }) => ({
         index,
+        ...(key ? { key } : {}),
         label,
         top,
         left,
@@ -1488,6 +1528,50 @@
     throw error;
   }
 
+  /**
+   * Re-check a mutation the worker's snapshot already showed as satisfied.
+   * getPageActionTarget has just proved the live fingerprint (which includes
+   * the value) still matches the snapshot, so a control that changed after the
+   * snapshot never reaches this point. Compare the raw live value as a second
+   * guard; false means the caller must not dispatch or report completion.
+   */
+  function checkPageActionAlreadySatisfied(action, args, element) {
+    if (action === 'page_input') {
+      if (args?.submit === true || String(args?.mode || 'replace') === 'append') return false;
+      const text = typeof args?.text === 'string' ? args.text : '';
+      const live =
+        element.tagName === 'INPUT' || element.tagName === 'TEXTAREA'
+          ? String(element.value ?? '')
+          : element.isContentEditable
+            ? String(element.innerText ?? element.textContent ?? '')
+            : '';
+      return text.length > 0 && live === text;
+    }
+    if (action === 'page_select') {
+      const option = String(args?.option || '')
+        .trim()
+        .toLowerCase();
+      const live = String(
+        element.tagName === 'SELECT'
+          ? element.selectedOptions[0]?.textContent || ''
+          : element.value || ''
+      )
+        .trim()
+        .toLowerCase();
+      return Boolean(option) && live === option;
+    }
+    if (action === 'page_set_value') {
+      const value = String(args?.value ?? '')
+        .trim()
+        .toLowerCase();
+      const live = String(element.getAttribute('aria-valuenow') ?? element.value ?? '')
+        .trim()
+        .toLowerCase();
+      return Boolean(value) && live === value;
+    }
+    return false;
+  }
+
   function dispatchPageActionInput(element, text, mode = 'replace') {
     const tag = element.tagName.toLowerCase();
     if (element.disabled || element.readOnly || element.getAttribute('aria-disabled') === 'true') {
@@ -1690,6 +1774,40 @@
       let extended = false;
       let settling = false;
       let finished = false;
+      const observedRoots = [];
+      const observedRootSet = new Set();
+      const observeOptions = {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      };
+      const attachRoot = (root) => {
+        if (!root || observedRootSet.has(root) || typeof root.querySelectorAll !== 'function')
+          return;
+        observedRootSet.add(root);
+        observedRoots.push(root);
+        observer?.observe(root, observeOptions);
+      };
+      const attachShadowRootsWithin = (root) => {
+        if (!root || typeof root.querySelectorAll !== 'function') return;
+        let scanned = 0;
+        for (const host of root.querySelectorAll('*')) {
+          scanned += 1;
+          if (scanned > 20_000) break;
+          if (host.shadowRoot) attachRoot(host.shadowRoot);
+        }
+      };
+      const attachAddedNodes = (mutations) => {
+        if (!Array.isArray(mutations)) return;
+        for (const mutation of mutations) {
+          for (const node of mutation?.addedNodes || []) {
+            if (node?.nodeType !== Node.ELEMENT_NODE) continue;
+            if (node.shadowRoot) attachRoot(node.shadowRoot);
+            attachShadowRootsWithin(node);
+          }
+        }
+      };
       const complete = (deadline = false) => {
         if (finished) return;
         finished = true;
@@ -1720,9 +1838,7 @@
         );
       };
       const isNewlyBusy = () =>
-        [...document.querySelectorAll('[aria-busy="true"], [role="progressbar"]')].some(
-          (element) => !busyBefore.has(element)
-        );
+        collectPageActionBusyElements(observedRoots).some((element) => !busyBefore.has(element));
       const onVisibilityChange = () => {
         if (settling && !finished && document.visibilityState === 'hidden') {
           if (frameId !== null) cancelAnimationFrame(frameId);
@@ -1751,6 +1867,7 @@
       };
       const schedule = (mutations) => {
         if (finished || settling) return;
+        attachAddedNodes(mutations);
         if (Array.isArray(mutations) && mutations.length > 0 && isOwnUiMutationBatch(mutations))
           return;
         if (isNewlyBusy()) extend('busy');
@@ -1771,12 +1888,8 @@
           );
         });
       observer = new MutationObserver(schedule);
-      observer.observe(document.documentElement, {
-        subtree: true,
-        childList: true,
-        attributes: true,
-        characterData: true,
-      });
+      attachRoot(document);
+      attachShadowRootsWithin(document);
       document.addEventListener('visibilitychange', onVisibilityChange);
       // Bound the whole wait, including frames that stop when a tab is hidden.
       deadlineTimer = setTimeout(
@@ -1846,7 +1959,7 @@
               )
               .map((record) => `${record.label || ''} ${record.text || ''}`)
               .join(' ')
-          : (document.body?.innerText || '').slice(0, PAGE_ACTION_MAX_SEARCH_SOURCE_CHARS);
+          : buildPageActionTextFromRoot(document.body, PAGE_ACTION_MAX_SEARCH_SOURCE_CHARS);
       const present = source.toLocaleLowerCase().includes(text);
       return condition === 'text_gone' ? !present : present;
     };
@@ -2309,7 +2422,7 @@
       return callPageActionWebMcpTool(request.args || {});
     }
     const settleContext = {
-      busyBefore: new Set(document.querySelectorAll('[aria-busy="true"], [role="progressbar"]')),
+      busyBefore: new Set(collectPageActionBusyElements()),
       startedAt: performance.now(),
     };
     if (action === 'page_scroll') {
@@ -2323,7 +2436,7 @@
       if (request.args?.index != null)
         container = findPageActionScrollable(getPageActionTarget(session, request.args).ref);
       else if (containerIndex != null) {
-        container = collectPageActionScrollContainers()[containerIndex]?.element;
+        container = collectPageActionScrollContainers(session)[containerIndex]?.element;
         if (!container) throw new Error('The scroll container is no longer available.');
       } else container = getPageActionDefaultScrollContainer();
       const beforeScroll = {
@@ -2383,6 +2496,27 @@
       throw error;
     }
     if (record.sensitive) throw new Error('Sensitive controls are blocked.');
+    // The worker only sends this flag when its snapshot already showed the
+    // requested value, so it can skip an approval card. The target check above
+    // is the authority on whether that snapshot is still current: a changed
+    // control throws PAGE_STATE_STALE instead of being reported as done.
+    if (request.skipIfSatisfied === true) {
+      if (!checkPageActionAlreadySatisfied(action, request.args || {}, record.ref)) {
+        const error = new Error(
+          'The target changed since the snapshot. Call page_get_state again.'
+        );
+        error.code = 'PAGE_STATE_STALE';
+        error.preDispatch = true;
+        throw error;
+      }
+      return {
+        success: true,
+        alreadySatisfied: true,
+        pageChanged: false,
+        message: 'The live control already has the requested value. Nothing was dispatched.',
+        actionReceipt: buildPageActionReceipt('not_delivered', 'already_satisfied'),
+      };
+    }
     const beforeUrl = sanitizePageActionUrl(window.location.href);
     const beforeChecked =
       typeof record.checked === 'boolean' || record.checked === 'mixed' ? record.checked : null;

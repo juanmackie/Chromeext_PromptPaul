@@ -7,6 +7,46 @@ import { hasObservedPageScrollMovement } from './ActScrollState.js';
 
 // Fraction of a budget at which a one-shot warning is emitted.
 export const ACT_ACTION_BUDGET_WARNING_RATIO = 0.75;
+const MAX_COMPARABLE_VALUE_CHARS = 160;
+
+/**
+ * Whether a requested mutation is already true in the current snapshot, so
+ * dispatching it would only repeat state (and asking approval would interrupt
+ * the user for no change). Only non-sensitive controls whose disclosed value
+ * fits the snapshot cap qualify; submit/append/navigation behavior never does.
+ * @param {string} actionName
+ * @param {object} args Normalized page-action arguments.
+ * @param {object|null} target Snapshot target record.
+ * @returns {boolean}
+ */
+export function isAlreadySatisfiedPageAction(actionName, args = {}, target = null) {
+  if (!target || target.sensitive === true || typeof target.value !== 'string') return false;
+  if (actionName === 'page_input') {
+    if (args?.submit === true || String(args?.mode || 'replace') === 'append') return false;
+    const text = typeof args?.text === 'string' ? args.text : '';
+    // An empty input is not a supported action, so it can never be a no-op.
+    if (!text) return false;
+    return text.length <= MAX_COMPARABLE_VALUE_CHARS && target.value === text;
+  }
+  if (actionName === 'page_select') {
+    const option = String(args?.option || '')
+      .trim()
+      .toLowerCase();
+    if (!option || option.length > MAX_COMPARABLE_VALUE_CHARS) return false;
+    return (
+      target.value.trim().toLowerCase() === option &&
+      target.value.length <= MAX_COMPARABLE_VALUE_CHARS
+    );
+  }
+  if (actionName === 'page_set_value') {
+    const value = String(args?.value ?? '')
+      .trim()
+      .toLowerCase();
+    if (value.length > MAX_COMPARABLE_VALUE_CHARS) return false;
+    return Boolean(value) && target.value.trim().toLowerCase() === value;
+  }
+  return false;
+}
 
 /**
  * Consume one budget slot before an action dispatches. Emits a one-shot

@@ -121,6 +121,166 @@ describe('RunOrchestrator page actions', () => {
     expect(tools.some((tool) => tool.function.name === 'page_update_plan')).toBe(true);
   });
 
+  it('skips already-satisfied mutations without confirmation or dispatch', async () => {
+    let executed = 0;
+    let probed = 0;
+    let confirmations = 0;
+    const snapshot = {
+      ...makeSnapshot(),
+      elements: [
+        {
+          index: 0,
+          tag: 'input',
+          label: 'Name',
+          type: 'text',
+          value: 'Ada',
+          sensitive: false,
+          editable: true,
+        },
+        {
+          index: 1,
+          tag: 'input',
+          label: 'Team',
+          type: 'text',
+          value: 'Birch',
+          sensitive: false,
+          editable: true,
+        },
+        {
+          index: 2,
+          tag: 'select',
+          label: 'Country',
+          value: 'Japan',
+          sensitive: false,
+          editable: true,
+        },
+        {
+          index: 3,
+          tag: 'input',
+          label: 'Volume',
+          type: 'range',
+          value: '70',
+          sensitive: false,
+          editable: true,
+        },
+      ],
+    };
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionPolicyProvider: async () => false,
+      pageActionExecutor: async (_tabId, _actionName, _args, options = {}) => {
+        // The live-target probe is not a dispatch: the content script answers
+        // from the current control and only dispatches on the normal path.
+        if (options.skipIfSatisfied === true) {
+          probed += 1;
+          return { success: true, alreadySatisfied: true, pageChanged: false };
+        }
+        executed += 1;
+        return { success: true, snapshot };
+      },
+    });
+    orch._emitEvent = () => {};
+    orch._requestPageActionConfirmation = async () => {
+      confirmations += 1;
+      return false;
+    };
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      tool_choice: 'auto',
+    });
+    const run = orch.activeRuns.get(runId);
+    run.pageActions.snapshot = snapshot;
+
+    for (const [id, name, args] of [
+      ['same-input', 'page_input', { snapshotId: 'page-snap-1', index: 0, text: 'Ada' }],
+      ['same-select', 'page_select', { snapshotId: 'page-snap-1', index: 2, option: 'japan' }],
+      ['same-range', 'page_set_value', { snapshotId: 'page-snap-1', index: 3, value: '70' }],
+    ]) {
+      const result = await orch.executeTool(runId, makeCall(id, name, args));
+      expect(result.result).toMatchObject({
+        alreadySatisfied: true,
+        pageChanged: false,
+        actionReceipt: {
+          disposition: 'not_delivered',
+          evidence: { kind: 'already_satisfied' },
+        },
+      });
+    }
+    expect(probed).toBe(3);
+    expect(executed).toBe(0);
+    expect(confirmations).toBe(0);
+    expect(run.pageActions.budgets.mutation).toBe(0);
+
+    // A real change still asks for approval; submit typing is never a no-op.
+    const changed = await orch.executeTool(
+      runId,
+      makeCall('changed-input', 'page_input', {
+        snapshotId: 'page-snap-1',
+        index: 1,
+        text: 'Cedar',
+      })
+    );
+    expect(changed.result.error).toBe('PAGE_ACTION_DENIED');
+    const submitSame = await orch.executeTool(
+      runId,
+      makeCall('same-with-submit', 'page_input', {
+        snapshotId: 'page-snap-1',
+        index: 0,
+        text: 'Ada',
+        submit: true,
+      })
+    );
+    expect(submitSame.result.error).toBe('PAGE_ACTION_DENIED');
+    expect(confirmations).toBe(2);
+    expect(executed).toBe(0);
+  });
+
+  it('returns a not-delivered receipt for loop guards and recovers after fresh inspection', async () => {
+    const calls = [];
+    const snapshot = makeSnapshot();
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionPolicyProvider: async () => false,
+      pageActionExecutor: async (_tabId, actionName) => {
+        calls.push(actionName);
+        if (actionName === 'clearPageActionSession') return { success: true };
+        return { success: true, snapshot };
+      },
+    });
+    orch._emitEvent = () => {};
+    orch._requestPageActionConfirmation = async () => false;
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      tool_choice: 'auto',
+    });
+    const run = orch.activeRuns.get(runId);
+    run.pageActions.snapshot = snapshot;
+    run.pageActions.noProgressMutationCount = 3;
+
+    const guard = await orch.executeTool(
+      runId,
+      makeCall('blocked-progress', 'page_input', {
+        snapshotId: 'page-snap-1',
+        index: 0,
+        text: 'Cedar',
+      })
+    );
+    expect(guard.result).toMatchObject({
+      error: 'PAGE_ACTION_NO_PROGRESS',
+      actionReceipt: {
+        disposition: 'not_delivered',
+        evidence: { kind: 'no_progress_blocked' },
+      },
+    });
+    expect(run.pageActions.lastBlockReason).toBe('loop_detected');
+    expect(calls.filter((name) => name !== 'clearPageActionSession')).toEqual([]);
+
+    const fresh = await orch.executeTool(runId, makeCall('fresh-state', 'page_get_state', {}));
+    expect(fresh.result.snapshot).toBeTruthy();
+    expect(run.pageActions.lastBlockReason).toBeNull();
+    expect(calls.filter((name) => name !== 'clearPageActionSession')).toEqual(['page_get_state']);
+  });
+
   it('advertises page tools only for an explicitly opted-in run', async () => {
     const orch = new RunOrchestrator(createStubSkillManager());
     const disabledId = await orch.startRun({ tool_choice: 'auto', sourceTabId: 7 });

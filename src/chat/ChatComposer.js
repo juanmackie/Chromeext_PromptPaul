@@ -13,6 +13,11 @@
 
 import { RUN_STATES, isActiveRunState, isRunState } from '../utils/runState.js';
 import { shouldGateActRetry } from './ChatRunRecovery.js';
+import {
+  contextSourceKey,
+  MAX_PINNED_CONTEXTS,
+  MAX_PINNED_CONTEXT_CHARS,
+} from './ChatContextAssembly.js';
 
 /* ── Quick-action descriptors ────────────────────────────────────────── */
 
@@ -48,6 +53,12 @@ const STARTER_ACTIONS = [
 
 // Pending document attachment: one document at a time, held in memory only.
 const DOCUMENT_STRIP_ID = 'document-strip';
+const PINNED_STRIP_ID = 'pinned-context-strip';
+const PIN_LABELS = {
+  page_content: 'Page content',
+  selected_text: 'Selected text',
+  document: 'Attached document',
+};
 const DOCUMENT_DEFAULT_INSTRUCTION = 'Analyze this attached document.';
 
 // The row is capped so it never crowds the composer; the rest go to overflow.
@@ -89,7 +100,12 @@ export function getContextActions(state, siteActions = []) {
   if (hasSelectedText) actions.push(...TEXT_ACTIONS);
   if (hasPageContext) actions.push(...PAGE_ACTIONS);
   if (hasPageContext && Array.isArray(siteActions)) actions.push(...siteActions);
-  if (hasSelectedText || hasPageContext || hasDocument) actions.push(...STRUCTURED_ACTIONS);
+  if (hasSelectedText || hasPageContext || hasDocument) {
+    // Pinning keeps one explicitly chosen source across later tasks. It is a
+    // session action: nothing is written to storage and unpinning is one click.
+    actions.push({ id: 'pin-context', label: 'Pin context', type: 'pin-context' });
+    actions.push(...STRUCTURED_ACTIONS);
+  }
   // No attached context: offer starter actions so the panel starts work.
   // Site suggestions stay page-scoped (only when page context is attached).
   if (!hasSelectedText && !hasPageContext && !hasMedia && !hasDocument) {
@@ -286,6 +302,9 @@ export function getLastUserRequest(chatArea) {
  */
 export function buildAnswerFollowupIdentity(request, sourceTabId) {
   const context = request?.context;
+  const contexts = Array.isArray(request?.contexts)
+    ? request.contexts.filter((item) => item && typeof item === 'object')
+    : null;
   if (
     request?.answerFormat !== 'cards' ||
     !context ||
@@ -296,7 +315,11 @@ export function buildAnswerFollowupIdentity(request, sourceTabId) {
   ) {
     return null;
   }
-  return { context, sourceTabId };
+  return {
+    context,
+    ...(contexts && contexts.length > 1 ? { contexts } : {}),
+    sourceTabId,
+  };
 }
 
 /**
@@ -324,7 +347,16 @@ export function buildAnswerFollowupRequest(identity, instruction) {
     return null;
   }
   const prompt = String(instruction || '').trim();
-  return prompt ? { instruction: prompt, context: identity.context } : null;
+  const contexts = Array.isArray(identity.contexts)
+    ? identity.contexts.filter((item) => item && typeof item === 'object')
+    : null;
+  return prompt
+    ? {
+        instruction: prompt,
+        context: identity.context,
+        ...(contexts && contexts.length > 1 ? { contexts } : {}),
+      }
+    : null;
 }
 
 /**
@@ -440,6 +472,14 @@ export function ensureRecoveryRow(messageDiv, options, handlers, chatArea, actOu
       }
     });
     row.appendChild(cont);
+  }
+
+  if (options.saveSkill === true && typeof handlers.onSaveSkill === 'function') {
+    const save = makeRecoveryButton('Save as skill', 'Save this workflow as a reusable skill');
+    save.addEventListener('click', () => {
+      handlers.onSaveSkill(instruction, request, messageDiv?.dataset?.runId || null);
+    });
+    row.appendChild(save);
   }
 
   messageDiv.appendChild(row);
@@ -576,6 +616,10 @@ export function initComposer(options) {
   let pendingActCorrection = null;
   let actCorrectionStrip = null;
   let actCorrectionStripAttached = false;
+  // Explicitly pinned context sources for this panel session. Memory only:
+  // never written to storage, a run record, or a journal.
+  let pinnedContexts = [];
+  let pinnedContextStrip = null;
 
   function clearAnswerFollowup() {
     pendingAnswerFollowup = null;
@@ -703,6 +747,99 @@ export function initComposer(options) {
     }
     syncTrayVisibility();
     return true;
+  }
+
+  function ensurePinnedContextStrip() {
+    if (pinnedContextStrip || typeof document === 'undefined') return pinnedContextStrip;
+    const strip = document.createElement('div');
+    strip.id = PINNED_STRIP_ID;
+    strip.className = 'pinned-context-strip';
+    strip.dataset.pinnedContextStrip = 'true';
+    strip.hidden = true;
+    if (typeof tray?.appendChild === 'function') tray.appendChild(strip);
+    pinnedContextStrip = strip;
+    return strip;
+  }
+
+  function renderPinnedContexts() {
+    const strip = ensurePinnedContextStrip();
+    if (!strip) return;
+    strip.textContent = '';
+    for (const pinned of pinnedContexts) {
+      const chip = document.createElement('div');
+      chip.className = 'pinned-context-chip';
+      chip.dataset.pinnedContext = pinned.sourceKey;
+      const label = document.createElement('span');
+      label.className = 'pinned-context-label';
+      label.textContent = pinned.label;
+      const unpin = document.createElement('button');
+      unpin.type = 'button';
+      unpin.className = 'pinned-context-unpin';
+      unpin.dataset.unpinContext = pinned.sourceKey;
+      unpin.textContent = '\u00d7';
+      unpin.setAttribute('aria-label', `Unpin ${pinned.label}`);
+      unpin.title = 'Stop including this source in later requests';
+      unpin.addEventListener('click', () => unpinContext(pinned.sourceKey));
+      chip.appendChild(label);
+      chip.appendChild(unpin);
+      strip.appendChild(chip);
+    }
+    strip.hidden = pinnedContexts.length === 0;
+    syncTrayVisibility();
+    refresh();
+  }
+
+  /**
+   * Pin bounded context sources for the rest of this panel session. Pinned
+   * text stays in memory and is never persisted. Duplicates (same stable
+   * source key) and entries past the limit are ignored.
+   * @param {Array<{type?:string,text?:string,metadata?:Object,label?:string,truncated?:boolean}>} entries
+   * @returns {number} Number of newly pinned sources.
+   */
+  function pinContexts(entries) {
+    let added = 0;
+    for (const raw of Array.isArray(entries) ? entries : []) {
+      if (pinnedContexts.length >= MAX_PINNED_CONTEXTS) break;
+      if (!raw || typeof raw !== 'object') continue;
+      const text = String(raw.text || '').slice(0, MAX_PINNED_CONTEXT_CHARS);
+      if (!text.trim()) continue;
+      const entry = {
+        type: String(raw.type || 'page_content').slice(0, 32),
+        text,
+        metadata: raw.metadata && typeof raw.metadata === 'object' ? { ...raw.metadata } : null,
+        label: String(raw.label || PIN_LABELS[raw.type] || 'Context').slice(0, 120),
+        truncated: raw.truncated === true,
+      };
+      const sourceKey = contextSourceKey(entry);
+      if (pinnedContexts.some((pinned) => pinned.sourceKey === sourceKey)) continue;
+      pinnedContexts.push({ ...entry, sourceKey });
+      added += 1;
+    }
+    if (added > 0) renderPinnedContexts();
+    return added;
+  }
+
+  function unpinContext(sourceKey) {
+    const key = String(sourceKey || '');
+    const next = pinnedContexts.filter((pinned) => pinned.sourceKey !== key);
+    if (next.length === pinnedContexts.length) return false;
+    pinnedContexts = next;
+    renderPinnedContexts();
+    return true;
+  }
+
+  function clearPinnedContexts() {
+    if (pinnedContexts.length === 0) return false;
+    pinnedContexts = [];
+    renderPinnedContexts();
+    return true;
+  }
+
+  function getPinnedContexts() {
+    return pinnedContexts.map((pinned) => ({
+      ...pinned,
+      metadata: pinned.metadata ? { ...pinned.metadata } : null,
+    }));
   }
   const useMutationObserver =
     typeof MutationObserver === 'function' &&
@@ -849,6 +986,9 @@ export function initComposer(options) {
       case 'act-page':
         if (typeof handlers.onActPage === 'function') handlers.onActPage();
         return;
+      case 'pin-context':
+        if (typeof handlers.onPinContext === 'function') handlers.onPinContext();
+        return;
       default:
         if (action.type === 'site' && typeof action.run === 'function') action.run();
         return;
@@ -874,7 +1014,8 @@ export function initComposer(options) {
     chatArea.querySelectorAll?.('[data-inline-stop]')?.forEach((button) => button.remove());
     if (state.runState === RUN_STATES.COMPLETE) {
       const bubble = getLastAssistantBubble(chatArea);
-      if (bubble) renderRecovery(bubble, { retry: true, edit: true, continue: true });
+      if (bubble)
+        renderRecovery(bubble, { retry: true, edit: true, continue: true, saveSkill: true });
     } else if (state.runState === RUN_STATES.ERROR || state.runState === RUN_STATES.STOPPED) {
       const bubble = getLastAssistantBubble(chatArea);
       if (bubble) renderRecovery(bubble, { retry: true, edit: true, continue: false });
@@ -1098,6 +1239,10 @@ export function initComposer(options) {
     prefillActCorrection,
     getActCorrection,
     clearActCorrection,
+    pinContexts,
+    getPinnedContexts,
+    unpinContext,
+    clearPinnedContexts,
     /** Mark the pending document as included in the run now starting. */
     beginDocumentSend() {
       if (pendingDocument) documentSentInRun = true;

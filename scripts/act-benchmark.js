@@ -925,10 +925,12 @@ const ACT_GUARD_ERROR_CODES = Object.freeze(['REPETITIVE_OUTPUT', 'ANSWER_FORMAT
  * excluded: the provider answered, so the attempt is measurable behaviour. An
  * abort raised by an Act guard is excluded too: Act ended the run on purpose.
  *
- * This reads `provider_timing` steps, which only the OpenAI route emits. The
- * Codex, Anthropic, and Hermes routes record none, so a genuine provider drop
- * there still counts as a capability failure. The measured suite runs the OpenAI
- * route only; extending this needs those routes to emit the same timings.
+ * This reads `provider_timing` steps. The OpenAI, Codex, Anthropic, and Hermes
+ * routes all emit the same event vocabulary (request_started, request_failed,
+ * request_rejected, response_headers_received, first_stream_chunk or
+ * first_stream_event, stream_completed, stream_failed), so a transport drop is
+ * classified the same way on every route. A route that stops emitting them
+ * makes its provider drops count as capability failures again.
  * @param {Array<object>} steps - trace steps.
  * @param {object|null} terminal - trace terminal, for its error code.
  * @returns {boolean}

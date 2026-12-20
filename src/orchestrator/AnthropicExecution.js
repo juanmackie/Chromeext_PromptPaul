@@ -3,6 +3,7 @@
  * @module AnthropicExecution
  */
 import { appendBoundedSseBuffer, readBoundedResponseText } from '../utils/streamSafety.js';
+import { recordEvalTrace } from '../utils/evalTrace.js';
 import { modelSupportsReasoning } from '../utils/profileRouting.js';
 
 const THINKING_BUDGET_TOKENS = 2048;
@@ -101,6 +102,14 @@ export class AnthropicExecutionMethods {
   async _executeAnthropic(run, tools, { allowRecovery = true, recovery = false } = {}) {
     const { llmEndpoint, apiKey, modelName } = run.config;
     run.completionProvider = 'anthropic';
+    run.evalProviderCallCount = (run.evalProviderCallCount || 0) + 1;
+    const providerCallIndex = run.evalProviderCallCount;
+    const providerStartedAt = Date.now();
+    recordEvalTrace(run.id, {
+      kind: 'provider_timing',
+      eventType: 'request_started',
+      providerCallIndex,
+    });
 
     const reasoningEnabled = modelSupportsReasoning(modelName);
     this._compactProviderHistory(run);
@@ -143,15 +152,33 @@ export class AnthropicExecutionMethods {
             : { type: 'tool', name: effectiveToolChoice };
     }
 
-    const response = await fetch(llmEndpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify(body),
-      signal: run.abortController.signal,
+    let response;
+    try {
+      response = await fetch(llmEndpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey,
+          'anthropic-version': '2023-06-01',
+        },
+        body: JSON.stringify(body),
+        signal: run.abortController.signal,
+      });
+    } catch (error) {
+      recordEvalTrace(run.id, {
+        kind: 'provider_timing',
+        eventType: 'request_failed',
+        providerCallIndex,
+        durationMs: Date.now() - providerStartedAt,
+        error: error?.code || error?.message || 'provider request failed',
+      });
+      throw error;
+    }
+    recordEvalTrace(run.id, {
+      kind: 'provider_timing',
+      eventType: 'response_headers_received',
+      providerCallIndex,
+      durationMs: Date.now() - providerStartedAt,
     });
 
     if (!response.ok) {
@@ -160,35 +187,69 @@ export class AnthropicExecutionMethods {
         run.webSearch?.enabled && (response.status === 400 || response.status === 422)
           ? ' The selected endpoint may not support function calling; disable Web grounding or choose a tool-capable model.'
           : '';
+      recordEvalTrace(run.id, {
+        kind: 'provider_timing',
+        eventType: 'request_rejected',
+        providerCallIndex,
+        durationMs: Date.now() - providerStartedAt,
+        error: `http_${response.status}`,
+      });
       throw new Error(`Anthropic API error ${response.status}: ${errorText}${toolHint}`);
     }
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let firstChunkRecorded = false;
 
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!firstChunkRecorded) {
+          firstChunkRecorded = true;
+          recordEvalTrace(run.id, {
+            kind: 'provider_timing',
+            eventType: 'first_stream_chunk',
+            providerCallIndex,
+            durationMs: Date.now() - providerStartedAt,
+          });
+        }
 
-      buffer = appendBoundedSseBuffer(buffer, decoder.decode(value, { stream: true }));
+        buffer = appendBoundedSseBuffer(buffer, decoder.decode(value, { stream: true }));
 
-      // Anthropic uses \n-separated events
-      let newlineIndex;
-      while ((newlineIndex = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.substring(0, newlineIndex).trim();
-        buffer = buffer.substring(newlineIndex + 1);
+        // Anthropic uses \n-separated events
+        let newlineIndex;
+        while ((newlineIndex = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.substring(0, newlineIndex).trim();
+          buffer = buffer.substring(newlineIndex + 1);
 
-        if (line.startsWith('data:')) {
-          const data = line.slice(5).trim();
-          try {
-            const parsed = JSON.parse(data);
-            await this._processAnthropicEvent(run, parsed);
-          } catch (e) {
-            console.warn('[Orchestrator] Failed to parse Anthropic event:', e.message);
+          if (line.startsWith('data:')) {
+            const data = line.slice(5).trim();
+            try {
+              const parsed = JSON.parse(data);
+              await this._processAnthropicEvent(run, parsed);
+            } catch (e) {
+              console.warn('[Orchestrator] Failed to parse Anthropic event:', e.message);
+            }
           }
         }
       }
+      recordEvalTrace(run.id, {
+        kind: 'provider_timing',
+        eventType: 'stream_completed',
+        providerCallIndex,
+        durationMs: Date.now() - providerStartedAt,
+      });
+    } catch (error) {
+      recordEvalTrace(run.id, {
+        kind: 'provider_timing',
+        eventType: 'stream_failed',
+        providerCallIndex,
+        durationMs: Date.now() - providerStartedAt,
+        error: error?.code || error?.message || 'provider stream failed',
+      });
+      throw error;
     }
 
     // Finalize. When there's no tool call we always finalize the text response  -
