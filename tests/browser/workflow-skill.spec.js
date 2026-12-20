@@ -150,6 +150,37 @@ function storedSkills() {
   );
 }
 
+function seedCustomSkills(count) {
+  return shared.harness.evaluate(
+    (limit) =>
+      new Promise((resolve) => {
+        const customSkills = Array.from({ length: limit }, (_, index) => ({
+          name: `seed-${index}`,
+          skillMd: `---\nname: seed-${index}\ndescription: Seed skill ${index}\n---\n\nSeed body ${index}.`,
+          lastUpdated: '2026-01-01T00:00:00.000Z',
+        }));
+        chrome.storage.local.set({ customSkills }, resolve);
+      }),
+    count
+  );
+}
+
+function sendSkillMessage(message) {
+  return shared.harness.evaluate(
+    (payload) =>
+      new Promise((resolve) => {
+        chrome.runtime.sendMessage(payload, (response) => {
+          if (chrome.runtime.lastError) {
+            resolve({ success: false, error: chrome.runtime.lastError.message });
+          } else {
+            resolve(response);
+          }
+        });
+      }),
+    message
+  );
+}
+
 test('saves a finished workflow as an editable skill and can run it in one action', async () => {
   test.setTimeout(120_000);
   const chat = await openChat();
@@ -203,13 +234,83 @@ test('saves a finished workflow as an editable skill and can run it in one actio
     .click();
   await expect(dialog).toBeVisible();
   await dialog.locator('[data-skill-name]').fill('release-notes-check');
+  // The per-run input is separate from the saved instructions and starts empty.
+  await expect(dialog.locator('[data-skill-run-input]')).toHaveValue('');
   await dialog.locator('[data-skill-save-run]').click();
 
   await expect.poll(() => providerServer.state.chatRequests.length).toBe(3);
   const systemPrompt = providerServer.state.chatRequests[2].messages[0].content;
   expect(systemPrompt).toContain('release-notes-check');
   expect(systemPrompt).toContain('Check the newest release notes.');
+  // With no run input the skill is the only instruction: no extra user turn
+  // repeats the stored instruction back to the model.
+  expect(providerServer.state.chatRequests[2].messages.at(-1).role).toBe('assistant');
   expect((await storedSkills()).map((skill) => skill.name)).toContain('release-notes-check');
+
+  // A different per-run input is sent exactly once as the user turn while the
+  // saved skill keeps its own instructions.
+  await sendAndWait(chat, 'Triage the open bugs.', 4);
+  await chat
+    .locator('.llm-message')
+    .last()
+    .locator('.message-actions button')
+    .filter({ hasText: 'Save as skill' })
+    .click();
+  await expect(dialog).toBeVisible();
+  await dialog.locator('[data-skill-name]').fill('bug-triage');
+  await dialog.locator('[data-skill-run-input]').fill('Only summarize the blockers.');
+  await dialog.locator('[data-skill-save-run]').click();
+
+  await expect.poll(() => providerServer.state.chatRequests.length).toBe(5);
+  const triageMessages = providerServer.state.chatRequests[4].messages;
+  expect(triageMessages[0].content).toContain('Triage the open bugs.');
+  const lastUser = [...triageMessages].reverse().find((message) => message.role === 'user');
+  expect(lastUser.content).toBe('Only summarize the blockers.');
+  const savedTriage = (await storedSkills()).find((skill) => skill.name === 'bug-triage');
+  expect(savedTriage.skillMd).toContain('Triage the open bugs.');
+  expect(savedTriage.skillMd).not.toContain('Only summarize the blockers.');
+});
+
+test('background saves refuse the cap and built-in identity but update existing records', async () => {
+  test.setTimeout(120_000);
+  const count = 500;
+  await seedCustomSkills(count);
+  const skillMd = (name, description, body) =>
+    `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}`;
+
+  const overflow = await sendSkillMessage({
+    action: 'saveCustomSkill',
+    skillMd: skillMd('overflow-probe', 'Overflow probe', 'Should not be stored.'),
+  });
+  expect(overflow.success).toBe(false);
+  expect(overflow.error).toContain('full (500)');
+  let stored = await storedSkills();
+  expect(stored).toHaveLength(count);
+  expect(stored.some((skill) => skill.name === 'overflow-probe')).toBe(false);
+
+  const builtIn = await sendSkillMessage({
+    action: 'saveCustomSkill',
+    skillMd: skillMd('human-izer', 'Built-in shadow', 'Should not be stored.'),
+  });
+  expect(builtIn.success).toBe(false);
+  expect(builtIn.error).toContain("built-in skill 'humanizer'");
+  expect(await storedSkills()).toHaveLength(count);
+
+  const updated = await sendSkillMessage({
+    action: 'saveCustomSkill',
+    skillMd: skillMd('seed-0', 'Revised description', 'Revised body.'),
+  });
+  expect(updated).toMatchObject({ success: true, name: 'seed-0', updated: true });
+  stored = await storedSkills();
+  expect(stored).toHaveLength(count);
+  expect(stored.find((skill) => skill.name === 'seed-0').skillMd).toContain('Revised body.');
+  expect(stored.some((skill) => skill.name === 'seed-499')).toBe(true);
+
+  // The save waited for the catalog reload, so the next lookup sees the edit.
+  const catalog = await sendSkillMessage({ action: 'getSkills' });
+  expect(catalog.skills.find((skill) => skill.name === 'seed-0').description).toBe(
+    'Revised description'
+  );
 });
 
 test('a credential pasted into the instruction is warned about and never saved', async () => {

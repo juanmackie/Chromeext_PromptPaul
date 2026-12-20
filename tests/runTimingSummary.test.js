@@ -18,6 +18,8 @@ describe('formatDuration', () => {
     expect(formatDuration(1500)).toBe('1.5s');
     expect(formatDuration(12_400)).toBe('12s');
     expect(formatDuration(95_000)).toBe('1m 35s');
+    expect(formatDuration(119_600)).toBe('2m 0s');
+    expect(formatDuration(59_600)).toBe('1m 0s');
   });
 
   it('rejects unusable input', () => {
@@ -53,6 +55,19 @@ describe('formatRunTiming', () => {
     expect(line).not.toContain('$');
     expect(formatRunTiming(null)).toBe('');
     expect(formatRunTiming({})).toBe('');
+  });
+
+  it('reports provider cost only when the usage payload carries one', () => {
+    expect(
+      formatRunTiming({ totalMs: 1000 }, { usage: { inputTokens: 1000, outputTokens: 10 } })
+    ).toBe('1.0s total · 1k in / 10 out tokens');
+    expect(
+      formatRunTiming(
+        { totalMs: 1000 },
+        { usage: { inputTokens: 10, outputTokens: 1, cost: 0.0123, currency: 'USD' } }
+      )
+    ).toBe('1.0s total · 10 in / 1 out tokens · USD 0.0123');
+    expect(formatRunTiming({ totalMs: 1000 }, { usage: { inputTokens: 10 } })).not.toContain('USD');
   });
 
   it('reports a cost only when the caller supplies a real amount', () => {

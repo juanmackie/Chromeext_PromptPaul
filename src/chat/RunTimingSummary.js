@@ -23,9 +23,12 @@ export function formatDuration(value) {
   if (!Number.isFinite(ms) || ms < 0) return '';
   if (ms < 1000) return `${Math.round(ms)}ms`;
   const seconds = ms / 1000;
-  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`;
-  const minutes = Math.floor(seconds / 60);
-  const rest = Math.round(seconds % 60);
+  const roundedSeconds = Math.round(seconds);
+  if (roundedSeconds < 60) {
+    return `${seconds < 10 ? seconds.toFixed(1) : roundedSeconds}s`;
+  }
+  const minutes = Math.floor(roundedSeconds / 60);
+  const rest = roundedSeconds % 60;
   return `${minutes}m ${rest}s`;
 }
 
@@ -35,7 +38,7 @@ function formatCount(value) {
   const rounded = Math.round(count);
   if (rounded < 1000) return String(rounded);
   const thousands = rounded / 1000;
-  return `${thousands >= 100 ? Math.round(thousands) : thousands.toFixed(1).replace(/\\.0$/, '')}k`;
+  return `${thousands >= 100 ? Math.round(thousands) : thousands.toFixed(1).replace(/\.0$/, '')}k`;
 }
 
 function plural(count, word) {
@@ -73,9 +76,9 @@ export function formatRunTiming(timing, completion = null, cost = null) {
   if (input || output) {
     parts.push(`${input || '0'} in / ${output || '0'} out tokens`);
   }
-  const amount = Number(cost?.amount);
+  const amount = Number(cost?.amount ?? completion?.usage?.cost);
   if (Number.isFinite(amount) && amount >= 0) {
-    const currency = String(cost?.currency || 'USD').slice(0, 8);
+    const currency = String(cost?.currency || completion?.usage?.currency || 'USD').slice(0, 8);
     parts.push(`${currency} ${amount.toFixed(amount < 1 ? 4 : 2)}`);
   }
 

@@ -1067,9 +1067,10 @@ describe('local run timing', () => {
         providerCalls: 2,
         toolCalls: 1,
         firstTokenMs: 250.2,
+        retries: 2,
         failures: 1,
       },
-      resilience: { apiCallCount: 3, providerRetries: 2 },
+      resilience: { apiCallCount: 3, providerRetries: 0 },
     };
     const timing = orch._getRunTiming(run);
     expect(timing).toMatchObject({
@@ -1083,6 +1084,15 @@ describe('local run timing', () => {
     });
     expect(timing.totalMs).toBeGreaterThanOrEqual(1500);
     expect(JSON.stringify(timing)).not.toMatch(/[a-z]{3,}\s[a-z]{3,}/i);
+  });
+
+  it('counts a provider dispatch the budget never claimed', () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    const run = {
+      timing: { startedAt: Date.now(), providerCalls: 1 },
+      resilience: { apiCallCount: 0, providerRetries: 0 },
+    };
+    expect(orch._getRunTiming(run).providerCalls).toBe(1);
   });
 
   it('keeps an unknown first token honest and counts a failed dispatch', async () => {

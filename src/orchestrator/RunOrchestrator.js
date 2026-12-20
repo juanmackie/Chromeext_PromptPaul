@@ -421,6 +421,15 @@ class RunOrchestrator {
     const normalized = {};
     if (Number.isFinite(inputTokens)) normalized.inputTokens = inputTokens;
     if (Number.isFinite(outputTokens)) normalized.outputTokens = outputTokens;
+    // A provider-reported amount is forwarded verbatim; no price table exists,
+    // so an absent cost stays absent instead of being estimated.
+    const rawCost = usage.cost ?? usage.total_cost;
+    const cost = Number(rawCost);
+    if (rawCost !== null && rawCost !== undefined && Number.isFinite(cost) && cost >= 0) {
+      normalized.cost = cost;
+      const currency = typeof usage.currency === 'string' ? usage.currency.trim() : '';
+      if (currency) normalized.currency = currency.slice(0, 8);
+    }
     if (Object.keys(normalized).length > 0) {
       run.completionUsage = normalized;
       if (run.config?.evalTaskId) {
@@ -668,6 +677,7 @@ class RunOrchestrator {
         providerCalls: 0,
         toolCalls: 0,
         firstTokenMs: null,
+        retries: 0,
         failures: 0,
       },
       // Per-run web-search state. `outcome` is the single lifecycle
@@ -973,10 +983,11 @@ class RunOrchestrator {
       firstTokenMs: Number.isFinite(firstTokenMs) ? Math.max(0, Math.round(firstTokenMs)) : null,
       providerCalls: Math.max(
         0,
-        Math.floor(Number(run?.resilience?.apiCallCount ?? timing.providerCalls) || 0)
+        Math.floor(Number(run?.resilience?.apiCallCount) || 0),
+        Math.floor(Number(timing.providerCalls) || 0)
       ),
       toolCalls: Math.max(0, Math.floor(Number(timing.toolCalls) || 0)),
-      retries: Math.max(0, Math.floor(Number(run?.resilience?.providerRetries) || 0)),
+      retries: Math.max(0, Math.floor(Number(timing.retries) || 0)),
       failures: Math.max(0, Math.floor(Number(timing.failures) || 0)),
     };
   }
@@ -1020,6 +1031,11 @@ class RunOrchestrator {
     }
     const attempt = run.resilience.providerRetries;
     run.resilience.providerRetries += 1;
+    // The retry budget resets after a successful turn, but the timing summary
+    // reports every retry this run made, so keep its own cumulative count.
+    if (run.timing) {
+      run.timing.retries = Math.max(0, Math.floor(Number(run.timing.retries) || 0)) + 1;
+    }
     await waitForRetry(attempt, {
       baseMs: 250,
       maxMs: 4_000,
@@ -3015,6 +3031,7 @@ class RunOrchestrator {
     if (
       completion.hasReasoning ||
       completion.recovered ||
+      completion.usage ||
       (!run.accumulatedText.trim() && completion.reason)
     ) {
       event.completion = completion;

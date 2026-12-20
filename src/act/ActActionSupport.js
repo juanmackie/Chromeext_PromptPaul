@@ -24,6 +24,8 @@ export function isAlreadySatisfiedPageAction(actionName, args = {}, target = nul
   if (actionName === 'page_input') {
     if (args?.submit === true || String(args?.mode || 'replace') === 'append') return false;
     const text = typeof args?.text === 'string' ? args.text : '';
+    // An empty input is not a supported action, so it can never be a no-op.
+    if (!text) return false;
     return text.length <= MAX_COMPARABLE_VALUE_CHARS && target.value === text;
   }
   if (actionName === 'page_select') {
@@ -41,7 +43,7 @@ export function isAlreadySatisfiedPageAction(actionName, args = {}, target = nul
       .trim()
       .toLowerCase();
     if (value.length > MAX_COMPARABLE_VALUE_CHARS) return false;
-    return target.value.trim().toLowerCase() === value;
+    return Boolean(value) && target.value.trim().toLowerCase() === value;
   }
   return false;
 }

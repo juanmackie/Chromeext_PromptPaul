@@ -110,6 +110,39 @@ test('an already-satisfied field skips confirmation while a real change still co
   }
 });
 
+test('an empty input is refused before any confirmation or dispatch', async () => {
+  const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=prefilled-form');
+  const target = await shared.context.newPage();
+  await target.goto(url);
+  await target.bringToFront();
+  const started = await startAndInspect(shared.harness, url, 'empty-input');
+
+  try {
+    const name = started.snapshot.elements.find((entry) => entry.label === 'Name');
+    expect(name, JSON.stringify(started.snapshot.elements)).toBeTruthy();
+    const field = target.locator('input[aria-label="Name"]');
+    await expect(field).toHaveValue('Ada');
+    const editsBefore = await field.getAttribute('data-edits');
+
+    const refused = await executeTool(started.runId, 'empty-input', 'page_input', {
+      snapshotId: started.snapshot.snapshotId,
+      index: name.index,
+      text: '',
+    });
+    expect(refused.result.error).toBe('PAGE_ACTION_INVALID');
+    expect(
+      await shared.harness.evaluate(
+        (id) => window.pageActionHarness.getConfirmation(id),
+        started.runId
+      )
+    ).toBeNull();
+    await expect(field).toHaveValue('Ada');
+    expect(await field.getAttribute('data-edits')).toBe(editsBefore);
+  } finally {
+    await abortRun(shared.harness, started.runId);
+  }
+});
+
 test('a control changed after the snapshot is never reported as already satisfied', async () => {
   const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=prefilled-form');
   const target = await shared.context.newPage();

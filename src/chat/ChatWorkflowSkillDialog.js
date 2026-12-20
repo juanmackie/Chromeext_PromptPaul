@@ -29,7 +29,7 @@ function makeField(documentRef, tag, attributes = {}) {
  * @param {{name:string,description:string,instructions:string,tools:Array<string>}} options.draft
  * @param {string} options.permissionPreview
  * @param {(draft:object) => Promise<{success:boolean,error?:string,name?:string}>} options.onSave
- * @param {(draft:object, saved:object) => Promise<void>} [options.onRun] Called after a successful save.
+ * @param {(draft:object, saved:object, runInput:string) => Promise<void>} [options.onRun] Called after a successful save.
  * @returns {{close:Function,getDraft:Function,showError:Function}|null}
  */
 export function openWorkflowSkillDialog({ host, draft, permissionPreview, onSave, onRun } = {}) {
@@ -79,6 +79,19 @@ export function openWorkflowSkillDialog({ host, draft, permissionPreview, onSave
     })
   );
   instructionsInput.value = draft.instructions;
+
+  // Per-run text is deliberately separate from the saved instructions: the
+  // skill already carries its own instructions, so reusing them as the user
+  // message would send the same instruction twice. It is never persisted.
+  const runInput = addLabeled(
+    'Run input (optional, not saved)',
+    makeField(document, 'input', {
+      type: 'text',
+      'data-skill-run-input': 'true',
+      maxlength: String(MAX_WORKFLOW_INSTRUCTION_CHARS),
+      placeholder: 'Extra text for this run only',
+    })
+  );
 
   const permissions = makeField(document, 'div', {
     class: 'workflow-skill-permissions',
@@ -166,7 +179,7 @@ export function openWorkflowSkillDialog({ host, draft, permissionPreview, onSave
         return;
       }
       close();
-      if (runAfter) await onRun?.(current, result);
+      if (runAfter) await onRun?.(current, result, String(runInput.value || '').trim());
     } catch (error) {
       showError(error?.message || 'The skill could not be saved.');
     } finally {

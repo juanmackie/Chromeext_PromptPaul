@@ -454,7 +454,8 @@ export function buildEffectivePromptRequest({
     !hasStatus &&
     materialBase.length === 1 &&
     allocation.entries.length === 1 &&
-    allocation.entries[0].text === materialBase[0].text;
+    !allocation.entries[0].truncated &&
+    !allocation.entries[0].omitted;
   if (stayedSingle) {
     return typeof promptRequest === 'string' ? promptRequest : { ...request };
   }

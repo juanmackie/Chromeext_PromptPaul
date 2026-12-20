@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   CODEX_MODELS_ENDPOINT,
   deriveModelsEndpoint,
@@ -135,6 +135,36 @@ describe('model discovery', () => {
           }),
       })
     ).rejects.toThrow('Model discovery timed out.');
+  });
+
+  it('keeps the timeout through a stalled response body and cancels it', async () => {
+    vi.useFakeTimers();
+    try {
+      const promise = fetchAvailableModels({
+        profile: {
+          provider: 'api',
+          llmEndpoint: 'https://slow.example/v1/chat/completions',
+          apiKey: 'fixture-placeholder',
+        },
+        timeoutMs: 20,
+        fetchImpl: async () => ({
+          ok: true,
+          status: 200,
+          body: {
+            getReader: () => ({
+              // A body that ignores the abort must not outlive the timeout.
+              read: () => new Promise(() => {}),
+            }),
+          },
+        }),
+      });
+      const assertion = expect(promise).rejects.toThrow('Model discovery timed out.');
+      await vi.advanceTimersByTimeAsync(25);
+      await assertion;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('sends the Codex client version on the discovery request', async () => {

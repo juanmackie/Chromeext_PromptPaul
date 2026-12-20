@@ -5,12 +5,13 @@
  * @module chatSetupGuide.test
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   SETUP_PATHS,
   buildPageSuggestions,
   describeConnection,
   formatVerificationResult,
+  initChatSetupGuide,
   normalizeTabSummary,
   providerLabel,
 } from '../src/chat/ChatSetupGuide.js';
@@ -126,5 +127,216 @@ describe('connection descriptions and verification', () => {
       ok: false,
       message: 'Connection check failed: HTTP 401.',
     });
+  });
+});
+
+function makeElement(tag = 'div') {
+  return {
+    tagName: String(tag).toUpperCase(),
+    children: [],
+    attributes: {},
+    listeners: {},
+    className: '',
+    textContent: '',
+    hidden: false,
+    disabled: false,
+    dataset: {},
+    appendChild(child) {
+      this.children.push(child);
+      return child;
+    },
+    append(...children) {
+      this.children.push(...children);
+    },
+    replaceChildren() {
+      this.children = [];
+    },
+    setAttribute(name, value) {
+      this.attributes[name] = String(value);
+    },
+    addEventListener(type, listener) {
+      (this.listeners[type] ||= []).push(listener);
+    },
+    querySelector() {
+      return null;
+    },
+  };
+}
+
+function makeStorage(initial) {
+  const state = {
+    data: { ...initial },
+    listener: null,
+  };
+  return {
+    state,
+    get(keys, callback) {
+      const result = {};
+      for (const key of keys) if (key in state.data) result[key] = state.data[key];
+      callback(result);
+    },
+    onChanged: {
+      addListener(listener) {
+        state.listener = listener;
+      },
+    },
+    emitChange() {
+      state.listener?.({ profiles: {} }, 'local');
+    },
+  };
+}
+
+const makeTabs = () => ({
+  query(_query, callback) {
+    callback([{ url: 'https://example.test/page', title: 'Example page' }]);
+  },
+  onActivated: { addListener() {} },
+  onUpdated: { addListener() {} },
+});
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const setupProfile = {
+  id: 'profile-1',
+  provider: 'api',
+  llmEndpoint: 'https://one.test/v1/chat/completions',
+  apiKey: 'fixture-key-one',
+  modelName: 'fixture-model-one',
+};
+
+describe('setup verification ordering', () => {
+  let originalDocument;
+
+  beforeEach(() => {
+    originalDocument = globalThis.document;
+    globalThis.document = { createElement: (tag) => makeElement(tag) };
+  });
+
+  afterEach(() => {
+    globalThis.document = originalDocument;
+  });
+
+  async function initGuide(storage, sendMessage) {
+    const guide = initChatSetupGuide({
+      container: makeElement(),
+      toggleButton: makeElement(),
+      storage,
+      tabs: makeTabs(),
+      sendMessage,
+    });
+    await flush();
+    return guide;
+  }
+
+  it('discards an in-flight check after a same-id model, endpoint, or credential edit', async () => {
+    const storage = makeStorage({
+      profiles: [setupProfile],
+      lastSelectedProfileId: setupProfile.id,
+    });
+    const holder = {};
+    const guide = await initGuide(
+      storage,
+      () => new Promise((resolve) => (holder.resolve = resolve))
+    );
+
+    const pending = guide.verify();
+    expect(guide.getState().verification.state).toBe('checking');
+
+    storage.state.data.profiles = [
+      {
+        ...setupProfile,
+        modelName: 'fixture-model-two',
+        llmEndpoint: 'https://two.test/v1/chat/completions',
+        apiKey: 'fixture-key-two',
+      },
+    ];
+    await guide.refresh();
+    expect(guide.getState().verification).toEqual({
+      profileId: '',
+      state: 'idle',
+      message: '',
+    });
+
+    holder.resolve({
+      success: true,
+      result: {
+        connected: true,
+        provider: 'api',
+        modelName: 'fixture-model-one',
+        endpointHost: 'one.test',
+      },
+    });
+    await pending;
+
+    expect(guide.getState().verification.state).toBe('idle');
+    expect(JSON.stringify(guide.getState())).not.toContain('fixture-key');
+    expect(JSON.stringify(guide.getState())).not.toContain('fixture-model-one');
+  });
+
+  it('discards an in-flight check after switching to a different profile', async () => {
+    const storage = makeStorage({
+      profiles: [
+        setupProfile,
+        { ...setupProfile, id: 'profile-2', name: 'Second', modelName: 'fixture-model-two' },
+      ],
+      lastSelectedProfileId: setupProfile.id,
+    });
+    const holder = {};
+    const guide = await initGuide(
+      storage,
+      () => new Promise((resolve) => (holder.resolve = resolve))
+    );
+
+    const pending = guide.verify();
+    storage.state.data.lastSelectedProfileId = 'profile-2';
+    await guide.refresh();
+    expect(guide.getState().profile.modelName).toBe('fixture-model-two');
+
+    holder.resolve({
+      success: true,
+      result: {
+        connected: true,
+        provider: 'api',
+        modelName: 'fixture-model-one',
+        endpointHost: 'one.test',
+      },
+    });
+    await pending;
+
+    expect(guide.getState().verification).toEqual({
+      profileId: '',
+      state: 'idle',
+      message: '',
+    });
+  });
+
+  it('keeps a finished result across unrelated refreshes and shows the current one', async () => {
+    const storage = makeStorage({
+      profiles: [setupProfile],
+      lastSelectedProfileId: setupProfile.id,
+    });
+    const guide = await initGuide(storage, async () => ({
+      success: true,
+      result: {
+        connected: true,
+        provider: 'api',
+        modelName: 'fixture-model-one',
+        endpointHost: 'one.test',
+      },
+    }));
+
+    await guide.verify();
+    expect(guide.getState().verification).toMatchObject({
+      profileId: setupProfile.id,
+      state: 'ok',
+    });
+
+    // A tab/title refresh re-reads the same profile and must not clear it.
+    await guide.refresh();
+    expect(guide.getState().verification.state).toBe('ok');
+
+    storage.state.data.profiles = [{ ...setupProfile, modelName: 'fixture-model-two' }];
+    await guide.refresh();
+    expect(guide.getState().verification.state).toBe('idle');
   });
 });

@@ -163,6 +163,23 @@ describe('buildEffectivePromptRequest', () => {
     expect(buildEffectivePromptRequest({ promptRequest: request })).toEqual(request);
   });
 
+  it('keeps one fitting source byte-identical, including CRLF and edge whitespace', () => {
+    const text = '  first line\r\nsecond line\r\n\r\n\r\n\r\nfifth line  ';
+    const request = {
+      instruction: 'summarize',
+      context: {
+        type: 'page_content',
+        text,
+        metadata: { title: 'Page', url: 'https://example.com/page?secret=1' },
+      },
+    };
+    const effective = buildEffectivePromptRequest({ promptRequest: request });
+    expect(effective.context.text).toBe(text);
+    expect(effective.contexts).toBeUndefined();
+    expect(effective.contextStatus).toBeUndefined();
+    expect(effective.contextSources).toBeUndefined();
+  });
+
   it('merges an explicit pin beside the base context without duplicating it', () => {
     const request = { instruction: 'compare', context: page };
     const effective = buildEffectivePromptRequest({

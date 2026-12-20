@@ -215,6 +215,64 @@ test('skill feedback is visible and Improve Instruction stays background-routed'
   await expect(options.locator('#instructionContent')).toHaveValue('');
 });
 
+test('refuses a new skill at the cap or against a built-in name, and updates in place', async () => {
+  test.setTimeout(120_000);
+  const count = 500;
+  await shared.harness.evaluate(
+    (limit) =>
+      new Promise((resolve) => {
+        const customSkills = Array.from({ length: limit }, (_, index) => ({
+          name: `seed-${index}`,
+          skillMd: `---\nname: seed-${index}\ndescription: Seed skill ${index}\n---\n\nSeed body ${index}.`,
+          lastUpdated: '2026-01-01T00:00:00.000Z',
+        }));
+        chrome.storage.local.set({ customSkills }, resolve);
+      }),
+    count
+  );
+  const options = await openOptions();
+  await options.locator('[data-bs-target="#skillsCollapse"]').click();
+  await expect(
+    options.locator('#skillsTable tbody tr').filter({ hasText: 'seed-0' }).first()
+  ).toBeVisible({ timeout: 60_000 });
+
+  const readStored = () =>
+    shared.harness.evaluate(() =>
+      chrome.storage.local.get(['customSkills']).then(({ customSkills = [] }) => customSkills)
+    );
+
+  // A new record at the cap is refused before the write, not silently sliced off.
+  await options.fill('#skillName', 'overflow-probe');
+  await options.fill('#skillDescription', 'Overflow probe');
+  await options.fill('#skillContent', 'Should not be stored.');
+  await options.locator('#saveSkill').click();
+  await expect(options.locator('.ext-toast.error', { hasText: 'full (500)' })).toBeVisible();
+  const atCap = await readStored();
+  expect(atCap).toHaveLength(count);
+  expect(atCap.some((skill) => skill.name === 'overflow-probe')).toBe(false);
+
+  // A new record cannot shadow a built-in identity, exact or normalized.
+  await options.fill('#skillName', 'humanizer');
+  await options.locator('#saveSkill').click();
+  await expect(
+    options.locator('.ext-toast.error', { hasText: "built-in skill 'humanizer'" })
+  ).toBeVisible();
+  expect(await readStored()).toHaveLength(count);
+
+  // An existing record still updates at the cap and every other record stays.
+  const seedRow = options.locator('#skillsTable tbody tr').filter({ hasText: 'seed-0' }).first();
+  await seedRow.locator('.edit-skill-btn').click();
+  await expect(options.locator('#skillName')).toHaveValue('seed-0');
+  await expect(options.locator('#skillName')).toBeDisabled();
+  await options.fill('#skillContent', 'Updated seed body.');
+  await options.locator('#saveSkill').click();
+  await expect(options.locator('.ext-toast.success', { hasText: 'Skill updated.' })).toBeVisible();
+  const updated = await readStored();
+  expect(updated).toHaveLength(count);
+  expect(updated.find((skill) => skill.name === 'seed-0').skillMd).toContain('Updated seed body.');
+  expect(updated.some((skill) => skill.name === 'seed-499')).toBe(true);
+});
+
 test('follows the system theme when System is selected', async () => {
   const options = await openOptions();
   await options.emulateMedia({ colorScheme: 'dark' });

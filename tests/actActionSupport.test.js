@@ -60,6 +60,15 @@ describe('already satisfied page actions', () => {
     ).toBe(true);
   });
 
+  it('never treats an empty input or value as an already-satisfied no-op', () => {
+    expect(isAlreadySatisfiedPageAction('page_input', { text: '' }, target({ value: '' }))).toBe(
+      false
+    );
+    expect(
+      isAlreadySatisfiedPageAction('page_set_value', { value: '' }, target({ value: '' }))
+    ).toBe(false);
+  });
+
   it('never skips submit, append, sensitive, changed, or oversized values', () => {
     expect(
       isAlreadySatisfiedPageAction('page_input', { text: 'Ada', submit: true }, target())

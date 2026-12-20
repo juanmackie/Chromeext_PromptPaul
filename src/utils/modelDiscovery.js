@@ -226,6 +226,36 @@ function createCodexModelHeaders(auth, clientVersion = DEFAULT_CODEX_CLIENT_VERS
 }
 
 /**
+ * Read a bounded response body while the discovery timeout can still abort it.
+ * A stalled body settles on abort instead of outliving the request timer, and
+ * the stream is cancelled when the signal fires.
+ * @param {object} response
+ * @param {number} maxBytes
+ * @param {AbortSignal|null} signal
+ * @returns {Promise<string>}
+ */
+async function readBoundedBody(response, maxBytes, signal) {
+  const abortError = () => {
+    const error = new Error('The model discovery request was aborted.');
+    error.name = 'AbortError';
+    return error;
+  };
+  if (signal?.aborted) throw abortError();
+  const read = readBoundedResponseText(response, maxBytes);
+  if (!signal) return read;
+  let onAbort;
+  const aborted = new Promise((_resolve, reject) => {
+    onAbort = () => reject(abortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([read, aborted]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+/**
  * Fetch and normalize the models visible to a profile.
  * @param {object} params - Discovery options.
  * @param {object} params.profile - Stored profile record.
@@ -259,9 +289,9 @@ export async function fetchAvailableModels({
     controller && Number(timeoutMs) > 0
       ? setTimeout(() => controller.abort(), Math.min(60_000, Number(timeoutMs)))
       : null;
-  let response;
+  let raw;
   try {
-    response = await fetchImpl(endpoint, {
+    const response = await fetchImpl(endpoint, {
       method: 'GET',
       headers:
         provider === 'codex'
@@ -269,6 +299,10 @@ export async function fetchAvailableModels({
           : { Authorization: `Bearer ${profile.apiKey}` },
       ...(controller ? { signal: controller.signal } : {}),
     });
+    if (!response.ok) {
+      throw new Error(`Model discovery failed with HTTP ${response.status}.`);
+    }
+    raw = await readBoundedBody(response, MAX_MODELS_RESPONSE_BYTES, controller?.signal || null);
   } catch (error) {
     if (error?.name === 'AbortError') {
       throw new Error('Model discovery timed out.', { cause: error });
@@ -277,10 +311,6 @@ export async function fetchAvailableModels({
   } finally {
     if (timer) clearTimeout(timer);
   }
-  if (!response.ok) {
-    throw new Error(`Model discovery failed with HTTP ${response.status}.`);
-  }
-  const raw = await readBoundedResponseText(response, MAX_MODELS_RESPONSE_BYTES);
   let payload;
   try {
     payload = JSON.parse(raw);

@@ -382,8 +382,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         return response;
       },
-      onRun: async (current, saved) => {
-        await makeApiCall({ instruction: current.instructions }, 'auto', saved.name);
+      onRun: async (current, saved, runInput) => {
+        await makeApiCall({ instruction: runInput }, 'auto', saved.name);
       },
     });
   }

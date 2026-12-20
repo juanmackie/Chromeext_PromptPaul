@@ -187,6 +187,38 @@ function readProfiles(storage) {
   });
 }
 
+/**
+ * Stable, non-reversible identity for the connection a verification checked.
+ * Includes the credential so a same-id edit invalidates an old result, but
+ * returns only a digest: the key itself is never rendered or exposed.
+ * @param {object|null} profile
+ * @returns {string}
+ */
+function profileConnectionKey(profile) {
+  if (!profile || typeof profile !== 'object') return '';
+  const fields = [
+    profile.provider,
+    profile.llmEndpoint,
+    profile.hermesEndpoint,
+    profile.hermesProfile,
+    profile.modelName,
+    profile.apiKey,
+    profile.reasoningLevel,
+    profile.systemPrompt,
+  ];
+  let hash = 2166136261;
+  for (const field of fields) {
+    const text = String(field ?? '');
+    for (let index = 0; index < text.length; index += 1) {
+      hash ^= text.charCodeAt(index);
+      hash = Math.imul(hash, 16777619);
+    }
+    hash ^= 0x1f;
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${String(profile.id || '')}:${(hash >>> 0).toString(16)}`;
+}
+
 function queryActiveTab(tabs) {
   return new Promise((resolve) => {
     if (!tabs?.query) {
@@ -261,6 +293,11 @@ export function initChatSetupGuide({
   let usableProfile = null;
   let tabSummary = null;
   let verification = { profileId: '', state: 'idle', message: '' };
+  // Connection identity behind the displayed verification. Kept outside the
+  // public state so a credential edit can invalidate a result without the
+  // credential (or a reversible encoding of it) ever reaching the UI.
+  let verificationKey = '';
+  let verificationSequence = 0;
   let requestedNote = '';
   let refreshSequence = 0;
 
@@ -384,9 +421,17 @@ export function initChatSetupGuide({
   async function verify() {
     if (!usableProfile || verification.state === 'checking') return;
     const profileId = String(usableProfile.id || '');
+    const profileKey = profileConnectionKey(usableProfile);
+    const sequence = ++verificationSequence;
     verification = { profileId, state: 'checking', message: '' };
+    verificationKey = profileKey;
     rerender();
     const response = await sendMessage({ action: 'verifyProfileConnection', profileId });
+    // A newer check, a profile switch, or an edit to the same profile's model,
+    // endpoint, or credential supersedes this answer.
+    if (sequence !== verificationSequence) return;
+    if (!usableProfile || String(usableProfile.id || '') !== profileId) return;
+    if (profileConnectionKey(usableProfile) !== profileKey) return;
     const formatted = formatVerificationResult(response);
     verification = {
       profileId,
@@ -412,6 +457,13 @@ export function initChatSetupGuide({
     const nextProfileId = String(profile?.id || '');
     if (usableProfile?.id !== nextProfileId || !usableProfile || !profile) {
       verification = { profileId: '', state: 'idle', message: '' };
+      verificationKey = '';
+    } else if (verificationKey && verificationKey !== profileConnectionKey(profile)) {
+      // Same profile id, edited connection: discard the old result and any
+      // in-flight check rather than showing it for the new settings.
+      verification = { profileId: '', state: 'idle', message: '' };
+      verificationKey = '';
+      verificationSequence += 1;
     }
     usableProfile = profile;
     tabSummary = normalizeTabSummary(activeTab);
