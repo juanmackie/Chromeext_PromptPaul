@@ -170,4 +170,37 @@ describe('recordActOutcomeResult', () => {
     expect(pageActions.lastBlockReason).toBeNull();
     expect(pageActions.confirmationTimedOut).toBe(false);
   });
+
+  it('classifies loop and stall guards as loop_detected until fresh evidence', () => {
+    for (const code of [
+      'PAGE_ACTION_NO_PROGRESS',
+      'PAGE_ACTION_REPEATED_QUERY',
+      'PAGE_ACTION_SEARCH_WITHOUT_OPEN',
+      'PAGE_SCROLL_NO_PROGRESS',
+      'PAGE_SCROLL_STALLED',
+    ]) {
+      const pageActions = {};
+      recordActOutcomeResult(pageActions, { error: code });
+      expect(pageActions.lastBlockReason).toBe('loop_detected');
+      recordActOutcomeResult(pageActions, { snapshot: { snapshotId: 'fresh' } });
+      expect(pageActions.lastBlockReason).toBeNull();
+    }
+  });
+
+  it('reports a blocked loop outcome that clears after a fresh inspection', () => {
+    const pageActions = {
+      enabled: true,
+      snapshot: snapshot(),
+      lastBlockReason: 'loop_detected',
+    };
+    expect(deriveActOutcome({ pageActions }, 'complete')).toEqual({
+      status: 'failed',
+      reason: 'loop_detected',
+    });
+    recordActOutcomeResult(pageActions, { snapshot: { snapshotId: 'fresh' } });
+    expect(deriveActOutcome({ pageActions }, 'complete')).toEqual({
+      status: 'done',
+      reason: null,
+    });
+  });
 });

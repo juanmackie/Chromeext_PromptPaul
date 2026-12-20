@@ -230,6 +230,10 @@ export function updatePageTaskProgress(chatArea, event = {}, runId = '', handler
     outcome.className = 'page-task-progress-outcome';
     card.appendChild(outcome);
 
+    const workSummary = document.createElement('p');
+    workSummary.className = 'page-task-progress-work-summary';
+    card.appendChild(workSummary);
+
     const steps = document.createElement('ol');
     steps.className = 'page-task-progress-steps';
     steps.setAttribute('aria-label', 'Planner steps');
@@ -254,6 +258,7 @@ export function updatePageTaskProgress(chatArea, event = {}, runId = '', handler
   const changeTaskButton = card.querySelector('.page-task-progress-change-task');
   const receipt = card.querySelector('.page-task-progress-receipt');
   const outcome = card.querySelector('.page-task-progress-outcome');
+  const workSummary = card.querySelector('.page-task-progress-work-summary');
   const steps = card.querySelector('.page-task-progress-steps');
   const historyList = card.querySelector('.page-task-progress-history .page-action-activity-list');
 
@@ -390,6 +395,33 @@ export function updatePageTaskProgress(chatArea, event = {}, runId = '', handler
     outcome.hidden = false;
   } else if (outcome && outcome.childElementCount === 0) {
     outcome.hidden = true;
+  }
+
+  // Explicit completed versus remaining work summary. Labels come from the
+  // bounded planner event; never invent a plan for runs without one.
+  if (workSummary) {
+    if (event.hasPlanner && Array.isArray(event.steps) && event.steps.length > 0) {
+      const compact = (list, limit = 3) => {
+        const labels = list.map((step) => String(step.label || '').trim()).filter(Boolean);
+        const shown = labels.slice(0, limit).join('; ');
+        return labels.length > limit ? `${shown} (+${labels.length - limit} more)` : shown;
+      };
+      const completed = event.steps.filter((step) => step.status === 'completed');
+      const remaining = event.steps.filter(
+        (step) => step.status === 'pending' || step.status === 'current'
+      );
+      const blocked = event.steps.filter((step) => step.status === 'blocked');
+      const parts = [
+        `Completed ${completed.length}/${event.steps.length}${completed.length ? `: ${compact(completed)}` : ''}`,
+        `Remaining ${remaining.length ? `${remaining.length}: ${compact(remaining)}` : 'none'}`,
+      ];
+      if (blocked.length) parts.push(`Blocked/skipped ${blocked.length}: ${compact(blocked)}`);
+      workSummary.textContent = parts.join(' · ').slice(0, 500);
+      workSummary.hidden = false;
+    } else {
+      workSummary.textContent = '';
+      workSummary.hidden = true;
+    }
   }
 
   // Planner steps rendered only when a planner exists.

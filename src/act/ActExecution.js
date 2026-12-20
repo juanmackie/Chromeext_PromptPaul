@@ -6,6 +6,7 @@ import { ACT_ACTION_BUDGETS } from './ActLimits.js';
 import {
   buildPageActionReceipt,
   consumePageActionBudget,
+  isAlreadySatisfiedPageAction,
   refundPageActionBudget,
   requestPageActionConfirmation,
 } from './ActActionSupport.js';
@@ -1312,6 +1313,12 @@ export class ActExecutionMethods {
     if (actionTarget?.elementKey) args.elementKey = actionTarget.elementKey;
     run.pageActions.memory ||= createActWorkingMemory();
     const stableTargetKey = actionTarget ? makeActTargetKey(actionTarget) : '';
+    const scrollTargetContainer =
+      actionName === 'page_scroll' && args.containerIndex != null
+        ? run.pageActions.snapshot?.scrollContainers?.find(
+            (entry) => entry.index === args.containerIndex
+          )
+        : null;
     const scrollProgressKey =
       actionName === 'page_scroll'
         ? pageStateHash(
@@ -1324,6 +1331,7 @@ export class ActExecutionMethods {
                 windowX: run.pageActions.snapshot?.scroll?.x,
                 windowY: run.pageActions.snapshot?.scroll?.y,
                 containers: (run.pageActions.snapshot?.scrollContainers || []).map((entry) => ({
+                  key: entry.key ?? entry.index,
                   index: entry.index,
                   top: entry.top,
                   left: entry.left,
@@ -1331,20 +1339,15 @@ export class ActExecutionMethods {
               },
               target:
                 args.containerIndex != null
-                  ? `container:${args.containerIndex}`
+                  ? `container:${scrollTargetContainer?.key ?? scrollTargetContainer?.index ?? args.containerIndex}`
                   : args.index != null
                     ? `element:${stableTargetKey}`
                     : 'viewport',
               position:
                 args.containerIndex != null
-                  ? (() => {
-                      const container = run.pageActions.snapshot?.scrollContainers?.find(
-                        (entry) => entry.index === args.containerIndex
-                      );
-                      return ['left', 'right'].includes(args.direction)
-                        ? container?.left
-                        : container?.top;
-                    })()
+                  ? ['left', 'right'].includes(args.direction)
+                    ? scrollTargetContainer?.left
+                    : scrollTargetContainer?.top
                   : ['left', 'right'].includes(args.direction)
                     ? run.pageActions.snapshot?.scroll?.x
                     : run.pageActions.snapshot?.scroll?.y,
@@ -1545,6 +1548,10 @@ export class ActExecutionMethods {
           error: 'PAGE_ACTION_LOOP_DETECTED',
           message:
             'The same page mutation was blocked after repeated attempts without a visible state change. Call page_get_state or ask the user for clarification.',
+          actionReceipt: {
+            disposition: 'not_delivered',
+            evidence: { kind: 'loop_blocked' },
+          },
         },
       };
     }
@@ -1568,6 +1575,10 @@ export class ActExecutionMethods {
           error: 'PAGE_ACTION_NO_PROGRESS',
           message:
             'Three page mutations produced no page change and no verified result, so this one was blocked. Call page_get_state to inspect the page, try a different control, or ask the user for clarification.',
+          actionReceipt: {
+            disposition: 'not_delivered',
+            evidence: { kind: 'no_progress_blocked' },
+          },
         },
       };
     }
@@ -1694,6 +1705,48 @@ export class ActExecutionMethods {
       return dryRunResult;
     }
 
+    // Bind the run to the document the model first observes. If the active tab
+    // changed since the last snapshot, adopt the new document and never send a
+    // stale mutation. page_get_state is allowed to proceed so it can establish
+    // the fresh snapshot in the same tool turn. This runs before confirmation so
+    // a stale document never raises a redundant approval card.
+    if (run.pageActions.documentUrl) {
+      const documentStatus = await this._checkPageActionDocument(run);
+      if (documentStatus.unavailable) {
+        const error = new Error(this._pageActionConnectionErrorMessage());
+        error.code = 'PAGE_ACTION_NO_CONTENT_SCRIPT';
+        throw error;
+      }
+      if (documentStatus.changed) {
+        if (isPrivateDestinationBlocked(documentStatus.url, sourceUrlBeforeAction)) {
+          return this._blockPageActionPrivateDestination(run);
+        }
+        this._adoptPageActionDocument(run, documentStatus.url);
+        if (!isPageActionReadOnly(actionName)) {
+          return this._pageActionDocumentChangedResult(run, actionName);
+        }
+      }
+    }
+
+    // Already-satisfied mutations are a no-op: do not interrupt for approval and
+    // do not dispatch anything. The model gets a not_delivered receipt and can
+    // continue with the remaining steps.
+    if (isMutation && isAlreadySatisfiedPageAction(actionName, args, target)) {
+      return {
+        success: true,
+        result: {
+          alreadySatisfied: true,
+          pageChanged: false,
+          message:
+            'The current snapshot already shows this control with the requested value. No page action was dispatched and no approval was needed. Continue with the next step, or call page_get_state after other actions.',
+          actionReceipt: {
+            disposition: 'not_delivered',
+            evidence: { kind: 'already_satisfied' },
+          },
+        },
+      };
+    }
+
     let safeLinkNavigation = false;
     if (target?.href && policy.navigation === true) {
       try {
@@ -1737,28 +1790,6 @@ export class ActExecutionMethods {
             risk: policy.risk,
           },
         };
-      }
-    }
-
-    // Bind the run to the document the model first observes. If the active tab
-    // changed since the last snapshot, adopt the new document and never send a
-    // stale mutation. page_get_state is allowed to proceed so it can establish
-    // the fresh snapshot in the same tool turn.
-    if (run.pageActions.documentUrl) {
-      const documentStatus = await this._checkPageActionDocument(run);
-      if (documentStatus.unavailable) {
-        const error = new Error(this._pageActionConnectionErrorMessage());
-        error.code = 'PAGE_ACTION_NO_CONTENT_SCRIPT';
-        throw error;
-      }
-      if (documentStatus.changed) {
-        if (isPrivateDestinationBlocked(documentStatus.url, sourceUrlBeforeAction)) {
-          return this._blockPageActionPrivateDestination(run);
-        }
-        this._adoptPageActionDocument(run, documentStatus.url);
-        if (!isPageActionReadOnly(actionName)) {
-          return this._pageActionDocumentChangedResult(run, actionName);
-        }
       }
     }
 
