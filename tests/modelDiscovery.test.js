@@ -116,6 +116,27 @@ describe('model discovery', () => {
     expect(models[0].id).toBe('gpt-5.4-codex');
   });
 
+  it('aborts a slow model discovery request with an explicit timeout error', async () => {
+    await expect(
+      fetchAvailableModels({
+        profile: {
+          provider: 'api',
+          llmEndpoint: 'https://slow.example/v1/chat/completions',
+          apiKey: 'fixture-placeholder',
+        },
+        timeoutMs: 20,
+        fetchImpl: (_url, options) =>
+          new Promise((_resolve, reject) => {
+            options.signal?.addEventListener('abort', () => {
+              const error = new Error('aborted');
+              error.name = 'AbortError';
+              reject(error);
+            });
+          }),
+      })
+    ).rejects.toThrow('Model discovery timed out.');
+  });
+
   it('sends the Codex client version on the discovery request', async () => {
     let request;
     await fetchAvailableModels({

@@ -80,6 +80,8 @@ let markNotchTrackerClean = null;
 let refreshSetupStatus = null;
 let pendingDefaultApiKey = null;
 let connectionStatusDirty = false;
+let setupDeepLinkApplied = false;
+let requestedSetupProvider = '';
 let codexLoginPollTimer = null;
 let modelLoadSequence = 0;
 const modelMetadataByProfile = new Map();
@@ -497,7 +499,7 @@ function updateProfileSummary(profile) {
   }
 }
 
-function requestNewProfile(defaultName = 'New connection') {
+function requestNewProfile(defaultName = 'New connection', defaultProvider = 'api') {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'profile-name-dialog-overlay';
@@ -522,6 +524,9 @@ function requestNewProfile(defaultName = 'New connection') {
     const providerInput = dialog.querySelector('#newProfileProviderInput');
     const confirm = dialog.querySelector('.profile-name-confirm');
     const cancel = dialog.querySelector('.profile-name-cancel');
+    if (providerInput && ['api', 'codex', 'hermes'].includes(defaultProvider)) {
+      providerInput.value = defaultProvider;
+    }
 
     const finish = (value) => {
       overlay.remove();
@@ -1087,6 +1092,51 @@ function loadOptions() {
 
     populateProfileDropdown(profiles, lastSelectedProfileId);
     loadProfileSettings(lastSelectedProfileId); // Load settings for the last selected or default profile
+    if (!setupDeepLinkApplied && window.location.search) {
+      setTimeout(applySetupDeepLink, 0);
+    }
+  });
+}
+
+/**
+ * Open the Connection section for an explicit side-panel setup choice. An
+ * existing profile for the provider is selected; otherwise the existing new
+ * profile flow opens with the provider preselected. No credential is read or
+ * generated, and nothing is saved until the user completes the form.
+ */
+function applySetupDeepLink() {
+  if (setupDeepLinkApplied) return;
+  const provider = new URLSearchParams(window.location.search).get('setup');
+  if (!['api', 'codex', 'hermes'].includes(provider)) return;
+  setupDeepLinkApplied = true;
+  document.getElementById('connection')?.scrollIntoView({ block: 'start' });
+  chrome.storage.local.get(['profiles', 'lastSelectedProfileId'], (result) => {
+    const profiles = result.profiles || [];
+    const lastSelectedProfileId = result.lastSelectedProfileId || 'default';
+    const existing =
+      profiles.find((profile) => profile.provider === provider) ||
+      (provider === 'api' ? profiles.find((profile) => profile.id === 'default') : null);
+    if (existing) {
+      chrome.storage.local.set({ lastSelectedProfileId: existing.id }, () => {
+        const select = document.getElementById('profileSelect');
+        if (select) {
+          select.value = existing.id;
+          select.dispatchEvent(new Event('change'));
+        }
+        showStatus(
+          `Opened ${providerLabel(provider)} connection. Complete the fields, then save.`,
+          false,
+          true
+        );
+      });
+      return;
+    }
+    requestedSetupProvider = provider;
+    const select = document.getElementById('profileSelect');
+    if (!select) return;
+    select.dataset.cloneFromProfileId = lastSelectedProfileId;
+    select.value = 'add_new_profile';
+    select.dispatchEvent(new Event('change'));
   });
 }
 
@@ -1694,6 +1744,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const profileSelectElement = document.getElementById('profileSelect');
   if (addProfileButton && profileSelectElement) {
     addProfileButton.addEventListener('click', () => {
+      requestedSetupProvider = '';
       profileSelectElement.dataset.cloneFromProfileId = profileSelectElement.value;
       profileSelectElement.value = 'add_new_profile';
       profileSelectElement.dispatchEvent(new Event('change'));
@@ -1706,7 +1757,11 @@ document.addEventListener('DOMContentLoaded', () => {
       syncDeleteProfileButtonState(selectedProfileId);
 
       if (selectedProfileId === 'add_new_profile') {
-        const newProfileChoice = await requestNewProfile();
+        const newProfileChoice = await requestNewProfile(
+          'New connection',
+          requestedSetupProvider || 'api'
+        );
+        requestedSetupProvider = '';
         if (newProfileChoice?.name && newProfileChoice.name.trim() !== '') {
           chrome.storage.local.get(['profiles', 'lastSelectedProfileId'], (result) => {
             let profiles = result.profiles || [];

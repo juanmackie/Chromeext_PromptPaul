@@ -88,7 +88,11 @@ export function handlePanelMessage(request, sender, dependencies) {
     if (!extensionPageSender) {
       return rejectUnauthorizedMessage(sendResponse, 'Options must be opened by Prompt Paul.');
     }
-    chrome.tabs.create({ url: chrome.runtime.getURL('options.html') });
+    const setup = ['api', 'codex', 'hermes'].includes(request.setup) ? request.setup : '';
+    const url = chrome.runtime.getURL(
+      setup ? `options.html?setup=${setup}#connection` : 'options.html'
+    );
+    chrome.tabs.create({ url });
     sendResponse({ success: true });
     return true;
   }

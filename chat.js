@@ -54,6 +54,12 @@ import { extractPdfText } from './src/utils/pdfExtractor.js';
 import { friendlyRuntimeErrorMessage } from './src/utils/runtimeErrors.js';
 import { RUN_STATES, setRunState } from './src/utils/runState.js';
 import { chatComposer } from './src/chat/ChatComposer.js';
+import { initChatSetupGuide } from './src/chat/ChatSetupGuide.js';
+import {
+  createSubmissionDraft,
+  planDraftRestoration,
+  shouldClearSubmittedInput,
+} from './src/chat/ChatDraftPreservation.js';
 import { SandboxHost, SANDBOX_ACTION } from './src/sandbox/index.js';
 import { renderMarkdown } from './src/utils/domSanitizer.js';
 import {
@@ -979,6 +985,9 @@ document.addEventListener('DOMContentLoaded', () => {
   // repeat an action that already ran, and one scalar id forgot A once B came.
   const processedPanelActions = new PanelActionTracker();
   let isResponseInFlight = false;
+  let submissionInFlight = false;
+  let setupGuide = null;
+  const submittedDrafts = new Map();
   let conversationControls = null;
   // Terminal Act outcome facts from the latest page_task_progress event, used by
   // the composer's recovery row so a generic Retry never blindly replays an Act
@@ -1443,13 +1452,13 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // Shared failure cleanup for both run entry points.
-  function handleRunFailure(error, source) {
+  function handleRunFailure(error, source, draft = null) {
     console.error(`${source} Error:`, error);
     chatUI.clearProgressiveAnswer(streamState.getCurrentStreamingMessageDiv());
     chatUI.addMessage('System', 'Error: ' + friendlyRuntimeErrorMessage(error));
     resetRunUi(RUN_STATES.ERROR);
+    if (draft) restoreDraftRecord(draft);
     userInput.focus();
-    clearCurrentMediaData();
     streamState.clearStreamingElements();
     streamState.clearStreamedText();
     streamState.appendStreamedText('');
@@ -1487,6 +1496,72 @@ document.addEventListener('DOMContentLoaded', () => {
     syncChatAreaHeight();
   }
 
+  function releaseDraftPreviewUrl(draft) {
+    const previewUrl = draft?.mediaData?.previewUrl;
+    if (!previewUrl || !String(previewUrl).startsWith('blob:')) return;
+    if (currentAttachmentPreviewUrl === previewUrl) currentAttachmentPreviewUrl = null;
+    try {
+      URL.revokeObjectURL(previewUrl);
+    } catch (_) {
+      // The URL is already released.
+    }
+  }
+
+  function restoreDraftRecord(draft) {
+    if (!draft) return null;
+    const plan = planDraftRestoration({
+      draft,
+      currentInputValue: userInput?.value || '',
+      currentMedia: streamState.getMediaData(),
+      currentDocument: composer?.getPendingDocument?.() || null,
+    });
+    if (plan.restoreInput) {
+      userInput.value = draft.text;
+      userInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    if (plan.restoreMedia) setCurrentMediaData(draft.mediaData);
+    if (plan.restoreDocument) composer?.setPendingDocument?.(draft.document);
+    syncChatAreaHeight();
+    return plan;
+  }
+
+  function commitSubmittedDraft(runId, draft) {
+    if (!draft) return;
+    const entry = { ...draft, runId };
+    if (draft.text && shouldClearSubmittedInput(userInput?.value || '', draft.text)) {
+      userInput.value = '';
+      userInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    if (draft.mediaData && streamState.getMediaData() === draft.mediaData) {
+      // Keep the object URL alive until the run settles so a failure can
+      // restore the exact attachment without a broken preview.
+      streamState.clearMediaData();
+      chatUI.clearAttachmentPreview();
+      syncChatAreaHeight();
+    }
+    if (draft.document && composer?.getPendingDocument?.() === draft.document) {
+      composer.beginDocumentSend();
+    }
+    if (runId) {
+      submittedDrafts.set(runId, entry);
+      while (submittedDrafts.size > 8) {
+        submittedDrafts.delete(submittedDrafts.keys().next().value);
+      }
+    }
+  }
+
+  function finalizeSubmittedDraft(runId, outcome) {
+    const draft = submittedDrafts.get(runId);
+    if (!draft) return;
+    submittedDrafts.delete(runId);
+    if (outcome === 'error') {
+      const plan = restoreDraftRecord(draft);
+      if (!plan?.restoreMedia) releaseDraftPreviewUrl(draft);
+      return;
+    }
+    releaseDraftPreviewUrl(draft);
+  }
+
   function handleAttachmentRemove() {
     clearCurrentMediaData();
     loadingManager.showToast('Pasted image attachment removed', 'info');
@@ -1494,7 +1569,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function setCurrentMediaData(data) {
     composer?.clearAnswerFollowup?.();
-    revokeAttachmentPreviewUrl();
+    if (!data?.previewUrl || data.previewUrl !== currentAttachmentPreviewUrl) {
+      revokeAttachmentPreviewUrl();
+    }
     streamState.setMediaData(data);
     currentAttachmentPreviewUrl = data?.previewUrl || null;
 
@@ -1813,6 +1890,16 @@ document.addEventListener('DOMContentLoaded', () => {
         userInput.focus();
       },
       onDetachPage: () => detachPageContext(),
+    },
+  });
+
+  setupGuide = initChatSetupGuide({
+    container: document.getElementById('setup-guide'),
+    toggleButton: document.getElementById('setup-guide-toggle'),
+    onSuggestion: (suggestion) => {
+      if (suggestion.id === 'page-summarize') return runStarterPageSummary();
+      if (suggestion.id === 'ask-page') return runStarterAskPage();
+      if (suggestion.id === 'act-page') return toggleActStarter();
     },
   });
 
@@ -2840,6 +2927,7 @@ document.addEventListener('DOMContentLoaded', () => {
               });
             }
             resetRunUi(RUN_STATES.COMPLETE);
+            finalizeSubmittedDraft(runId, 'complete');
 
             // Reset run state so the next message isn't rejected as "in progress".
             // Without clearing the run id, isResponseBusy() stays true forever.
@@ -2863,6 +2951,7 @@ document.addEventListener('DOMContentLoaded', () => {
               chatUI.addMessage('System', 'Response stopped');
             }
             resetRunUi(RUN_STATES.STOPPED);
+            finalizeSubmittedDraft(runId, 'aborted');
 
             // Reset streaming variables
             streamState.clearStreamingElements();
@@ -2884,6 +2973,7 @@ document.addEventListener('DOMContentLoaded', () => {
               chatUI.addMessage('System', `❌ Error: ${event.error}`);
             }
             resetRunUi(RUN_STATES.ERROR);
+            finalizeSubmittedDraft(runId, 'error');
             userInput.focus();
 
             // Reset streaming variables
@@ -2922,6 +3012,8 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     },
     clearLocal: () => {
+      for (const draft of submittedDrafts.values()) releaseDraftPreviewUrl(draft);
+      submittedDrafts.clear();
       chatUI.clearChat();
       composer.clearAnswerFollowup();
       composer.clearActCorrection();
@@ -3064,8 +3156,17 @@ document.addEventListener('DOMContentLoaded', () => {
         // begin/finish/cancel lifecycle: it is spent on terminal success and
         // retained on failure or stop.
         const pendingDoc = composer.getPendingDocument();
-        makeApiCallWithMedia(buildMediaPromptRequest(plan.instruction, pendingDoc), plan.mediaData);
-        if (pendingDoc) composer.beginDocumentSend();
+        const draft = createSubmissionDraft({
+          mediaData: streamState.getMediaData(),
+          document: pendingDoc,
+        });
+        void makeApiCallWithMedia(
+          buildMediaPromptRequest(plan.instruction, pendingDoc),
+          plan.mediaData,
+          'auto',
+          null,
+          draft
+        );
       }
     } catch (err) {
       console.error('Drop handler error:', err);
@@ -3079,18 +3180,28 @@ document.addEventListener('DOMContentLoaded', () => {
    * @param {Object} mediaData - The media data object containing base64, mimeType, etc.
    * @param {string} [tool_choice='auto'] - The tool choice strategy ('none', 'auto', or specific tool name).
    * @param {string|null} [requestedSkill=null] - Name of skill to preload via orchestrator.
-   * @returns {Promise<void>}
+   * @param {Object|null} [submittedDraft=null] - Composer draft captured by the caller.
+   * @returns {Promise<boolean>} True when the background accepted the run.
    */
   async function makeApiCallWithMedia(
     promptRequest,
     mediaData,
     tool_choice = 'auto',
-    requestedSkill = null
+    requestedSkill = null,
+    submittedDraft = null
   ) {
-    await runWithResponseGuard(async () => {
+    const outcome = await runWithResponseGuard(async () => {
+      const draft =
+        submittedDraft ||
+        createSubmissionDraft({ mediaData, document: composer?.getPendingDocument?.() || null });
+      let acceptedRunId = null;
+      let ownerToken = '';
+      let addedUserDiv = null;
+      let addedUserHistory = null;
+      let addedBubble = null;
+      let runUiStarted = false;
       try {
         if (composer?.getActCorrection?.()) composer.clearActCorrection();
-        clearCurrentMediaData();
         const config = await getApiConfigCached();
         setEffectiveProfile(null);
         const userMessage = composeUserPrompt(promptRequest);
@@ -3099,33 +3210,6 @@ document.addEventListener('DOMContentLoaded', () => {
           tool_choice === undefined || tool_choice === null || tool_choice === ''
             ? 'auto'
             : tool_choice;
-
-        if (userMessage) {
-          chatUI.addMessage('User', formatUserMessageForDisplay(userMessage), {
-            promptRequest,
-            mediaData,
-          });
-
-          // Create message content with media
-          const messageContent = [{ type: 'text', text: userMessage }];
-
-          // Add media content for vision models
-          if (mediaData.type === 'image') {
-            messageContent.push({
-              type: 'image_url',
-              image_url: { url: `data:${mediaData.mimeType};base64,${mediaData.base64}` },
-            });
-          }
-
-          streamState.addMessageToHistory({
-            role: 'user',
-            content: messageContent,
-          });
-        }
-
-        const { messageDiv, contentElement, uniqueIdString } = chatUI.addMessage('LLM', '');
-        streamState.initStreamingElements(messageDiv, contentElement, uniqueIdString);
-        beginRunUi();
 
         const webSearchEnabled = await isWebSearchEnabled();
         const pageActionsEnabled = await isPageActionsEnabled();
@@ -3150,19 +3234,80 @@ document.addEventListener('DOMContentLoaded', () => {
           conversationId: streamState.getConversationId(),
           sourceTabId: getRunSourceTabId(),
         };
-        streamState.setRunId(await startRun(runConfig));
-        messageDiv.dataset.runId = streamState.getRunId();
+        const messageContent = [{ type: 'text', text: userMessage }];
+        if (mediaData?.type === 'image') {
+          messageContent.push({
+            type: 'image_url',
+            image_url: { url: `data:${mediaData.mimeType};base64,${mediaData.base64}` },
+          });
+        }
+        const userHistoryMessage = userMessage ? { role: 'user', content: messageContent } : null;
+
+        const runId = await startRun(runConfig);
+        acceptedRunId = runId;
+        ownerToken = getRunAuth(runId).ownerToken;
+
+        if (userMessage) {
+          addedUserDiv = chatUI.addMessage('User', formatUserMessageForDisplay(userMessage), {
+            promptRequest,
+            mediaData,
+          }).messageDiv;
+          if (userHistoryMessage) {
+            streamState.addMessageToHistory(userHistoryMessage);
+            addedUserHistory = userHistoryMessage;
+          }
+        }
+
+        const { messageDiv, contentElement, uniqueIdString } = chatUI.addMessage('LLM', '');
+        addedBubble = messageDiv;
+        streamState.initStreamingElements(messageDiv, contentElement, uniqueIdString);
+        beginRunUi();
+        runUiStarted = true;
+        streamState.setRunId(runId);
+        messageDiv.dataset.runId = runId;
         streamState.setSourceTabId(runConfig.sourceTabId);
         if (pageActionsEnabled) setPageActionsRunActive(true);
+        commitSubmittedDraft(runId, draft);
 
         await executeRun(
-          streamState.getRunId(),
+          runId,
           prepareRunMessages(runConfig, streamState.getConversationHistory())
         );
+        return true;
       } catch (error) {
+        if (acceptedRunId) {
+          chatUI.clearProgressiveAnswer(streamState.getCurrentStreamingMessageDiv());
+          addedUserDiv?.remove?.();
+          addedBubble?.remove?.();
+          if (addedUserHistory) {
+            const history = streamState.getConversationHistory();
+            if (history[history.length - 1] === addedUserHistory) history.pop();
+          }
+          streamState.clearStreamingElements();
+          streamState.clearStreamedText();
+          streamState.setActiveToolCall(null);
+          streamState.setRunId(null);
+          streamState.setSourceTabId(null);
+          if (runUiStarted) setPageActionsRunActive(false);
+          if (ownerToken) {
+            void chrome.runtime
+              .sendMessage({ action: 'abortRun', runId: acceptedRunId, ownerToken })
+              .catch(() => {});
+          }
+        }
+        if (
+          /Configuration is incomplete|Failed to read configuration/i.test(error?.message || '')
+        ) {
+          setupGuide?.reveal(
+            'Connect a provider to send. Your draft and attachments are preserved.'
+          );
+        }
         handleRunFailure(error, 'makeApiCallWithMedia');
+        if (acceptedRunId) finalizeSubmittedDraft(acceptedRunId, 'error');
+        return false;
       }
     });
+    return outcome.started ? outcome.value === true : false;
   }
 
   /**
@@ -3184,6 +3329,19 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   async function sendMessage() {
+    if (submissionInFlight) {
+      rejectResponseRun();
+      return;
+    }
+    submissionInFlight = true;
+    try {
+      await sendMessageInner();
+    } finally {
+      submissionInFlight = false;
+    }
+  }
+
+  async function sendMessageInner() {
     streamState.setActiveToolCall(null); // Reset active tool call
     const message = userInput.value;
     const mediaData = streamState.getMediaData();
@@ -3193,6 +3351,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const hasDocument = Boolean(pendingDocument);
 
     if ((hasText || hasMedia || hasDocument) && !userInput.disabled) {
+      const submissionDraft = createSubmissionDraft({
+        text: hasText ? message : '',
+        mediaData: hasMedia ? mediaData : null,
+        document: hasDocument ? pendingDocument : null,
+      });
       const actCorrection = composer.getActCorrection();
       if (actCorrection && hasText && !hasMedia && !hasDocument) {
         const actEnabled = await isPageActionsEnabled();
@@ -3263,11 +3426,11 @@ document.addEventListener('DOMContentLoaded', () => {
             answerFollowup.request,
             'auto',
             requestedSkill,
-            answerFollowup.sourceTabId
+            answerFollowup.sourceTabId,
+            submissionDraft
           );
           if (!accepted) return;
           composer.clearAnswerFollowup();
-          userInput.value = '';
           return;
         }
       }
@@ -3278,30 +3441,36 @@ document.addEventListener('DOMContentLoaded', () => {
         // request carries the document through composeUserPrompt and shares the
         // same begin/finish/cancel lifecycle as a document-only send. A failed
         // submission retains the chip; terminal success clears it.
-        makeApiCallWithMedia(
+        await makeApiCallWithMedia(
           buildMediaPromptRequest(effectiveMessage, hasDocument ? pendingDocument : null),
           mediaData,
           'auto',
-          requestedSkill
+          requestedSkill,
+          submissionDraft
         );
-        if (hasDocument) composer.beginDocumentSend();
       } else if (hasDocument) {
         // Structured document context through composeUserPrompt; a failed
         // submission retains the attachment (cleared only on terminal success
         // via finishDocumentSend), and Retry/Edit replay the bound identity.
-        makeApiCall(
+        await makeApiCall(
           chatComposer.buildDocumentPromptRequest(effectiveMessage, pendingDocument),
           'auto',
-          requestedSkill
+          requestedSkill,
+          undefined,
+          submissionDraft
         );
-        composer.beginDocumentSend();
       } else {
         // A typed send carries the attached page as structured `page_content`
         // context instead of relying on the earlier history turn. With no
         // attached page, buildPageScopedRequest returns the bare instruction.
-        makeApiCall(buildPageScopedRequest(effectiveMessage), 'auto', requestedSkill);
+        await makeApiCall(
+          buildPageScopedRequest(effectiveMessage),
+          'auto',
+          requestedSkill,
+          undefined,
+          submissionDraft
+        );
       }
-      userInput.value = '';
     }
   }
 
@@ -3310,15 +3479,29 @@ document.addEventListener('DOMContentLoaded', () => {
    * @param {string|Object} promptRequest - The user's prompt request.
    * @param {string} [tool_choice='auto'] - The tool choice strategy ('none', 'auto', or specific tool name).
    * @param {string|null} [requestedSkill=null] - Name of skill to preload via orchestrator.
-   * @returns {Promise<void>}
+   * @param {Object|null} [submittedDraft=null] - Composer draft captured by the caller.
+   * @returns {Promise<boolean>} True when the background accepted the run.
    */
   async function makeApiCall(
     promptRequest = null,
     tool_choice = 'auto',
     requestedSkill = null,
-    sourceTabIdOverride = undefined
+    sourceTabIdOverride = undefined,
+    submittedDraft = null
   ) {
     const outcome = await runWithResponseGuard(async () => {
+      const draft =
+        submittedDraft ||
+        createSubmissionDraft({
+          mediaData: streamState.getMediaData(),
+          document: composer?.getPendingDocument?.() || null,
+        });
+      let acceptedRunId = null;
+      let ownerToken = '';
+      let addedUserDiv = null;
+      let addedUserHistory = null;
+      let addedBubble = null;
+      let runUiStarted = false;
       try {
         if (composer?.getActCorrection?.()) composer.clearActCorrection();
         if (sourceTabIdOverride !== undefined) {
@@ -3346,6 +3529,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Adaptive model routing: check if media context needs a vision-capable model
         const mediaData = streamState.getMediaData();
         let effectiveConfig = config;
+        let routingNote = '';
         if (mediaData && (mediaData.type === 'image' || mediaData.type === 'video')) {
           try {
             const { profiles } = await new Promise((resolve) => {
@@ -3362,10 +3546,7 @@ document.addEventListener('DOMContentLoaded', () => {
               console.log(
                 `[Chat] Rerouted to vision-capable model: ${routingResult.config.modelName}`
               );
-              chatUI.addMessage(
-                'System',
-                `Auto-switched to **${routingResult.config.modelName}** for image analysis.`
-              );
+              routingNote = `Auto-switched to **${routingResult.config.modelName}** for image analysis.`;
             }
           } catch {
             // routing failure is non-fatal: fall back to current config
@@ -3377,29 +3558,8 @@ document.addEventListener('DOMContentLoaded', () => {
             ? 'auto'
             : tool_choice;
 
-        // Add user message to history if provided
-        if (userMessage) {
-          chatUI.addMessage('User', formatUserMessageForDisplay(userMessage), promptRequest);
-
-          if (mediaData && mediaData.type === 'image') {
-            const messageContent = [
-              { type: 'text', text: userMessage },
-              {
-                type: 'image_url',
-                image_url: {
-                  url: `data:${mediaData.mimeType};base64,${mediaData.base64}`,
-                },
-              },
-            ];
-            streamState.addMessageToHistory({ role: 'user', content: messageContent });
-          } else {
-            streamState.addMessageToHistory({ role: 'user', content: userMessage });
-          }
-
-          clearCurrentMediaData(); // Clear after use
-        }
-
-        // Prepare run configuration
+        // Prepare run configuration before mutating transcript state, so a
+        // rejected start leaves the draft, attachments, and transcript intact.
         const webSearchEnabled = await isWebSearchEnabled();
         const pageActionsEnabled = await isPageActionsEnabled();
         const runConfig = {
@@ -3427,26 +3587,99 @@ document.addEventListener('DOMContentLoaded', () => {
           sourceTabId:
             sourceTabIdOverride === undefined ? getRunSourceTabId() : sourceTabIdOverride,
         };
+        let userHistoryMessage = null;
+        if (userMessage) {
+          if (mediaData && mediaData.type === 'image') {
+            const messageContent = [
+              { type: 'text', text: userMessage },
+              {
+                type: 'image_url',
+                image_url: {
+                  url: `data:${mediaData.mimeType};base64,${mediaData.base64}`,
+                },
+              },
+            ];
+            userHistoryMessage = { role: 'user', content: messageContent };
+          } else {
+            userHistoryMessage = { role: 'user', content: userMessage };
+          }
+        }
+
+        const runId = await startRun(runConfig);
+        acceptedRunId = runId;
+        ownerToken = getRunAuth(runId).ownerToken;
+
+        if (routingNote) chatUI.addMessage('System', routingNote);
+        if (userMessage) {
+          addedUserDiv = chatUI.addMessage(
+            'User',
+            formatUserMessageForDisplay(userMessage),
+            promptRequest
+          ).messageDiv;
+          if (userHistoryMessage) {
+            streamState.addMessageToHistory(userHistoryMessage);
+            addedUserHistory = userHistoryMessage;
+          }
+        }
+
         const { messageDiv, contentElement, uniqueIdString } = chatUI.addMessage('LLM', '');
+        addedBubble = messageDiv;
         streamState.initStreamingElements(messageDiv, contentElement, uniqueIdString);
         beginRunUi();
-
-        streamState.setRunId(await startRun(runConfig));
-        messageDiv.dataset.runId = streamState.getRunId();
+        runUiStarted = true;
+        streamState.setRunId(runId);
+        messageDiv.dataset.runId = runId;
         streamState.setSourceTabId(runConfig.sourceTabId);
         messageDiv.answerFollowupIdentity = chatComposer.buildAnswerFollowupIdentity(
           promptRequest,
           runConfig.sourceTabId
         );
         if (pageActionsEnabled) setPageActionsRunActive(true);
+        commitSubmittedDraft(runId, draft);
 
         await executeRun(
-          streamState.getRunId(),
+          runId,
           prepareRunMessages(runConfig, streamState.getConversationHistory())
         );
         return true;
       } catch (error) {
+        if (acceptedRunId) {
+          chatUI.clearProgressiveAnswer(streamState.getCurrentStreamingMessageDiv());
+          addedUserDiv?.remove?.();
+          addedBubble?.remove?.();
+          if (addedUserHistory) {
+            const history = streamState.getConversationHistory();
+            if (history[history.length - 1] === addedUserHistory) history.pop();
+          }
+          streamState.clearStreamingElements();
+          streamState.clearStreamedText();
+          streamState.setActiveToolCall(null);
+          streamState.setRunId(null);
+          streamState.setSourceTabId(null);
+          if (runUiStarted) setPageActionsRunActive(false);
+          if (ownerToken) {
+            try {
+              void Promise.resolve(
+                chrome.runtime.sendMessage({
+                  action: 'abortRun',
+                  runId: acceptedRunId,
+                  ownerToken,
+                })
+              ).catch(() => {});
+            } catch (_) {
+              // The rejected run is already unreferenced by the panel.
+            }
+          }
+        }
+        if (
+          /Configuration is incomplete|Failed to read configuration/i.test(error?.message || '')
+        ) {
+          setupGuide?.reveal(
+            'Connect a provider to send. Your draft and attachments are preserved.'
+          );
+        }
         handleRunFailure(error, 'makeApiCall');
+        if (acceptedRunId) finalizeSubmittedDraft(acceptedRunId, 'error');
         return false;
       }
     });

@@ -4,12 +4,14 @@
  */
 
 import { CODEX_API_ENDPOINT } from './codexAuth.js';
+import { readBoundedResponseText } from './streamSafety.js';
 
 export const OPENAI_MODELS_ENDPOINT = 'https://api.openai.com/v1/models';
 export const CODEX_MODELS_ENDPOINT = CODEX_API_ENDPOINT.replace(/\/responses\/?$/, '/models');
 const DEFAULT_CODEX_CLIENT_VERSION = '0.0.0';
-
 const MAX_MODELS = 200;
+const MAX_MODELS_RESPONSE_BYTES = 2_000_000;
+const DEFAULT_DISCOVERY_TIMEOUT_MS = 15_000;
 const NON_CHAT_MODEL_PATTERNS = [
   /embedding/i,
   /moderation/i,
@@ -229,6 +231,7 @@ function createCodexModelHeaders(auth, clientVersion = DEFAULT_CODEX_CLIENT_VERS
  * @param {object} params.profile - Stored profile record.
  * @param {object|null} [params.auth] - Valid Codex auth record.
  * @param {Function} [params.fetchImpl=fetch] - Fetch implementation.
+ * @param {number} [params.timeoutMs] - Bounded request timeout in ms (0 disables).
  * @returns {Promise<Array<object>>}
  */
 export async function fetchAvailableModels({
@@ -236,6 +239,7 @@ export async function fetchAvailableModels({
   auth = null,
   clientVersion = DEFAULT_CODEX_CLIENT_VERSION,
   fetchImpl = fetch,
+  timeoutMs = DEFAULT_DISCOVERY_TIMEOUT_MS,
 }) {
   const provider = profile?.provider === 'codex' ? 'codex' : 'api';
   let endpoint =
@@ -250,17 +254,40 @@ export async function fetchAvailableModels({
     )}`;
   }
 
-  const response = await fetchImpl(endpoint, {
-    method: 'GET',
-    headers:
-      provider === 'codex'
-        ? createCodexModelHeaders(auth, clientVersion)
-        : { Authorization: `Bearer ${profile.apiKey}` },
-  });
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer =
+    controller && Number(timeoutMs) > 0
+      ? setTimeout(() => controller.abort(), Math.min(60_000, Number(timeoutMs)))
+      : null;
+  let response;
+  try {
+    response = await fetchImpl(endpoint, {
+      method: 'GET',
+      headers:
+        provider === 'codex'
+          ? createCodexModelHeaders(auth, clientVersion)
+          : { Authorization: `Bearer ${profile.apiKey}` },
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      throw new Error('Model discovery timed out.', { cause: error });
+    }
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   if (!response.ok) {
     throw new Error(`Model discovery failed with HTTP ${response.status}.`);
   }
-  const models = normalizeAvailableModels(await response.json(), provider);
+  const raw = await readBoundedResponseText(response, MAX_MODELS_RESPONSE_BYTES);
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch (error) {
+    throw new Error('Model discovery returned an unreadable response.', { cause: error });
+  }
+  const models = normalizeAvailableModels(payload, provider);
   if (provider === 'codex' && !models.length) {
     throw new Error('Codex returned no visible models for this account.');
   }

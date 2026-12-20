@@ -1612,6 +1612,228 @@ describe('Act task correction messages', () => {
   });
 });
 
+describe('side-panel connection verification', () => {
+  function profilesChrome(profiles, lastSelectedProfileId = profiles[0]?.id || 'default') {
+    return {
+      runtime: { getManifest: vi.fn(() => ({ version: '6.4.0' })) },
+      storage: {
+        local: {
+          get: vi.fn((_keys, callback) => callback({ profiles, lastSelectedProfileId })),
+        },
+      },
+    };
+  }
+
+  it('verifies an API profile with a bounded model check and never returns the key', async () => {
+    const sendResponse = vi.fn();
+    const fetchAvailableModels = vi.fn(async () => [{ id: 'fixture-model' }]);
+    const deps = providerDependencies({
+      sendResponse,
+      fetchAvailableModels,
+      chrome: profilesChrome([
+        {
+          id: 'api-1',
+          provider: 'api',
+          llmEndpoint: 'https://openrouter.ai/api/v1/chat/completions',
+          apiKey: 'secret-api-key',
+          modelName: 'openrouter/free',
+        },
+      ]),
+    });
+
+    expect(
+      handleProviderMessage({ action: 'verifyProfileConnection', profileId: 'api-1' }, {}, deps)
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(fetchAvailableModels).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profile: expect.objectContaining({ id: 'api-1' }),
+        auth: null,
+        timeoutMs: 12_000,
+      })
+    );
+    expect(sendResponse).toHaveBeenCalledWith({
+      success: true,
+      result: {
+        connected: true,
+        provider: 'api',
+        modelName: 'openrouter/free',
+        endpointHost: 'openrouter.ai',
+        modelCount: 1,
+      },
+    });
+    expect(JSON.stringify(sendResponse.mock.calls)).not.toContain('secret-api-key');
+  });
+
+  it('refuses to verify from a content script or an incomplete profile', async () => {
+    const sendResponse = vi.fn();
+    const fetchAvailableModels = vi.fn();
+    const rejected = providerDependencies({
+      extensionPageSender: false,
+      sendResponse,
+      fetchAvailableModels,
+      rejectUnauthorizedMessage: (response) => {
+        response({ success: false, error: 'Unauthorized' });
+        return false;
+      },
+    });
+    expect(
+      handleProviderMessage({ action: 'verifyProfileConnection', profileId: 'api-1' }, {}, rejected)
+    ).toBe(false);
+    expect(sendResponse).toHaveBeenCalledWith({ success: false, error: 'Unauthorized' });
+    expect(fetchAvailableModels).not.toHaveBeenCalled();
+
+    const missingKeyResponse = vi.fn();
+    const deps = providerDependencies({
+      sendResponse: missingKeyResponse,
+      fetchAvailableModels,
+      chrome: profilesChrome([
+        {
+          id: 'api-1',
+          provider: 'api',
+          llmEndpoint: 'https://openrouter.ai/api/v1/chat/completions',
+          apiKey: '',
+          modelName: 'openrouter/free',
+        },
+      ]),
+    });
+    expect(
+      handleProviderMessage({ action: 'verifyProfileConnection', profileId: 'api-1' }, {}, deps)
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetchAvailableModels).not.toHaveBeenCalled();
+    expect(missingKeyResponse).toHaveBeenCalledWith({
+      success: false,
+      error: 'Save a complete API profile (endpoint, key, and model) before checking.',
+    });
+  });
+
+  it('verifies Hermes and Codex connections through existing background routes', async () => {
+    const hermesResponse = vi.fn();
+    const checkConnection = vi.fn(async () => ({
+      capabilities: {
+        features: { run_client_tools: true },
+        endpoints: {
+          run_tool_result: {
+            method: 'POST',
+            path: '/v1/runs/{run_id}/tool-result',
+          },
+        },
+      },
+      healthWarning: null,
+    }));
+    const hermesDeps = providerDependencies({
+      sendResponse: hermesResponse,
+      hermesTransport: { checkConnection },
+      chrome: profilesChrome([
+        {
+          id: 'hermes-1',
+          provider: 'hermes',
+          hermesEndpoint: 'https://gateway.test/v1',
+          hermesProfile: 'paul',
+          modelName: '',
+        },
+      ]),
+    });
+    expect(
+      handleProviderMessage(
+        { action: 'verifyProfileConnection', profileId: 'hermes-1' },
+        {},
+        hermesDeps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(checkConnection).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'hermes-1', hermesEndpoint: 'https://gateway.test' })
+    );
+    expect(hermesResponse).toHaveBeenCalledWith({
+      success: true,
+      result: {
+        connected: true,
+        provider: 'hermes',
+        modelName: '',
+        endpointHost: 'gateway.test',
+        healthWarning: null,
+        clientToolsAvailable: true,
+      },
+    });
+
+    const codexResponse = vi.fn();
+    const fetchAvailableModels = vi.fn(async () => [{ id: 'gpt-5-codex' }]);
+    const codexDeps = providerDependencies({
+      sendResponse: codexResponse,
+      fetchAvailableModels,
+      codexAuthManager: {
+        getValidAuth: vi.fn(async () => ({ accessToken: 'token', accountId: 'acct' })),
+      },
+      chrome: profilesChrome([
+        {
+          id: 'codex-1',
+          provider: 'codex',
+          llmEndpoint: '',
+          modelName: 'gpt-5-codex',
+        },
+      ]),
+    });
+    expect(
+      handleProviderMessage(
+        { action: 'verifyProfileConnection', profileId: 'codex-1' },
+        {},
+        codexDeps
+      )
+    ).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetchAvailableModels).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profile: expect.objectContaining({ id: 'codex-1' }),
+        auth: expect.objectContaining({ accessToken: 'token' }),
+        timeoutMs: 12_000,
+      })
+    );
+    expect(codexResponse).toHaveBeenCalledWith({
+      success: true,
+      result: {
+        connected: true,
+        provider: 'codex',
+        modelName: 'gpt-5-codex',
+        endpointHost: '',
+        modelCount: 1,
+      },
+    });
+    expect(JSON.stringify(codexResponse.mock.calls)).not.toContain('token');
+  });
+
+  it('opens Options with an allowlisted setup query for connection guidance', () => {
+    const sendResponse = vi.fn();
+    const create = vi.fn();
+    const deps = dependencies({
+      chrome: {
+        runtime: {
+          getURL: vi.fn((path) => `chrome-extension://prompt-paul/${path}`),
+        },
+        tabs: { create },
+      },
+      extensionPageSender: true,
+      sendResponse,
+    });
+
+    expect(handlePanelMessage({ action: 'openOptionsPage', setup: 'codex' }, {}, deps)).toBe(true);
+    expect(create).toHaveBeenCalledWith({
+      url: 'chrome-extension://prompt-paul/options.html?setup=codex#connection',
+    });
+    expect(sendResponse).toHaveBeenCalledWith({ success: true });
+
+    create.mockClear();
+    expect(handlePanelMessage({ action: 'openOptionsPage', setup: 'javascript:' }, {}, deps)).toBe(
+      true
+    );
+    expect(create).toHaveBeenCalledWith({
+      url: 'chrome-extension://prompt-paul/options.html',
+    });
+  });
+});
+
 describe('runtime message delivery classification', () => {
   it('only marks a missing receiver as definitely not delivered', () => {
     expect(
