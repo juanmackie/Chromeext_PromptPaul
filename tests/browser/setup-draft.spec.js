@@ -221,41 +221,13 @@ test('guided setup shows provider paths, opens Options, and verifies only on use
   await codexOptions.locator('.profile-name-cancel').click();
   await codexOptions.close();
 
-  // No verification request happens until the user presses Verify connection.
+  // A usable profile keeps the guide hidden and performs no provider call.
   await seedProfile(providerServer.endpoint);
   providerServer.state.modelRequests = 0;
   await chat.reload();
   await chat.waitForSelector('#user-input', { timeout: 20000 });
   await expect(chat.locator('#setup-guide')).toBeHidden();
-  await expect(chat.locator('#setup-guide-toggle')).toContainText('Setup & verify');
   expect(providerServer.state.modelRequests).toBe(0);
-  await chat.locator('#setup-guide-toggle').click();
-  await expect(chat.locator('#setup-guide')).toBeVisible();
-  await expect(chat.locator('#setup-guide')).toContainText('fixture-model');
-  expect(providerServer.state.modelRequests).toBe(0);
-  await chat.locator('#setup-verify-button').click();
-  await expect(chat.locator('#setup-verification')).toContainText('Verified API');
-  expect(providerServer.state.modelRequests).toBe(1);
-  expect(providerServer.state.chatRequests).toHaveLength(0);
-
-  // A failed check reports the failure without sending a chat request.
-  providerServer.state.modelsMode = 'fail';
-  await chat.reload();
-  await chat.waitForSelector('#user-input', { timeout: 20000 });
-  await chat.locator('#setup-guide-toggle').click();
-  await chat.locator('#setup-verify-button').click();
-  await expect(chat.locator('#setup-verification')).toContainText('Connection check failed');
-  expect(chat.locator('#setup-verification')).not.toContainText('pp-local-fixture-not-a-real-key');
-  expect(providerServer.state.chatRequests).toHaveLength(0);
-
-  // Page-aware suggestions stay usable and only attach context locally.
-  providerServer.state.modelsMode = 'ok';
-  await target.bringToFront();
-  await expect
-    .poll(async () => chat.locator('.setup-suggestion').first().textContent())
-    .toContain('Summarize this page');
-  await chat.locator('.setup-suggestion').nth(1).click();
-  await expect(chat.locator('#page-context-strip')).toBeVisible();
   expect(providerServer.state.chatRequests).toHaveLength(0);
 });
 

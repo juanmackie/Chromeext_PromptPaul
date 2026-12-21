@@ -262,10 +262,9 @@ function runtimeMessage(payload) {
 
 /**
  * Initialize the side-panel setup guide. The guide stays hidden once a usable
- * profile exists unless the user opens it or a setup failure reveals it.
+ * profile exists, and a setup failure reveals it.
  * @param {object} options
  * @param {HTMLElement} [options.container] - Guide element (#setup-guide).
- * @param {HTMLElement} [options.toggleButton] - Show/hide control.
  * @param {Function} [options.onSuggestion] - Called with a suggestion descriptor.
  * @param {object} [options.storage] - chrome.storage.local (injectable for tests).
  * @param {object} [options.tabs] - chrome.tabs (injectable for tests).
@@ -274,7 +273,6 @@ function runtimeMessage(payload) {
  */
 export function initChatSetupGuide({
   container = document.getElementById('setup-guide'),
-  toggleButton = document.getElementById('setup-guide-toggle'),
   onSuggestion = null,
   storage = typeof chrome !== 'undefined' ? chrome.storage?.local : null,
   tabs = typeof chrome !== 'undefined' ? chrome.tabs : null,
@@ -289,7 +287,7 @@ export function initChatSetupGuide({
     };
   }
   let guideOpen = false;
-  let userToggled = false;
+  let userRevealed = false;
   let usableProfile = null;
   let tabSummary = null;
   let verification = { profileId: '', state: 'idle', message: '' };
@@ -303,10 +301,6 @@ export function initChatSetupGuide({
 
   function rerender() {
     container.hidden = !guideOpen;
-    if (toggleButton) {
-      toggleButton.textContent = guideOpen ? 'Hide setup' : 'Setup & verify';
-      toggleButton.setAttribute('aria-expanded', String(guideOpen));
-    }
     container.replaceChildren();
 
     const heading = document.createElement('strong');
@@ -467,14 +461,14 @@ export function initChatSetupGuide({
     }
     usableProfile = profile;
     tabSummary = normalizeTabSummary(activeTab);
-    if (!usableProfile && !userToggled) guideOpen = true;
-    if (usableProfile && !userToggled && !requestedNote) guideOpen = false;
+    if (!usableProfile && !userRevealed) guideOpen = true;
+    if (usableProfile && !userRevealed && !requestedNote) guideOpen = false;
     rerender();
   }
 
   function reveal(note = '') {
     if (note) requestedNote = String(note).slice(0, 240);
-    userToggled = true;
+    userRevealed = true;
     guideOpen = true;
     rerender();
   }
@@ -489,13 +483,6 @@ export function initChatSetupGuide({
     };
   }
 
-  if (toggleButton) {
-    toggleButton.addEventListener('click', () => {
-      userToggled = true;
-      guideOpen = !guideOpen;
-      rerender();
-    });
-  }
   if (typeof chrome !== 'undefined' && chrome.storage?.onChanged?.addListener) {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area === 'local' && (changes.profiles || changes.lastSelectedProfileId)) {

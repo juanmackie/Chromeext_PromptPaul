@@ -2315,15 +2315,6 @@ td {
 }
 
 /* Side-panel guided connection setup */
-.setup-guide-toggle {
-  position: absolute;
-  top: 8px;
-  left: 60px;
-  z-index: 60;
-  padding: 0.25rem 0.5rem;
-  font-size: var(--ext-font-size-xs);
-}
-
 .setup-guide {
   position: absolute;
   top: 52px;

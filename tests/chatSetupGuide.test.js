@@ -219,7 +219,6 @@ describe('setup verification ordering', () => {
   async function initGuide(storage, sendMessage) {
     const guide = initChatSetupGuide({
       container: makeElement(),
-      toggleButton: makeElement(),
       storage,
       tabs: makeTabs(),
       sendMessage,

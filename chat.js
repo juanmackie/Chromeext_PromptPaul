@@ -2082,7 +2082,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   setupGuide = initChatSetupGuide({
     container: document.getElementById('setup-guide'),
-    toggleButton: document.getElementById('setup-guide-toggle'),
     onSuggestion: (suggestion) => {
       if (suggestion.id === 'page-summarize') return runStarterPageSummary();
       if (suggestion.id === 'ask-page') return runStarterAskPage();
