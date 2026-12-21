@@ -52,15 +52,16 @@ keeps the website's hard underside: `0 4px 0 #142d97` at rest in
 `--ext-primary-deep`, hover lift `translateY(-3px)` with
 `0 6px 0 var(--ext-edge)`, press `translateY(2px)`.
 
-Type: Plus Jakarta Sans for body and display. Body weight 450;
-headings 800 with tight letter spacing (`-0.03em` to `-0.04em`); small
-section labels uppercase and bold (the website eyebrow set in
-sans, at panel sizes). Focus is a 3px primary ring offset from the
-control by the background gap (`--ext-focus-ring`). Code text uses
-`--ext-font-mono`, one stack for macOS, Windows, and Linux. Extension
-pages pin the root at 16px and set `text-rendering: geometricPrecision`
-so the rem-based scale and the narrow Plus Jakarta Sans space render the
-same on every platform; do not reintroduce platform defaults.
+Type: Plus Jakarta Sans for body and display. Body weight 450 with zero
+tracking and `word-spacing: 0.04em`; headings 800 with tight letter
+spacing (`-0.03em` to `-0.04em`); small section labels uppercase and
+bold (the website eyebrow set in sans, at panel sizes). Focus is a 3px
+primary ring offset from the control by the background gap
+(`--ext-focus-ring`). Code text uses `--ext-font-mono`, one stack for
+macOS, Windows, and Linux. Extension pages pin the root at 16px and set
+`text-rendering: geometricPrecision` so the rem-based scale and the
+narrow Plus Jakarta Sans space render the same on every platform; do
+not reintroduce platform defaults.
 
 Tone: short, plain sentences. The website lede ("Highlight text. Ask
 Paul.") is the voice for brand copy such as the Options heading.

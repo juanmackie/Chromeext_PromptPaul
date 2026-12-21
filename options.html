@@ -74,20 +74,22 @@
             class="btn btn-outline-secondary btn-sm d-none"
           ></button>
         </div>
-        <button type="button" id="openChatButton" class="btn btn-primary">
-          <span class="material-symbols-outlined me-1" style="font-size: 1.25rem">forum</span>
-          Open Chat
-        </button>
+        <div>
+          <button type="button" id="openChatButton" class="btn btn-primary">
+            <span class="material-symbols-outlined" style="font-size: 1.15rem">forum</span>
+            Open Chat
+          </button>
+        </div>
       </section>
 
       <!-- Connection Section -->
       <section class="card mb-4 p-4" id="connection">
-        <div class="d-flex align-items-center gap-2 mb-3">
+        <div class="d-flex align-items-center gap-2 mb-0">
           <span class="material-symbols-outlined text-primary">link</span>
           <h2 class="fs-5 fw-semibold mb-0">Connection</h2>
         </div>
         <hr
-          class="my-2 mb-3"
+          class="my-3"
           style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
         />
 
@@ -381,12 +383,12 @@
 
       <!-- Privacy Section -->
       <section class="card mb-4 p-4">
-        <div class="d-flex align-items-center gap-2 mb-3">
+        <div class="d-flex align-items-center gap-2 mb-0">
           <span class="material-symbols-outlined text-primary">shield_person</span>
           <h2 class="fs-5 fw-semibold mb-0">Privacy</h2>
         </div>
         <hr
-          class="my-2 mb-3"
+          class="my-3"
           style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
         />
 
@@ -459,7 +461,7 @@
           <span class="material-symbols-outlined collapsible-icon">expand_less</span>
         </div>
         <hr
-          class="my-2 mb-3"
+          class="my-3"
           style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
         />
         <div class="collapse show" id="instructionsCollapse">
@@ -485,14 +487,14 @@
             </div>
             <div class="table-responsive">
               <table id="instructionsTable" class="table table-hover align-middle">
-                <thead class="table-secondary">
+                <thead class="options-table-head">
                   <tr>
-                    <th style="width: 16%">Name</th>
-                    <th style="width: 16%">Tags</th>
+                    <th style="width: 15%">Name</th>
+                    <th style="width: 14%">Tags</th>
                     <th style="width: 22%">Content</th>
-                    <th style="width: 13%">Tool Choice</th>
-                    <th style="width: 8%">Pin</th>
-                    <th style="width: 25%" class="text-end">Actions</th>
+                    <th style="width: 14%">Tool Choice</th>
+                    <th style="width: 7%">Pin</th>
+                    <th style="width: 28%" class="text-end">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -633,7 +635,7 @@
           <span class="material-symbols-outlined collapsible-icon">expand_more</span>
         </div>
         <hr
-          class="my-2 mb-3"
+          class="my-3"
           style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
         />
         <div class="collapse" id="skillsCollapse">
@@ -719,7 +721,7 @@
           <div id="skills-list" class="mb-3">
             <div class="table-responsive">
               <table id="skillsTable" class="table table-hover align-middle">
-                <thead class="table-secondary">
+                <thead class="options-table-head">
                   <tr>
                     <th>Name</th>
                     <th>Description</th>
@@ -966,7 +968,7 @@ What this skill does and when to use it.
           <span class="material-symbols-outlined collapsible-icon">expand_more</span>
         </div>
         <hr
-          class="my-2 mb-3"
+          class="my-3"
           style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
         />
         <div class="collapse" id="toolsCollapse">
@@ -978,7 +980,7 @@ What this skill does and when to use it.
           <div id="tools-list" class="mb-3">
             <div class="table-responsive">
               <table id="toolsTable" class="table table-hover align-middle">
-                <thead class="table-secondary">
+                <thead class="options-table-head">
                   <tr>
                     <th style="width: 20%">Name</th>
                     <th style="width: 30%">Description</th>
@@ -1092,12 +1094,12 @@ What this skill does and when to use it.
 
       <!-- About Section -->
       <section class="card mb-4 p-4">
-        <div class="d-flex align-items-center gap-2 mb-3">
+        <div class="d-flex align-items-center gap-2 mb-0">
           <span class="material-symbols-outlined text-primary">info</span>
           <h2 class="fs-5 fw-semibold mb-0">About</h2>
         </div>
         <hr
-          class="my-2 mb-3"
+          class="my-3"
           style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
         />
         <div class="mb-2">
@@ -1127,13 +1129,13 @@ What this skill does and when to use it.
 
       <!-- Web Search Grounding Section -->
       <section class="card mb-4 p-4">
-        <div class="d-flex align-items-center gap-2 mb-3">
+        <div class="d-flex align-items-center gap-2 mb-0">
           <span class="material-symbols-outlined text-primary">travel_explore</span>
           <h2 class="fs-5 fw-semibold mb-0">Web Search Grounding</h2>
           <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
         </div>
         <hr
-          class="my-2 mb-3"
+          class="my-3"
           style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
         />
         <p class="text-secondary-emphasis small">
@@ -1257,10 +1259,10 @@ What this skill does and when to use it.
         </div>
         <div class="d-flex gap-2 flex-wrap align-items-center">
           <button type="button" id="saveGrounding" class="btn btn-primary">
-            <span class="material-symbols-outlined me-1" style="font-size: 1.25rem">save</span>
+            <span class="material-symbols-outlined" style="font-size: 1.15rem">save</span>
             Save Web Search Settings
           </button>
-          <span id="braveKeyLinks">
+          <span id="braveKeyLinks" class="d-flex gap-2 flex-wrap align-items-center">
             <a
               href="https://api-dashboard.search.brave.com/app/keys"
               target="_blank"
@@ -1296,7 +1298,7 @@ What this skill does and when to use it.
 
       <!-- Current-page actions Section -->
       <section class="card mb-4 p-4">
-        <div class="d-flex align-items-center gap-2 mb-3">
+        <div class="d-flex align-items-center gap-2 mb-0">
           <span class="material-symbols-outlined text-primary">touch_app</span>
           <h2 class="fs-5 fw-semibold mb-0">
             Current-Page Actions <span class="badge text-bg-warning">Experimental</span>
@@ -1304,7 +1306,7 @@ What this skill does and when to use it.
           <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
         </div>
         <hr
-          class="my-2 mb-3"
+          class="my-3"
           style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
         />
         <p class="text-secondary-emphasis small">
@@ -1366,13 +1368,13 @@ What this skill does and when to use it.
 
       <!-- Top Notch Section -->
       <section class="card mb-4 p-4">
-        <div class="d-flex align-items-center gap-2 mb-3">
+        <div class="d-flex align-items-center gap-2 mb-0">
           <span class="material-symbols-outlined text-primary">dock_to_left</span>
           <h2 class="fs-5 fw-semibold mb-0">Top Notch</h2>
           <span class="ext-badge section-capability-badge">Optional</span>
         </div>
         <hr
-          class="my-2 mb-3"
+          class="my-3"
           style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
         />
         <p class="text-secondary-emphasis small">
@@ -1415,12 +1417,12 @@ What this skill does and when to use it.
 
       <!-- Full Backup & Restore Section -->
       <section class="card mb-4 p-4">
-        <div class="d-flex align-items-center gap-2 mb-3">
+        <div class="d-flex align-items-center gap-2 mb-0">
           <span class="material-symbols-outlined text-primary">settings_backup_restore</span>
           <h2 class="fs-5 fw-semibold mb-0">Full Backup &amp; Restore</h2>
         </div>
         <hr
-          class="my-2 mb-3"
+          class="my-3"
           style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
         />
         <p class="text-secondary-emphasis small">

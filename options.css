@@ -13,12 +13,12 @@
   display: block;
 }
 
-/* Visual feedback for valid/invalid states */
-input:valid:not(:placeholder-shown) {
-  border-color: var(--ext-primary-bright);
+/* Visual feedback for validated forms only (avoid coloring untouched pre-filled inputs) */
+.was-validated input:valid:not(:placeholder-shown) {
+  border-color: var(--ext-success);
 }
 
-input:invalid:not(:placeholder-shown) {
+.was-validated input:invalid:not(:placeholder-shown) {
   border-color: var(--ext-destructive);
 }
 
@@ -58,21 +58,6 @@ input:invalid:not(:placeholder-shown) {
   font-feature-settings: 'liga';
   -webkit-font-feature-settings: 'liga';
   -webkit-font-smoothing: antialiased;
-}
-
-/* Profile button styles */
-#addProfileButton,
-#deleteProfileButton {
-  border-radius: var(--ext-radius-interactive);
-  height: 2.75rem !important;
-  font-weight: 500;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  gap: 0.5rem;
-  margin: 0 !important;
-  padding: 0.75rem 1.5rem !important;
-  box-sizing: border-box;
 }
 
 /* Profile button field container */
@@ -135,115 +120,11 @@ input:invalid:not(:placeholder-shown) {
   white-space: nowrap;
 }
 
-/* Dark Theme Overrides */
-/* Dark Theme - Unified comprehensive overrides */
+/* Dark theme inherits --ext-* and --bs-* tokens from theme.css.
+   Keep only component-specific overrides that tokens do not express. */
 body.dark-theme {
   background-color: var(--ext-background);
   color: var(--ext-foreground);
-}
-
-body.dark-theme .container,
-body.dark-theme .card,
-body.dark-theme .instruction-form.card,
-body.dark-theme .import-export.card,
-body.dark-theme .tools-card,
-body.dark-theme .config-card {
-  background: var(--ext-card) !important;
-  color: var(--ext-card-foreground) !important;
-  border-color: var(--ext-border) !important;
-}
-
-body.dark-theme h1,
-body.dark-theme h2,
-body.dark-theme h3,
-body.dark-theme label {
-  color: var(--ext-foreground) !important;
-}
-
-body.dark-theme .page-header h1 {
-  color: var(--ext-foreground) !important;
-}
-
-body.dark-theme input,
-body.dark-theme textarea {
-  background-color: var(--ext-input) !important;
-  color: var(--ext-foreground) !important;
-  border-color: var(--ext-border) !important;
-}
-
-body.dark-theme button {
-  background-color: var(--ext-primary) !important;
-  color: var(--ext-primary-foreground) !important;
-}
-
-body.dark-theme .save-button,
-body.dark-theme .save-instruction-button {
-  background-color: var(--ext-secondary) !important;
-  color: var(--ext-secondary-foreground) !important;
-  border-radius: var(--ext-radius-interactive);
-}
-
-body.dark-theme .clear-form-button {
-  background-color: var(--ext-destructive) !important;
-  color: var(--ext-destructive-foreground) !important;
-}
-
-body.dark-theme .export-button,
-body.dark-theme .import-button {
-  background-color: var(--ext-accent) !important;
-  color: var(--ext-accent-foreground) !important;
-}
-
-body.dark-theme .delete-tool-btn,
-body.dark-theme .delete-btn {
-  background-color: var(--ext-destructive) !important;
-  color: var(--ext-destructive-foreground) !important;
-}
-
-body.dark-theme #instructionsTable thead {
-  background-color: var(--ext-secondary) !important;
-}
-
-body.dark-theme #instructionsTable tbody tr:nth-child(even) {
-  background: var(--ext-card) !important;
-}
-
-body.dark-theme #instructionsTable tbody tr:hover {
-  background-color: var(--ext-primary) !important;
-}
-
-body.dark-theme #toolsTable {
-  color: var(--ext-foreground) !important;
-}
-
-body.dark-theme #toolsTable tbody tr:nth-child(even) {
-  background: var(--ext-card) !important;
-}
-
-body.dark-theme #toolsTable tbody tr:hover {
-  background-color: var(--ext-primary) !important;
-}
-
-body.dark-theme select#profileSelect {
-  background-color: var(--ext-input) !important;
-  color: var(--ext-foreground) !important;
-  border-color: var(--ext-border) !important;
-}
-
-body.dark-theme select#instructionToolChoice {
-  background-color: var(--ext-input) !important;
-  color: var(--ext-foreground) !important;
-  border-color: var(--ext-border) !important;
-}
-
-body.dark-theme select#instructionToolChoice option {
-  background-color: var(--ext-input);
-  color: var(--ext-foreground);
-}
-
-body.dark-theme select#instructionToolChoice option:checked {
-  background-color: var(--ext-primary) !important;
-  color: var(--ext-primary-foreground) !important;
 }
 
 body.dark-theme .modality-option label {
@@ -290,7 +171,7 @@ body {
   font-family: var(--ext-font-family);
   background-color: var(--ext-background);
   color: var(--ext-foreground);
-  line-height: 1.6;
+  line-height: 1.55;
   transition: background-color 0.3s ease;
 }
 
@@ -305,12 +186,12 @@ body {
 .card {
   background: var(--ext-card);
   border-radius: var(--ext-radius);
-  padding: 2rem;
-  margin-bottom: 2rem;
+  padding: 1.5rem;
+  margin-bottom: 1.5rem;
   box-shadow: var(--ext-shadow);
   border: 1px solid var(--ext-border);
   position: relative;
-  overflow: hidden;
+  overflow: visible;
   transition: var(--ext-transition);
 }
 
@@ -362,210 +243,82 @@ label {
   transition: color 0.2s ease;
 }
 
-/* General inputs */
-input[type='text'],
-input[type='number'],
-textarea {
-  width: 90%;
-  padding: 1rem 1.25rem;
-  border: 1px solid var(--ext-border);
-  border-radius: var(--ext-radius-sm);
-  background-color: var(--ext-input);
-  transition: var(--ext-transition);
-  font-family: var(--ext-font-family);
-  font-size: 1rem;
-  color: var(--ext-foreground);
-  box-shadow: var(--ext-shadow-sm);
-}
-
-/* Specific styling for LLM API Endpoint, API Key, and Model Name input areas */
-#llmEndpoint,
-#apiKey,
-#modelName {
-  border-radius: var(--ext-radius-sm);
-  background-color: var(--ext-input);
-  box-shadow: var(--ext-shadow-sm);
-}
-
-/* Specific styling for System Prompt (Optional) textarea */
-#systemPrompt {
-  border-radius: var(--ext-radius-sm);
-  background-color: var(--ext-input);
-  box-shadow: var(--ext-shadow-sm);
-}
-
-input[type='text']:hover,
-input[type='number']:hover,
-textarea:hover {
-  border-color: var(--ext-primary-bright);
-  background-color: var(--ext-input);
-  box-shadow: var(--ext-shadow);
-}
-
-input[type='text']:focus,
-input[type='number']:focus,
-textarea:focus {
-  outline: none;
-  border-color: var(--ext-primary-bright);
-  background-color: var(--ext-background);
-  box-shadow: var(--ext-shadow-md);
-}
-
-input[type='text']:focus::after,
-input[type='number']:focus::after,
-textarea:focus::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: var(--ext-gradient-focus);
-}
-
-input[type='text']::placeholder,
-input[type='number']::placeholder,
-textarea::placeholder {
-  color: var(--ext-muted-foreground); /* Adjusted */
-  opacity: 0.7;
-}
-
+/* Inputs and selects use Bootstrap .form-control / .form-select bound to
+   --ext-* tokens in theme.css so widths, paddings, and surfaces stay uniform. */
 .form-group:focus-within label {
-  color: var(--ext-primary); /* Adjusted */
-}
-select#profileSelect {
-  width: calc(90% + 2.5rem);
-  padding: 0.5rem 1.25rem;
-  border: 1px solid var(--ext-border);
-  border-radius: var(--ext-radius-sm);
-  background-color: var(--ext-input);
-  transition: var(--ext-transition);
-  font-family: var(--ext-font-family);
-  font-size: 1rem;
-  line-height: 1.5;
-  color: var(--ext-foreground);
-  box-shadow: var(--ext-shadow-sm);
-  -webkit-appearance: none;
-  -moz-appearance: none;
-  appearance: none;
-  min-width: 0;
-  background-image: url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22292.4%22%20height%3D%22292.4%22%3E%3Cpath%20fill%3D%22%232249e9%22%20d%3D%22M287%2069.4a17.6%2017.6%200%200%200-13-5.4H18.4c-5%200-9.3%201.8-12.9%205.4A17.6%2017.6%200%200%200%200%2082.2c0%205%201.8%209.3%205.4%2012.9l128%20127.9c3.6%203.6%207.8%205.4%2012.8%205.4s9.2-1.8%2012.8-5.4L287%2095c3.5-3.5%205.4-7.8%205.4-12.8%200-5-1.9-9.4-5.4-12.8z%22%2F%3E%3C%2Fsvg%3E');
-  background-repeat: no-repeat;
-  background-position: right 1.25rem center;
-  background-size: 0.65em auto;
+  color: var(--ext-primary);
 }
 
-select#profileSelect:hover {
-  border-color: var(--ext-primary-bright);
-  background-color: var(--ext-input);
-  box-shadow: var(--ext-shadow);
-}
-
-select#profileSelect:focus {
-  outline: none;
-  border-color: var(--ext-primary-bright);
-  background-color: var(--ext-background);
-  box-shadow: var(--ext-shadow-md);
-}
-
-/* Dark theme adjustments for select */
-body.dark-theme select#profileSelect {
-  background-color: var(--ext-input) !important;
-  color: var(--ext-foreground) !important;
-  border-color: var(--ext-border) !important;
-  background-image: url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22292.4%22%20height%3D%22292.4%22%3E%3Cpath%20fill%3D%22%23a4b8ff%22%20d%3D%22M287%2069.4a17.6%2017.6%200%200%200-13-5.4H18.4c-5%200-9.3%201.8-12.9%205.4A17.6%2017.6%200%200%200%200%2082.2c0%205%201.8%209.3%205.4%2012.9l128%20127.9c3.6%203.6%207.8%205.4%2012.8%205.4s9.2-1.8%2012.8-5.4L287%2095c3.5-3.5%205.4-7.8%205.4-12.8%200-5-1.9-9.4-5.4-12.8z%22%2F%3E%3C%2Fsvg%3E'); /* Adjusted fill for dark theme */
-}
-/* Styling for instructionToolChoice multi-select */
-select#instructionToolChoice {
-  width: calc(90% + 2.5rem); /* Match width of other inputs */
-  padding: 0.5rem 1.25rem; /* Reduced padding to prevent text cutoff */
-  border: 1px solid var(--ext-border);
-  border-radius: var(--ext-radius-sm);
-  background-color: var(--ext-input);
-  transition:
-    border-color 0.3s ease,
-    background-color 0.3s ease,
-    box-shadow 0.3s ease;
-  font-family: inherit;
-  font-size: 1rem;
-  line-height: 1.5; /* Added line-height for better vertical alignment */
-  color: var(--ext-foreground);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.05);
-  /* For multi-select, appearance is usually handled by the browser,
-     but we ensure consistent border, background, and padding.
-     Height will be determined by its 'size' attribute in HTML or default. */
-}
-
-select#instructionToolChoice:hover {
-  border-color: var(--ext-secondary);
-  background-color: var(--ext-input);
-  box-shadow:
-    inset 0 2px 4px rgba(0, 0, 0, 0.05),
-    var(--ext-shadow-sm);
-}
-
-select#instructionToolChoice:focus {
-  outline: none;
-  border-color: var(--ext-primary);
-  background-color: var(--ext-background);
-  box-shadow: var(--ext-focus-ring);
-}
-
-/* Dark theme adjustments for instructionToolChoice multi-select */
-body.dark-theme select#instructionToolChoice {
-  background-color: var(--ext-input) !important;
-  color: var(--ext-foreground) !important;
-  border-color: var(--ext-border) !important;
-}
-
-body.dark-theme select#instructionToolChoice option {
-  background-color: var(--ext-input); /* Ensure options have dark background */
-  color: var(--ext-foreground);
-}
-
-/* Styling for selected options in dark theme (browser dependent) */
-body.dark-theme select#instructionToolChoice option:checked {
-  background-color: var(--ext-primary) !important;
-  color: var(--ext-primary-foreground) !important;
-}
-
-button {
-  background-color: var(--ext-primary);
-  color: var(--ext-primary-foreground);
-  padding: 0.8rem 1.6rem;
-  border: 1px solid var(--ext-primary-deep);
-  border-radius: var(--ext-radius-interactive);
-  cursor: pointer;
-  font-weight: 500;
-  font-size: 1rem;
-  transition: var(--ext-transition-fast);
+/* Compact brand pill styling for dynamically rendered table action buttons */
+.edit-btn,
+.improve-btn,
+.delete-btn,
+.edit-tool-btn,
+.delete-tool-btn,
+.edit-skill-btn,
+.delete-skill-btn {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  box-shadow: var(--ext-shadow);
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0.25rem 0.58rem;
+  border-radius: var(--ext-radius-interactive);
+  border: 1px solid var(--ext-border);
+  background-color: var(--ext-card);
+  color: var(--ext-foreground);
   font-family: var(--ext-font-family);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  margin: 0;
+  transition: var(--ext-transition-fast);
 }
 
-button:hover {
-  transform: translateY(-3px);
-  box-shadow: var(--ext-shadow-hover);
-  background-color: var(--ext-primary-bright);
+.edit-btn,
+.edit-tool-btn,
+.edit-skill-btn {
+  border-color: var(--ext-primary);
+  color: var(--ext-primary);
+  background-color: transparent;
 }
 
-button:active {
-  transform: translateY(2px);
-  box-shadow: var(--ext-shadow-active);
+.edit-btn:hover,
+.edit-tool-btn:hover,
+.edit-skill-btn:hover {
+  background-color: var(--ext-primary);
+  color: var(--ext-primary-foreground);
 }
 
-button:disabled {
-  opacity: 0.7;
-  cursor: not-allowed;
+.improve-btn {
+  border-color: var(--ext-border);
+  color: var(--ext-foreground);
+  background-color: var(--ext-muted);
+}
+
+.improve-btn:hover {
+  border-color: var(--ext-primary);
+  color: var(--ext-primary);
+}
+
+.delete-btn,
+.delete-tool-btn,
+.delete-skill-btn {
+  border-color: var(--ext-destructive);
+  color: var(--ext-destructive);
+  background-color: transparent;
+}
+
+.delete-btn:hover,
+.delete-tool-btn:hover,
+.delete-skill-btn:hover {
+  background-color: var(--ext-destructive);
+  color: var(--ext-destructive-foreground);
 }
 
 .ko-fi-button {
-  /*Coffee */
-  background-color: var(--ext-primary); /* Adjusted */
-  color: var(--ext-primary-foreground); /* Adjusted */
+  background-color: var(--ext-primary);
+  color: var(--ext-primary-foreground);
   width: 192.93px;
   height: 47.81px;
   border-radius: var(--ext-radius-interactive);
@@ -575,82 +328,24 @@ button:disabled {
   font-weight: 500;
 }
 
-.save-button {
-  background-color: var(--ext-secondary); /* Adjusted */
-  color: var(--ext-secondary-foreground); /* Adjusted */
-  border-radius: var(--ext-radius-interactive);
-}
-
-/* Custom styles for Save Settings button */
-#save {
-  border-radius: var(--ext-radius-interactive);
-  background-color: var(--ext-primary); /* Adjusted */
-  color: var(--ext-primary-foreground); /* Adjusted */
-}
-
+.save-button,
 .save-instruction-button {
-  background-color: var(--ext-secondary); /* Adjusted */
-  color: var(--ext-secondary-foreground); /* Adjusted */
+  background-color: var(--ext-secondary);
+  color: var(--ext-secondary-foreground);
   border-radius: var(--ext-radius-interactive);
 }
 
-.clear-form-button {
-  background-color: var(--ext-accent); /* Adjusted */
-  color: var(--ext-accent-foreground); /* Adjusted */
-  border-radius: var(--ext-radius-interactive);
-}
-
-.export-button {
-  background-color: var(--ext-accent); /* Adjusted */
-  color: var(--ext-accent-foreground); /* Adjusted */
-  border-radius: var(--ext-radius-interactive);
-}
-
+.clear-form-button,
+.export-button,
 .import-button {
-  background-color: var(--ext-accent); /* Adjusted */
-  color: var(--ext-accent-foreground); /* Adjusted */
+  background-color: var(--ext-accent);
+  color: var(--ext-accent-foreground);
   border-radius: var(--ext-radius-interactive);
-}
-
-.delete-tool-btn {
-  background-color: var(--ext-destructive); /* Adjusted */
-  margin-top: 0.5rem;
-  margin-bottom: 0.5rem;
-  color: var(--ext-destructive-foreground); /* Adjusted */
-  border-radius: var(--ext-radius-interactive);
-}
-
-.edit-btn {
-  margin-right: 0.5rem;
-  margin-bottom: 0.5rem;
-  margin-top: 0.5rem;
-  background-color: var(--ext-accent); /* Adjusted to match button-pin */
-  color: var(--ext-accent-foreground); /* Adjusted */
-  border-radius: var(--ext-radius-interactive);
-}
-.edit-tool-btn {
-  border-radius: var(--ext-radius-interactive);
-  background-color: var(--ext-accent); /* Adjusted to match button-pin */
-  color: var(--ext-accent-foreground); /* Adjusted */
-}
-
-.delete-btn {
-  background-color: var(--ext-destructive); /* Softer red */
-  color: var(--ext-destructive-foreground); /* Adjusted */
-  border-radius: var(--ext-radius-interactive);
-}
-
-/* Custom styles for Delete Profile button */
-#deleteProfileButton {
-  background-color: var(--ext-destructive) !important; /* Adjusted */
-  color: var(--ext-destructive-foreground) !important; /* Adjusted */
-  border-radius: var(--ext-radius-sm);
-  margin-top: 0.5rem;
 }
 
 .revert-button {
-  background-color: var(--ext-destructive); /* Red */
-  color: var(--ext-destructive-foreground); /* Adjusted */
+  background-color: var(--ext-destructive);
+  color: var(--ext-destructive-foreground);
   width: 192.93px;
   height: 47.81px;
   border-radius: var(--ext-radius-interactive);
@@ -661,8 +356,8 @@ button:disabled {
 }
 
 .feedback-button {
-  background-color: var(--ext-primary); /* Adjusted */
-  color: var(--ext-primary-foreground); /* Adjusted */
+  background-color: var(--ext-primary);
+  color: var(--ext-primary-foreground);
   width: 192.93px;
   height: 47.81px;
   border-radius: var(--ext-radius-interactive);
@@ -672,55 +367,79 @@ button:disabled {
   font-weight: 500;
 }
 
-#instructionsTable {
+#instructionsTable,
+#skillsTable,
+#toolsTable {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   margin-bottom: 1.5rem;
   border-radius: var(--ext-radius-sm);
   overflow: hidden;
-  box-shadow: var(--ext-shadow);
   table-layout: fixed;
   border: 1px solid var(--ext-border);
+  --bs-table-bg: var(--ext-card);
+  --bs-table-color: var(--ext-foreground);
+  --bs-table-border-color: var(--ext-border);
+  --bs-table-hover-bg: var(--ext-muted);
+  --bs-table-hover-color: var(--ext-foreground);
 }
 
-#instructionsTable thead {
-  background: var(--ext-gradient-header);
-  color: var(--ext-primary-foreground);
+#instructionsTable thead,
+#skillsTable thead,
+#toolsTable thead {
+  --bs-table-bg: var(--ext-muted);
+  --bs-table-color: var(--ext-foreground);
+  background-color: var(--ext-muted);
+  color: var(--ext-foreground);
   font-weight: 700;
+  font-size: 0.8125rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
   font-family: var(--ext-font-family);
 }
 
+#instructionsTable thead th,
+#skillsTable thead th,
+#toolsTable thead th {
+  border-bottom: 1px solid var(--ext-border);
+}
+
 #instructionsTable th,
-#instructionsTable td {
-  padding: 0.9rem 1rem; /* Slightly increased padding */
+#instructionsTable td,
+#skillsTable th,
+#skillsTable td,
+#toolsTable th,
+#toolsTable td {
+  padding: 0.75rem 0.9rem;
   text-align: left;
-  word-wrap: break-word; /* Allow long words to wrap */
-  overflow-wrap: break-word; /* Modern browsers */
-  vertical-align: top; /* Align content to top for better readability */
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  vertical-align: middle;
 }
 
 /* Column width distribution for instructions table */
 #instructionsTable th:nth-child(1) {
-  width: 16%;
+  width: 15%;
 } /* Name */
 #instructionsTable th:nth-child(2) {
-  width: 16%;
+  width: 14%;
 } /* Tags */
 #instructionsTable th:nth-child(3) {
   width: 22%;
-} /* Content - give more space */
+} /* Content */
 #instructionsTable th:nth-child(4) {
-  width: 13%;
+  width: 14%;
 } /* Tool Choice */
 #instructionsTable th:nth-child(5) {
-  width: 8%;
+  width: 7%;
 } /* Pin */
 #instructionsTable th:nth-child(6) {
-  width: 25%;
+  width: 28%;
   text-align: right;
 } /* Actions */
 
-/* Keep instruction actions evenly spaced at every table width. */
+/* Keep instruction actions evenly spaced on one row when space permits. */
 #instructionsTable td:nth-child(6) {
   text-align: right;
 }
@@ -729,7 +448,7 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.5rem;
+  gap: 0.35rem;
   flex-wrap: wrap;
 }
 
@@ -757,19 +476,15 @@ button:disabled {
   padding: 1rem;
 }
 
-#instructionsTable tbody tr:nth-child(even) {
-  background-color: var(--ext-muted);
-}
-body.dark-theme #instructionsTable tbody tr:nth-child(even) {
-  background: var(--ext-card) !important; /* Adjusted */
+#instructionsTable tbody tr:nth-child(even) td {
+  background-color: color-mix(in srgb, var(--ext-muted) 40%, var(--ext-card));
 }
 
-body.dark-theme #toolsTable {
-  color: var(--ext-foreground) !important; /* Use the dark theme text color variable */
-}
-
-#instructionsTable tbody tr:hover {
+#instructionsTable tbody tr:hover td,
+#skillsTable tbody tr:hover td,
+#toolsTable tbody tr:hover td {
   background-color: var(--ext-muted);
+  color: var(--ext-foreground);
 }
 
 .instruction-form.card {
@@ -813,57 +528,39 @@ footer a:hover {
 }
 
 @media (max-width: 640px) {
-  body {
-    padding: 1rem;
-  }
-
   .container {
     padding: 1rem;
     max-width: 100%;
   }
 
   .card {
-    padding: 1.5rem;
-    margin-bottom: 1.5rem;
+    padding: 1.25rem;
+    margin-bottom: 1.25rem;
   }
 
   h1 {
-    font-size: 2rem;
-    margin-bottom: 1.5rem;
+    font-size: 1.75rem;
   }
 
   h2 {
-    font-size: 1.5rem;
+    font-size: 1.25rem;
   }
 
   h3 {
-    font-size: 1.25rem;
+    font-size: 1.1rem;
   }
 
   .form-group {
     margin-bottom: 1rem;
   }
 
-  label {
-    font-size: 0.9rem;
-  }
-
-  input[type='text'],
-  input[type='number'],
-  textarea {
-    padding: 0.6rem 0.8rem;
-    font-size: 0.95rem;
-  }
-
-  button {
-    width: 100%;
-    padding: 0.7rem 1.4rem;
-    font-size: 0.95rem;
-  }
-
   .button-group {
     flex-direction: column;
     gap: 0.75rem;
+  }
+
+  .button-group > .btn {
+    width: 100%;
   }
 
   /* Make tables responsive */
@@ -969,23 +666,40 @@ footer a:hover {
 
 /* Styles for Pin Button in Instructions Table */
 .pin-btn {
-  background-color: var(--ext-accent); /* Adjusted */
-  color: var(--ext-accent-foreground); /* Adjusted */
-  border: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  background-color: transparent;
+  color: var(--ext-muted-foreground);
+  border: 1px solid var(--ext-border);
+  border-radius: var(--ext-radius-interactive);
   cursor: pointer;
-  padding: 0.25rem; /* Adjust as needed */
-  vertical-align: middle; /* Align icon nicely with text in other cells */
+  padding: 0;
+  vertical-align: middle;
+  transition: var(--ext-transition-fast);
+}
+
+.pin-btn:hover {
+  background-color: var(--ext-muted);
+  border-color: var(--ext-primary);
+  color: var(--ext-primary);
 }
 
 .pin-btn .material-symbols-outlined {
-  font-size: 1.2rem; /* Adjust icon size as needed */
-  /* Optionally, add color here or handle through .pinned class */
+  font-size: 1.1rem;
+  line-height: 1;
 }
 
-/* Optional: Style for when a button is pinned */
+.pin-btn.pinned {
+  background-color: var(--ext-primary);
+  border-color: var(--ext-primary);
+  color: var(--ext-primary-foreground);
+}
+
 .pin-btn.pinned .material-symbols-outlined {
-  color: var(--ext-primary);
-  /* Or use a specific fill/font variation for Material Symbols if applicable */
+  color: inherit;
 }
 
 /* Extension-specific base styles */
@@ -1322,7 +1036,7 @@ footer a:hover {
 
 .help-tooltip:hover {
   color: var(--ext-primary);
-  background: var(--ext-accent);
+  background: var(--ext-muted);
 }
 
 .help-tooltip::after {
@@ -1433,34 +1147,7 @@ footer a:hover {
   letter-spacing: 0.1em;
 }
 
-/* Styles for the Tools Table */
-#toolsTable {
-  width: 100%;
-  border-collapse: collapse;
-  margin-bottom: 1.5rem;
-  table-layout: fixed;
-  border-radius: var(--ext-radius-sm);
-  overflow: hidden;
-  box-shadow: var(--ext-shadow);
-  border: 1px solid var(--ext-border);
-}
-
-#toolsTable thead {
-  background: var(--ext-gradient-header);
-  color: var(--ext-primary-foreground);
-  font-weight: 500;
-  font-family: var(--ext-font-family);
-}
-
-#toolsTable th,
-#toolsTable td {
-  padding: 0.9rem 1rem;
-  text-align: left;
-  border-bottom: 1px solid var(--ext-border);
-  word-wrap: break-word; /* For wrapping long text */
-}
-
-/* Column Widths */
+/* Column Widths for tools table */
 #toolsTable th:nth-child(1) {
   width: 20%;
 } /* Name */
@@ -1476,21 +1163,8 @@ footer a:hover {
   text-align: center;
 } /* Actions */
 
-#toolsTable tbody tr:nth-child(even) {
-  background-color: var(--ext-muted);
-}
-
-body.dark-theme #toolsTable tbody tr:nth-child(even) {
-  background: var(--ext-card) !important;
-}
-
-#toolsTable tbody tr:hover {
-  background-color: var(--ext-muted);
-}
-
-body.dark-theme #toolsTable tbody tr:hover {
-  background-color: var(--ext-primary) !important;
-  color: var(--ext-primary-foreground) !important;
+#toolsTable tbody tr:nth-child(even) td {
+  background-color: color-mix(in srgb, var(--ext-muted) 40%, var(--ext-card));
 }
 
 /* Fixed corruption: Modality Selection Styles */
@@ -1908,7 +1582,10 @@ body.dark-theme #toolsTable tbody tr:hover {
 }
 
 .profile-select {
-  min-width: 16rem;
+  width: auto;
+  min-width: 15rem;
+  max-width: 26rem;
+  flex: 1 1 15rem;
 }
 
 .profile-actions {
@@ -1917,20 +1594,10 @@ body.dark-theme #toolsTable tbody tr:hover {
 
 #addProfileButton,
 #deleteProfileButton {
-  height: auto !important;
   min-height: 2.25rem;
-  margin: 0 !important;
-  padding: 0.45rem 0.7rem !important;
-}
-
-#deleteProfileButton {
-  background: transparent !important;
-  color: var(--ext-destructive) !important;
-  border-color: var(--ext-destructive) !important;
-}
-
-#deleteProfileButton:disabled {
-  opacity: 0.55;
+  margin: 0;
+  padding: 0.35rem 0.85rem;
+  border-radius: var(--ext-radius-interactive);
 }
 
 #providerSelect:disabled {
