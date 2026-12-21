@@ -255,7 +255,7 @@ export class OpenAIExecutionMethods {
       this._emitEvent(run.id, { type: 'reasoning', data: tail.reasoning });
     }
     if (tail.content) {
-      this._appendAnswerWire(run, tail.content);
+      this._emitReadableAnswer(run, tail.content);
     }
 
     // Finalize based on what we have. When there's no tool call we always finalize
@@ -306,7 +306,7 @@ export class OpenAIExecutionMethods {
         this._emitEvent(run.id, { type: 'reasoning', data: reasoning });
       }
       if (content) {
-        this._appendAnswerWire(run, content);
+        this._emitReadableAnswer(run, content);
       }
     }
 

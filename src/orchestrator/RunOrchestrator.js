@@ -13,7 +13,6 @@
 import { extractGroundingPages } from '../utils/webFetchGrounding.js';
 import { resolveUserInstruction } from '../prompts.js';
 import { claimAutoReadUrls, getReadUrlTool, readRunUrl } from '../reach/index.js';
-import { getRunJsTool, isSandboxAvailable, runSandboxCode } from '../sandbox/index.js';
 import {
   drainPendingScreenshots,
   getLookAtPageTool,
@@ -23,11 +22,6 @@ import {
 import { formatToolsForLlm, normalizeToolChoice } from '../utils/toolChoiceBuilder.js';
 import { modelSupportsReasoning } from '../utils/profileRouting.js';
 import { createThinkParser } from '../utils/inlineReasoning.js';
-import {
-  ANSWER_CARD_INSTRUCTIONS,
-  ANSWER_FORMAT,
-  normalizeAnswerCards,
-} from '../utils/answerSchema.js';
 import { MAX_TOOL_ARGUMENTS_BYTES, normalizeToolDefinition } from '../utils/validation.js';
 import { normalizePageActionHttpUrl } from '../utils/pageDom.js';
 import {
@@ -103,7 +97,6 @@ import {
   UNCERTAIN_PAGE_ACTION_CHECKPOINT_STATUSES,
 } from '../utils/pageActionCheckpoint.js';
 import { RunJournal, RUN_JOURNAL_STORAGE_KEY } from './RunJournal.js';
-import { AnswerWireRuntime } from './AnswerWireRuntime.js';
 import { buildPageTaskProgressEvent, capturePageTaskTarget } from './PageTaskProgress.js';
 const CORE_INSTRUCTIONS =
   'OUTPUT FORMATTING: Always use plain text and Unicode characters. Never use LaTeX notation (e.g., write → instead of \\rightarrow, ≠ instead of \\neq, ≥ instead of \\geq, ≤ instead of \\leq). Use Unicode symbols directly.';
@@ -162,7 +155,6 @@ class RunOrchestrator {
     this.webSearchStatusProvider = options.webSearchStatusProvider;
     this.webSearchPageReader = options.webSearchPageReader;
     this.pageScreenshotCapture = options.pageScreenshotCapture || null;
-    this.sandboxExecutor = options.sandboxExecutor || null;
     this.pageActionPolicyProvider = options.pageActionPolicyProvider;
     this.pageActionSitePolicyProvider = options.pageActionSitePolicyProvider;
     this.pageActionAvailabilityProvider = options.pageActionAvailabilityProvider;
@@ -198,10 +190,6 @@ class RunOrchestrator {
     this.toolImplementations = new Map();
     this.runJournal = new RunJournal();
     this.streamEventBuffers = new Map();
-    this.answerWireRuntime = new AnswerWireRuntime({
-      emitEvent: (run, event) => this._emitEvent(run.id, event),
-      emitReadableAnswer: (run, content) => this._emitReadableAnswer(run, content),
-    });
 
     // Register built-in tools
     this._registerBuiltInTools();
@@ -473,9 +461,6 @@ class RunOrchestrator {
   }
 
   _shouldRecoverEmptyResponse(run) {
-    // A payload-only structured answer is malformed, but must not trigger an
-    // automatic provider repair request. The terminal fallback explains it.
-    if (run.config?.answerFormat === ANSWER_FORMAT && run.answerWireText?.trim()) return false;
     if (
       run.recoveryAttempted ||
       run.accumulatedText.trim() ||
@@ -699,13 +684,6 @@ class RunOrchestrator {
       sourceTabId: config.sourceTabId || null, // Tab that initiated this run
       conversationHistory: config.messages || [],
       accumulatedText: '',
-      answerFormat: config.answerFormat === ANSWER_FORMAT ? ANSWER_FORMAT : null,
-      answerWireText: '',
-      answerCardDecoder: null,
-      answerProgressParser: null,
-      answerTurn: 0,
-      progressiveAnswerBlocks: 0,
-      answerCards: null,
       activeToolCall: null,
       hasReasoning: false,
       completionReason: null,
@@ -932,9 +910,6 @@ class RunOrchestrator {
     if (!run.accumulatedText.trim()) {
       run.accumulatedText =
         'The task reached its run limit before a final answer was available. Retry to continue.';
-      if (run.config?.answerFormat === ANSWER_FORMAT) {
-        run.answerRuntimeFallback = run.accumulatedText;
-      }
     }
     return this._finalizeTextResponse(run);
   }
@@ -969,30 +944,14 @@ class RunOrchestrator {
     throw error;
   }
 
-  _resetAnswerWire(run) {
-    this.answerWireRuntime.reset(run);
-  }
-
-  _invalidateAnswerCards(run) {
-    this.answerWireRuntime.invalidate(run);
-  }
-
-  _emitAnswerCardProgress(run, update) {
-    this.answerWireRuntime.emitProgress(run, update);
-  }
-
   _emitReadableAnswer(run, content) {
     if (!content) return;
+    if (run?.timing && run.timing.firstTokenMs === null && String(content).trim()) {
+      run.timing.firstTokenMs = Math.max(0, Date.now() - run.timing.startedAt);
+    }
     run.accumulatedText += content;
     this._checkOutputSafety(run);
     this._emitEvent(run.id, { type: 'content', data: content });
-  }
-
-  _appendAnswerWire(run, delta) {
-    if (run?.timing && run.timing.firstTokenMs === null && String(delta || '').trim()) {
-      run.timing.firstTokenMs = Math.max(0, Date.now() - run.timing.startedAt);
-    }
-    this.answerWireRuntime.append(run, delta);
   }
 
   /**
@@ -1043,18 +1002,6 @@ class RunOrchestrator {
       retries: Math.max(0, Math.floor(Number(timing.retries) || 0)),
       failures: Math.max(0, Math.floor(Number(timing.failures) || 0)),
     };
-  }
-
-  _finishAnswerWireTurn(run) {
-    this.answerWireRuntime.finishTurn(run);
-  }
-
-  _normalizeAnswerWireForHistory(run) {
-    this.answerWireRuntime.normalizeForHistory(run);
-  }
-
-  _replaceAnswerWire(run, wireText) {
-    this.answerWireRuntime.replace(run, wireText);
   }
 
   async _recoverProviderError(run, error) {
@@ -1137,7 +1084,6 @@ class RunOrchestrator {
       messageCount: Array.isArray(requestConfig?.messages) ? requestConfig.messages.length : 0,
     });
     run.accumulatedText = '';
-    this._resetAnswerWire(run);
     run.activeToolCall = null;
     run.activeToolCalls = null;
     // Per-turn Anthropic thinking block (text + signature) for tool-call continuity.
@@ -1379,7 +1325,6 @@ class RunOrchestrator {
     // record any merged usage once here (a completed finalize already did).
     this._traceCompletionUsage(run);
     let keepMission = false;
-    if (event.type !== 'complete') this._invalidateAnswerCards(run);
     if (run.pageActions?.enabled) {
       run.pageActions.actOutcome = deriveActOutcome(run, event.type);
       event.actOutcome = run.pageActions.actOutcome;
@@ -1632,20 +1577,6 @@ class RunOrchestrator {
         return await lookAtRunPage(
           run,
           lookAtPageAvailable(run, this.pageScreenshotCapture) ? this.pageScreenshotCapture : null,
-          { signal: run?.abortController?.signal }
-        );
-      }
-
-      // Code execution is a pure-compute scratchpad: the sandbox has no page,
-      // network, storage, or extension access. The per-run budget and bounded
-      // result live in the capability, and no executor means no execution even
-      // if the model calls the tool anyway.
-      if (name === 'run_js') {
-        const args = this._parseToolArguments(toolCall.function.arguments);
-        return await runSandboxCode(
-          run,
-          args?.code,
-          isSandboxAvailable(run, this.sandboxExecutor) ? this.sandboxExecutor : null,
           { signal: run?.abortController?.signal }
         );
       }
@@ -2147,8 +2078,7 @@ class RunOrchestrator {
               tool.function?.name !== 'page_update_plan' &&
               tool.function?.name !== 'web_search' &&
               tool.function?.name !== 'read_url' &&
-              tool.function?.name !== 'look_at_page' &&
-              tool.function?.name !== 'run_js'
+              tool.function?.name !== 'look_at_page'
           );
     if (run.pageActions?.siteBlocked) return [];
     const scrollLocationKey = pageScrollLocationKey(run);
@@ -2221,7 +2151,6 @@ class RunOrchestrator {
     const tools = [...userTools, ...pageTools];
     if (this._readUrlAvailable(run)) tools.push(getReadUrlTool());
     if (lookAtPageAvailable(run, this.pageScreenshotCapture)) tools.push(getLookAtPageTool());
-    if (isSandboxAvailable(run, this.sandboxExecutor)) tools.push(getRunJsTool());
     const ws = run.webSearch || {};
     const state = run.toolChoiceState || {
       original: normalizeToolChoice(run.config.tool_choice),
@@ -2393,16 +2322,6 @@ class RunOrchestrator {
   _buildSystemPrompt(run, eligibleSkills) {
     const parts = [CORE_INSTRUCTIONS];
     const mind2webEval = run.config?.evalTaskMode === 'mind2web';
-    if (run.config?.answerFormat === ANSWER_FORMAT) {
-      parts.push(ANSWER_CARD_INSTRUCTIONS);
-      const sourceIds = (Array.isArray(run.webSearch?.sources) ? run.webSearch.sources : [])
-        .slice(0, 100)
-        .map((source) => String(source?.id || ''))
-        .filter((id) => /^[A-Za-z0-9_-]{1,64}$/.test(id));
-      if (sourceIds.length) {
-        parts.push(`AVAILABLE CARD SOURCE IDS: ${sourceIds.join(', ')}. Use only these IDs.`);
-      }
-    }
     if (run.config.systemPrompt) parts.push(run.config.systemPrompt);
     if (run.resilience?.wrapUpNotice) {
       parts.push(
@@ -2621,17 +2540,6 @@ class RunOrchestrator {
       );
     }
 
-    if (!mind2webEval && isSandboxAvailable(run, this.sandboxExecutor)) {
-      parts.push(
-        'CODE EXECUTION: run_js is available. Use it for exact computation, not for prose: ' +
-          'counting, arithmetic, date math, regular expressions over text already in this ' +
-          'conversation, parsing JSON, or checking an algorithm on data you already have. Put ' +
-          'every input inside the program: the sandbox has no page, network, storage, or ' +
-          'extension access. Summarize long results inside the code. At most 10 programs per ' +
-          'response and 16 KB of output each.'
-      );
-    }
-
     if (!mind2webEval && run.pageActions?.enabled) parts.push(`TAB SCOPE: ${tabScope}`);
 
     const loadedSkills = run.loadedSkills ? Array.from(run.loadedSkills) : [];
@@ -2676,8 +2584,6 @@ class RunOrchestrator {
    */
   async _finalizeToolCall(run) {
     this._traceCompletionUsage(run);
-    this._finishAnswerWireTurn(run);
-    this._normalizeAnswerWireForHistory(run);
     run.status = 'executing_tool';
     run.toolCallIterations += 1;
 
@@ -3169,7 +3075,6 @@ class RunOrchestrator {
    */
   async _finalizeTextResponse(run) {
     this._traceCompletionUsage(run);
-    this._finishAnswerWireTurn(run);
     try {
       this._checkOutputSafety(run, true);
     } catch (error) {
@@ -3183,22 +3088,6 @@ class RunOrchestrator {
     if (await this._continueMind2WebWithoutAction(run)) return;
     if (await this._continueUnresolvedActPlanner(run)) return;
     const grounding = this._getWebSearchMetadata(run);
-    if (run.config?.answerFormat === ANSWER_FORMAT) {
-      const normalized = normalizeAnswerCards(run.answerWireText || '', {
-        sources: grounding?.sources || [],
-      });
-      run.accumulatedText =
-        run.answerRuntimeFallback && normalized.status === 'missing_fallback'
-          ? run.answerRuntimeFallback
-          : normalized.content;
-      if (run.answerRuntimeFallback && normalized.status !== 'missing_fallback') {
-        run.accumulatedText = run.accumulatedText.trim()
-          ? `${run.accumulatedText.trim()}\n\n${run.answerRuntimeFallback}`
-          : run.answerRuntimeFallback;
-      }
-      run.answerCards = normalized.answerCards;
-      if (!run.answerCards) this._invalidateAnswerCards(run);
-    }
     if (
       run.config?.evalDryRun === true &&
       run.pageActions?.lastActionReceipt?.disposition === 'not_delivered' &&
@@ -3244,7 +3133,6 @@ class RunOrchestrator {
       type: 'complete',
       content: run.accumulatedText,
     };
-    if (run.answerCards) event.answerCards = run.answerCards;
     const completion = this._getCompletionMetadata(run);
     if (
       completion.hasReasoning ||

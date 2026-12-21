@@ -21,7 +21,6 @@ The Prompt Paul website sets the brand. The extension follows it.
 | Loading and toast states                          | `loading-states.css`                                                                                                                |
 | Top Notch (shadow DOM, no `theme.css`)            | Token block at the top of the shadow styles in `content_script_notch.js`                                                            |
 | Act glow and target highlight                     | `rgba(34, 73, 233, …)` / `#2249e9` in `content_script_notch.js`, `content_script_act_feedback.js`, `content_script_page_actions.js` |
-| Outlook selection button and notice               | Inline styles in `content_script_outlook_compose.js`                                                                                |
 | Extension icon (`assets/icons/`)                  | `icons/icon16.png`, `icon48.png`, `icon128.png` (16px generated from the website source)                                            |
 
 Content-script surfaces name 'Plus Jakarta Sans' first in their font stack

@@ -296,7 +296,7 @@ export class AnthropicExecutionMethods {
 
     if (event.type === 'content_block_delta') {
       if (event.delta.type === 'text_delta') {
-        this._appendAnswerWire(run, event.delta.text);
+        this._emitReadableAnswer(run, event.delta.text);
       } else if (event.delta.type === 'thinking_delta') {
         if (!run.thinkingBlock) run.thinkingBlock = { thinking: '', signature: '' };
         run.hasReasoning = true;

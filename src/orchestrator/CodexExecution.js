@@ -105,7 +105,7 @@ class CodexExecutionMethods {
     if (type === 'response.output_text.delta') {
       const delta = String(event.delta || '');
       if (delta) {
-        this._appendAnswerWire(run, delta);
+        this._emitReadableAnswer(run, delta);
       }
       return;
     }

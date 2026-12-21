@@ -16,8 +16,6 @@ import {
   ensureRecoveryRow,
   resolveDocumentDrop,
   buildDocumentPromptRequest,
-  buildAnswerFollowupIdentity,
-  buildAnswerFollowupRequest,
   buildUserRequestIdentity,
 } from '../src/chat/ChatComposer.js';
 import { readCurrentPageSelection } from '../src/chat/ChatSelection.js';
@@ -106,50 +104,7 @@ describe('composer context state', () => {
   });
 });
 
-describe('answer follow-up identity', () => {
-  it('binds the originating context and never mutates the source request', () => {
-    const request = {
-      instruction: 'Summarize the page',
-      answerFormat: 'cards',
-      context: { type: 'page_content', text: 'Original page text' },
-    };
-    const identity = buildAnswerFollowupIdentity(request, 42);
-
-    expect(identity).toEqual({ context: request.context, sourceTabId: 42 });
-    expect(buildAnswerFollowupRequest(identity, 'Explain these findings')).toEqual({
-      instruction: 'Explain these findings',
-      context: request.context,
-    });
-    expect(request.context.text).toBe('Original page text');
-
-    expect(buildAnswerFollowupIdentity(request, null)).toBeNull();
-    expect(buildAnswerFollowupIdentity({ ...request, context: null }, 42)).toBeNull();
-    expect(buildAnswerFollowupIdentity({ ...request, answerFormat: undefined }, 42)).toBeNull();
-  });
-
-  it('carries assembled multi-source contexts through a follow-up', () => {
-    const request = {
-      instruction: 'Compare these',
-      answerFormat: 'cards',
-      context: { type: 'page_content', text: 'Page body' },
-      contexts: [
-        { type: 'page_content', text: 'Page body' },
-        { type: 'document', text: 'Document body' },
-      ],
-    };
-    const identity = buildAnswerFollowupIdentity(request, 7);
-    expect(identity.contexts).toHaveLength(2);
-    const followup = buildAnswerFollowupRequest(identity, 'Go deeper');
-    expect(followup.context).toBe(request.context);
-    expect(followup.contexts).toEqual(request.contexts);
-    // A single-source request keeps the original compact identity.
-    const single = buildAnswerFollowupIdentity(
-      { answerFormat: 'cards', context: request.context },
-      7
-    );
-    expect(single).toEqual({ context: request.context, sourceTabId: 7 });
-  });
-
+describe('user request identity', () => {
   it('keeps the full instruction identity beyond the display truncation cap', () => {
     const instruction = `${'x'.repeat(300)}\nsecond line`;
     const identity = buildUserRequestIdentity(instruction);
@@ -169,21 +124,15 @@ describe('composer actions', () => {
     const textLabels = getQuickActions({ hasSelectedText: true }).map((action) => action.label);
     expect(textLabels).toContain('Analyze');
     expect(textLabels).not.toContain('TL;DR');
-    expect(getContextActions({ hasSelectedText: true }).map((a) => a.label)).toContain(
-      'Summary cards'
-    );
 
     const pageLabels = getQuickActions({ hasPageContext: true }).map((action) => action.label);
     expect(pageLabels).toContain('TL;DR');
-    expect(getContextActions({ hasPageContext: true }).map((a) => a.label)).toContain(
-      'Compare cards'
-    );
 
     const both = { hasSelectedText: true, hasPageContext: true };
     const visible = getQuickActions(both);
     const overflow = getOverflowActions(both);
     expect(visible).toHaveLength(4);
-    expect(overflow).toHaveLength(5);
+    expect(overflow).toHaveLength(3);
     expect(overflow.some((action) => action.id === 'pin-context')).toBe(true);
   });
 
@@ -196,7 +145,7 @@ describe('composer actions', () => {
 
     const withDocument = getContextActions({ hasDocument: true }).map((a) => a.label);
     expect(withDocument).not.toContain('Summarize page');
-    expect(withDocument).toContain('Summary cards');
+    expect(withDocument).toEqual(['Pin context']);
   });
 
   it('includes site suggestions only while page context is attached', () => {
@@ -254,9 +203,7 @@ describe('composer actions', () => {
     // Duplicate generic summaries leave the visible row only; they stay in overflow.
     expect(visible.map((a) => a.label)).not.toContain('Summary');
     expect(visible.map((a) => a.label)).not.toContain('TL;DR');
-    expect(overflow.map((a) => a.label)).toEqual(
-      expect.arrayContaining(['Summary', 'TL;DR', 'Summary cards', 'Compare cards'])
-    );
+    expect(overflow.map((a) => a.label)).toEqual(['Summary', 'TL;DR', 'Pin context']);
     // The custom suggestion is preserved (here, in the last visible slot).
     expect([...visible, ...overflow].map((a) => a.label)).toContain('My check');
   });

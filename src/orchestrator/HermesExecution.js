@@ -93,22 +93,18 @@ class HermesExecutionMethods {
   _applyHermesRecoveredOutput(run, output) {
     const recovered = extractHermesOutputText(output);
     if (!recovered) return;
-    const current = run.answerCardDecoder ? run.answerWireText || '' : run.accumulatedText || '';
+    const current = run.accumulatedText || '';
     if (!current) {
-      if (run.answerCardDecoder) this._replaceAnswerWire(run, recovered);
-      else {
-        run.accumulatedText = recovered;
-        this._emitEvent(run.id, { type: 'content', data: recovered });
-      }
+      run.accumulatedText = recovered;
+      this._emitEvent(run.id, { type: 'content', data: recovered });
     } else if (recovered.startsWith(current)) {
       const remainder = recovered.slice(current.length);
-      if (remainder) this._appendAnswerWire(run, remainder);
+      if (remainder) this._emitReadableAnswer(run, remainder);
     } else {
       // The status payload is authoritative when the stream used a different
       // chunking or formatting. The terminal event replaces the stale partial
       // bubble, so do not append divergent text and duplicate the answer.
-      if (run.answerCardDecoder) this._replaceAnswerWire(run, recovered);
-      else run.accumulatedText = recovered;
+      run.accumulatedText = recovered;
     }
   }
 
@@ -253,7 +249,7 @@ class HermesExecutionMethods {
       const normalized = normalizeHermesEvent(event);
       if (!normalized) return;
       if (normalized.type === 'content') {
-        this._appendAnswerWire(run, normalized.data);
+        this._emitReadableAnswer(run, normalized.data);
       } else if (normalized.type === 'reasoning') {
         run.hasReasoning = true;
         this._emitEvent(run.id, normalized);
@@ -263,8 +259,6 @@ class HermesExecutionMethods {
           this._applyHermesRecoveredOutput(run, normalized.output);
         this._recordCompletionUsage(run, normalized.usage);
       } else if (normalized.type === 'hermes_client_tool_call') {
-        this._invalidateAnswerCards(run);
-        run.answerProgressParser?.disable();
         const toolCall = normalized.toolCall;
         const toolCallId = String(toolCall?.id || '').trim();
         const toolName = String(toolCall?.function?.name || '').trim();

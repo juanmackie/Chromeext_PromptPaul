@@ -165,35 +165,6 @@ describe('background capability message handlers', () => {
     });
   });
 
-  it('tracks an Outlook selection handoff without sending the selected text to analytics', async () => {
-    const openPromptPaulForSelection = vi.fn(async () => {});
-    const trackFeatureUsed = vi.fn(async () => {});
-    const sendResponse = vi.fn();
-    const deps = dependencies({
-      openPromptPaulForSelection,
-      trackFeatureUsed,
-      sendResponse,
-      requestMatchesSenderTab: (sender, tabId) => tabId == null || sender.tab?.id === tabId,
-    });
-
-    expect(
-      handlePanelMessage(
-        {
-          action: 'openPromptPaulFromSelection',
-          source: 'outlook-compose',
-          selectedText: 'private message text',
-        },
-        { contentScript: true, tab: { id: 7, windowId: 2 } },
-        deps
-      )
-    ).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(trackFeatureUsed).toHaveBeenCalledExactlyOnceWith('outlook-compose');
-    expect(JSON.stringify(trackFeatureUsed.mock.calls)).not.toContain('private message text');
-    expect(sendResponse).toHaveBeenCalledWith({ success: true });
-  });
-
   it('rejects external panel links without a browser tab', () => {
     const sendResponse = vi.fn();
     const openChatWithContext = vi.fn();

@@ -1375,7 +1375,6 @@ skillManager.init();
 
 // Import and initialize orchestrator
 import RunOrchestrator from './src/orchestrator/RunOrchestrator.js';
-import { createSandboxExecutor } from './src/sandbox/index.js';
 
 const getBraveSearchApiKey = () =>
   new Promise((resolve, reject) => {
@@ -2336,7 +2335,6 @@ runOrchestrator = new RunOrchestrator(skillManager, {
   braveSearchExecutor,
   webSearchPageReader: readSearchResultPage,
   pageScreenshotCapture: captureRunPageScreenshot,
-  sandboxExecutor: createSandboxExecutor({ chrome }),
   pageActionPolicyProvider,
   pageActionSitePolicyProvider,
   pageActionAvailabilityProvider,
@@ -3615,7 +3613,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     rejectUnauthorizedMessage,
     requestMatchesSenderTab,
     resolvePanelTabId,
-    trackFeatureUsed,
     sendResponse,
   });
   if (panelMessage !== null) return panelMessage;

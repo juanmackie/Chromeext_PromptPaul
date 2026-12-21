@@ -18,7 +18,6 @@ import { loadingManager } from './loadingManager.js';
 import { normalizeToolChoice } from './src/utils/toolChoiceBuilder.js';
 import { PAGE_ACTION_NAMES, PAGE_TAB_ACTION_NAMES } from './src/utils/pageActionPolicy.js';
 import { chatUI } from './src/chat/ChatUI.js';
-import './src/chat/ChatAnswerRenderer.js';
 import { attachCopyListeners, postProcessRenderedContent } from './src/chat/ChatClipboard.js';
 import {
   getApiConfig,
@@ -70,7 +69,6 @@ import {
   planDraftRestoration,
   shouldClearSubmittedInput,
 } from './src/chat/ChatDraftPreservation.js';
-import { SandboxHost, SANDBOX_ACTION } from './src/sandbox/index.js';
 import { renderMarkdown } from './src/utils/domSanitizer.js';
 import {
   buildExplainPrompt,
@@ -460,7 +458,6 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function clearSelectedTextState() {
-    composer?.clearAnswerFollowup?.();
     selectedText = null;
     // Clearing the sticky selection normally releases the source-tab identity
     // that arrived with it (so the next live selection read follows the
@@ -543,7 +540,6 @@ document.addEventListener('DOMContentLoaded', () => {
   // Restores the originating selected-text context into the tray so an Edit
   // replays the same request the original response used, not the current one.
   function applySelectedTextContext(text) {
-    composer?.clearAnswerFollowup?.();
     selectedText = String(text || '').trim();
     if (selectedText) {
       activateSelectedTextActionView();
@@ -1175,8 +1171,6 @@ document.addEventListener('DOMContentLoaded', () => {
       toolsUsedByRun.delete(toolsUsedByRun.keys().next().value);
     }
   }
-  let progressiveAnswerTurn = null;
-  let progressiveAnswerSeen = false;
   const inputArea = document.getElementById('input-area');
   let currentAttachmentPreviewUrl = null;
   const contextTray = document.getElementById('context-tray');
@@ -1220,8 +1214,6 @@ document.addEventListener('DOMContentLoaded', () => {
     activeResponseRunToken = ++responseRunToken;
     isResponseInFlight = true;
     lastActOutcome = null;
-    progressiveAnswerTurn = null;
-    progressiveAnswerSeen = false;
     return activeResponseRunToken;
   }
 
@@ -1292,7 +1284,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (terminalEvent) {
       finalizeStreamingBubbleForTerminal(terminalEvent);
     } else {
-      settleStreamingBubble(interruptedAnswerText('Response interrupted before it finished.'));
+      settleStreamingBubble('Response interrupted before it finished.');
     }
     resetRunUi(RUN_STATES.IDLE);
     streamState.clearStreamingElements();
@@ -1301,8 +1293,6 @@ document.addEventListener('DOMContentLoaded', () => {
     clearRunOwnerToken(runId);
     streamState.setRunId(null);
     streamState.setSourceTabId(null);
-    progressiveAnswerTurn = null;
-    progressiveAnswerSeen = false;
     // The stranded run can no longer emit a terminal event, so its in-process
     // claim is stale too. Force-release it; a late finally from that run is
     // token-scoped and cannot release a newer run.
@@ -1377,10 +1367,6 @@ document.addEventListener('DOMContentLoaded', () => {
     messageDiv.dataset.runId = runId;
     streamState.setSourceTabId(
       latestRecovery.pointer?.sourceTabId ?? latestRecovery.journal?.sourceTabId ?? null
-    );
-    messageDiv.answerFollowupIdentity = chatComposer.buildAnswerFollowupIdentity(
-      chatComposer.getLastUserRequest(chatArea),
-      streamState.getSourceTabId()
     );
     streamState.setNextOrchestratorEventSequence(latestRecovery.journal?.eventSequence || 0);
     setPageActionsRunActive(latestRecovery.journal?.pageActions?.enabled === true);
@@ -1499,8 +1485,7 @@ document.addEventListener('DOMContentLoaded', () => {
       // a truncated journal never shows as complete and grounding sources are
       // preserved alongside any visible partial-notice.
       const body = buildRecoveredBody(event);
-      // Journals persist readable text and grounding metadata only; cards are
-      // a live terminal projection and are intentionally not recovered.
+      // Journals persist readable text and grounding metadata only.
       const recoveredMessage = chatUI.addMessage('LLM', body);
       chatUI.appendRunTiming(recoveredMessage?.messageDiv, event.timing, event.completion);
       // History carries the model's answer, not the presentation appended for
@@ -1634,7 +1619,6 @@ document.addEventListener('DOMContentLoaded', () => {
   // Shared failure cleanup for both run entry points.
   function handleRunFailure(error, source, draft = null) {
     console.error(`${source} Error:`, error);
-    chatUI.clearProgressiveAnswer(streamState.getCurrentStreamingMessageDiv());
     chatUI.addMessage('System', 'Error: ' + friendlyRuntimeErrorMessage(error));
     resetRunUi(RUN_STATES.ERROR);
     if (draft) restoreDraftRecord(draft);
@@ -1748,7 +1732,6 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function setCurrentMediaData(data) {
-    composer?.clearAnswerFollowup?.();
     if (!data?.previewUrl || data.previewUrl !== currentAttachmentPreviewUrl) {
       revokeAttachmentPreviewUrl();
     }
@@ -1982,40 +1965,6 @@ document.addEventListener('DOMContentLoaded', () => {
     await runSelectedTextPrompt(instruction, 'auto', actionLabel);
   }
 
-  async function runAnswerCards(kind) {
-    const label = kind === 'comparison' ? 'Compare cards' : 'Summary cards';
-    const instruction =
-      kind === 'comparison'
-        ? 'Compare the main options, entities, or approaches in the attached material.'
-        : 'Summarize the attached material with its key findings.';
-    let promptRequest;
-    let sourceTabIdOverride;
-    const selected = getSelectedText();
-    const pendingDocument = composer.getPendingDocument();
-    if (selected) {
-      promptRequest = { instruction, context: { type: 'selected_text', text: selected } };
-    } else if (pendingDocument) {
-      promptRequest = chatComposer.buildDocumentPromptRequest(instruction, pendingDocument);
-      composer.beginDocumentSend();
-    } else if (lastLoadedPageRequest) {
-      promptRequest = buildPageScopedRequest(instruction);
-      sourceTabIdOverride = lastLoadedPageRequest.sourceTabId;
-    } else {
-      loadingManager.showToast(
-        `Attach page, selected text, or a document to ${label.toLowerCase()}.`,
-        'warning'
-      );
-      return;
-    }
-    activateSelectedTextActionView();
-    await makeApiCall(
-      { ...promptRequest, answerFormat: 'cards' },
-      'auto',
-      null,
-      sourceTabIdOverride
-    );
-  }
-
   // Composer-led UI: context tray, quick actions, inline recovery. All new
   // composer logic lives in ChatComposer.js; chat.js only supplies handlers.
   const composer = chatComposer.initComposer({
@@ -2030,11 +1979,7 @@ document.addEventListener('DOMContentLoaded', () => {
       onCancelActCorrection: () => composer.clearActCorrection(),
       onAnalyze: () => executePagePresetMode(lastUsedPreset),
       onMode: (modeKey) => executeSelectedTextMode(modeKey),
-      onPrompt: (instruction, actionLabel) => {
-        composer.clearAnswerFollowup();
-        return sendComposerPrompt(instruction, actionLabel);
-      },
-      onAnswerCards: (kind) => void runAnswerCards(kind),
+      onPrompt: (instruction, actionLabel) => sendComposerPrompt(instruction, actionLabel),
       getRunActOutcome: (runId) => {
         const id = String(runId || '').trim();
         return id ? (actOutcomesByRunId.get(id) ?? null) : lastActOutcome;
@@ -2044,7 +1989,6 @@ document.addEventListener('DOMContentLoaded', () => {
       onAskPage: () => void runStarterAskPage(),
       onActPage: () => void toggleActStarter(),
       onEdit: (instruction, request) => {
-        composer.clearAnswerFollowup();
         // Edit replays the ORIGINAL request context: restore the originating
         // selection/attachment context into the composer tray alongside the
         // prompt text so the user edits the same request that produced it.
@@ -2574,15 +2518,12 @@ document.addEventListener('DOMContentLoaded', () => {
         event.completion
       );
       renderMarkdownInto(contentElement, body);
-      chatUI.clearProgressiveAnswer(messageDiv);
       // Persist the answer itself, never the appended sources or notice.
       const answer = resolveAssistantHistoryContent(event, streamState.getStreamedText());
       if (answer.trim()) streamState.addMessageToHistory({ role: 'assistant', content: answer });
     } else if (event.type === 'error') {
-      chatUI.clearProgressiveAnswer(messageDiv);
       renderMarkdownInto(contentElement, '❌ Error: ' + (event.error || 'unknown error'));
     } else if (event.type === 'aborted') {
-      chatUI.clearProgressiveAnswer(messageDiv);
       renderMarkdownInto(contentElement, 'Response stopped');
     } else {
       return false;
@@ -2603,26 +2544,6 @@ document.addEventListener('DOMContentLoaded', () => {
     renderMarkdownInto(contentElement, content);
     postProcessRenderedContent(contentElement);
     return chatUI.moveMessageToEnd(messageDiv);
-  }
-
-  function interruptedAnswerText(message) {
-    if (!progressiveAnswerSeen) return message;
-    const contentElement = streamState.getCurrentStreamingContentElement();
-    const readable = String(
-      streamState.getStreamedText() || contentElement?.textContent || ''
-    ).trim();
-    return readable ? `${readable}\n\n${message}` : message;
-  }
-
-  const sandboxHost = new SandboxHost({
-    container: document.getElementById('sandbox-host'),
-    window,
-    document,
-    extensionOrigin: chrome.runtime.getURL(''),
-    logger: console,
-  });
-  if (!sandboxHost.attach()) {
-    console.warn('Chat: code sandbox host could not attach');
   }
 
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
@@ -2707,9 +2628,6 @@ document.addEventListener('DOMContentLoaded', () => {
       const consumed = applySetMediaForAnalysisAction(request);
       if (sendResponse) sendResponse({ success: true, ignored: !consumed });
       return true;
-    } else if (request.action === SANDBOX_ACTION) {
-      sandboxHost.handleRuntimeMessage(request, sender).then((response) => sendResponse(response));
-      return true;
     } else if (request.action === 'orchestratorEvent') {
       let { runId, sourceTabId, event } = request;
 
@@ -2783,26 +2701,6 @@ document.addEventListener('DOMContentLoaded', () => {
               streamState.queueRenderChunk(event.data);
             }
             break;
-          case 'answer_cards': {
-            const bubble = streamState.getCurrentStreamingMessageDiv();
-            if (!bubble || !Number.isInteger(event.answerTurn)) break;
-            if (progressiveAnswerTurn !== null && event.answerTurn < progressiveAnswerTurn) break;
-            if (progressiveAnswerTurn === null || event.answerTurn > progressiveAnswerTurn) {
-              chatUI.clearProgressiveAnswer(bubble);
-              progressiveAnswerTurn = event.answerTurn;
-            }
-            if (event.invalid === true || !event.answerCards) {
-              chatUI.clearProgressiveAnswer(bubble);
-              break;
-            }
-            chatUI.renderProgressiveAnswer(
-              bubble,
-              event.answerCards,
-              event.grounding?.sources || []
-            );
-            if (bubble.querySelector(':scope > .answer-cards')) progressiveAnswerSeen = true;
-            break;
-          }
           case 'page_action_confirmation':
             renderPageActionConfirmation(
               chatArea,
@@ -2939,16 +2837,12 @@ document.addEventListener('DOMContentLoaded', () => {
             );
             break;
           case 'continuation_start':
-            chatUI.clearProgressiveAnswer(streamState.getCurrentStreamingMessageDiv());
-            progressiveAnswerSeen = false;
             streamState.startNewTurn();
             if (streamState.getCurrentStreamingContentElement()) {
               streamState.getCurrentStreamingContentElement().innerHTML = '';
             }
             break;
           case 'tool_start':
-            chatUI.clearProgressiveAnswer(streamState.getCurrentStreamingMessageDiv());
-            progressiveAnswerSeen = false;
             if (streamState.getReasoningContentElement()) {
               streamState.finalizeReasoning();
               chatUI.finalizeReasoningPanel(
@@ -3064,30 +2958,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const answer = resolveAssistantHistoryContent(event, streamState.getStreamedText());
 
             const completedMessageDiv = streamState.getCurrentStreamingMessageDiv();
-            const sources = event.grounding?.sources || [];
-            if (completedMessageDiv?.querySelector(':scope > .answer-cards') || event.answerCards) {
-              const followupIdentity = completedMessageDiv?.answerFollowupIdentity || null;
-              const presentation = {
-                followupIdentity,
-                onAnswerFollowup: (kind, identity) =>
-                  composer.prefillAnswerFollowup(kind, identity),
-              };
-              if (completedMessageDiv) {
-                chatUI.renderCompletedAnswer(
-                  completedMessageDiv,
-                  body,
-                  event.answerCards,
-                  sources,
-                  presentation
-                );
-              } else {
-                chatUI.addMessage('LLM', body, null, {
-                  answerCards: event.answerCards,
-                  groundingSources: sources,
-                  ...presentation,
-                });
-              }
-            } else if (streamState.getCurrentStreamingContentElement()) {
+            if (streamState.getCurrentStreamingContentElement()) {
               renderMarkdownInto(streamState.getCurrentStreamingContentElement(), body);
               postProcessRenderedContent(streamState.getCurrentStreamingContentElement());
 
@@ -3109,10 +2980,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             if (completedMessageDiv) {
-              chatUI.moveMessageToEnd(completedMessageDiv, {
-                preserveViewport: Boolean(event.answerCards),
-                wasNearBottom,
-              });
+              chatUI.moveMessageToEnd(completedMessageDiv, { wasNearBottom });
               chatUI.appendRunTiming(completedMessageDiv, event.timing, event.completion);
             }
 
@@ -3133,7 +3001,6 @@ document.addEventListener('DOMContentLoaded', () => {
             clearRunOwnerToken(runId);
             streamState.setRunId(null);
             streamState.setSourceTabId(null);
-            progressiveAnswerTurn = null;
 
             // A conversation now exists, so sidebar actions can run as follow-ups.
             refreshSelectedTextActionState();
@@ -3142,8 +3009,7 @@ document.addEventListener('DOMContentLoaded', () => {
           case 'aborted': {
             hermesChat.settleHermesApprovals(chatArea, 'aborted');
             cancelPageActionConfirmations(chatArea);
-            chatUI.clearProgressiveAnswer(streamState.getCurrentStreamingMessageDiv());
-            if (!settleStreamingBubble(interruptedAnswerText('Response stopped'))) {
+            if (!settleStreamingBubble('Response stopped')) {
               chatUI.addMessage('System', 'Response stopped');
             }
             chatUI.appendRunTiming(
@@ -3161,16 +3027,13 @@ document.addEventListener('DOMContentLoaded', () => {
             clearRunOwnerToken(runId);
             streamState.setRunId(null);
             streamState.setSourceTabId(null);
-            progressiveAnswerTurn = null;
-            progressiveAnswerSeen = false;
             break;
           }
           case 'error': {
             hermesChat.settleHermesApprovals(chatArea, 'error');
-            chatUI.clearProgressiveAnswer(streamState.getCurrentStreamingMessageDiv());
             // Terminal page-action cards use the same explicit state === 'error' guard.
             cancelPageActionConfirmations(chatArea);
-            if (!settleStreamingBubble(interruptedAnswerText(`❌ Error: ${event.error}`))) {
+            if (!settleStreamingBubble(`❌ Error: ${event.error}`)) {
               chatUI.addMessage('System', `❌ Error: ${event.error}`);
             }
             chatUI.appendRunTiming(
@@ -3189,8 +3052,6 @@ document.addEventListener('DOMContentLoaded', () => {
             clearRunOwnerToken(runId);
             streamState.setRunId(null);
             streamState.setSourceTabId(null);
-            progressiveAnswerTurn = null;
-            progressiveAnswerSeen = false;
             break;
           }
         }
@@ -3221,7 +3082,6 @@ document.addEventListener('DOMContentLoaded', () => {
       for (const draft of submittedDrafts.values()) releaseDraftPreviewUrl(draft);
       submittedDrafts.clear();
       chatUI.clearChat();
-      composer.clearAnswerFollowup();
       composer.clearActCorrection();
       streamState.startNewConversation();
       clearCurrentMediaData();
@@ -3488,7 +3348,6 @@ document.addEventListener('DOMContentLoaded', () => {
         return true;
       } catch (error) {
         if (acceptedRunId) {
-          chatUI.clearProgressiveAnswer(streamState.getCurrentStreamingMessageDiv());
           addedUserDiv?.remove?.();
           addedBubble?.remove?.();
           if (addedUserHistory) {
@@ -3628,22 +3487,6 @@ document.addEventListener('DOMContentLoaded', () => {
               `Skill detected: **${requestedSkill}**. Loading skill instructions...`
             );
           }
-        }
-      }
-
-      if (!hasMedia && !hasDocument) {
-        const answerFollowup = composer.getAnswerFollowup(effectiveMessage);
-        if (answerFollowup) {
-          const accepted = await makeApiCall(
-            answerFollowup.request,
-            'auto',
-            requestedSkill,
-            answerFollowup.sourceTabId,
-            submissionDraft
-          );
-          if (!accepted) return;
-          composer.clearAnswerFollowup();
-          return;
         }
       }
 
@@ -3839,9 +3682,6 @@ document.addEventListener('DOMContentLoaded', () => {
             : {}),
           requestedSkill,
           userInstruction: getPromptInstruction(effectiveRequest),
-          ...(effectiveRequest && effectiveRequest.answerFormat === 'cards'
-            ? { answerFormat: 'cards' }
-            : {}),
           conversationId: streamState.getConversationId(),
           sourceTabId:
             sourceTabIdOverride === undefined ? getRunSourceTabId() : sourceTabIdOverride,
@@ -3889,10 +3729,6 @@ document.addEventListener('DOMContentLoaded', () => {
         streamState.setRunId(runId);
         messageDiv.dataset.runId = runId;
         streamState.setSourceTabId(runConfig.sourceTabId);
-        messageDiv.answerFollowupIdentity = chatComposer.buildAnswerFollowupIdentity(
-          effectiveRequest,
-          runConfig.sourceTabId
-        );
         if (effectivePageActions) setPageActionsRunActive(true);
         commitSubmittedDraft(runId, draft);
 
@@ -3903,7 +3739,6 @@ document.addEventListener('DOMContentLoaded', () => {
         return true;
       } catch (error) {
         if (acceptedRunId) {
-          chatUI.clearProgressiveAnswer(streamState.getCurrentStreamingMessageDiv());
           addedUserDiv?.remove?.();
           addedBubble?.remove?.();
           if (addedUserHistory) {

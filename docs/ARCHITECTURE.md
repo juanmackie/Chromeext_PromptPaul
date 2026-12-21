@@ -54,7 +54,6 @@ with each capability-sized move.
 ### Chat Layer
 
 - `src/chat/ChatUI.js` renders messages and attachments
-- `src/chat/ChatAnswerRenderer.js` renders bounded read-only summary, key/value, and comparison cards with host-resolved source links; `ChatUI` keeps the readable text and copy controls
 - `src/chat/ChatAPI.js` resolves profiles and starts runs, and sends the owner-scoped pause-for-change request and explicit corrected-successor resume validated by the background
 - `src/chat/ChatGrounding.js` web-search toggle state, active-provider status bridge, and Sources formatting
 - `src/chat/ChatSkills.js` parses `/skills` and `/skill` commands
@@ -72,7 +71,6 @@ with each capability-sized move.
 ### Shared Utilities
 
 - `src/utils/contextBudget.js` trims loaded page content to fit the model window
-- `src/utils/answerSchema.js` validates the native answer-card schema and decodes its tagged wire section without exposing that section as chat text
 - `src/utils/hermesContext.js` builds bounded Hermes current-turn input and explicit transcript history while removing historical binary media
 - `src/utils/permissionGuards.js` blocks unsupported browser pages
 - `src/chat/ChatActionCards.js` generates site-specific quick actions (used only by `ChatPageActions.js`)
@@ -97,7 +95,6 @@ with each capability-sized move.
 - `src/act/` owns run-scoped page-action execution, policy coordination, model-maintained evidence-gated checklists, finite counted quotas, bounded terminal outcomes, and tool schemas; `ActExecution.js` is installed onto the shared `RunOrchestrator` host so Act uses the same run state and lifecycle. `ActExecution.pauseActRunForChange` persists the active task into the existing mission checkpoint (carrying any possibly-landed action as uncertain) and retires the run through the abort lifecycle; the `resumeActCorrection` background action re-checks the saved page and origin, then starts one successor with the corrected instruction, the remaining budgets, a planner rebuilt from that instruction, and a fresh inspection
 - `src/reach/` owns bounded public-URL reading for chat runs: message URL discovery, the `read_url` tool, and the per-run read budget. It reads through the injected browser page reader, excludes Act runs (which read page text through their own tools) and Hermes (gateway-owned retrieval), and never journals page text. A URL is recorded as read only after successful extraction, a failed attempt stays retryable while budget remains, and concurrent requests for one URL share a single extraction and budget slot
 - `src/vision/` owns model-requested screenshots of the visible page: the `look_at_page` tool, the two-screenshots-per-run budget, and the bounded re-encode. The model decides when looking helps, so nothing is captured before it asks. The tool is offered only to a vision-capable chat run; the image reaches the transcript as a user message because provider tool messages hold text only. It excludes Act runs (their own page tools and consent policy) and Hermes (gateway-owned tools), and a refused capture returns a result instead of throwing
-- `src/sandbox/` owns model-requested code execution for chat runs: the `run_js` tool, the ten-programs-per-response budget, the panel-side `SandboxHost` that owns the frame, and the background `SandboxClient` that asks for it. `sandbox.html`/`sandbox.js` are the manifest-declared sandboxed page: an opaque origin with no extension APIs, no parent document, no storage, and no network, running one program per fresh frame with 16 KB of bounded output and a 5 s hard deadline. A runaway synchronous program is stopped by discarding the frame, never by asking it to stop. The tool excludes Act runs and Hermes, and code output stays in the run transcript, never the journal
 - `src/orchestrator/PageTabController.js` owns run-created tabs, reuses one work tab per site, and groups new tabs when the browser supports it
 - `src/utils/pageActionCheckpoint.js` durable, metadata-only Act mission records (extension local storage, seven-day retention) and uncertain-delivery checkpoints, including twelve checklist steps
 - `src/utils/retryBackoff.js` bounded exponential backoff with jitter for bridge and navigation recovery
@@ -143,18 +140,6 @@ with each capability-sized move.
 3. Context boundaries (e.g. `--- Selected text ---`) mark where external content begins and ends; instruction/context text is bounded and context is explicitly treated as untrusted source material
 4. Page metadata and document names travel as bounded context metadata, never as instructions
 5. Media payloads are attached separately in `makeApiCallWithMedia`, not inlined in the text prompt
-
-### Optional answer cards
-
-1. The user chooses **Summary cards** or **Compare cards** for attached page, selected text, or document context. The composer sends a structured prompt request with the run-local `answerFormat: 'cards'`; ordinary requests retain their format.
-2. The shared orchestrator adds static formatting instructions. The model returns a complete readable Markdown answer, optionally followed by a `promptpaul-cards` fenced JSON payload.
-3. The bounded decoder streams readable text and withholds the card payload. A forward-only scanner validates complete block prefixes under the same byte, depth, block, and text caps. Progressive detection uses the canonical root order (`version`, then `blocks`); other valid ordering still renders on completion. Full terminal validation remains authoritative. Invalid or oversized data leaves readable text available, without repair calls.
-4. API, Anthropic, Codex, and Hermes content passes through the same normalization boundary. Ordered live `answer_cards` events carry a host-issued provider-turn identity and validated prefix; invalidity, Stop/error, and tool continuations clear provisional cards. Assistant history and terminal journal content use readable text; projections and local interaction state remain ephemeral.
-5. The side panel revalidates projections and reconciles unchanged native DOM blocks to preserve focus, scroll, disclosures, filters, and sorting. Source IDs resolve only to host-provided grounding metadata. Cards hold no tool, page-action, form, or network authority.
-6. **Read as text** and copy retain the complete readable answer. Reconnect uses the existing 8,000-character journal text cap and truncation notice; card projections are not persisted.
-7. Static host-authored follow-ups prefill the composer without sending. A memory-only originating request and captured source tab bind the eventual explicit Send to its original bounded context. Add Page returns the exact extraction tab ID in its trusted background response; the attached page retains that ID in memory, including through PDF extraction. Page-card requests use this stored source even after the active tab changes, and an unavailable source fails visibly. Detach or replacement clears it. The pending context chip can be cancelled; replacing attachments or choosing another action clears it. Local table controls never invoke the provider.
-
-The implementation uses a small native schema rather than the full OpenUI runtime. The parser experiment and its limits are recorded in [OPENUI_EXPERIMENT.md](OPENUI_EXPERIMENT.md).
 
 ### Profile routing
 

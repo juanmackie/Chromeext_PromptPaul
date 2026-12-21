@@ -39,11 +39,6 @@ const PAGE_ACTIONS = [
   { id: 'page-technical', label: 'Technical', type: 'mode', mode: 'technical' },
 ];
 
-const STRUCTURED_ACTIONS = [
-  { id: 'summary-cards', label: 'Summary cards', type: 'answer-cards', format: 'summary' },
-  { id: 'compare-cards', label: 'Compare cards', type: 'answer-cards', format: 'comparison' },
-];
-
 // Starter actions show beside the prompt when the composer has NO attached context.
 const STARTER_ACTIONS = [
   { id: 'page-summarize', label: 'Summarize page', type: 'page-summarize' },
@@ -104,7 +99,6 @@ export function getContextActions(state, siteActions = []) {
     // Pinning keeps one explicitly chosen source across later tasks. It is a
     // session action: nothing is written to storage and unpinning is one click.
     actions.push({ id: 'pin-context', label: 'Pin context', type: 'pin-context' });
-    actions.push(...STRUCTURED_ACTIONS);
   }
   // No attached context: offer starter actions so the panel starts work.
   // Site suggestions stay page-scoped (only when page context is attached).
@@ -134,11 +128,10 @@ function isDistinctiveSitePrimary(action) {
 }
 
 // Duplicate-summary deferral applies to generic page summaries and
-// site-primary summaries only. Structured (answer-cards) and custom
-// (primary:false) actions are exempt so they are preserved exactly.
+// site-primary summaries only. Custom (primary:false) actions are exempt so
+// they are preserved exactly.
 function isDuplicateSummaryCandidate(action) {
   if (!action || !isSummaryIntent(action)) return false;
-  if (action.type === 'answer-cards') return false;
   if (action.type === 'site' && action.primary === false) return false;
   return true;
 }
@@ -295,34 +288,6 @@ export function getLastUserRequest(chatArea) {
 }
 
 /**
- * Capture only the structured source identity needed by a card follow-up.
- * @param {*} request
- * @param {*} sourceTabId
- * @returns {{context:Object,sourceTabId:number}|null}
- */
-export function buildAnswerFollowupIdentity(request, sourceTabId) {
-  const context = request?.context;
-  const contexts = Array.isArray(request?.contexts)
-    ? request.contexts.filter((item) => item && typeof item === 'object')
-    : null;
-  if (
-    request?.answerFormat !== 'cards' ||
-    !context ||
-    typeof context !== 'object' ||
-    !['selected_text', 'page_content', 'document'].includes(context.type) ||
-    !Number.isInteger(sourceTabId) ||
-    sourceTabId <= 0
-  ) {
-    return null;
-  }
-  return {
-    context,
-    ...(contexts && contexts.length > 1 ? { contexts } : {}),
-    sourceTabId,
-  };
-}
-
-/**
  * Identity bound to a rendered user turn so Retry/Edit replay the full
  * originating instruction instead of the display-truncated text.
  * @param {string|Object} promptRequest - Instruction text or prompt request.
@@ -333,30 +298,6 @@ export function buildUserRequestIdentity(promptRequest) {
     typeof promptRequest === 'string' ? promptRequest : promptRequest?.instruction;
   const text = String(instruction || '').trim();
   return text ? { instruction: text } : null;
-}
-
-/** @param {*} identity @param {string} instruction */
-export function buildAnswerFollowupRequest(identity, instruction) {
-  if (
-    !identity ||
-    !identity.context ||
-    typeof identity.context !== 'object' ||
-    !Number.isInteger(identity.sourceTabId) ||
-    identity.sourceTabId <= 0
-  ) {
-    return null;
-  }
-  const prompt = String(instruction || '').trim();
-  const contexts = Array.isArray(identity.contexts)
-    ? identity.contexts.filter((item) => item && typeof item === 'object')
-    : null;
-  return prompt
-    ? {
-        instruction: prompt,
-        context: identity.context,
-        ...(contexts && contexts.length > 1 ? { contexts } : {}),
-      }
-    : null;
 }
 
 /**
@@ -612,7 +553,6 @@ export function initComposer(options) {
   let pendingDocument = null;
   let pendingDocumentConflict = null;
   let documentSentInRun = false;
-  let pendingAnswerFollowup = null;
   let pendingActCorrection = null;
   let actCorrectionStrip = null;
   let actCorrectionStripAttached = false;
@@ -620,65 +560,6 @@ export function initComposer(options) {
   // never written to storage, a run record, or a journal.
   let pinnedContexts = [];
   let pinnedContextStrip = null;
-
-  function clearAnswerFollowup() {
-    pendingAnswerFollowup = null;
-    if (inputField) {
-      delete inputField.dataset.answerFollowup;
-      inputField.removeAttribute('aria-description');
-    }
-    if (typeof tray?.querySelector === 'function') {
-      tray.querySelector('#answer-followup-context')?.remove();
-    }
-    syncTrayVisibility();
-  }
-
-  function prefillAnswerFollowup(kind, identity) {
-    if (!inputField) return false;
-    const instructions = {
-      explain: 'Explain the key findings in more detail.',
-      tradeoffs: 'Compare the tradeoffs between the main options.',
-    };
-    const instruction = instructions[kind];
-    if (!instruction || !buildAnswerFollowupRequest(identity, instruction)) return false;
-    clearAnswerFollowup();
-    pendingAnswerFollowup = {
-      context: identity.context,
-      sourceTabId: identity.sourceTabId,
-    };
-    const status = document.createElement('div');
-    status.id = 'answer-followup-context';
-    status.className = 'answer-followup-context';
-    status.dataset.answerFollowupContext = 'true';
-    const label = document.createElement('span');
-    label.textContent = 'Follow-up uses original answer context';
-    const cancel = document.createElement('button');
-    cancel.type = 'button';
-    cancel.className = 'answer-followup-cancel';
-    cancel.dataset.cancelAnswerFollowup = 'true';
-    cancel.textContent = 'Cancel';
-    cancel.setAttribute('aria-label', 'Cancel original-context follow-up');
-    cancel.addEventListener('click', clearAnswerFollowup);
-    status.append(label, cancel);
-    tray?.appendChild(status);
-    inputField.value = instruction;
-    inputField.dataset.answerFollowup = 'true';
-    inputField.setAttribute(
-      'aria-description',
-      'This follow-up uses the source context from the original structured answer.'
-    );
-    inputField.dispatchEvent(new Event('input', { bubbles: true }));
-    inputField.focus();
-    syncTrayVisibility();
-    return true;
-  }
-
-  function getAnswerFollowup(instruction) {
-    if (!pendingAnswerFollowup) return null;
-    const request = buildAnswerFollowupRequest(pendingAnswerFollowup, instruction);
-    if (!request) return null;
-    return { request, sourceTabId: pendingAnswerFollowup.sourceTabId };
-  }
 
   function ensureActCorrectionStrip() {
     if (actCorrectionStrip || typeof document === 'undefined') return actCorrectionStrip;
@@ -709,7 +590,6 @@ export function initComposer(options) {
 
   function prefillActCorrection({ instruction, runId } = {}) {
     if (!inputField) return false;
-    clearAnswerFollowup();
     pendingActCorrection = {
       instruction: String(instruction ?? '').slice(0, 4000),
       runId: String(runId || '').slice(0, 128),
@@ -959,7 +839,6 @@ export function initComposer(options) {
 
   function dispatchAction(action) {
     if (!action) return;
-    clearAnswerFollowup();
     switch (action.type) {
       case 'analyze':
         if (typeof handlers.onAnalyze === 'function') handlers.onAnalyze();
@@ -970,11 +849,6 @@ export function initComposer(options) {
       case 'prompt':
         if (typeof handlers.onPrompt === 'function') {
           handlers.onPrompt(action.instruction, action.actionLabel || action.label);
-        }
-        return;
-      case 'answer-cards':
-        if (typeof handlers.onAnswerCards === 'function') {
-          handlers.onAnswerCards(action.format);
         }
         return;
       case 'page-summarize':
@@ -1086,7 +960,6 @@ export function initComposer(options) {
   }
 
   function clearPendingDocument() {
-    clearAnswerFollowup();
     pendingDocument = null;
     pendingDocumentConflict = null;
     documentSentInRun = false;
@@ -1143,7 +1016,6 @@ export function initComposer(options) {
     wireDocumentButton('#document-remove-button', () => clearPendingDocument());
     wireDocumentButton('#document-replace-button', () => {
       if (!pendingDocumentConflict) return;
-      clearAnswerFollowup();
       pendingDocument = pendingDocumentConflict;
       pendingDocumentConflict = null;
       renderPendingDocument();
@@ -1160,7 +1032,6 @@ export function initComposer(options) {
   return {
     refresh,
     setPageContext(page) {
-      clearAnswerFollowup();
       if (!tray) return;
       const strip = Array.from(tray.children || []).find(
         (child) => child.id === 'page-context-strip'
@@ -1216,7 +1087,6 @@ export function initComposer(options) {
     setPendingDocument(doc) {
       const next = normalizePendingDocument(doc);
       if (!next) return;
-      clearAnswerFollowup();
       if (pendingDocument) {
         pendingDocumentConflict = next;
       } else {
@@ -1233,9 +1103,6 @@ export function initComposer(options) {
       return pendingDocument;
     },
     clearPendingDocument,
-    prefillAnswerFollowup,
-    getAnswerFollowup,
-    clearAnswerFollowup,
     prefillActCorrection,
     getActCorrection,
     clearActCorrection,
@@ -1276,7 +1143,6 @@ export const chatComposer = {
   getContextActions,
   getQuickActions,
   getOverflowActions,
-  STRUCTURED_ACTIONS,
   createConversationController,
   getLastUserPrompt,
   getLastUserRequest,
@@ -1285,7 +1151,5 @@ export const chatComposer = {
   ensureRecoveryRow,
   resolveDocumentDrop,
   buildDocumentPromptRequest,
-  buildAnswerFollowupIdentity,
-  buildAnswerFollowupRequest,
   buildUserRequestIdentity,
 };

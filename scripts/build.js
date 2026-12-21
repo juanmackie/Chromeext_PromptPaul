@@ -138,8 +138,6 @@ function copyFiles(manifest) {
     'background.js',
     'chat.html',
     'chat.js',
-    'sandbox.html',
-    'sandbox.js',
     'options.html',
     'options.js',
     'input-controls.js',
@@ -164,7 +162,7 @@ function copyFiles(manifest) {
   ];
 
   // Add every other file the manifest references (content scripts, pages,
-  // icons, sandbox, side panel, web-accessible resources).
+  // icons, side panel, web-accessible resources).
   for (const file of collectManifestFiles(manifest)) {
     if (!filesToCopy.includes(file)) filesToCopy.push(file);
   }
