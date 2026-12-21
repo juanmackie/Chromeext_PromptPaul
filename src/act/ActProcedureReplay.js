@@ -73,9 +73,11 @@ function assertProcedure(procedure) {
  */
 function originOf(value) {
   try {
-    return new URL(String(value || '')).origin;
+    const parsed = new URL(String(value || ''));
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.origin;
   } catch (_) {
-    return String(value || '').trim();
+    return '';
   }
 }
 
@@ -219,8 +221,19 @@ export async function replayActProcedure({ procedure, values = {}, deps, signal 
     if (signal?.aborted) return bail('aborted', position);
     const state = await deps.getState();
     lastState = state;
-    if (originOf(state?.origin || state?.url) !== originOf(procedure.origin))
+    const expectedOrigin = originOf(procedure.origin);
+    const hasOrigin = state?.origin != null && state.origin !== '';
+    const hasUrl = state?.url != null && state.url !== '';
+    const reportedOrigin = hasOrigin ? originOf(state.origin) : '';
+    const urlOrigin = hasUrl ? originOf(state.url) : '';
+    if (
+      !expectedOrigin ||
+      (!hasOrigin && !hasUrl) ||
+      (hasOrigin && reportedOrigin !== expectedOrigin) ||
+      (hasUrl && urlOrigin !== expectedOrigin)
+    ) {
       return bail('origin_mismatch', position);
+    }
     const target = matchSemanticTarget(state?.elements, step);
     if (!target.ok) return bail(target.reason, position);
     const element = target.element;
@@ -229,7 +242,7 @@ export async function replayActProcedure({ procedure, values = {}, deps, signal 
       value = values?.[step.valueSlot.key];
       if (!isProvidedValue(value)) return bail('missing_value', position);
     }
-    const requested = deps.policyCheck?.(step, element, value)?.decision ?? 'allow';
+    const requested = (await deps.policyCheck?.(step, element, value))?.decision ?? 'allow';
     // A high-risk step always confirms, even after the upfront preview approval.
     const decision = step.riskClass === 'high' ? 'confirm' : requested;
     if (decision !== 'allow' && decision !== 'confirm') return bail('policy_blocked', position);
@@ -239,6 +252,7 @@ export async function replayActProcedure({ procedure, values = {}, deps, signal 
       const approved = await deps.requestConfirmation(step, element, value);
       if (approved !== true) return bail('user_declined', position);
     }
+    if (signal?.aborted) return bail('aborted', position);
     const outcome = await deps.executeAction({
       tool: step.tool,
       index: element.index,
@@ -246,7 +260,8 @@ export async function replayActProcedure({ procedure, values = {}, deps, signal 
       value,
       step,
     });
-    const disposition = outcome?.disposition;
+    const postconditionFailed = outcome?.receipt?.evidence?.matched === false;
+    const disposition = postconditionFailed ? 'delivered_unverified' : outcome?.disposition;
     results.push({
       index: step.index,
       tool: step.tool,

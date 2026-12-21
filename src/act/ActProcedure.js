@@ -252,6 +252,7 @@ export function compileActProcedure({ actOutcome, origin, receipts, now } = {}) 
   for (const receipt of Array.isArray(receipts) ? receipts : []) {
     if (!isPlainObject(receipt)) continue;
     if (receipt.disposition !== 'delivered_verified') continue;
+    if (receipt.evidence?.matched === false) continue;
     const tool = String(receipt.tool || '');
     if (!ALLOWED_PROCEDURE_TOOLS.has(tool)) continue;
     const label = normalizeLabel(receipt.label);
