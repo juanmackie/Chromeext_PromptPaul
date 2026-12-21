@@ -110,15 +110,19 @@ test('trusted edits guard reload and stay independent per section and profile', 
   await expect(options.locator('#unsaved-banner')).toBeHidden();
 
   // Sections track their own drafts: saving Privacy does not clear the notch.
+  await options.locator('#tab-act').click();
   await options.locator('#notchEnabledToggle').click();
   await options.locator('#notchPlacementSelect').selectOption('right');
   await expect(options.locator('#unsaved-banner')).toBeVisible();
+  await options.locator('#tab-data').click();
   await options.locator('#savePrivacy').click();
   await expect(options.locator('#unsaved-banner')).toBeVisible();
+  await options.locator('#tab-act').click();
   await options.locator('#saveNotch').click();
   await expect(options.locator('#unsaved-banner')).toBeHidden();
 
   // Switching profiles never silently discards an unsaved connection draft.
+  await options.locator('#tab-connection').click();
   let dialogs = 0;
   options.on('dialog', (dialog) => {
     dialogs += 1;
@@ -139,6 +143,7 @@ test('trusted edits guard reload and stay independent per section and profile', 
   await expect(options.locator('#llmEndpoint')).toHaveValue('https://b.example.com/v1');
 
   // Saving releases the guard, so a later reload prompts for nothing.
+  await options.locator('#tab-act').click();
   await options.locator('#notchEnabledToggle').click();
   await expect(options.locator('#unsaved-banner')).toBeVisible();
   await options.locator('#saveNotch').click();
@@ -153,6 +158,7 @@ test('trusted edits guard reload and stay independent per section and profile', 
 
 test('skill feedback is visible and Improve Instruction stays background-routed', async () => {
   const options = await openOptions();
+  await options.locator('#tab-prompts').click();
   await options.locator('[data-bs-target="#skillsCollapse"]').click();
 
   // Empty form: the only feedback is the toast, and it must be on screen.
@@ -205,6 +211,7 @@ test('skill feedback is visible and Improve Instruction stays background-routed'
       )
   );
   await options.reload();
+  await options.locator('#tab-prompts').click();
   const improveButton = options.locator('.improve-btn[data-id="instr-1"]').first();
   await expect(improveButton).toHaveCount(1);
   await expect(options.locator('#instructionContent')).toHaveValue('');
@@ -231,6 +238,7 @@ test('refuses a new skill at the cap or against a built-in name, and updates in 
     count
   );
   const options = await openOptions();
+  await options.locator('#tab-prompts').click();
   await options.locator('[data-bs-target="#skillsCollapse"]').click();
   await expect(
     options.locator('#skillsTable tbody tr').filter({ hasText: 'seed-0' }).first()

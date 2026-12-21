@@ -81,6 +81,7 @@ test('shows an isolated quick-action notch, persists its position and dictates',
 
   const options = await shared.context.newPage();
   await options.goto(`chrome-extension://${new URL(shared.harness.url()).hostname}/options.html`);
+  await options.locator('#tab-act').click();
   await options.locator('#notchEnabledToggle').check();
   await options.locator('#saveNotch').click();
   await expect(options.locator('#notchSaveStatus')).toHaveText('Notch is on.');

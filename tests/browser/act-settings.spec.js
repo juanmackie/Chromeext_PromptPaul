@@ -70,10 +70,12 @@ async function showApproval(runId, url) {
   );
 }
 
-async function openOptions() {
+async function openOptions(tabId = 'tab-connection') {
   const options = await shared.context.newPage();
   await options.goto(`chrome-extension://${new URL(shared.harness.url()).hostname}/options.html`);
-  await expect(options.locator('#pageActionSitePolicyForm')).toBeVisible();
+  if (tabId !== 'tab-connection') {
+    await options.locator(`#${tabId}`).click();
+  }
   return options;
 }
 
@@ -164,7 +166,8 @@ test('site approval persists low-risk trust while Options can block and remove i
     await expect(target.locator('#subject')).toHaveValue('Site-approved subject');
 
     // Options lists the trusted origin, blocks it, and removes it again.
-    const options = await openOptions();
+    const options = await openOptions('tab-act');
+    await expect(options.locator('#pageActionSitePolicyForm')).toBeVisible();
     const list = options.locator('#pageActionSitePoliciesList');
     await expect(list).toContainText(origin);
     await list.getByRole('button', { name: `Block ${origin}`, exact: true }).click();
