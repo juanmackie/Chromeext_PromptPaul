@@ -347,9 +347,12 @@ test('shows Act activity feedback on demand while the notch stays disabled', asy
         )
       )
       .not.toBeNull();
-    await expect(target.locator('[data-prompt-paul-act-glow]')).toHaveCount(0);
+    // The glow marks the page for the whole run, not one action: it stays after
+    // the page action completes and clears when the run ends.
+    await expect(target.locator('[data-prompt-paul-act-glow]')).toHaveCount(1);
     await expect(target.locator(host())).toHaveCount(0);
   } finally {
     await shared.harness.evaluate((id) => window.pageActionHarness.abortRun(id), runId);
   }
+  await expect(target.locator('[data-prompt-paul-act-glow]')).toHaveCount(0);
 });

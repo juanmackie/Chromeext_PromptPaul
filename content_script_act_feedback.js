@@ -42,6 +42,9 @@
     }
   `;
 
+  const GLOW_LEASE_MS = 90_000;
+  const GLOW_LEASE_CHECK_TIMEOUT_MS = 5_000;
+
   let glowHost = null;
   let glowRunId = null;
   let glowExpiryTimer = null;
@@ -53,6 +56,37 @@
     shell = element;
     shell?.setAttribute('data-act-running', String(Boolean(glowRunId)));
   };
+
+  // The glow lasts as long as the run owns the page, so a lease is renewed
+  // from the background instead of dropping the glow mid-run. A missing
+  // answer is a bounded failure and clears it.
+  function armGlowLease(runId) {
+    clearTimeout(glowExpiryTimer);
+    glowExpiryTimer = setTimeout(() => renewGlowLease(runId), GLOW_LEASE_MS);
+  }
+
+  function renewGlowLease(runId) {
+    glowExpiryTimer = null;
+    if (glowRunId !== runId) return;
+    let settled = false;
+    const checkTimer = setTimeout(() => finish(false), GLOW_LEASE_CHECK_TIMEOUT_MS);
+    function finish(active) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(checkTimer);
+      if (glowRunId !== runId) return;
+      if (active) armGlowLease(runId);
+      else setActGlow(false, runId);
+    }
+    try {
+      chrome.runtime.sendMessage({ action: 'notchActRunStateQuery', runId }, (reply) => {
+        void chrome.runtime.lastError;
+        finish(reply?.active === true);
+      });
+    } catch (_) {
+      finish(false);
+    }
+  }
 
   function setActGlow(active, runId) {
     const nextRunId = String(runId || '').slice(0, 128);
@@ -77,8 +111,7 @@
       document.documentElement.appendChild(glowHost);
     }
     glowRunId = nextRunId;
-    clearTimeout(glowExpiryTimer);
-    glowExpiryTimer = setTimeout(() => setActGlow(false, nextRunId), 90_000);
+    armGlowLease(nextRunId);
   }
 
   chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {

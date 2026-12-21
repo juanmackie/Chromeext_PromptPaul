@@ -257,6 +257,40 @@ describe('background capability message handlers', () => {
     expect(deps.sendResponse).toHaveBeenCalledWith({ enabled: true });
   });
 
+  it('answers the Act glow lease only for the content script of the tracked tab', () => {
+    const isNotchActRunActive = vi.fn((runId, tabId) => runId === 'run-a' && tabId === 7);
+    const deps = dependencies({ isNotchActRunActive });
+
+    expect(
+      handleNotchMessage(
+        { action: 'notchActRunStateQuery', runId: 'run-a' },
+        { contentScript: true, tab: { id: 7 } },
+        deps
+      )
+    ).toBe(true);
+    expect(deps.sendResponse).toHaveBeenLastCalledWith({ active: true });
+
+    // Another tab, an extension page, or a missing run id never learns state.
+    handleNotchMessage(
+      { action: 'notchActRunStateQuery', runId: 'run-a' },
+      { contentScript: true, tab: { id: 8 } },
+      deps
+    );
+    expect(deps.sendResponse).toHaveBeenLastCalledWith({ active: false });
+    handleNotchMessage(
+      { action: 'notchActRunStateQuery', runId: 'run-a' },
+      { origin: deps.extensionOrigin },
+      deps
+    );
+    expect(deps.sendResponse).toHaveBeenLastCalledWith({ active: false });
+    handleNotchMessage(
+      { action: 'notchActRunStateQuery' },
+      { contentScript: true, tab: { id: 7 } },
+      deps
+    );
+    expect(deps.sendResponse).toHaveBeenLastCalledWith({ active: false });
+  });
+
   it('routes notch actions and reports capability errors', async () => {
     const handleNotchAction = vi.fn().mockRejectedValue(new Error('Notch unavailable'));
     const trackFeatureUsed = vi.fn(async () => {});

@@ -44,10 +44,16 @@ function createFeedbackSandbox() {
       return element;
     }),
   };
+  const sendMessage = vi.fn();
   const sandbox = {
     window,
     document,
-    chrome: { runtime: { onMessage: { addListener: (listener) => listeners.push(listener) } } },
+    chrome: {
+      runtime: {
+        onMessage: { addListener: (listener) => listeners.push(listener) },
+        sendMessage,
+      },
+    },
     setTimeout,
     clearTimeout,
   };
@@ -56,6 +62,7 @@ function createFeedbackSandbox() {
     document,
     glowHosts,
     sandbox,
+    sendMessage,
     window,
     connectedGlowCount: () => glowHosts.filter((element) => element.isConnected).length,
     listenerCount: () => listeners.length,
@@ -130,16 +137,41 @@ describe('Act activity feedback', () => {
     expect(attachShell(feedback).getAttribute('data-act-running')).toBe('true');
   });
 
-  it('expires a glow whose terminal message never arrives', () => {
+  it('keeps the glow while the background still owns the run', () => {
+    vi.useFakeTimers();
+    const feedback = createFeedbackSandbox();
+    const shell = attachShell(feedback);
+    feedback.sendMessage.mockImplementation((_message, reply) => reply({ active: true }));
+    feedback.send({ action: 'notchActRunState', active: true, runId: 'run-a' });
+    expect(feedback.connectedGlowCount()).toBe(1);
+
+    // Each lease expiry re-checks with the background instead of clearing.
+    vi.advanceTimersByTime(90_000);
+    expect(feedback.sendMessage).toHaveBeenCalledWith(
+      { action: 'notchActRunStateQuery', runId: 'run-a' },
+      expect.any(Function)
+    );
+    expect(feedback.connectedGlowCount()).toBe(1);
+    vi.advanceTimersByTime(90_000);
+    expect(feedback.connectedGlowCount()).toBe(1);
+    expect(shell.getAttribute('data-act-running')).toBe('true');
+
+    feedback.sendMessage.mockImplementation((_message, reply) => reply({ active: false }));
+    vi.advanceTimersByTime(90_000);
+    expect(feedback.connectedGlowCount()).toBe(0);
+    expect(shell.getAttribute('data-act-running')).toBe('false');
+  });
+
+  it('stays bounded when the background never answers the lease check', () => {
     vi.useFakeTimers();
     const feedback = createFeedbackSandbox();
     const shell = attachShell(feedback);
     feedback.send({ action: 'notchActRunState', active: true, runId: 'run-a' });
     expect(feedback.connectedGlowCount()).toBe(1);
 
-    vi.advanceTimersByTime(89_999);
+    vi.advanceTimersByTime(90_000);
     expect(feedback.connectedGlowCount()).toBe(1);
-    vi.advanceTimersByTime(1);
+    vi.advanceTimersByTime(5_000);
     expect(feedback.connectedGlowCount()).toBe(0);
     expect(shell.getAttribute('data-act-running')).toBe('false');
   });

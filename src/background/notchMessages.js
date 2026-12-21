@@ -3,8 +3,28 @@
  * @module notchMessages
  */
 
+/**
+ * Answer whether an Act run still owns a tab, so its edge glow can outlive one
+ * message without becoming unbounded. Only the content script of that tab may
+ * ask, and the answer never carries run details.
+ */
+function handleActGlowQuery(request, sender, dependencies) {
+  if (request?.action !== 'notchActRunStateQuery') return false;
+  const runId = typeof request.runId === 'string' ? request.runId.slice(0, 128) : '';
+  const tabId = sender?.tab?.id;
+  const authorized =
+    Boolean(runId) &&
+    dependencies.isContentScriptSender?.(sender, dependencies.extensionOrigin) === true &&
+    Number.isInteger(tabId);
+  dependencies.sendResponse({
+    active: authorized && dependencies.isNotchActRunActive?.(runId, tabId) === true,
+  });
+  return true;
+}
+
 /** Route UI requests to the Top Notch capability. */
 export function handleNotchMessage(request, sender, dependencies) {
+  if (handleActGlowQuery(request, sender, dependencies)) return true;
   if (request?.action !== 'notchAction') return null;
   dependencies
     .handleNotchAction(request, sender)

@@ -116,7 +116,7 @@ Steps:
 4. If custom prompts are pinned, confirm the notch shows them in pin order and caps the visible list at four items. Choose a pinned prompt and confirm it runs against the current selection, current page, or active conversation through the existing chat action flow.
 5. Choose **Dictate**, grant microphone access if needed, speak one instruction, and confirm the instruction is sent with the bounded current page as context when dictation ends. Confirm the same page-context behavior works with **Act** enabled.
 6. Enable **Act** and confirm its floating task field appears. Submit a harmless page task and confirm the task uses the bounded page-action run path.
-7. While the task is changing the page, confirm only the target page shows the temporary on-brand blue edge glow that fades inward from the screen edges. Confirm the glow clears when the action completes, errors, or stops.
+7. While the task is changing the page, confirm only the target page shows the on-brand blue edge glow that fades inward from the screen edges. Confirm it stays through individual actions and clears only when the run completes, errors, or stops.
 8. Use **Summarize**. The background validates the sender tab, bounds the extracted page content, and routes the structured summary request into the side panel.
 9. Select text on the page and confirm **Explain** becomes enabled. Run it and confirm the selected text is routed through the existing structured prompt path.
 10. Disable and save the setting. Confirm the notch is removed from the open page and does not appear in a new tab.

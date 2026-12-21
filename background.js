@@ -2344,7 +2344,10 @@ runOrchestrator = new RunOrchestrator(skillManager, {
   pageActionExecutor,
   pageTabExecutor: (runId, actionName, args, options = {}) =>
     pageTabController.execute(runId, actionName, { ...args, signal: options.signal }),
-  pageTabRunRegistrar: (runId, sourceTabId) => pageTabController.registerRun(runId, sourceTabId),
+  pageTabRunRegistrar: (runId, sourceTabId) => {
+    pageTabController.registerRun(runId, sourceTabId);
+    activateNotchRunTab(String(runId), sourceTabId);
+  },
   pageTabRunDisposer: (runId) => {
     pageFrameCoordinator.deleteRun(runId);
     const ownedTabIds = pageTabController.getOwnedTabIds(runId);
@@ -3173,36 +3176,56 @@ function sendNotchActState(tabId, active, runId) {
   notchActMessageQueues.set(tabId, settled);
 }
 
+function activateNotchRunTab(runId, tabId) {
+  if (!runId || !Number.isInteger(tabId)) return;
+  let trackedTabs = activeNotchRunTabs.get(runId);
+  if (!trackedTabs) trackedTabs = new Set();
+  for (const previousTabId of trackedTabs) {
+    if (previousTabId !== tabId) sendNotchActState(previousTabId, false, runId);
+  }
+  sendNotchActState(tabId, true, runId);
+  trackedTabs.add(tabId);
+  activeNotchRunTabs.set(runId, trackedTabs);
+}
+
+function clearNotchRunTabs(runId, fallbackTabId = null) {
+  const trackedTabs = activeNotchRunTabs.get(runId);
+  if (trackedTabs) {
+    for (const trackedTabId of trackedTabs) sendNotchActState(trackedTabId, false, runId);
+    activeNotchRunTabs.delete(runId);
+  } else if (fallbackTabId) {
+    sendNotchActState(fallbackTabId, false, runId);
+  }
+}
+
+function isNotchActRunActive(runId, tabId) {
+  const run = runOrchestrator.activeRuns.get(runId);
+  if (!run || run.terminal) return false;
+  return activeNotchRunTabs.get(runId)?.has(tabId) === true;
+}
+
+// The glow marks the page the run owns: it turns on when the run starts and
+// follows the target tab until the run terminates, instead of flashing per action.
 function updateNotchActState(run, event) {
   if (!run?.pageActions?.enabled || !run.id) return;
 
   const runId = String(run.id);
   const targetTabId =
     Number(event?.tabId || run.pageActions.targetTabId || run.sourceTabId || 0) || null;
-  const isActionRunning = event?.type === 'page_action_state' && event.state === 'running';
-  const isActionFinished =
-    event?.type === 'page_action_state' && ['complete', 'error'].includes(event.state);
   const isRunFinished = ['complete', 'error', 'aborted'].includes(event?.type);
-  let trackedTabs = activeNotchRunTabs.get(runId);
 
-  if (isActionRunning && targetTabId) {
-    if (!trackedTabs) trackedTabs = new Set();
-    for (const previousTabId of trackedTabs) {
-      if (previousTabId !== targetTabId) sendNotchActState(previousTabId, false, runId);
-    }
-    sendNotchActState(targetTabId, true, runId);
-    trackedTabs.add(targetTabId);
-    activeNotchRunTabs.set(runId, trackedTabs);
+  if (isRunFinished) {
+    clearNotchRunTabs(runId, targetTabId);
     return;
   }
+  if (!targetTabId) return;
 
-  if (!isActionFinished && !isRunFinished) return;
-  if (trackedTabs) {
-    for (const trackedTabId of trackedTabs) sendNotchActState(trackedTabId, false, runId);
-    activeNotchRunTabs.delete(runId);
-  } else if (targetTabId) {
-    sendNotchActState(targetTabId, false, runId);
-  }
+  const trackedTabs = activeNotchRunTabs.get(runId);
+  const targetChanged = !trackedTabs?.has(targetTabId) || trackedTabs.size > 1;
+  // Page-action events also follow navigations, where the new document needs
+  // the glow injected again. Other events only start or move it.
+  const isPageActionEvent = String(event?.type || '').startsWith('page_action');
+  if (targetChanged || isPageActionEvent) activateNotchRunTab(runId, targetTabId);
 }
 
 function rejectUnauthorizedMessage(sendResponse, error = 'Prompt Paul authorization is required.') {
@@ -3553,6 +3576,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     recordRemoteDevDiagnostic,
     getDevDiagnosticsStatus,
     handleNotchAction,
+    isNotchActRunActive,
     improveInstructionForProfile,
     trackFeatureUsed,
     sendResponse,
