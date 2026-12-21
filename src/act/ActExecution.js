@@ -111,6 +111,85 @@ function isActSearchAction(actionName, args = {}) {
   if (actionName === 'page_input' && args?.submit === true) return true;
   return false;
 }
+/** Focused-control identity used to detect otherwise invisible focus moves. */
+function pageFocusIdentity(snapshot) {
+  const focused =
+    snapshot?.focusedElement ||
+    (Array.isArray(snapshot?.elements)
+      ? snapshot.elements.find((element) => element?.focused === true)
+      : null);
+  const rawKey = String(focused?.elementKey || '');
+  const separator = rawKey.lastIndexOf(':');
+  // Snapshot-scoped element keys carry a generated `<snapshotId>:` prefix; only
+  // the stable control identity after it describes focus movement.
+  const focusedKey =
+    separator > 0 && /^(?:page|frames)-[^:]+$/u.test(rawKey.slice(0, separator))
+      ? rawKey.slice(separator + 1)
+      : rawKey;
+  return {
+    focusedIndex: Number.isInteger(focused?.index) ? focused.index : null,
+    focusedLabel: String(focused?.label || focused?.name || '').trim(),
+    focusedKey,
+  };
+}
+/** Stable signature of the indexed regions exposed by a snapshot. */
+function pageRegionSignature(snapshot) {
+  if (!snapshot) return '';
+  const regions =
+    Array.isArray(snapshot.regions) && snapshot.regions.length > 0
+      ? snapshot.regions
+      : buildIndexedPageRegions(snapshot);
+  return JSON.stringify(
+    regions.map((region) => ({
+      id: String(region?.id || ''),
+      indices: Array.isArray(region?.indices) ? region.indices : [],
+      elementCount: Number(region?.elementCount) || 0,
+    }))
+  );
+}
+/** Observable page-change signals shared by mutation progress and fresh inspection. */
+function pageChangeSignals(previousSnapshot, nextSnapshot, scopeDiff = null) {
+  if (!previousSnapshot || !nextSnapshot) {
+    return {
+      fingerprintChanged: false,
+      urlChanged: false,
+      scopeChanged: false,
+      focusChanged: false,
+      scrollChanged: false,
+    };
+  }
+  const previousFocus = pageFocusIdentity(previousSnapshot);
+  const nextFocus = pageFocusIdentity(nextSnapshot);
+  const diff = scopeDiff || diffPageActionSnapshots(previousSnapshot, nextSnapshot);
+  return {
+    fingerprintChanged: Boolean(
+      previousSnapshot.fingerprint &&
+      nextSnapshot.fingerprint &&
+      previousSnapshot.fingerprint !== nextSnapshot.fingerprint
+    ),
+    urlChanged: Boolean(
+      previousSnapshot.url && nextSnapshot.url && previousSnapshot.url !== nextSnapshot.url
+    ),
+    scopeChanged:
+      Number(diff?.changedCount || 0) > 0 ||
+      pageRegionSignature(previousSnapshot) !== pageRegionSignature(nextSnapshot),
+    focusChanged:
+      previousFocus.focusedIndex !== nextFocus.focusedIndex ||
+      previousFocus.focusedLabel !== nextFocus.focusedLabel ||
+      previousFocus.focusedKey !== nextFocus.focusedKey,
+    scrollChanged: hasObservedPageScrollMovement(previousSnapshot, nextSnapshot),
+  };
+}
+function hasObservedPageChange(signals) {
+  return Boolean(
+    signals &&
+    (signals.fingerprintChanged ||
+      signals.urlChanged ||
+      signals.scopeChanged ||
+      signals.focusChanged ||
+      signals.scrollChanged)
+  );
+}
 // Bounded cardinality/length caps for the readable Act progress event. Labels
 // and target identity are always trimmed and are safe to persist in the journal.
 export class ActExecutionMethods {
@@ -828,8 +907,16 @@ export class ActExecutionMethods {
   }
 
   _recordPlannerActionResult(run, actionName, outcome) {
-    recordPlannerEvidence(run?.pageActions?.planner, actionName, outcome?.result);
-    recordActOutcomeResult(run?.pageActions, outcome?.result);
+    const result = outcome?.result;
+    // A loop guard's snapshot is the already-observed page state returned for
+    // immediate recovery, not fresh evidence for a checklist step.
+    const plannerResult =
+      result?.actionReceipt?.evidence?.kind === 'loop_blocked' ||
+      result?.actionReceipt?.evidence?.kind === 'no_progress_blocked'
+        ? { ...result, snapshot: undefined }
+        : result;
+    recordPlannerEvidence(run?.pageActions?.planner, actionName, plannerResult);
+    recordActOutcomeResult(run?.pageActions, result);
   }
 
   _quarantinePageActionTab(run, error, failedTabId = null) {
@@ -1588,6 +1675,7 @@ export class ActExecutionMethods {
           error: 'PAGE_ACTION_LOOP_DETECTED',
           message:
             'The same page mutation was blocked after repeated attempts without a visible state change. Call page_get_state or ask the user for clarification.',
+          snapshot: run.pageActions.snapshot,
           actionReceipt: {
             disposition: 'not_delivered',
             evidence: { kind: 'loop_blocked' },
@@ -1615,6 +1703,7 @@ export class ActExecutionMethods {
           error: 'PAGE_ACTION_NO_PROGRESS',
           message:
             'Three page mutations produced no page change and no verified result, so this one was blocked. Call page_get_state to inspect the page, try a different control, or ask the user for clarification.',
+          snapshot: run.pageActions.snapshot,
           actionReceipt: {
             disposition: 'not_delivered',
             evidence: { kind: 'no_progress_blocked' },
@@ -2113,6 +2202,18 @@ export class ActExecutionMethods {
           run.pageActions.scrollStallRejectedCalls = 0;
         }
       }
+      const mutationScopeDiff =
+        isMutation && previousSnapshot && normalizedSnapshot
+          ? {
+              ...diffPageActionSnapshots(previousSnapshot, normalizedSnapshot),
+              regions: buildIndexedPageRegions(normalizedSnapshot),
+            }
+          : null;
+      if (mutationScopeDiff) result.scopeDiff = mutationScopeDiff;
+      const changeSignals =
+        isMutation || actionName === 'page_get_state'
+          ? pageChangeSignals(previousSnapshot, normalizedSnapshot, mutationScopeDiff)
+          : null;
       if (isMutation) {
         run.pageActions.lastActionReceipt = receipt;
         // Any dispatched mutation is page interaction, so a prior occlusion
@@ -2133,35 +2234,42 @@ export class ActExecutionMethods {
         }
         // A dispatched action ends a pure observation streak.
         run.pageActions.identicalObservationStreak = 0;
-        // Progress means the page changed, or the action proved its own effect
-        // with a verified receipt (a matching input read-back, for example).
-        // Typing into a field therefore never counts as progress-free even when
-        // the fingerprint cannot see the new value.
-        const snapshotChanged = Boolean(
-          previousSnapshot?.fingerprint &&
-          normalizedSnapshot?.fingerprint &&
-          previousSnapshot.fingerprint !== normalizedSnapshot.fingerprint
-        );
+        // Progress means the page changed in any observable way (fingerprint,
+        // URL, indexed controls/regions, focused element, scroll position), or
+        // the action proved its own effect with a verified receipt (a matching
+        // input read-back, for example). Typing into a field therefore never
+        // counts as progress-free even when the fingerprint cannot see the new
+        // value.
         const madeProgress =
           Boolean(result?.pageChanged) ||
-          snapshotChanged ||
-          receipt?.disposition === 'delivered_verified';
-        run.pageActions.noProgressMutationCount = madeProgress
-          ? 0
-          : (run.pageActions.noProgressMutationCount || 0) + 1;
+          receipt?.disposition === 'delivered_verified' ||
+          hasObservedPageChange(changeSignals);
+        if (madeProgress) {
+          run.pageActions.noProgressMutationCount = 0;
+          run.pageActions.repeatedActionCount = 0;
+        } else {
+          run.pageActions.noProgressMutationCount =
+            (run.pageActions.noProgressMutationCount || 0) + 1;
+        }
       } else {
         if (actionName === 'page_get_state')
           run.pageActions.freshActionSnapshotAfterUnverified = false;
-        // A fresh snapshot clears the streak only when it shows a page change.
-        // Re-reading an unchanged page must not let a mutation loop reset its
-        // no-progress counter.
+        // A fresh verified inspection or any observable page change clears the
+        // loop-guard streaks so the next mutation starts from observed state.
         const observedPageChange = Boolean(
           actionName === 'page_get_state' &&
-          previousSnapshot?.fingerprint &&
-          normalizedSnapshot?.fingerprint &&
-          previousSnapshot.fingerprint !== normalizedSnapshot.fingerprint
+          (receipt?.disposition === 'delivered_verified' || hasObservedPageChange(changeSignals))
         );
-        if (observedPageChange) run.pageActions.noProgressMutationCount = 0;
+        if (observedPageChange) {
+          run.pageActions.noProgressMutationCount = 0;
+          if (
+            (run.pageActions.repeatedActionCount || 0) >= 2 ||
+            hasObservedPageChange(changeSignals)
+          ) {
+            run.pageActions.repeatedActionCount = 0;
+            run.pageActions.lastActionHash = '';
+          }
+        }
         // Track consecutive read-only observations of the identical page
         // fingerprint. Weak models re-read an unchanged page until the run
         // stalls; at the cap, nudge them to act or finish instead.
@@ -2205,12 +2313,6 @@ export class ActExecutionMethods {
           'You observed the identical page state three times in a row. Do not observe again: act on an observed control, adjust a prior action, or finish with a summary of verified work.';
         result.notice = message;
         result.message = `${result.message || ''} ${message}`.trim();
-      }
-      if (isMutation && previousSnapshot && normalizedSnapshot) {
-        result.scopeDiff = {
-          ...diffPageActionSnapshots(previousSnapshot, normalizedSnapshot),
-          regions: buildIndexedPageRegions(normalizedSnapshot),
-        };
       }
       if (actionName === 'page_get_state' && normalizedSnapshot?.routeId) {
         markActVisited(run.pageActions.memory, 'route', normalizedSnapshot.routeId);
