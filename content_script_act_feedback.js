@@ -16,22 +16,24 @@
       pointer-events: none;
     }
 
+    /* Soft inward-fading edge glow in the Superwhisper style: the screen
+       edges glow without a hard outline, following a window-like corner
+       radius, and breathe gently while Act is active. */
     .act-glow-frame {
       position: absolute;
-      inset: 4px;
-      border: 3px solid rgba(34, 73, 233, 0.78);
-      border-radius: 10px;
+      inset: 0;
+      border-radius: 14px;
       box-shadow:
-        0 0 0 1px rgba(34, 73, 233, 0.34),
-        0 0 12px rgba(34, 73, 233, 0.64),
-        0 0 30px rgba(34, 73, 233, 0.28),
-        inset 0 0 14px rgba(34, 73, 233, 0.2);
-      animation: act-glow-pulse 1.8s ease-in-out infinite;
+        inset 0 0 3px 2px rgba(34, 73, 233, 0.5),
+        inset 0 0 18px 8px rgba(34, 73, 233, 0.5),
+        inset 0 0 46px 22px rgba(34, 73, 233, 0.36),
+        inset 0 0 90px 28px rgba(34, 73, 233, 0.14);
+      animation: act-glow-breathe 2.6s ease-in-out infinite;
     }
 
-    @keyframes act-glow-pulse {
+    @keyframes act-glow-breathe {
       0%,
-      100% { opacity: 0.76; }
+      100% { opacity: 0.82; }
       50% { opacity: 1; }
     }
 
