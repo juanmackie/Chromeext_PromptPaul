@@ -19,6 +19,7 @@ This checklist links the release gates. The root [AGENTS.md](../AGENTS.md) owns 
 ## Act release gates
 
 - Keep Act default-off and semantic/DOM-only. Mutations need bounded receipts, high-risk actions need confirmation, and unverified actions must not be retried blindly. The canonical rules live in [src/act/AGENTS.md](../src/act/AGENTS.md).
+- Act procedure compile/replay stays inside the live Act gates: exact HTTP(S) origin for every step, no sensitive-target matching, high-risk confirmation even after an upfront preview, and a bailout with the remaining steps instead of a blind replay of a possibly-landed mutation.
 - Run the focused real-browser suite for frame routing, hidden-tab settlement, policy decisions, and lifecycle cleanup.
 - Run the opt-in Act benchmark by hand (`npm run benchmark:act -- --run`) before changing Act behavior. Restore CI scoring only after repeated manual runs give a stable score.
 - Review persistent site-trust behavior before publishing. The release workflow publishes only when a `v*` tag is pushed.

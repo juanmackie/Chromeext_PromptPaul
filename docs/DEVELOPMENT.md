@@ -25,6 +25,7 @@ Run `npm run build:dev`, then load `dist-dev/` from `chrome://extensions/`. Brow
 - `content_script_site_formatters.js` - Reddit/GitHub/feed formatters shared by page extraction (classic content script; loads before `content_script_unified.js`)
 - `content_script_notch.js` - optional isolated browser-page quick-action notch
 - `pdfContentScript.js` - PDF extraction
+- `src/act/` - Act planning, execution, outcomes, limits, and the Act procedure compiler/replay modules
 - `src/chat/` - chat UI, API, media, skills, and streaming modules
 - `src/utils/` - shared helpers for budgeting, routing, validation, page snapshots/policy, and storage
 - `skills/` - built-in skill definitions
@@ -86,6 +87,16 @@ node scripts/act-benchmark.js --run --runs 1
 Single-task pilots use `--task <id> --runs 1`. Use `--runs 2..10` only for repeatability checks.
 
 Complete the normal Prompt Paul device-code sign-in in the opened browser. The extension keeps authentication in its own dedicated profile at `artifacts/act-benchmark-codex-profile`; the runner does not read or export tokens, and later runs reuse that profile. It checks that the selected model advertises the requested reasoning level. If the model label does not match, set `PROMPT_PAUL_BENCHMARK_MODEL` to an exact ID from the available-model error. The benchmark replaces `artifacts/act-benchmark/` only after sign-in and model validation succeed. To remove the saved Codex session, close the benchmark browser and delete only `artifacts/act-benchmark-codex-profile`; this removes the local sign-in, and you can authenticate again later. API mode remains available with `PROMPT_PAUL_BENCHMARK_API_KEY` and an optional compatible endpoint.
+
+## Act Procedures
+
+`src/act/ActProcedure.js` compiles a completed Act run's verified receipts into a bounded semantic procedure and reads or writes the fenced `promptpaul-procedure` block inside a SKILL.md body. `src/act/ActProcedureReplay.js` replays that procedure through injected host functions with no model calls. Both modules are pure and are not yet wired into the live run path; see [Architecture](ARCHITECTURE.md) for the contract.
+
+Run the focused tests when you change either module:
+
+```bash
+npx vitest run tests/actProcedure.test.js tests/actProcedureReplay.test.js tests/actProcedureIntegration.test.js
+```
 
 ## Working Loop
 

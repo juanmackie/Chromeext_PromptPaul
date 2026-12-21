@@ -82,6 +82,33 @@ Review code and point out defects, regressions, or missing tests.
 Return a focused review with the highest-priority issues first.
 ```
 
+## Act Procedure Blocks
+
+A SKILL.md body may contain one fenced `promptpaul-procedure` block. It is a bounded JSON Act procedure: verified semantic steps and parameterized value slots, not the page content or the values that were typed. Prompt Paul preserves the block as part of the instructions and validates it when it is read; an invalid or oversized block is rejected.
+
+````markdown
+```promptpaul-procedure
+{
+  "version": 1,
+  "origin": "https://app.example.com",
+  "steps": [
+    {
+      "index": 0,
+      "tool": "page_input",
+      "role": "textbox",
+      "label": "Filter issues",
+      "valueSlot": { "key": "input_1", "label": "Filter issues", "sensitive": false },
+      "expect": { "type": "value_set" },
+      "riskClass": "low"
+    }
+  ],
+  "createdAt": "2026-12-21T03:00:00.000Z"
+}
+```
+````
+
+The current release has no UI to create or run a procedure block; it is written and read by the Act procedure codec and its tests.
+
 ## Quick Reference
 
 ```text
