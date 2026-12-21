@@ -1,20 +1,22 @@
 /**
- * @fileoverview Model-requested screenshots of the visible page for chat runs.
+ * @fileoverview Model-requested screenshots of the visible page for chat and Act runs.
  *
  * The model decides when a question needs a look at the rendered page, so
  * nothing is captured before it asks. The `look_at_page` tool captures the
- * visible source tab, bounds the image, and queues it as the next user message
+ * visible target tab, bounds the image, and queues it as the next user message
  * so the model can actually see it; tool results stay text, as every provider
  * expects. Offering the tool is the vision gate: a run whose model cannot read
  * images never gets it, and a refused or unusable capture returns a result
  * instead of throwing, so the run continues and answers in text.
  *
- * Act runs keep their own page tools and consent policy, and Hermes executes
- * gateway-owned tools, so neither is offered this tool.
+ * Act runs may use the tool on the active target tab, except on blocked or
+ * private-destination-blocked runs and sensitive origins. Hermes executes
+ * gateway-owned tools, so it is never offered this tool.
  *
  * @module vision
  */
 
+import { isPageActionSensitiveOrigin } from '../utils/pageActionSitePolicies.js';
 import { modelSupportsVision } from '../utils/profileRouting.js';
 
 /** Bounded limits for model-requested screenshots. */
@@ -182,17 +184,19 @@ export async function boundScreenshot(dataUrl) {
 
 /**
  * Whether the run may be offered the `look_at_page` tool. The model must be
- * able to read images, the page must not be Act's (it owns its own page
- * access), and a capture function must exist.
+ * able to read images, Act must not have blocked the site or destination, and
+ * a capture function must exist. Sensitive Act origins stay offered here but
+ * are refused at capture time.
  * @param {object} run - Active run.
- * @param {Function|null} capture - Captures the visible source tab.
+ * @param {Function|null} capture - Captures the visible page.
  * @returns {boolean}
  */
 export function lookAtPageAvailable(run, capture) {
   return Boolean(
     run &&
     typeof capture === 'function' &&
-    !run.pageActions?.enabled &&
+    !run.pageActions?.siteBlocked &&
+    !run.pageActions?.privateDestinationBlocked &&
     run.config?.provider !== 'hermes' &&
     // Pass the run config (modelName/endpoint/modelToolSupport) so an
     // endpoint-advertised modality wins over the name heuristic.
@@ -201,10 +205,49 @@ export function lookAtPageAvailable(run, capture) {
 }
 
 /**
+ * Page URL the Act run is bound to, if known.
+ * @param {object} run - Active run.
+ * @returns {string}
+ */
+function actPageUrl(run) {
+  const pageActions = run?.pageActions || {};
+  return (
+    pageActions.snapshot?.url ||
+    pageActions.documentUrl ||
+    pageActions.trustedSourceUrl ||
+    run?.config?.sourceTabOrigin ||
+    ''
+  );
+}
+
+/**
+ * Refuse a screenshot before capture when Act's own safety gates apply. Blocked
+ * runs and sensitive origins never reach the capture function.
+ * @param {object} run - Active run.
+ * @returns {{success: true, result: Object}|null}
+ */
+function actLookRefusal(run) {
+  if (!run?.pageActions?.enabled) return null;
+  if (run.pageActions.siteBlocked || run.pageActions.privateDestinationBlocked) {
+    return unavailable(
+      'SCREENSHOT_UNAVAILABLE',
+      'Page screenshots are not available on this blocked site. Answer from the available text and say you could not see the page.'
+    );
+  }
+  if (isPageActionSensitiveOrigin(actPageUrl(run))) {
+    return unavailable(
+      'SCREENSHOT_UNAVAILABLE',
+      'Page screenshots are not available on sensitive account, banking, or payment pages. Answer from the available text and say you could not see the page.'
+    );
+  }
+  return null;
+}
+
+/**
  * Capture the visible page for the model and queue it for the transcript.
  * Refusals, aborts by budget, and unusable captures are results, not throws.
  * @param {object} run - Active run.
- * @param {Function|null} capture - Captures the visible source tab.
+ * @param {Function|null} capture - Captures the visible page.
  * @param {{signal?: AbortSignal}} [options]
  * @returns {Promise<{success: true, result: Object}>}
  */
@@ -219,6 +262,9 @@ export async function lookAtRunPage(run, capture, options = {}) {
     throw new DOMException('The run was aborted.', 'AbortError');
   }
 
+  const refusal = actLookRefusal(run);
+  if (refusal) return refusal;
+
   const state = getVisionState(run);
   if (state.screenshots >= VISION_CAPS.maxScreenshotsPerRun) {
     return unavailable(
@@ -227,11 +273,21 @@ export async function lookAtRunPage(run, capture, options = {}) {
     );
   }
 
+  const targetTabId = run?.pageActions?.enabled
+    ? run.pageActions.targetTabId || run.sourceTabId
+    : run?.sourceTabId;
   let captured = null;
   try {
-    captured = await capture(run?.sourceTabId ?? null);
+    captured = await capture(targetTabId ?? null);
   } catch (error) {
     recordCaptureFailure(error);
+  }
+
+  if (run?.pageActions?.enabled && isPageActionSensitiveOrigin(captured?.url)) {
+    return unavailable(
+      'SCREENSHOT_UNAVAILABLE',
+      'Page screenshots are not available on sensitive account, banking, or payment pages. Answer from the available text and say you could not see the page.'
+    );
   }
 
   const dataUrl = await boundScreenshot(captured?.dataUrl);

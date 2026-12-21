@@ -1571,8 +1571,8 @@ class RunOrchestrator {
       }
 
       // Screenshots are the model's call, never a heuristic: the tool is offered
-      // only to a vision-capable chat run, and a refused capture returns a result
-      // so the run answers in text instead of failing.
+      // only to a vision-capable chat or Act run, and a refused capture returns a
+      // result so the run answers in text instead of failing.
       if (name === 'look_at_page') {
         return await lookAtRunPage(
           run,
