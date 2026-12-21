@@ -128,6 +128,11 @@
      450 body weight with tight heading tracking (set on elements). */
   --ext-font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --ext-font-display: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* Code text: one stack for macOS, Windows, and Linux instead of the
+     platform's bare `monospace` default (Menlo / Consolas / DejaVu). */
+  --ext-font-mono:
+    ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono',
+    monospace;
   --ext-font-size-xs: 0.75rem;
   --ext-font-size-sm: 0.875rem;
   --ext-font-size-base: 1rem;
@@ -432,11 +437,23 @@ body.dark-theme {
   box-sizing: border-box;
 }
 
+/* Pin the rem base. Bootstrap utilities and the type scale are rem-based,
+   while page widths are in px, so an unpinned root lets the browser's
+   default font size (per platform and user setting) compress the layout
+   without shrinking the column. Page zoom still scales everything. */
+html {
+  font-size: 16px;
+}
+
 body {
   font-family: var(--ext-font-family);
   font-weight: 450;
   font-variant-numeric: tabular-nums;
   letter-spacing: var(--ext-letter-spacing);
+  /* Keep glyph advances unrounded. FreeType on Linux hints and rounds them
+     while DirectWrite and CoreText do not, which collapses narrow spaces
+     (Plus Jakarta Sans's space is 0.17em) and merges words on Linux. */
+  text-rendering: geometricPrecision;
   background-color: var(--ext-background);
   color: var(--ext-foreground);
   margin: 0;

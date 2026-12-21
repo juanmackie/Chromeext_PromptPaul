@@ -1429,7 +1429,7 @@ footer a:hover {
 
 /* Masked values in About section */
 .masked-value {
-  font-family: monospace;
+  font-family: var(--ext-font-mono);
   letter-spacing: 0.1em;
 }
 
@@ -1737,7 +1737,7 @@ body.dark-theme #toolsTable tbody tr:hover {
 }
 
 .skill-help-box td:first-child {
-  font-family: monospace;
+  font-family: var(--ext-font-mono);
 }
 
 .skill-help-box-footer {
