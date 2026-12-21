@@ -371,3 +371,77 @@ test('a credential pasted into the instruction is warned about and never saved',
   expect(saved[0].skillMd).toContain('Archive the failed builds.');
   expect(saved[0].skillMd).not.toContain(credential);
 });
+
+test('a saved fast path previews value-free steps and falls back to a normal run', async () => {
+  test.setTimeout(120_000);
+  // Valid procedure v1: semantic steps and one parameterized slot, no page data.
+  const procedure = {
+    version: 1,
+    origin: 'https://example.com',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    steps: [
+      {
+        index: 0,
+        tool: 'page_click',
+        role: 'button',
+        label: 'Apply filter',
+        valueSlot: null,
+        expect: null,
+        riskClass: 'low',
+      },
+      {
+        index: 1,
+        tool: 'page_input',
+        role: 'textbox',
+        label: 'Search',
+        valueSlot: { key: 'query', label: 'Search query', sensitive: false },
+        expect: null,
+        riskClass: 'medium',
+      },
+    ],
+  };
+  const block = `\`\`\`promptpaul-procedure\n${JSON.stringify(procedure, null, 2)}\n\`\`\``;
+  await shared.harness.evaluate(
+    (procedureBlock) =>
+      new Promise((resolve) => {
+        chrome.storage.local.set(
+          {
+            customSkills: [
+              {
+                name: 'fast-path-fixture',
+                skillMd: `---\nname: fast-path-fixture\ndescription: Fixture fast path\n---\n\nUse the saved steps.\n\n${procedureBlock}`,
+                lastUpdated: '2026-01-01T00:00:00.000Z',
+              },
+            ],
+          },
+          resolve
+        );
+      }),
+    block
+  );
+
+  const chat = await openChat();
+  await chat.locator('#user-input').fill('/skill fast-path-fixture');
+  await chat.locator('#send-button').click();
+
+  const card = chat.locator('[data-procedure-preview]');
+  await expect(card).toBeVisible();
+  await expect(card).toContainText('https://example.com');
+  await expect(card).toContainText('Apply filter');
+  await expect(card).toContainText('Search query');
+  const slot = card.locator('[data-procedure-slot]');
+  const run = card.locator('[data-procedure-run]');
+  // A stored slot is required by its step, so the fast path waits for a value.
+  await expect(run).toBeDisabled();
+  await slot.fill('annual report');
+  await expect(run).toBeEnabled();
+  // The typed value never appears in the card's text.
+  await expect(card).not.toContainText('annual report');
+  // The preview itself starts no provider request.
+  expect(providerServer.state.chatRequests).toHaveLength(0);
+
+  await card.locator('[data-procedure-run-model]').click();
+  await expect.poll(() => providerServer.state.chatRequests.length).toBe(1);
+  await expect(card).toHaveCount(0);
+  expect(providerServer.state.chatRequests[0].messages[0].content).toContain('fast-path-fixture');
+});
