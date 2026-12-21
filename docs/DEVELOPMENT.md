@@ -90,7 +90,7 @@ Complete the normal Prompt Paul device-code sign-in in the opened browser. The e
 
 ## Act Procedures
 
-`src/act/ActProcedure.js` compiles a completed Act run's verified receipts into a bounded semantic procedure and reads or writes the fenced `promptpaul-procedure` block inside a SKILL.md body. `src/act/ActProcedureReplay.js` replays that procedure through injected host functions with no model calls. Both modules are pure and are not yet wired into the live run path; see [Architecture](ARCHITECTURE.md) for the contract.
+`src/act/ActProcedure.js` compiles a completed Act run's verified receipts into a bounded semantic procedure and reads or writes the fenced `promptpaul-procedure` block inside a SKILL.md body. `src/act/ActProcedureReplay.js` replays that procedure through injected host functions with no model calls. Both modules are pure; `RunOrchestrator` wires them for a fast path the user confirms in `ChatProcedurePreview.js`, and the save-as-skill dialog embeds the block. See [Architecture](ARCHITECTURE.md) for the contract.
 
 Run the focused tests when you change either module:
 

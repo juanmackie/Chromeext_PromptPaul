@@ -2489,3 +2489,106 @@ td {
   gap: 0.35rem;
   justify-content: flex-end;
 }
+
+/* Verified fast path: save toggle, step summary, and pre-run preview. */
+.workflow-skill-procedure {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--ext-border);
+  border-radius: var(--ext-radius-interactive);
+  background: var(--ext-muted);
+}
+
+.workflow-skill-procedure legend {
+  padding: 0 0.25rem;
+  font-size: var(--ext-font-size-xs);
+  color: var(--ext-muted-foreground);
+}
+
+.workflow-skill-procedure-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: var(--ext-font-size-xs);
+  color: var(--ext-foreground);
+}
+
+.workflow-skill-procedure-steps {
+  max-height: 7rem;
+  margin: 0;
+  padding-left: 1.1rem;
+  overflow-y: auto;
+  font-size: var(--ext-font-size-xs);
+  color: var(--ext-muted-foreground);
+}
+
+.procedure-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  width: 100%;
+  max-height: 55vh;
+  overflow-y: auto;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--ext-border);
+  border-radius: var(--ext-radius-md);
+  background: var(--ext-card);
+  box-shadow: var(--ext-shadow-md);
+}
+
+.procedure-preview h2 {
+  margin: 0;
+  font-size: var(--ext-font-size-md);
+}
+
+.procedure-preview-origin,
+.procedure-preview-note {
+  margin: 0;
+  font-size: var(--ext-font-size-xs);
+  color: var(--ext-muted-foreground);
+}
+
+.procedure-preview-steps {
+  max-height: 8rem;
+  margin: 0;
+  padding-left: 1.1rem;
+  overflow-y: auto;
+  font-size: var(--ext-font-size-xs);
+  color: var(--ext-muted-foreground);
+}
+
+.procedure-preview-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.procedure-preview-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: var(--ext-font-size-xs);
+  color: var(--ext-muted-foreground);
+}
+
+.procedure-preview-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--ext-border);
+  border-radius: var(--ext-radius-interactive);
+  background: var(--ext-background);
+  color: var(--ext-foreground);
+  font: inherit;
+  font-size: var(--ext-font-size-xs);
+}
+
+.procedure-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  justify-content: flex-end;
+}

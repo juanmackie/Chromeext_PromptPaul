@@ -107,7 +107,7 @@ A SKILL.md body may contain one fenced `promptpaul-procedure` block. It is a bou
 ```
 ````
 
-The current release has no UI to create or run a procedure block; it is written and read by the Act procedure codec and its tests.
+A saved Act workflow can write this block from the save-as-skill dialog. When a skill with a block runs, Prompt Paul shows one preview card with the steps and value slots. **Run fast path** replays them with no model calls; **Run with Paul** runs the skill normally. A replay that stops on drift hands the remaining steps to Paul in the same run.
 
 ## Quick Reference
 

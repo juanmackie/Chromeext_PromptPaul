@@ -47,6 +47,7 @@ import {
   buildPageTaskMemoryPrompt,
   buildPlannerPromptBlock,
   compactPageTaskHistory,
+  compileActProcedure,
   countActQuotaDone,
   createActWorkingMemory,
   createPlannerState,
@@ -61,8 +62,11 @@ import {
   isActQuotaComplete,
   normalizePageTaskNote,
   pageScrollLocationKey,
+  parseActProcedureFromMarkdown,
+  PROCEDURE_VALUE_ARGUMENTS,
   recordActOutcomeResult,
   recordPageTaskNote,
+  replayActProcedure,
   updatePlanner,
 } from '../act/index.js';
 import {
@@ -655,6 +659,32 @@ class RunOrchestrator {
       error.code = 'PAGE_ACTION_UNAVAILABLE';
       throw error;
     }
+    if (config.actProcedure === true) {
+      if (!pageActionsEnabled) {
+        throw new Error('A saved procedure needs Act enabled for its run.');
+      }
+      if (!config.requestedSkill) {
+        throw new Error('A saved procedure needs its skill.');
+      }
+      const values = config.actProcedureValues;
+      if (values != null) {
+        if (!values || typeof values !== 'object' || Array.isArray(values)) {
+          throw new Error('Procedure values must be an object.');
+        }
+        const entries = Object.entries(values);
+        if (entries.length > 16) throw new Error('A procedure accepts at most 16 values.');
+        for (const [key, value] of entries) {
+          if (key.length > 40 || !/^[a-z][a-z0-9_]*$/.test(key)) {
+            throw new Error('A procedure value has an invalid key.');
+          }
+          const validValue =
+            typeof value === 'boolean' ||
+            (typeof value === 'number' && Number.isFinite(value)) ||
+            (typeof value === 'string' && value.length <= 2_000);
+          if (!validValue) throw new Error('A procedure value is invalid.');
+        }
+      }
+    }
     const trustedPageActions = pageActionsEnabled
       ? Boolean(await this.pageActionPolicyProvider?.())
       : false;
@@ -808,6 +838,12 @@ class RunOrchestrator {
         trustedSourceUrl: normalizePageActionHttpUrl(config.sourceTabOrigin) || null,
         targetTabId: config.sourceTabId || null,
         allowedOrigins: new Set(),
+        // Semantic records of verified mutations for a later procedure compile.
+        // Bounded, in memory only, and never part of a mission checkpoint.
+        procedureSteps: [],
+        procedureOverflow: false,
+        procedureCompleted: false,
+        procedureAttempted: false,
       },
       hermes: {
         remoteRunId: null,
@@ -1176,6 +1212,10 @@ class RunOrchestrator {
     });
 
     try {
+      if (run.config?.actProcedure === true && !run.pageActions.procedureAttempted) {
+        const finished = await this._replaySavedProcedure(run);
+        if (finished) return;
+      }
       if (run.config.provider === 'hermes') {
         await this._withProviderTiming(run, () => this._executeHermes(run));
         recordDevDiagnostic('provider_turn_completed', {
@@ -1343,6 +1383,21 @@ class RunOrchestrator {
     if (run.pageActions?.enabled) {
       run.pageActions.actOutcome = deriveActOutcome(run, event.type);
       event.actOutcome = run.pageActions.actOutcome;
+      if (
+        event.actOutcome?.status === 'done' &&
+        run.pageActions.procedureOverflow !== true &&
+        run.pageActions.procedureSteps?.length
+      ) {
+        const compiled = compileActProcedure({
+          actOutcome: event.actOutcome,
+          origin:
+            run.config?.sourceTabOrigin ||
+            run.pageActions.trustedSourceUrl ||
+            run.pageActions.documentUrl,
+          receipts: run.pageActions.procedureSteps,
+        });
+        if (compiled.ok) event.actProcedure = compiled.procedure;
+      }
       // A task with unresolved work is kept as a bounded mission so the user
       // can continue it in a later run or after a browser restart. Nothing
       // resumes automatically: the mission inbox only offers an explicit action.
@@ -2812,6 +2867,146 @@ class RunOrchestrator {
     if (this.activeRuns.has(run.id)) {
       await this.execute(run.id, { continueConversation: true }, true);
     }
+  }
+
+  /**
+   * Replay the verified fast path saved in the requested skill before any
+   * provider call. A completed replay ends the run with zero model calls; a
+   * bailout leaves a bounded handoff note in history so the normal Act turn can
+   * repair the remaining steps. The real Act executor owns policy, sensitive
+   * controls, origin checks, and high-risk confirmation.
+   * @param {object} run
+   * @returns {Promise<boolean>} True when the run ended and the turn must stop.
+   * @private
+   */
+  async _replaySavedProcedure(run) {
+    run.pageActions.procedureAttempted = true;
+    const skill = run.config?.requestedSkill
+      ? this.skillManager?.resolveSkill?.(run.config.requestedSkill)
+      : null;
+    const parsed = skill ? parseActProcedureFromMarkdown(skill.instructions) : null;
+    if (!parsed) return false;
+    if (!parsed.ok) {
+      console.warn(`[Orchestrator] Saved procedure is invalid: ${parsed.error}`);
+      return false;
+    }
+    let summary;
+    try {
+      summary = await replayActProcedure({
+        procedure: parsed.procedure,
+        values: run.config?.actProcedureValues || {},
+        signal: run.abortController.signal,
+        deps: {
+          getState: () => this._getProcedurePageState(run),
+          executeAction: (action) => this._executeProcedureAction(run, action),
+          // executeTool enforces the real policy and asks for high-risk steps.
+          confirmInExecutor: true,
+        },
+      });
+    } catch (error) {
+      console.warn(`[Orchestrator] Procedure replay failed: ${error.message}`);
+      return false;
+    }
+    if (!this.activeRuns.has(run.id) || run.abortController.signal.aborted) return true;
+    if (summary.status === 'done') {
+      run.pageActions.procedureCompleted = true;
+      this._terminateRun(run.id, {
+        type: 'complete',
+        content: `The verified fast path completed all ${summary.totalSteps} steps in ${Math.max(0, Math.round(summary.durationMs))} ms with no model calls. Review the page, or ask for a change.`,
+      });
+      return true;
+    }
+    run.conversationHistory.push({
+      role: 'user',
+      content: this._procedureHandoffMessage(summary),
+    });
+    return false;
+  }
+
+  /**
+   * One fresh semantic inspection for a saved procedure.
+   * @param {object} run
+   * @returns {Promise<{origin: string, url: string, snapshotId: string, elements: Array<object>}>}
+   * @private
+   */
+  async _getProcedurePageState(run) {
+    const sequence = (run.pageActions.procedureCallSequence || 0) + 1;
+    run.pageActions.procedureCallSequence = sequence;
+    const result = await this.executeTool(run.id, {
+      id: `${run.id}-procedure-state-${sequence}`,
+      type: 'function',
+      function: { name: 'page_get_state', arguments: '{}' },
+    });
+    const snapshot = result?.result?.snapshot;
+    let origin = '';
+    try {
+      origin = snapshot?.url ? new URL(snapshot.url).origin : '';
+    } catch (_) {
+      // An unparsable URL leaves the origin empty, so replay fails closed.
+    }
+    return {
+      origin,
+      url: snapshot?.url || '',
+      snapshotId: snapshot?.snapshotId || '',
+      elements: Array.isArray(snapshot?.elements) ? snapshot.elements : [],
+    };
+  }
+
+  /**
+   * Dispatch one procedure step through the normal Act tool path so the
+   * existing budgets, policy, confirmation, receipts and progress events all
+   * apply unchanged.
+   * @param {object} run
+   * @param {{tool: string, index: number, snapshotId: string, value: unknown, step: object}} action
+   * @returns {Promise<{disposition?: string, receipt: object|null, url: string|null, error: string|null}>}
+   * @private
+   */
+  async _executeProcedureAction(run, action) {
+    const args = { snapshotId: action.snapshotId, index: action.index };
+    if (action.step?.valueSlot) {
+      const field = PROCEDURE_VALUE_ARGUMENTS[action.tool];
+      if (field) args[field] = action.value;
+    }
+    const sequence = (run.pageActions.procedureCallSequence || 0) + 1;
+    run.pageActions.procedureCallSequence = sequence;
+    const result = await this.executeTool(run.id, {
+      id: `${run.id}-procedure-step-${sequence}`,
+      type: 'function',
+      function: { name: action.tool, arguments: JSON.stringify(args) },
+    });
+    const inner = result?.result || {};
+    return {
+      disposition: inner.actionReceipt?.disposition,
+      receipt: inner.actionReceipt || null,
+      url: typeof inner.url === 'string' ? inner.url : null,
+      error: typeof inner.error === 'string' ? inner.error : null,
+    };
+  }
+
+  /**
+   * Bounded instruction for the model after a procedure bailout. It carries
+   * semantic step labels only, never typed values or page text.
+   * @param {object} summary
+   * @returns {string}
+   * @private
+   */
+  _procedureHandoffMessage(summary) {
+    const remaining = (summary?.remainingSteps || [])
+      .map(
+        (step, position) =>
+          `${position + 1}. ${step.tool} on "${step.label}" (${step.riskClass} risk)`
+      )
+      .join('\n');
+    return [
+      `The verified fast path stopped at step ${summary?.failedStepIndex} (${summary?.reason}). ${summary?.completedSteps} of ${summary?.totalSteps} steps completed.`,
+      summary?.uncertain
+        ? 'The last action may have landed but was not verified. Inspect the page before acting, and do not repeat it blindly.'
+        : 'Inspect the current page before acting.',
+      remaining ? `Remaining steps:\n${remaining}` : '',
+      'Continue the task from the current page state. Do not repeat completed steps.',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
   }
 
   /**

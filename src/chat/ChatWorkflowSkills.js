@@ -14,6 +14,11 @@ import {
   parseSkillMarkdown,
   validateMetadata,
 } from '../utils/skillParser.js';
+import {
+  buildReplayPreview,
+  parseActProcedureFromMarkdown,
+  serializeActProcedureBlock,
+} from '../act/index.js';
 
 export const MAX_WORKFLOW_INSTRUCTION_CHARS = 20_000;
 export const MAX_WORKFLOW_TOOLS = 20;
@@ -136,20 +141,45 @@ export function buildWorkflowSkillDraft({ instruction, toolsUsed = [], name, des
 /**
  * Human-readable permission preview for the save dialog. It lists what the
  * workflow used and states plainly what the skill does not carry.
- * @param {{toolsUsed?: Array<string>}} [input]
+ * @param {{toolsUsed?: Array<string>, procedure?: object|null}} [input]
  * @returns {string}
  */
-export function formatPermissionPreview({ toolsUsed } = {}) {
+export function formatPermissionPreview({ toolsUsed, procedure } = {}) {
   const tools = normalizeWorkflowTools(toolsUsed);
   const toolsLine =
     tools.length > 0
       ? `Tools this workflow used: ${tools.join(', ')}.`
       : 'This workflow used no page, search, or code tools.';
+  const procedureLine = procedure
+    ? `The verified fast path repeats ${procedure.steps.length} semantic step${procedure.steps.length === 1 ? '' : 's'} on ${procedure.origin}; it stores no page text or input values, and every step keeps its own policy checks.`
+    : '';
   return [
     toolsLine,
+    procedureLine,
     'Saving grants no approvals and carries no page content, selected text, documents, or session permission.',
     'Each run still asks for its own confirmations, and a high-risk action always asks.',
-  ].join(' ');
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/**
+ * Read the first valid Act procedure block from skill instructions.
+ * @param {unknown} instructions
+ * @returns {object|null}
+ */
+export function readWorkflowProcedure(instructions) {
+  const parsed = parseActProcedureFromMarkdown(instructions);
+  return parsed?.ok ? parsed.procedure : null;
+}
+
+/**
+ * Plain, value-free summary for the save dialog and the run preview.
+ * @param {object} procedure
+ * @returns {object}
+ */
+export function summarizeWorkflowProcedure(procedure) {
+  return buildReplayPreview(procedure);
 }
 
 /**
@@ -187,16 +217,25 @@ export function validateWorkflowSkillDraft(draft) {
 /**
  * Generate the canonical SKILL.md for a draft and prove it parses back.
  * @param {object} draft
+ * @param {{procedure?: object|null}} [options] Verified procedure to embed.
  * @returns {{valid:boolean,error?:string,skillMd?:string,name?:string}}
  */
-export function buildWorkflowSkillMarkdown(draft) {
+export function buildWorkflowSkillMarkdown(draft, { procedure = null } = {}) {
   const validation = validateWorkflowSkillDraft(draft);
   if (!validation.valid) return { valid: false, error: validation.error };
   const tools = normalizeWorkflowTools(draft.tools);
+  let instructions = String(draft.instructions).trim();
+  if (procedure) {
+    try {
+      instructions = `${instructions}\n\n${serializeActProcedureBlock(procedure)}`;
+    } catch (error) {
+      return { valid: false, error: error.message };
+    }
+  }
   const skillMd = generateSkillMarkdown({
     name: String(draft.name).trim(),
     description: String(draft.description).trim(),
-    instructions: String(draft.instructions).trim(),
+    instructions,
     options: {
       ...(tools.length > 0 ? { 'allowed-tools': tools.join(' ') } : {}),
       userInvocable: true,

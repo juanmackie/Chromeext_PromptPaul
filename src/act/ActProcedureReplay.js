@@ -187,8 +187,11 @@ export function matchSemanticTarget(elements, step) {
  *   executeAction: (action: object) => (object | Promise<object>),
  *   policyCheck?: (step: object, element: object, value: unknown) => object,
  *   requestConfirmation?: (step: object, element: object, value: unknown) => Promise<boolean>,
+ *   confirmInExecutor?: boolean,
  *   onStepProgress?: (event: object) => void,
- * }} options.deps Injected host functions.
+ * }} options.deps Injected host functions. `confirmInExecutor` says the host's
+ *   `executeAction` already enforces policy and high-risk confirmation, so the
+ *   engine does not ask twice.
  * @param {{aborted?: boolean}} [options.signal] Abort signal checked before each step.
  * @returns {Promise<object>} Done or bailout summary.
  */
@@ -244,7 +247,14 @@ export async function replayActProcedure({ procedure, values = {}, deps, signal 
     }
     const requested = (await deps.policyCheck?.(step, element, value))?.decision ?? 'allow';
     // A high-risk step always confirms, even after the upfront preview approval.
-    const decision = step.riskClass === 'high' ? 'confirm' : requested;
+    // A host that confirms inside executeAction declares that with
+    // `confirmInExecutor`, so the user sees one card, not two.
+    const confirmInExecutor = deps.confirmInExecutor === true;
+    const decision = confirmInExecutor
+      ? requested
+      : step.riskClass === 'high'
+        ? 'confirm'
+        : requested;
     if (decision !== 'allow' && decision !== 'confirm') return bail('policy_blocked', position);
     if (decision === 'confirm') {
       if (typeof deps.requestConfirmation !== 'function')

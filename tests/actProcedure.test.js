@@ -61,18 +61,18 @@ describe('Act procedure contract', () => {
       maxSerializedChars: 12_000,
     });
     expect(Object.isFrozen(ACT_PROCEDURE_LIMITS)).toBe(true);
-    expect(ALLOWED_PROCEDURE_TOOLS.size).toBe(8);
+    expect(ALLOWED_PROCEDURE_TOOLS.size).toBe(5);
     for (const tool of [
       'page_click',
       'page_input',
       'page_set_value',
       'page_select',
-      'page_check',
-      'page_key',
-      'page_scroll',
       'page_open_link',
     ]) {
       expect(ALLOWED_PROCEDURE_TOOLS.has(tool)).toBe(true);
+    }
+    for (const tool of ['page_check', 'page_key', 'page_keypress', 'page_scroll']) {
+      expect(ALLOWED_PROCEDURE_TOOLS.has(tool)).toBe(false);
     }
   });
 });

@@ -3,6 +3,7 @@
  * @module actExecution
  */
 import { ACT_ACTION_BUDGETS } from './ActLimits.js';
+import { ACT_PROCEDURE_LIMITS, PROCEDURE_VALUE_ARGUMENTS } from './ActProcedure.js';
 import {
   buildPageActionReceipt,
   consumePageActionBudget,
@@ -264,6 +265,42 @@ export class ActExecutionMethods {
   }
 
   /**
+   * Keep one bounded semantic record of a verified mutation for a later Act
+   * procedure compile. It holds no typed value, page text, selector, coordinate,
+   * frame identity, or snapshot identity.
+   * @param {object} run
+   * @param {{tool: string, target: object, riskClass: string, receipt: object, navigationObserved: boolean}} input
+   * @returns {void}
+   */
+  _recordProcedureStep(run, { tool, target, riskClass, receipt, navigationObserved } = {}) {
+    const steps = (run.pageActions.procedureSteps ||= []);
+    if (steps.length >= ACT_PROCEDURE_LIMITS.maxSteps) {
+      run.pageActions.procedureOverflow = true;
+      return;
+    }
+    const label = String(target?.label || target?.name || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, ACT_PROCEDURE_LIMITS.maxLabelChars);
+    if (!label) return;
+    let expect;
+    if (navigationObserved) expect = { type: 'url_change' };
+    else if (receipt?.evidence?.matched === true && PROCEDURE_VALUE_ARGUMENTS[tool]) {
+      expect = { type: 'value_set' };
+    } else if (receipt?.evidence?.changed === true) expect = { type: 'state_change' };
+    steps.push({
+      tool,
+      disposition: 'delivered_verified',
+      role: String(target?.role || ''),
+      label,
+      sensitive: target?.sensitive === true,
+      inputType: String(target?.type || ''),
+      riskClass: ['low', 'medium', 'high'].includes(riskClass) ? riskClass : 'low',
+      ...(expect ? { expect } : {}),
+    });
+  }
+
+  /**
    * Decide whether a finished Act run leaves work worth keeping as a mission.
    * A run that verified everything is not a mission; a run with an unresolved
    * checklist, an uncertain mutation, or a non-done outcome is.
@@ -276,6 +313,9 @@ export class ActExecutionMethods {
     // A task paused by the user for a change must stay resumable even when no
     // checklist work remains: the corrected instruction continues it.
     if (pageActions.pausedForCorrection === true) return true;
+    // A completed procedure verified every step, so it leaves no mission even
+    // when an instruction-derived planner was created but never finished.
+    if (pageActions.procedureCompleted === true) return false;
     const planner = pageActions.planner;
     // A fresh verified inspection settles the uncertainty of an earlier
     // unverified mutation, so it alone no longer keeps a mission.
@@ -2156,6 +2196,15 @@ export class ActExecutionMethods {
       }
       if (actionName === 'page_get_state' && normalizedSnapshot?.routeId) {
         markActVisited(run.pageActions.memory, 'route', normalizedSnapshot.routeId);
+      }
+      if (isMutation && receipt?.disposition === 'delivered_verified' && actionTarget) {
+        this._recordProcedureStep(run, {
+          tool: actionName,
+          target: actionTarget,
+          riskClass: policy.risk,
+          receipt,
+          navigationObserved,
+        });
       }
       const memoryResult = recordActAction(run.pageActions.memory, {
         action: actionName,

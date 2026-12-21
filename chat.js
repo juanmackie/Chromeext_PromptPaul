@@ -56,10 +56,13 @@ import { RUN_STATES, setRunState } from './src/utils/runState.js';
 import { chatComposer } from './src/chat/ChatComposer.js';
 import { buildEffectivePromptRequest } from './src/chat/ChatContextAssembly.js';
 import { openWorkflowSkillDialog } from './src/chat/ChatWorkflowSkillDialog.js';
+import { openProcedurePreview } from './src/chat/ChatProcedurePreview.js';
 import {
   buildWorkflowSkillDraft,
   buildWorkflowSkillMarkdown,
   formatPermissionPreview,
+  readWorkflowProcedure,
+  summarizeWorkflowProcedure,
 } from './src/chat/ChatWorkflowSkills.js';
 import { initChatSetupGuide } from './src/chat/ChatSetupGuide.js';
 import {
@@ -344,6 +347,22 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   /**
+   * Read a saved skill's verified fast path, if it has one.
+   * @param {string} name
+   * @returns {Promise<object|null>}
+   */
+  async function getSavedSkillProcedure(name) {
+    if (!name) return null;
+    const response = await new Promise((resolve) => {
+      chrome.runtime.sendMessage({ action: 'getSkillContent', name }, (result) => {
+        if (chrome.runtime.lastError) resolve(null);
+        else resolve(result || null);
+      });
+    });
+    return readWorkflowProcedure(response?.content?.instructions || '');
+  }
+
+  /**
    * Offer to save one finished workflow as a reusable skill. The draft holds the
    * user's instruction and the names of tools the run used; the dialog shows a
    * permission preview and never reads page content or credentials.
@@ -351,13 +370,18 @@ document.addEventListener('DOMContentLoaded', () => {
    */
   function openSaveWorkflowSkillDialog({ instruction, runId }) {
     const toolsUsed = Array.from(toolsUsedByRun.get(runId) || []);
+    const procedure = (runId && proceduresByRunId.get(runId)) || null;
+    const procedurePreview = procedure ? summarizeWorkflowProcedure(procedure) : null;
     const draft = buildWorkflowSkillDraft({ instruction, toolsUsed });
     openWorkflowSkillDialog({
       host: inputArea,
       draft,
-      permissionPreview: formatPermissionPreview({ toolsUsed }),
+      procedurePreview,
+      permissionPreview: formatPermissionPreview({ toolsUsed, procedure }),
       onSave: async (current) => {
-        const built = buildWorkflowSkillMarkdown(current);
+        const built = buildWorkflowSkillMarkdown(current, {
+          procedure: current.includeProcedure ? procedure : null,
+        });
         if (!built.valid) return { success: false, error: built.error };
         const response = await new Promise((resolve) => {
           chrome.runtime.sendMessage(
@@ -389,11 +413,24 @@ document.addEventListener('DOMContentLoaded', () => {
         // prefill), so send a short neutral instruction instead of replaying
         // the stored or earlier intent.
         const perRunInput = String(runInput || '').trim();
-        await makeApiCall(
-          { instruction: perRunInput || 'Apply the saved skill to this conversation.' },
-          'auto',
-          saved.name
-        );
+        const instruction = perRunInput || 'Apply the saved skill to this conversation.';
+        if (current.includeProcedure && procedurePreview) {
+          // No slots: the save dialog already listed the steps, so one action
+          // can start the replay. With slots, collect their values first.
+          if (procedurePreview.slots.length === 0) {
+            await makeApiCall({ instruction }, 'auto', saved.name, undefined, null, {});
+            return;
+          }
+          openProcedurePreview({
+            host: inputArea,
+            preview: procedurePreview,
+            onRun: (values) =>
+              makeApiCall({ instruction }, 'auto', saved.name, undefined, null, values),
+            onRunWithModel: () => makeApiCall({ instruction }, 'auto', saved.name),
+          });
+          return;
+        }
+        await makeApiCall({ instruction }, 'auto', saved.name);
       },
     });
   }
@@ -1119,6 +1156,9 @@ document.addEventListener('DOMContentLoaded', () => {
   // The same facts keyed by run id, so a delayed recovery row for an older
   // response can never be attributed to a newer run's outcome.
   const actOutcomesByRunId = new Map();
+  // Value-free compiled procedures keyed by the finished run that produced
+  // them. They live in this panel session only and feed the save dialog.
+  const proceduresByRunId = new Map();
   // Tool names each recent run actually used, for the save-as-skill permission
   // preview. Bounded to the latest runs and tool names; names only, no results.
   const toolsUsedByRun = new Map();
@@ -2996,6 +3036,12 @@ document.addEventListener('DOMContentLoaded', () => {
             break;
 
           case 'complete': {
+            if (event.actProcedure) {
+              proceduresByRunId.set(runId, event.actProcedure);
+              if (proceduresByRunId.size > 8) {
+                proceduresByRunId.delete(proceduresByRunId.keys().next().value);
+              }
+            }
             const wasNearBottom = chatUI.isNearBottom();
             hermesChat.settleHermesApprovals(chatArea, 'complete');
             // Collapse the thinking panel if it never got collapsed (e.g. reasoning-only turn).
@@ -3602,6 +3648,37 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       }
 
+      // A saved skill can carry a verified fast path. Preview it once and let
+      // the user choose the deterministic replay or a normal model run.
+      if (requestedSkill && !hasMedia && !hasDocument) {
+        const savedProcedure = await getSavedSkillProcedure(requestedSkill);
+        if (savedProcedure) {
+          const preview = summarizeWorkflowProcedure(savedProcedure);
+          openProcedurePreview({
+            host: inputArea,
+            preview,
+            onRun: (values) =>
+              makeApiCall(
+                buildPageScopedRequest(effectiveMessage),
+                'auto',
+                requestedSkill,
+                undefined,
+                submissionDraft,
+                values
+              ),
+            onRunWithModel: () =>
+              makeApiCall(
+                buildPageScopedRequest(effectiveMessage),
+                'auto',
+                requestedSkill,
+                undefined,
+                submissionDraft
+              ),
+          });
+          return;
+        }
+      }
+
       if (hasMedia) {
         // A pending document rides along as structured context: the media still
         // attaches through makeApiCallWithMedia's mediaData, but the prompt
@@ -3647,6 +3724,7 @@ document.addEventListener('DOMContentLoaded', () => {
    * @param {string} [tool_choice='auto'] - The tool choice strategy ('none', 'auto', or specific tool name).
    * @param {string|null} [requestedSkill=null] - Name of skill to preload via orchestrator.
    * @param {Object|null} [submittedDraft=null] - Composer draft captured by the caller.
+   * @param {Object|null} [procedureValues=null] - Slot values for a saved Act procedure.
    * @returns {Promise<boolean>} True when the background accepted the run.
    */
   async function makeApiCall(
@@ -3654,7 +3732,8 @@ document.addEventListener('DOMContentLoaded', () => {
     tool_choice = 'auto',
     requestedSkill = null,
     sourceTabIdOverride = undefined,
-    submittedDraft = null
+    submittedDraft = null,
+    procedureValues = null
   ) {
     const outcome = await runWithResponseGuard(async () => {
       const draft =
@@ -3728,6 +3807,8 @@ document.addEventListener('DOMContentLoaded', () => {
         // rejected start leaves the draft, attachments, and transcript intact.
         const webSearchEnabled = await isWebSearchEnabled();
         const pageActionsEnabled = await isPageActionsEnabled();
+        const procedureRequested = procedureValues != null;
+        const effectivePageActions = pageActionsEnabled || procedureRequested;
         // Merge the base request context with explicit session pins inside one
         // token budget. The effective request is what retry replays and what
         // the user-message citation list reads.
@@ -3752,8 +3833,11 @@ document.addEventListener('DOMContentLoaded', () => {
           tool_choice: effectiveToolChoice,
           tools: await getTools(),
           webSearch: webSearchEnabled,
-          pageActions: pageActionsEnabled,
-          pageActionsMultiTab: pageActionsEnabled,
+          pageActions: effectivePageActions,
+          pageActionsMultiTab: effectivePageActions,
+          ...(procedureRequested
+            ? { actProcedure: true, actProcedureValues: procedureValues }
+            : {}),
           requestedSkill,
           userInstruction: getPromptInstruction(effectiveRequest),
           ...(effectiveRequest && effectiveRequest.answerFormat === 'cards'
@@ -3810,7 +3894,7 @@ document.addEventListener('DOMContentLoaded', () => {
           effectiveRequest,
           runConfig.sourceTabId
         );
-        if (pageActionsEnabled) setPageActionsRunActive(true);
+        if (effectivePageActions) setPageActionsRunActive(true);
         commitSubmittedDraft(runId, draft);
 
         await executeRun(

@@ -16,6 +16,7 @@ Prompt Paul is a Chrome extension for sending selected text or page content to a
 - Use page-aware action cards for sites like YouTube, GitHub, Gmail, and docs
 - Opt into guarded natural-language actions on the current page (inspect, click, fill, select, scroll)
 - Receive bounded action receipts and safe recovery when a page action is not verified
+- Save a verified Act workflow as a skill fast path: preview its steps once, replay them with no model calls, or fall back to Paul when the page drifted
 - Trim loaded content to stay within context limits
 - Store settings locally with opt-in analytics that send coarse event labels and a rotating pseudonymous instance ID
 - Open the chat from the toolbar icon, context menus, the Options page, or website deep links

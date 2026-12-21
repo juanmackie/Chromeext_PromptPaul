@@ -136,12 +136,12 @@ describe('matchSemanticTarget', () => {
   it('matches an empty-label key step by role only', () => {
     const elements = [element(0, { role: 'textbox', label: 'Search' })];
     expect(
-      matchSemanticTarget(elements, step(0, { tool: 'page_key', role: 'textbox', label: '' }))
+      matchSemanticTarget(elements, step(0, { tool: 'page_input', role: 'textbox', label: '' }))
     ).toEqual({ ok: true, element: elements[0] });
     expect(
       matchSemanticTarget(
         [...elements, element(1, { role: 'textbox', label: 'Email' })],
-        step(0, { tool: 'page_key', role: 'textbox', label: '' })
+        step(0, { tool: 'page_input', role: 'textbox', label: '' })
       ).reason
     ).toBe('target_ambiguous');
   });
@@ -290,6 +290,22 @@ describe('replayActProcedure', () => {
     });
 
     expect(requestConfirmation).toHaveBeenCalledTimes(1);
+    expect(result.status).toBe('done');
+  });
+
+  it('leaves confirmation to the executor when the host confirms there', async () => {
+    const requestConfirmation = vi.fn(async () => true);
+    const deps = makeDeps([state({ elements: [element(0)] })], {
+      confirmInExecutor: true,
+      requestConfirmation,
+    });
+    const result = await replayActProcedure({
+      procedure: procedure([step(0, { riskClass: 'high' })]),
+      deps,
+    });
+
+    expect(requestConfirmation).not.toHaveBeenCalled();
+    expect(deps.executeAction).toHaveBeenCalledTimes(1);
     expect(result.status).toBe('done');
   });
 

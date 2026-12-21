@@ -24,21 +24,22 @@ export const ACT_PROCEDURE_LIMITS = Object.freeze({
 });
 
 export const ALLOWED_PROCEDURE_TOOLS = Object.freeze(
-  new Set([
-    'page_click',
-    'page_input',
-    'page_set_value',
-    'page_select',
-    'page_check',
-    'page_key',
-    'page_scroll',
-    'page_open_link',
-  ])
+  new Set(['page_click', 'page_input', 'page_set_value', 'page_select', 'page_open_link'])
 );
+
+/**
+ * Tool argument that carries a value slot's value. A tool outside this map is
+ * not allowed in a procedure because its effect cannot be parameterized.
+ */
+export const PROCEDURE_VALUE_ARGUMENTS = Object.freeze({
+  page_input: 'text',
+  page_set_value: 'value',
+  page_select: 'option',
+});
 
 const EXPECT_TYPES = new Set(['url_change', 'state_change', 'checked', 'value_set']);
 const RISK_CLASSES = new Set(['low', 'medium', 'high']);
-const VALUE_BEARING_TOOLS = new Set(['page_input', 'page_set_value', 'page_select']);
+const VALUE_BEARING_TOOLS = new Set(Object.keys(PROCEDURE_VALUE_ARGUMENTS));
 const SLOT_KEY_PREFIXES = Object.freeze({
   page_input: 'input',
   page_set_value: 'value',
@@ -202,8 +203,6 @@ function compileExpect(receipt, tool) {
       type = 'checked';
     } else if (evidenceKind === 'scroll_position') {
       type = 'state_change';
-    } else if (tool === 'page_check') {
-      type = 'checked';
     } else if (VALUE_BEARING_TOOLS.has(tool) && receipt?.evidence?.matched === true) {
       type = 'value_set';
     }

@@ -199,6 +199,35 @@ Verification: axes 1 (no secret/action leakage), 3 (approval card themes), 4
 resume, task correction handoff, and abort cleanup), 5 (Act-off parity and
 trusted-mode limits).
 
+## Journey 6 - Saved workflow fast path
+
+Steps:
+
+1. Run a small non-destructive Act task (fill a harmless filter, apply it, click
+   one safe control) until the progress card reports done. In the answer
+   recovery row choose **Save as skill**; confirm the dialog shows **Include
+   verified fast path** with the step count and risk list, and that the
+   permission preview says no page text or input values are stored. Save it,
+   then invoke it from the composer with `/skill <name>`.
+2. Confirm one preview card appears with the origin, the ordered semantic
+   steps, and one input per value slot. No typed value appears in the card
+   until you type it. Choose **Run with Paul** once: the normal skill run
+   starts.
+3. Invoke it again, fill the slots, and choose **Run fast path**. Confirm Act is
+   enabled for this run, the progress card shows each step, high-risk steps
+   still ask, and the final answer says the fast path completed with no model
+   calls.
+4. Change the page (rename the button label, or open a different origin) and run
+   the fast path again. Confirm it stops at the exact step, states whether the
+   last action is uncertain, lists the remaining steps, and continues with Paul
+   in the same run instead of repeating completed steps.
+5. Deny a high-risk confirmation or press Stop during a step. Confirm the run
+   stops without a blind retry, and the mission card offers only its normal
+   explicit recovery.
+
+Verification: axes 1 (no value or page-text leakage), 3 (preview and approval
+card themes), 4 (receipts, bailout handoff, no blind replay, abort cleanup).
+
 ## Options surface checks
 
 - **Profile-first connection setup**: the selected connection profile appears before its

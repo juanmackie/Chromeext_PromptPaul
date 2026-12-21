@@ -112,6 +112,26 @@ describe('getActManualBlockReason', () => {
     expect(getActManualBlockReason(embedded)).toBe('captcha');
   });
 
+  it('accepts a completed procedure as done without a planner', () => {
+    const pageActions = {
+      enabled: true,
+      snapshot: snapshot(),
+      procedureCompleted: true,
+      planner: { active: true, completedAt: null, subGoals: [{ status: 'in_progress' }] },
+    };
+    expect(deriveActOutcome({ pageActions }, 'complete')).toEqual({ status: 'done', reason: null });
+    // A non-complete terminal or a live block still wins over the flag.
+    expect(deriveActOutcome({ pageActions }, 'error')).toEqual({
+      status: 'failed',
+      reason: 'ambiguous',
+    });
+    pageActions.lastBlockReason = 'loop_detected';
+    expect(deriveActOutcome({ pageActions }, 'complete')).toEqual({
+      status: 'failed',
+      reason: 'loop_detected',
+    });
+  });
+
   it('does not treat skipped quota items as completed work', () => {
     const pageActions = {
       enabled: true,

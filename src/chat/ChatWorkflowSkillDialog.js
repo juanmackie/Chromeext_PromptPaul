@@ -28,11 +28,19 @@ function makeField(documentRef, tag, attributes = {}) {
  * @param {HTMLElement} options.host Element that receives the dialog.
  * @param {{name:string,description:string,instructions:string,tools:Array<string>}} options.draft
  * @param {string} options.permissionPreview
+ * @param {object|null} [options.procedurePreview] Value-free fast-path summary.
  * @param {(draft:object) => Promise<{success:boolean,error?:string,name?:string}>} options.onSave
  * @param {(draft:object, saved:object, runInput:string) => Promise<void>} [options.onRun] Called after a successful save.
  * @returns {{close:Function,getDraft:Function,showError:Function}|null}
  */
-export function openWorkflowSkillDialog({ host, draft, permissionPreview, onSave, onRun } = {}) {
+export function openWorkflowSkillDialog({
+  host,
+  draft,
+  permissionPreview,
+  procedurePreview = null,
+  onSave,
+  onRun,
+} = {}) {
   if (!host || typeof document === 'undefined' || !draft) return null;
   host.querySelector?.('[data-workflow-skill-dialog]')?.remove();
 
@@ -80,6 +88,46 @@ export function openWorkflowSkillDialog({ host, draft, permissionPreview, onSave
   );
   instructionsInput.value = draft.instructions;
 
+  let procedureToggle = null;
+  if (procedurePreview) {
+    const box = makeField(document, 'fieldset', {
+      class: 'workflow-skill-procedure',
+      'data-skill-procedure': 'true',
+    });
+    box.appendChild(makeField(document, 'legend', { text: 'Verified fast path' }));
+    const toggleLabel = makeField(document, 'label', {
+      class: 'workflow-skill-procedure-toggle',
+    });
+    procedureToggle = makeField(document, 'input', {
+      type: 'checkbox',
+      'data-skill-include-procedure': 'true',
+    });
+    procedureToggle.checked = true;
+    toggleLabel.appendChild(procedureToggle);
+    toggleLabel.appendChild(
+      makeField(document, 'span', {
+        text: `Include verified fast path (${procedurePreview.stepCount} step${procedurePreview.stepCount === 1 ? '' : 's'})`,
+      })
+    );
+    box.appendChild(toggleLabel);
+    box.appendChild(
+      makeField(document, 'p', {
+        class: 'workflow-skill-capture-note',
+        text: `Repeats the saved semantic steps on ${procedurePreview.origin}. It stores no input values, and high-risk steps still ask each time.`,
+      })
+    );
+    const stepList = makeField(document, 'ol', { class: 'workflow-skill-procedure-steps' });
+    for (const step of procedurePreview.steps) {
+      stepList.appendChild(
+        makeField(document, 'li', {
+          text: `${step.tool} - ${step.label} (${step.riskClass} risk)`,
+        })
+      );
+    }
+    box.appendChild(stepList);
+    section.appendChild(box);
+  }
+
   // Per-run text is deliberately separate from the saved instructions: the
   // skill already carries its own instructions, so reusing them as the user
   // message would send the same instruction twice. It is never persisted.
@@ -103,7 +151,9 @@ export function openWorkflowSkillDialog({ host, draft, permissionPreview, onSave
     makeField(document, 'p', {
       class: 'workflow-skill-capture-note',
       'data-skill-capture-note': 'true',
-      text: 'The instruction text and tool names are saved. Name and description are generated with URLs and credentials removed. Page content, attachments, and approvals are not captured.',
+      text: procedurePreview
+        ? 'The instruction text, tool names, and the verified fast path are saved. The fast path keeps semantic step labels only: no page text, input values, or approvals. Name and description are generated with URLs and credentials removed.'
+        : 'The instruction text and tool names are saved. Name and description are generated with URLs and credentials removed. Page content, attachments, and approvals are not captured.',
     })
   );
   const secretWarning = makeField(document, 'p', {
@@ -154,6 +204,7 @@ export function openWorkflowSkillDialog({ host, draft, permissionPreview, onSave
     description: String(descriptionInput.value || '').trim(),
     instructions: String(instructionsInput.value || '').trim(),
     tools: Array.isArray(draft.tools) ? [...draft.tools] : [],
+    includeProcedure: procedureToggle ? procedureToggle.checked === true : false,
   });
   const showError = (message) => {
     errorLine.textContent = String(message || '');

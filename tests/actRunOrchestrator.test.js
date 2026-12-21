@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
+import { compileActProcedure, serializeActProcedureBlock } from '../src/act/ActProcedure.js';
 import {
   getPageActionCheckpoint,
   listPageActionCheckpoints,
@@ -2929,5 +2930,199 @@ describe('RunOrchestrator page actions', () => {
     });
     expect(await getPageActionCheckpoint('prior-run')).toBe(null);
     resetPageActionCheckpointsForTests();
+  });
+});
+
+describe('RunOrchestrator saved procedure replay', () => {
+  function compileProcedure(
+    receipts = [{ tool: 'page_click', label: 'Continue', role: 'button' }]
+  ) {
+    const result = compileActProcedure({
+      actOutcome: { status: 'done', reason: null },
+      origin: 'https://example.test/form',
+      now: '2026-01-02T03:04:05.000Z',
+      receipts: receipts.map((receipt) => ({
+        disposition: 'delivered_verified',
+        riskClass: 'low',
+        ...receipt,
+      })),
+    });
+    if (!result.ok) throw new Error(result.reason);
+    return result.procedure;
+  }
+
+  function skillManagerFor(instructions) {
+    return createStubSkillManager({
+      resolveSkill: (name) =>
+        name === 'fast-skill' ? { name, description: 'Fast', instructions, type: 'custom' } : null,
+    });
+  }
+
+  it('replays the saved steps with zero provider calls and terminates done', async () => {
+    const procedure = compileProcedure();
+    const orch = new RunOrchestrator(
+      skillManagerFor(`Do the thing.\n\n${serializeActProcedureBlock(procedure)}`)
+    );
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    orch.executeTool = vi.fn(async (_runId, call) => {
+      if (call.function.name === 'page_get_state') {
+        return {
+          result: {
+            snapshot: {
+              snapshotId: 'snap-1',
+              url: 'https://example.test/form',
+              elements: [{ index: 0, role: 'button', label: 'Continue', sensitive: false }],
+            },
+          },
+        };
+      }
+      return { result: { actionReceipt: { disposition: 'delivered_verified' } } };
+    });
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      requestedSkill: 'fast-skill',
+      actProcedure: true,
+      actProcedureValues: {},
+      tool_choice: 'auto',
+    });
+    const run = orch.activeRuns.get(runId);
+
+    expect(
+      orch._shouldKeepActMission({
+        sourceTabId: 7,
+        pageActions: {
+          enabled: true,
+          procedureCompleted: true,
+          planner: { active: true, completedAt: null },
+        },
+      })
+    ).toBe(false);
+
+    await expect(orch._replaySavedProcedure(run)).resolves.toBe(true);
+
+    expect(run.pageActions.procedureCompleted).toBe(true);
+    const terminal = events.find((event) => event.type === 'complete');
+    expect(terminal).toMatchObject({
+      actOutcome: { status: 'done', reason: null },
+      content: expect.stringContaining('no model calls'),
+    });
+  });
+
+  it('hands a bailout back to the model with the remaining steps', async () => {
+    const procedure = compileProcedure([
+      { tool: 'page_click', label: 'Continue', role: 'button' },
+      { tool: 'page_click', label: 'Apply', role: 'button' },
+    ]);
+    const orch = new RunOrchestrator(
+      skillManagerFor(`Do the thing.\n\n${serializeActProcedureBlock(procedure)}`)
+    );
+    orch.executeTool = vi.fn(async (_runId, call) => {
+      if (call.function.name === 'page_get_state') {
+        return {
+          result: {
+            snapshot: {
+              snapshotId: 'snap-1',
+              url: 'https://example.test/form',
+              elements: [
+                { index: 0, role: 'button', label: 'Continue', sensitive: false },
+                { index: 1, role: 'button', label: 'Apply', sensitive: false },
+              ],
+            },
+          },
+        };
+      }
+      return {
+        result: {
+          actionReceipt: {
+            disposition: 'delivered_unverified',
+            evidence: { kind: 'executor_success_without_postcondition' },
+          },
+        },
+      };
+    });
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      requestedSkill: 'fast-skill',
+      actProcedure: true,
+      actProcedureValues: {},
+      tool_choice: 'auto',
+    });
+    const run = orch.activeRuns.get(runId);
+
+    await expect(orch._replaySavedProcedure(run)).resolves.toBe(false);
+
+    expect(run.pageActions.procedureCompleted).not.toBe(true);
+    const handoff = run.conversationHistory.at(-1);
+    expect(handoff.role).toBe('user');
+    expect(handoff.content).toContain('stopped at step 0 (delivered_unverified)');
+    expect(handoff.content).toContain('Remaining steps:');
+    expect(handoff.content).toContain('Apply');
+    expect(handoff.content).toContain('may have landed');
+  });
+
+  it('maps a value slot to the tool argument', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    const run = { id: 'procedure-args', pageActions: {}, abortController: new AbortController() };
+    orch.executeTool = vi.fn(async () => ({
+      actionReceipt: { disposition: 'delivered_verified' },
+    }));
+
+    await orch._executeProcedureAction(run, {
+      tool: 'page_select',
+      index: 2,
+      snapshotId: 'snap-1',
+      value: 'Japan',
+      step: { index: 0, valueSlot: { key: 'select_1' } },
+    });
+
+    expect(orch.executeTool).toHaveBeenCalledWith(
+      'procedure-args',
+      expect.objectContaining({
+        function: expect.objectContaining({
+          name: 'page_select',
+          arguments: JSON.stringify({ snapshotId: 'snap-1', index: 2, option: 'Japan' }),
+        }),
+      })
+    );
+  });
+
+  it('attaches a compiled procedure to a done terminal event', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionPolicyProvider: async () => false,
+      pageActionExecutor: async () => ({ success: true }),
+    });
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      sourceTabOrigin: 'https://example.test',
+      tool_choice: 'auto',
+    });
+    const run = orch.activeRuns.get(runId);
+    run.pageActions.snapshot = { snapshotId: 'snap-1', url: 'https://example.test/form' };
+    run.pageActions.procedureSteps = [
+      {
+        tool: 'page_click',
+        disposition: 'delivered_verified',
+        role: 'button',
+        label: 'Continue',
+        sensitive: false,
+        riskClass: 'low',
+        expect: { type: 'state_change' },
+      },
+    ];
+
+    orch._terminateRun(runId, { type: 'complete', content: 'Finished.' });
+
+    const terminal = events.find((event) => event.type === 'complete');
+    expect(terminal.actProcedure).toMatchObject({
+      version: 1,
+      origin: 'https://example.test',
+      steps: [{ index: 0, tool: 'page_click', label: 'Continue' }],
+    });
   });
 });

@@ -50,6 +50,11 @@ export function deriveActOutcome(run, terminalType = run?.status) {
       pa.reverifiedAfterUnverified !== true);
   const requiredFinalVerificationMissing =
     pa.pageMutationOccurred === true && pa.finalVerificationCompleted !== true;
+  // A deterministic procedure advances only on verified receipts, so its own
+  // completion is evidence even when no planner exists. A block, denial, or
+  // non-complete terminal above still wins.
+  if (!reason && pa.procedureCompleted === true && terminalType === 'complete')
+    return { status: 'done', reason: null };
   if (
     !reason &&
     (unresolvedPlan ||
