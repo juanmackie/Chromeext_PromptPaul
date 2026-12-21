@@ -221,7 +221,10 @@ Steps:
    the fast path again. Confirm it stops at the exact step, states whether the
    last action is uncertain, lists the remaining steps, and continues with Paul
    in the same run instead of repeating completed steps.
-5. Deny a high-risk confirmation or press Stop during a step. Confirm the run
+5. Save a no-slot fast path (for example, clicks only). Confirm **Save & run**
+   starts the replay from the save dialog without an extra preview, while a
+   slotted fast path still opens the preview to collect values.
+6. Deny a high-risk confirmation or press Stop during a step. Confirm the run
    stops without a blind retry, and the mission card offers only its normal
    explicit recovery.
 

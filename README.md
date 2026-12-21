@@ -79,6 +79,12 @@ npm run build:dev
 - The final progress card separates response completion from task outcome (`done`, `blocked`, `failed`) and shows bounded runtime reasons such as declined, sign-in required, CAPTCHA, needs confirmation, loop, budget or blocked site. Answer claims are not completion evidence.
 - For safe user-only work, Prompt Paul may show a **Manual step needed** card. Complete the step in the visible tab, then choose **Resume**. Resume clears the old snapshot and inspects the page again. Do not enter passwords, OTPs, recovery codes, or payment data in chat.
 
+### Saved workflow fast path
+
+- After a done Act run, choose **Save as skill**. Enable **Include verified fast path** to store a bounded procedure (origin, semantic steps, risk, and value slots). Typed values, page text, selectors, coordinates, frame IDs, and snapshot IDs are not stored.
+- Invoking that skill shows one preview card. **Run fast path** asks for slot values, then replays the verified steps through normal Act policy/confirmation/receipt checks with no model calls. **Run with Paul** runs the normal skill.
+- If the page drifts, a target is ambiguous, a policy blocks, a delivery is uncertain, or you stop/deny, the replay bails out at that step and hands the remaining steps to Paul in the same run. It does not retry a possibly-landed mutation blindly.
+
 ### Side panel Web Search toggle
 
 - Click the **Web** button in the sidebar to toggle web grounding on/off

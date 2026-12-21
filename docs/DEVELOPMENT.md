@@ -26,7 +26,8 @@ Run `npm run build:dev`, then load `dist-dev/` from `chrome://extensions/`. Brow
 - `content_script_notch.js` - optional isolated browser-page quick-action notch
 - `pdfContentScript.js` - PDF extraction
 - `src/act/` - Act planning, execution, outcomes, limits, and the Act procedure compiler/replay modules
-- `src/chat/` - chat UI, API, media, skills, and streaming modules
+- `src/chat/ChatProcedurePreview.js` - fast-path preview card (Run fast path / Run with Paul / Cancel)
+- `src/chat/` - chat UI, API, media, skills, streaming, and saved-workflow/fast-path UI modules
 - `src/utils/` - shared helpers for budgeting, routing, validation, page snapshots/policy, and storage
 - `skills/` - built-in skill definitions
 - `docs/` - documentation
@@ -95,8 +96,10 @@ Complete the normal Prompt Paul device-code sign-in in the opened browser. The e
 Run the focused tests when you change either module:
 
 ```bash
-npx vitest run tests/actProcedure.test.js tests/actProcedureReplay.test.js tests/actProcedureIntegration.test.js
+npx vitest run tests/actProcedure.test.js tests/actProcedureReplay.test.js tests/actProcedureIntegration.test.js tests/actRunOrchestrator.test.js tests/chatWorkflowSkills.test.js
 ```
+
+For UI changes, also run `npm run test:browser` (or the focused workflow-skill browser spec) and manually exercise: save a done Act run with “Include verified fast path”, invoke the skill, confirm the preview shows steps without typed values, run the fast path on a matching page, then confirm a drifted page bails out and hands the remaining steps to Paul.
 
 ## Working Loop
 
@@ -111,6 +114,7 @@ npx vitest run tests/actProcedure.test.js tests/actProcedureReplay.test.js tests
 9. Reload the unpacked extension in Chrome.
 10. For notch changes, verify the default-off state, explicit Options save, live enable/disable updates, edge-pinnable placement with along-edge rail dragging and remembered placement/offset, hover-reveal and click-to-pin behavior, Shadow DOM isolation, keyboard focus/Escape behavior, selection gating, supported-page actions, and restricted-page rejection.
 11. For page-action changes, test both Act-off ordinary chat and Act-on static forms/SPAs with approval, stale DOM, sensitive-field, restricted-page, Stop, worker-restart, receipt, checkpoint, explicit-resume, accessible-name, scope-diff, and manual-intervention cases. Confirm that Pause for user requires explicit Resume and a fresh inspection, and that unverified mutations are not repeated. Test foreground and background owned-tab opening, readiness after `tabs.create`, bridge-failure quarantine, source-tab close blocking, bounded recovery backoff, the separate 256/96/64 action budgets, twelve-tab lease, task-note/history bounds, bounded planner/replanning, durable metadata-only mission records and their seven-day expiry, final verification, and fresh inspection after switching. A reconnect may restore activity status or offer an explicit checkpoint Resume, but must not resume actions automatically. Run `npm run test:browser` for the unpacked-extension Playwright suite; use `PROMPT_PAUL_BROWSER=chrome` or `PROMPT_PAUL_BROWSER=edge` when validating an installed branded browser. Branded runs load the unpacked directory through the browser-level CDP Extensions domain, which is required by Chrome 137+ and equivalent Edge builds. The browser evaluator records bounded result, policy, consistency, and scope metrics only; restricted-page and Hermes provider boundaries stay in the unit matrix.
+12. For Act procedure fast-path changes, verify save-time compile (done run only, no values/page text stored), the preview card, slot-value collection, zero-LLM replay on a matching page, high-risk confirmation, and drift bailout that hands remaining steps to Paul in the same run. The fast path must keep the same Act policy gates as the normal path.
 
 See [Production Readiness](PRODUCTION_READINESS.md) for the concise review contract.
 
