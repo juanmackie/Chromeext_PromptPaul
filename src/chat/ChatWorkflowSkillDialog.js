@@ -120,7 +120,9 @@ export function openWorkflowSkillDialog({
     for (const step of procedurePreview.steps) {
       stepList.appendChild(
         makeField(document, 'li', {
-          text: `${step.tool} - ${step.label} (${step.riskClass} risk)`,
+          text: `${step.tool} - ${step.label} (${step.riskClass} risk)${
+            step.valueSlot ? ` - uses "${step.valueSlot.label}"` : ''
+          }`,
         })
       );
     }

@@ -81,6 +81,8 @@ export function openProcedurePreview({ host, preview, onRun, onRunWithModel } = 
       const input = makeElement(document, 'input', {
         type: 'text',
         maxlength: '2000',
+        autocomplete: 'off',
+        spellcheck: 'false',
         'data-procedure-slot': slot.key,
       });
       label.appendChild(input);
@@ -94,8 +96,8 @@ export function openProcedurePreview({ host, preview, onRun, onRunWithModel } = 
     makeElement(document, 'p', {
       class: 'procedure-preview-note',
       text: preview.hasHighRisk
-        ? 'High-risk steps still ask for confirmation at the moment of action.'
-        : 'Each step keeps the normal Act policy checks and receipts.',
+        ? 'High-risk steps still ask for confirmation. Act is enabled for this run only; if a step cannot be verified, Paul continues from there.'
+        : 'Each step keeps the normal Act policy checks and receipts. Act is enabled for this run only; if a step cannot be verified, Paul continues from there.',
     })
   );
 
@@ -123,9 +125,19 @@ export function openProcedurePreview({ host, preview, onRun, onRunWithModel } = 
   section.appendChild(actions);
 
   let busy = false;
+  // Every stored slot is required by at least one step, and the Act executor
+  // rejects an empty input, so an empty field would only start a doomed run.
+  const hasAllValues = () =>
+    [...inputs.values()].every((input) => String(input.value ?? '').trim() !== '');
+  const refreshRunState = () => {
+    runButton.disabled = busy || hasSensitiveSlot || !hasAllValues();
+  };
+  for (const input of inputs.values()) input.addEventListener('input', refreshRunState);
   const setBusy = (next) => {
     busy = next;
-    for (const button of [runButton, modelButton, cancelButton]) button.disabled = next;
+    modelButton.disabled = next;
+    cancelButton.disabled = next;
+    refreshRunState();
   };
   const close = () => {
     if (typeof section.remove === 'function') section.remove();
@@ -159,5 +171,9 @@ export function openProcedurePreview({ host, preview, onRun, onRunWithModel } = 
   cancelButton.addEventListener('click', close);
 
   host.appendChild(section);
+  refreshRunState();
+  // A dialog takes focus. The first slot is the next thing to fill; without
+  // slots the primary action is.
+  (inputs.values().next().value || runButton).focus?.();
   return { close, getValues };
 }

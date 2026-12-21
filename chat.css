@@ -2521,6 +2521,7 @@ td {
   margin: 0;
   padding-left: 1.1rem;
   overflow-y: auto;
+  overflow-wrap: anywhere;
   font-size: var(--ext-font-size-xs);
   color: var(--ext-muted-foreground);
 }
@@ -2547,6 +2548,7 @@ td {
 .procedure-preview-origin,
 .procedure-preview-note {
   margin: 0;
+  overflow-wrap: anywhere;
   font-size: var(--ext-font-size-xs);
   color: var(--ext-muted-foreground);
 }
@@ -2556,6 +2558,7 @@ td {
   margin: 0;
   padding-left: 1.1rem;
   overflow-y: auto;
+  overflow-wrap: anywhere;
   font-size: var(--ext-font-size-xs);
   color: var(--ext-muted-foreground);
 }
