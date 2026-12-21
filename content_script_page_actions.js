@@ -1243,6 +1243,7 @@
 
   function createPageActionSnapshot(session, options = {}) {
     const startedAt = performance.now();
+    const webMcpAvailable = Boolean(getPageActionModelContext());
     const records = collectPageActionElements(session);
     let valueBudget = PAGE_ACTION_MAX_TOTAL_VALUE_CHARS;
     for (const record of records) {
@@ -1398,6 +1399,7 @@
         routeChanged,
         regions,
         regionId: regionId || undefined,
+        webMcpAvailable,
         scroll: {
           x: Math.max(0, Math.round(window.scrollX || 0)),
           y: Math.max(0, Math.round(window.scrollY || 0)),
@@ -1450,6 +1452,7 @@
       routeChanged,
       regions,
       regionId: regionId || undefined,
+      webMcpAvailable,
       scroll: {
         x: Math.max(0, Math.round(window.scrollX || 0)),
         y: Math.max(0, Math.round(window.scrollY || 0)),
@@ -2539,7 +2542,10 @@
       const element = record.ref;
       const tag = element.tagName.toLowerCase();
       let actionReceipt = buildPageActionReceipt('delivered_unverified', 'action_dispatched');
-      if (action === 'page_open_link') {
+      if (
+        action === 'page_open_link' ||
+        (action === 'page_click' && (request.args?.newTab === true || record.target === '_blank'))
+      ) {
         const link = getPageActionLinkMetadata(element);
         if (!link?.href) {
           const error = new Error('This link has no safe HTTP(S) destination.');
@@ -2569,13 +2575,6 @@
         if ((tag === 'a' || element.getAttribute('role') === 'link') && !record.href) {
           const error = new Error('This link has no safe HTTP(S) destination.');
           error.code = 'PAGE_NAVIGATION_BLOCKED';
-          throw error;
-        }
-        if (record.target === '_blank') {
-          const error = new Error(
-            'This link opens a new tab. Use page_open_link when Act is enabled.'
-          );
-          error.code = 'PAGE_NAVIGATION_NEW_TAB';
           throw error;
         }
         // Pre-dispatch occlusion gate. A covered target would send the pointer

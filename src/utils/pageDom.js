@@ -442,6 +442,7 @@ export function normalizePageSnapshot(input = {}) {
       ? String(input.routeId)
       : undefined,
     routeChanged: input.routeChanged === true,
+    webMcpAvailable: input.webMcpAvailable === true,
     regions,
     regionId:
       typeof input.regionId === 'string' && PAGE_REGION_ID_PATTERN.test(input.regionId)

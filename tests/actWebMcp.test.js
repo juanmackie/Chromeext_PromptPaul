@@ -92,6 +92,7 @@ function makeSnapshot() {
     header: 'Current page',
     content: '[0] <button label="Add">',
     footer: 'End of page',
+    webMcpAvailable: true,
     elements: [{ index: 0, tag: 'button', label: 'Add', text: 'Add', sensitive: false }],
   };
 }

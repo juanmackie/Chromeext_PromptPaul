@@ -494,9 +494,22 @@ export function normalizePageActionArgs(actionName, args = {}) {
     return { valid: true, value: attachTitle({ snapshotId, index, option }) };
   }
 
-  if (actionName === 'page_click' && args.count != null) {
-    if (![1, 2].includes(args.count)) return { valid: false, error: 'Click count must be 1 or 2.' };
-    return { valid: true, value: attachTitle({ snapshotId, index, count: args.count }) };
+  if (actionName === 'page_click') {
+    if (args.count != null && ![1, 2].includes(args.count)) {
+      return { valid: false, error: 'Click count must be 1 or 2.' };
+    }
+    if (args.newTab != null && typeof args.newTab !== 'boolean') {
+      return { valid: false, error: 'New tab must be a boolean.' };
+    }
+    return {
+      valid: true,
+      value: attachTitle({
+        snapshotId,
+        index,
+        ...(args.count != null ? { count: args.count } : {}),
+        ...(args.newTab === true ? { newTab: true } : {}),
+      }),
+    };
   }
   if (actionName === 'page_keypress')
     return { valid: true, value: attachTitle({ snapshotId, index, key: args.key }) };
@@ -813,15 +826,6 @@ export function classifyPageAction(target = {}, actionName = '', args = {}) {
       requiresConfirmation: true,
       prohibited: true,
       reason: 'This link has no safe HTTP(S) destination.',
-    };
-  }
-
-  if (isLink && actionName === 'page_click' && target.target === '_blank') {
-    return {
-      risk: PAGE_ACTION_RISKS.PROHIBITED,
-      requiresConfirmation: true,
-      prohibited: true,
-      reason: 'This link opens a new tab. Use page_open_link when Act is enabled.',
     };
   }
 

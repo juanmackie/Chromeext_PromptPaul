@@ -1482,7 +1482,7 @@ export class ActExecutionMethods {
       if (priorRepeats >= 2) {
         run.pageActions.loopWarnings += 1;
         const message =
-          'This exact search query was already tried twice without verified progress, so it was not dispatched again. Open an observed matching result with page_open_link or page_click, refine the query with different terms, or summarize the verified findings instead of repeating the search.';
+          'This exact search query was already tried twice without verified progress, so it was not dispatched again. Open an observed matching result with page_click, refine the query with different terms, or summarize the verified findings instead of repeating the search.';
         this._emitEvent(run.id, {
           type: 'page_action_warning',
           code: 'PAGE_ACTION_REPEATED_QUERY',
@@ -1507,7 +1507,7 @@ export class ActExecutionMethods {
     if (searchAction && (run.pageActions.unopenedSearchCount || 0) >= MAX_UNOPENED_ACT_SEARCHES) {
       run.pageActions.loopWarnings += 1;
       const message =
-        'Six consecutive searches produced no opened result, so this search was not dispatched. Open the best observed matching result with page_open_link or page_click instead of searching again, or summarize the verified findings. page_find_text is not a search and remains available for reading the current page.';
+        'Six consecutive searches produced no opened result, so this search was not dispatched. Open the best observed matching result with page_click instead of searching again, or summarize the verified findings. page_find_text is not a search and remains available for reading the current page.';
       this._emitEvent(run.id, {
         type: 'page_action_warning',
         code: 'PAGE_ACTION_SEARCH_WITHOUT_OPEN',
@@ -1743,6 +1743,24 @@ export class ActExecutionMethods {
         target: { label: target.label || target.name || target.tag, risk: policy.risk },
       });
       return dryRunResult;
+    }
+
+    // A click on a new-tab link (or an explicit newTab hint) resolves through
+    // the safe page_open_link path instead of dispatching a click that would
+    // open a tab outside the Act lease. That path repeats policy, private-
+    // destination, and site checks against the resolved destination.
+    if (
+      actionName === 'page_click' &&
+      (args.newTab === true || String(target?.target || '').toLowerCase() === '_blank')
+    ) {
+      return this._executePageTabAction(runId, 'page_open_link', {
+        ...toolCall,
+        function: {
+          ...toolCall.function,
+          name: 'page_open_link',
+          arguments: JSON.stringify({ snapshotId: args.snapshotId, index: args.index }),
+        },
+      });
     }
 
     // Bind the run to the document the model first observes. If the active tab

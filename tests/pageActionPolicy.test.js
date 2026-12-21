@@ -374,17 +374,44 @@ describe('pageActionPolicy', () => {
     });
   });
 
-  it('blocks unsafe, download, and new-tab links from page_click', () => {
+  it('blocks unsafe and download links from page_click', () => {
     for (const target of [
       { tag: 'a', href: 'javascript:alert(1)', text: 'Run script' },
       { tag: 'a', href: 'https://example.test/file.pdf', download: true },
-      { tag: 'a', href: 'https://example.test/new', target: '_blank' },
     ]) {
       expect(evaluatePageActionPolicy({ actionName: 'page_click', target })).toMatchObject({
         allowed: false,
         prohibited: true,
       });
     }
+  });
+
+  it('treats new-tab links as normal navigation and accepts the optional newTab hint', () => {
+    expect(
+      evaluatePageActionPolicy({
+        actionName: 'page_click',
+        target: {
+          tag: 'a',
+          href: 'https://example.test/new',
+          target: '_blank',
+          text: 'Open new tab',
+        },
+      })
+    ).toMatchObject({
+      allowed: true,
+      prohibited: false,
+      navigation: true,
+      risk: PAGE_ACTION_RISKS.MEDIUM,
+    });
+    expect(
+      normalizePageActionArgs('page_click', { snapshotId: 's', index: 1, newTab: true })
+    ).toEqual({
+      valid: true,
+      value: { snapshotId: 's', index: 1, newTab: true },
+    });
+    expect(
+      normalizePageActionArgs('page_click', { snapshotId: 's', index: 1, newTab: 'yes' }).valid
+    ).toBe(false);
   });
 
   it('blocks disabled targets for state-changing actions but allows read-only reads', () => {

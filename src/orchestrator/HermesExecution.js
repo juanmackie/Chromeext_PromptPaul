@@ -198,7 +198,9 @@ class HermesExecutionMethods {
       ? run.config?.evalTaskMode === 'mind2web'
         ? getMind2WebPageTools()
         : [
-            ...getPageActionTools().filter(
+            ...getPageActionTools({
+              webMcpAvailable: run.pageActions?.snapshot?.webMcpAvailable === true,
+            }).filter(
               (tool) => !run.pageActions.scrollStalled || tool.function?.name !== 'page_scroll'
             ),
             ...getPageUserInputTools(),
