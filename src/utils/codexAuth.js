@@ -8,8 +8,6 @@ export const CODEX_PENDING_LOGIN_STORAGE_KEY = 'codexPendingLoginByProfile';
 export const CODEX_AUTH_ISSUER = 'https://auth.openai.com';
 export const CODEX_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
 export const CODEX_API_ENDPOINT = 'https://chatgpt.com/backend-api/codex/responses';
-export const CODEX_AUTH_SCOPE =
-  'openid profile email offline_access api.connectors.read api.connectors.invoke';
 const TOKEN_REFRESH_SKEW_MS = 60_000;
 const DEVICE_AUTH_MAX_AGE_MS = 15 * 60_000;
 

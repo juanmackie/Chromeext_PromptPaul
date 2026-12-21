@@ -142,7 +142,6 @@ function copyFiles(manifest) {
     'sandbox.js',
     'options.html',
     'options.js',
-    'error.html',
     'input-controls.js',
     'loadingManager.js',
     'themeUtils.js',
