@@ -32,805 +32,1109 @@
         <span>You have unsaved changes. Save each section before leaving.</span>
       </div>
 
-      <!-- Chat-led setup banner -->
-      <section class="card mb-4 p-4 ext-section" data-section="setup">
-        <div class="d-flex align-items-center gap-2 mb-3">
-          <span class="material-symbols-outlined text-primary">rocket_launch</span>
-          <h2 class="fs-5 fw-semibold mb-0">Get Started</h2>
-        </div>
-        <ol class="setup-steps mb-3">
-          <li>
-            Choose a connection type below. API profiles use an endpoint, API key, and model. Codex
-            uses ChatGPT sign-in. Hermes uses a gateway URL and optional key.
-          </li>
-          <li>Open the <strong>side panel</strong> and start chatting.</li>
-          <li>Use context menus or the sidebar buttons for quick actions.</li>
-        </ol>
-        <div class="alert alert-primary small mb-3" role="note">
-          <strong>Need a free starting point?</strong>
-          Create an API key on
-          <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer"
-            >OpenRouter</a
-          >, set the endpoint to
-          <code class="text-break">https://openrouter.ai/api/v1/chat/completions</code>, and choose
-          <code>openrouter/free</code> or another
-          <a
-            href="https://openrouter.ai/collections/free-models"
-            target="_blank"
-            rel="noopener noreferrer"
-            >free model</a
-          >. (Quality may vary with less capable models.)
-        </div>
-        <div class="d-flex align-items-center gap-2 setup-status mb-3">
-          <span class="material-symbols-outlined setup-status-icon" id="setup-status-icon"
-            >rocket_launch</span
-          >
-          <span id="setup-status-text" class="text-secondary-emphasis small"
-            >Checking your connection…</span
-          >
-          <button
-            type="button"
-            id="setup-status-action"
-            class="btn btn-outline-secondary btn-sm d-none"
-          ></button>
-        </div>
-        <div>
-          <button type="button" id="openChatButton" class="btn btn-primary">
-            <span class="material-symbols-outlined" style="font-size: 1.15rem">forum</span>
-            Open Chat
-          </button>
-        </div>
-      </section>
+      <!-- Settings tabs -->
+      <div class="ext-tablist" role="tablist" aria-label="Settings sections">
+        <button
+          type="button"
+          id="tab-connection"
+          class="ext-tab"
+          role="tab"
+          aria-selected="true"
+          aria-controls="panel-connection"
+          tabindex="0"
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">link</span>
+          Connection
+        </button>
+        <button
+          type="button"
+          id="tab-act"
+          class="ext-tab"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-act"
+          tabindex="-1"
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">touch_app</span>
+          Act &amp; Safety
+        </button>
+        <button
+          type="button"
+          id="tab-prompts"
+          class="ext-tab"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-prompts"
+          tabindex="-1"
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">description</span>
+          Prompts &amp; Skills
+        </button>
+        <button
+          type="button"
+          id="tab-data"
+          class="ext-tab"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-data"
+          tabindex="-1"
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">shield_person</span>
+          Data &amp; Privacy
+        </button>
+      </div>
 
-      <!-- Connection Section -->
-      <section class="card mb-4 p-4" id="connection">
-        <div class="d-flex align-items-center gap-2 mb-0">
-          <span class="material-symbols-outlined text-primary">link</span>
-          <h2 class="fs-5 fw-semibold mb-0">Connection</h2>
-        </div>
-        <hr
-          class="my-3"
-          style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-        />
-
-        <p class="text-secondary-emphasis small">
-          Choose a saved connection profile, then adjust only the settings needed by that provider.
-          Credentials stay in Chrome storage and are sent only when you use the connection.
-        </p>
-
-        <form id="optionsForm">
-          <div class="profile-selector-bar mb-3">
-            <div class="d-flex align-items-start justify-content-between gap-3 flex-wrap">
-              <div class="flex-grow-1">
-                <label for="profileSelect" class="form-label mb-1">Connection profile</label>
-                <div class="d-flex align-items-center gap-2 flex-wrap">
-                  <select id="profileSelect" class="form-select profile-select">
-                    <!-- Options will be populated by JavaScript -->
-                  </select>
-                  <span id="profileProviderBadge" class="ext-badge ext-badge--info"
-                    >API connection</span
-                  >
-                </div>
-                <div id="profileStateText" class="form-text">
-                  Connection type and credentials are saved per profile.
-                </div>
-              </div>
-              <div class="profile-actions d-flex gap-2 align-items-end">
-                <button type="button" id="addProfileButton" class="btn btn-outline-primary btn-sm">
-                  <span class="material-symbols-outlined" style="font-size: 1.1rem">add</span>
-                  New connection
-                </button>
-                <button
-                  type="button"
-                  id="deleteProfileButton"
-                  class="btn btn-outline-danger btn-sm"
-                  disabled
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
+      <div
+        id="panel-connection"
+        class="ext-tabpanel"
+        role="tabpanel"
+        aria-labelledby="tab-connection"
+      >
+        <!-- Chat-led setup banner -->
+        <section class="card mb-4 p-4 ext-section" data-section="setup">
+          <div class="d-flex align-items-center gap-2 mb-3">
+            <span class="material-symbols-outlined text-primary">rocket_launch</span>
+            <h2 class="fs-5 fw-semibold mb-0">Get Started</h2>
           </div>
-
-          <div class="mb-3">
-            <label for="providerSelect" class="form-label">Connection type</label>
-            <select id="providerSelect" class="form-select">
-              <option value="api">API key / compatible endpoint</option>
-              <option value="codex">Codex subscription (ChatGPT)</option>
-              <option value="hermes">Hermes Agent gateway</option>
-            </select>
-            <div class="form-text">
-              This profile uses one connection type. Create a new connection profile to use another.
-            </div>
+          <ol class="setup-steps mb-3">
+            <li>
+              Choose a connection type below. API profiles use an endpoint, API key, and model.
+              Codex uses ChatGPT sign-in. Hermes uses a gateway URL and optional key.
+            </li>
+            <li>Open the <strong>side panel</strong> and start chatting.</li>
+            <li>Use context menus or the sidebar buttons for quick actions.</li>
+          </ol>
+          <div class="alert alert-primary small mb-3" role="note">
+            <strong>Need a free starting point?</strong>
+            Create an API key on
+            <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer"
+              >OpenRouter</a
+            >, set the endpoint to
+            <code class="text-break">https://openrouter.ai/api/v1/chat/completions</code>, and
+            choose <code>openrouter/free</code> or another
+            <a
+              href="https://openrouter.ai/collections/free-models"
+              target="_blank"
+              rel="noopener noreferrer"
+              >free model</a
+            >. (Quality may vary with less capable models.)
           </div>
-
-          <div
-            id="codexConnectionPanel"
-            class="alert alert-primary d-none"
-            role="region"
-            aria-live="polite"
-          >
-            <div class="d-flex justify-content-between align-items-start gap-3">
-              <div>
-                <strong>Codex subscription</strong>
-                <div id="codexConnectionStatus" class="small mt-1">Not connected.</div>
-              </div>
-              <div class="d-flex gap-2">
-                <button type="button" id="connectCodexButton" class="btn btn-primary btn-sm">
-                  Sign in with ChatGPT
-                </button>
-                <button
-                  type="button"
-                  id="disconnectCodexButton"
-                  class="btn btn-outline-danger btn-sm d-none"
-                >
-                  Disconnect
-                </button>
-              </div>
-            </div>
-            <div id="codexDeviceCode" class="small mt-2 d-none"></div>
+          <div class="d-flex align-items-center gap-2 setup-status mb-3">
+            <span class="material-symbols-outlined setup-status-icon" id="setup-status-icon"
+              >rocket_launch</span
+            >
+            <span id="setup-status-text" class="text-secondary-emphasis small"
+              >Checking your connection…</span
+            >
+            <button
+              type="button"
+              id="setup-status-action"
+              class="btn btn-outline-secondary btn-sm d-none"
+            ></button>
           </div>
-
-          <div id="apiConnectionFields">
-            <div class="mb-3">
-              <label for="llmEndpoint" class="form-label">
-                LLM API Endpoint
-                <button
-                  type="button"
-                  class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
-                  data-tooltip="The API endpoint URL for your language model service. Must be a valid HTTP(S) URL."
-                  aria-label="Help"
-                >
-                  <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
-                </button>
-              </label>
-              <input
-                type="url"
-                id="llmEndpoint"
-                class="form-control"
-                placeholder="https://your-llm-provider.example/v1/chat/completions"
-              />
-              <div class="invalid-feedback" id="llmEndpointError"></div>
-            </div>
-
-            <div class="mb-3">
-              <label for="apiKey" class="form-label">
-                <span id="apiKeyLabelText">API Key</span>
-                <button
-                  type="button"
-                  class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
-                  data-tooltip="Your API key for authentication. Keep this secure and never share it publicly."
-                  aria-label="Help"
-                >
-                  <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
-                </button>
-              </label>
-              <div class="input-group">
-                <input type="password" id="apiKey" class="form-control" placeholder="sk-..." />
-                <button type="button" class="btn btn-outline-secondary" id="apiKeyToggle">
-                  <span class="material-symbols-outlined" style="font-size: 1.25rem"
-                    >visibility</span
-                  >
-                </button>
-                <button type="button" class="btn btn-outline-secondary" id="apiKeyCopy">
-                  <span class="material-symbols-outlined" style="font-size: 1.25rem"
-                    >content_copy</span
-                  >
-                </button>
-              </div>
-              <div class="invalid-feedback" id="apiKeyError"></div>
-              <div id="apiKeyHint" class="form-text d-none">
-                Optional for trusted Hermes gateways that do not require Bearer authentication.
-              </div>
-            </div>
-          </div>
-
-          <div id="hermesConnectionPanel" class="alert alert-warning d-none" role="region">
-            <strong>Hermes Agent gateway</strong>
-            <p class="small mb-2">
-              Hermes can run high-risk tools on your computer. Keep the gateway on loopback unless
-              you trust the private network. HTTP is acceptable for a protected overlay such as
-              Tailscale; test the connection after saving the Hermes profile.
-            </p>
-            <div class="mb-2">
-              <label for="hermesProfile" class="form-label">Hermes profile (optional)</label>
-              <input
-                type="text"
-                id="hermesProfile"
-                class="form-control"
-                placeholder="default"
-                maxlength="64"
-                pattern="[A-Za-z0-9._-]{1,64}"
-              />
-              <div class="form-text">Leave blank to use the gateway default profile.</div>
-            </div>
-            <div class="form-check mb-2">
-              <input class="form-check-input" type="checkbox" id="hermesRemoteConfirmed" />
-              <label class="form-check-label small" for="hermesRemoteConfirmed">
-                I trust this remote Hermes network and understand it can access this computer's
-                tools.
-              </label>
-            </div>
-            <button type="button" id="testHermesButton" class="btn btn-warning btn-sm">
-              Test Hermes connection
+          <div>
+            <button type="button" id="openChatButton" class="btn btn-primary">
+              <span class="material-symbols-outlined" style="font-size: 1.15rem">forum</span>
+              Open Chat
             </button>
-            <span id="hermesConnectionStatus" class="small ms-2" aria-live="polite"></span>
-            <div class="form-text mt-2">
-              Act runs use a bounded browser client-tool protocol. The gateway must advertise
-              <code>run_client_tools</code> before Prompt Paul can act in Gmail or other pages.
-            </div>
           </div>
+        </section>
 
-          <div id="providerModelControls" class="row g-3">
-            <div class="col-md-4">
-              <label for="modelName" class="form-label">
-                Model Name
-                <button
-                  type="button"
-                  class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
-                  data-tooltip="Choose a model or enter a custom one. Different models have varying capabilities and context limits."
-                  aria-label="Help"
-                >
-                  <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
-                </button>
-              </label>
-              <div class="input-group">
-                <select id="modelName" class="form-select" required>
-                  <option value="">Connect or refresh to load models</option>
-                </select>
-                <button type="button" class="btn btn-outline-secondary" id="refreshModelsButton">
-                  Refresh
-                </button>
-              </div>
-              <input
-                type="text"
-                id="customModelName"
-                class="form-control mt-2 d-none"
-                placeholder="Enter custom model ID"
-              />
-              <div class="invalid-feedback" id="modelNameError"></div>
-            </div>
-            <div class="col-md-4 d-none" id="reasoningLevelGroup">
-              <label for="reasoningLevel" class="form-label">
-                Thinking level
-                <button
-                  type="button"
-                  class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
-                  data-tooltip="Controls the reasoning effort used by the selected Codex model. Available levels depend on the model."
-                  aria-label="Help"
-                >
-                  <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
-                </button>
-              </label>
-              <select id="reasoningLevel" class="form-select">
-                <option value="medium">Medium</option>
-              </select>
-            </div>
+        <!-- Connection Section -->
+        <section class="card mb-4 p-4" id="connection">
+          <div class="d-flex align-items-center gap-2 mb-0">
+            <span class="material-symbols-outlined text-primary">link</span>
+            <h2 class="fs-5 fw-semibold mb-0">Connection</h2>
           </div>
+          <hr
+            class="my-3"
+            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
+          />
 
-          <details class="options-disclosure mt-3">
-            <summary>Response defaults</summary>
-            <div class="row g-3 pt-3">
-              <div class="col-md-4">
-                <label class="form-label">Streaming responses</label>
-                <div class="form-check form-switch mt-1">
-                  <input
-                    class="form-check-input"
-                    type="checkbox"
-                    id="enableStreamingToggle"
-                    checked
-                  />
-                  <label class="form-check-label" for="enableStreamingToggle"
-                    >Enable streaming</label
+          <p class="text-secondary-emphasis small">
+            Choose a saved connection profile, then adjust only the settings needed by that
+            provider. Credentials stay in Chrome storage and are sent only when you use the
+            connection.
+          </p>
+
+          <form id="optionsForm">
+            <div class="profile-selector-bar mb-3">
+              <div class="d-flex align-items-start justify-content-between gap-3 flex-wrap">
+                <div class="flex-grow-1">
+                  <label for="profileSelect" class="form-label mb-1">Connection profile</label>
+                  <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <select id="profileSelect" class="form-select profile-select">
+                      <!-- Options will be populated by JavaScript -->
+                    </select>
+                    <span id="profileProviderBadge" class="ext-badge ext-badge--info"
+                      >API connection</span
+                    >
+                  </div>
+                  <div id="profileStateText" class="form-text">
+                    Connection type and credentials are saved per profile.
+                  </div>
+                </div>
+                <div class="profile-actions d-flex gap-2 align-items-end">
+                  <button
+                    type="button"
+                    id="addProfileButton"
+                    class="btn btn-outline-primary btn-sm"
                   >
+                    <span class="material-symbols-outlined" style="font-size: 1.1rem">add</span>
+                    New connection
+                  </button>
+                  <button
+                    type="button"
+                    id="deleteProfileButton"
+                    class="btn btn-outline-danger btn-sm"
+                    disabled
+                  >
+                    Delete
+                  </button>
                 </div>
               </div>
-              <div class="col-md-12">
-                <label for="systemPrompt" class="form-label">
-                  System prompt (optional)
+            </div>
+
+            <div class="mb-3">
+              <label for="providerSelect" class="form-label">Connection type</label>
+              <select id="providerSelect" class="form-select">
+                <option value="api">API key / compatible endpoint</option>
+                <option value="codex">Codex subscription (ChatGPT)</option>
+                <option value="hermes">Hermes Agent gateway</option>
+              </select>
+              <div class="form-text">
+                This profile uses one connection type. Create a new connection profile to use
+                another.
+              </div>
+            </div>
+
+            <div
+              id="codexConnectionPanel"
+              class="alert alert-primary d-none"
+              role="region"
+              aria-live="polite"
+            >
+              <div class="d-flex justify-content-between align-items-start gap-3">
+                <div>
+                  <strong>Codex subscription</strong>
+                  <div id="codexConnectionStatus" class="small mt-1">Not connected.</div>
+                </div>
+                <div class="d-flex gap-2">
+                  <button type="button" id="connectCodexButton" class="btn btn-primary btn-sm">
+                    Sign in with ChatGPT
+                  </button>
+                  <button
+                    type="button"
+                    id="disconnectCodexButton"
+                    class="btn btn-outline-danger btn-sm d-none"
+                  >
+                    Disconnect
+                  </button>
+                </div>
+              </div>
+              <div id="codexDeviceCode" class="small mt-2 d-none"></div>
+            </div>
+
+            <div id="apiConnectionFields">
+              <div class="mb-3">
+                <label for="llmEndpoint" class="form-label">
+                  LLM API Endpoint
                   <button
                     type="button"
                     class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
-                    data-tooltip="Sets the AI's behavior and personality. This message is sent with every request to establish context."
+                    data-tooltip="The API endpoint URL for your language model service. Must be a valid HTTP(S) URL."
                     aria-label="Help"
                   >
                     <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
                   </button>
                 </label>
-                <select id="promptTemplate" class="form-select mb-2">
-                  <option value="">Insert template...</option>
-                  <option value="general">General Helper</option>
-                  <option value="code">Code Reviewer</option>
-                  <option value="summarizer">Summarizer</option>
-                  <option value="analyst">Data Analyst</option>
-                  <option value="writer">Creative Writer</option>
-                </select>
-                <textarea
-                  id="systemPrompt"
-                  class="form-control"
-                  rows="4"
-                  placeholder="You are a helpful assistant."
-                ></textarea>
-                <div class="form-text text-end"><span id="charCount">0</span> characters</div>
-                <div class="invalid-feedback" id="systemPromptError"></div>
-              </div>
-            </div>
-          </details>
-
-          <details class="options-disclosure mt-2">
-            <summary>Appearance</summary>
-            <div class="pt-3">
-              <label class="form-label" for="themePreference">Theme</label>
-              <select id="themePreference" class="form-select" aria-describedby="themeHelp">
-                <option value="system">System</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
-              <div id="themeHelp" class="form-text">
-                System follows your browser or operating system preference.
-              </div>
-            </div>
-          </details>
-
-          <div class="mt-3">
-            <button type="submit" id="save" class="btn btn-primary">
-              <span class="material-symbols-outlined me-1" style="font-size: 1.25rem">save</span>
-              Save Settings
-            </button>
-          </div>
-        </form>
-      </section>
-
-      <!-- Privacy Section -->
-      <section class="card mb-4 p-4">
-        <div class="d-flex align-items-center gap-2 mb-0">
-          <span class="material-symbols-outlined text-primary">shield_person</span>
-          <h2 class="fs-5 fw-semibold mb-0">Privacy</h2>
-        </div>
-        <hr
-          class="my-3"
-          style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-        />
-
-        <div class="form-check form-switch mb-3">
-          <input class="form-check-input" type="checkbox" id="analyticsConsentToggle" />
-          <label class="form-check-label" for="analyticsConsentToggle">
-            Opt-in Anonymous Usage Analytics
-          </label>
-        </div>
-        <div class="form-text mt-0 mb-3">
-          Event-only telemetry via Umami: instruction name, model name, provider, and tool names
-          used, plus a rotating pseudonymous instance ID. No page URLs, titles, content, prompts,
-          keys, or credentials are sent. You can disable analytics anytime.
-        </div>
-
-        <div class="form-check form-switch mb-3">
-          <input class="form-check-input" type="checkbox" id="actAnalyticsConsentToggle" />
-          <label class="form-check-label" for="actAnalyticsConsentToggle">
-            Share anonymous ACT run outcomes (beta)
-          </label>
-        </div>
-        <div class="form-text mt-0 mb-3">
-          In addition to usage analytics, Prompt Paul sends one event per finished ACT run: outcome
-          (done/blocked/failed), reason code, coarse step and duration buckets, action budget
-          counters, and the model name, plus your rotating pseudonymous ID. No page URLs, titles,
-          instructions, inputs, prompts, responses, or reasoning are sent. Independent of the
-          usage-analytics toggle and off by default.
-        </div>
-        <div class="form-check form-switch mb-3">
-          <input class="form-check-input" type="checkbox" id="voiceInputEnabledToggle" checked />
-          <label class="form-check-label" for="voiceInputEnabledToggle"> Enable voice input </label>
-        </div>
-        <div class="form-text mt-0 mb-3">
-          Keeps the mic button visible in chat. Turning this off prevents new microphone requests
-          until you enable it again.
-        </div>
-
-        <div class="d-flex align-items-center gap-2">
-          <button type="button" id="testMicPermissionBtn" class="btn btn-outline-primary">
-            <span class="material-symbols-outlined" style="font-size: 1.25rem">mic</span>
-            Test Microphone Access
-          </button>
-          <span id="micPermissionStatus" class="text-secondary small">Not tested</span>
-        </div>
-        <div class="form-text">
-          Required for voice input in the side panel. If browser permission is denied, re-enable
-          voice input here and click the test button to request access again.
-        </div>
-        <div class="d-flex align-items-center gap-2 mt-3">
-          <button type="button" id="savePrivacy" class="btn btn-primary">
-            <span class="material-symbols-outlined me-1" style="font-size: 1.25rem">save</span>
-            Save Privacy Settings
-          </button>
-          <span id="privacySaveStatus" class="text-secondary small" aria-live="polite"></span>
-        </div>
-      </section>
-
-      <!-- Instructions Section -->
-      <section class="card mb-4 p-4">
-        <div
-          class="d-flex align-items-center gap-2 mb-0"
-          data-bs-toggle="collapse"
-          data-bs-target="#instructionsCollapse"
-          role="button"
-          aria-expanded="true"
-        >
-          <span class="material-symbols-outlined text-primary">description</span>
-          <h2 class="fs-5 fw-semibold mb-0 flex-grow-1">Instructions</h2>
-          <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
-          <span class="material-symbols-outlined collapsible-icon">expand_less</span>
-        </div>
-        <hr
-          class="my-3"
-          style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-        />
-        <div class="collapse show" id="instructionsCollapse">
-          <div id="instructions-list">
-            <div class="d-flex justify-content-between align-items-end gap-3 mb-2 flex-wrap">
-              <div class="flex-fill" style="min-width: 20rem">
-                <label for="instructionSearch" class="visually-hidden">Search instructions</label>
                 <input
-                  type="search"
-                  id="instructionSearch"
+                  type="url"
+                  id="llmEndpoint"
                   class="form-control"
-                  placeholder="Search instructions by name, content, or tags"
-                  autocomplete="off"
+                  placeholder="https://your-llm-provider.example/v1/chat/completions"
                 />
-                <div class="form-text">Ctrl/Cmd + K to focus search</div>
+                <div class="invalid-feedback" id="llmEndpointError"></div>
               </div>
-              <div
-                class="text-secondary-emphasis small fw-semibold text-nowrap"
-                id="instructionsCount"
-              >
-                0 instructions
+
+              <div class="mb-3">
+                <label for="apiKey" class="form-label">
+                  <span id="apiKeyLabelText">API Key</span>
+                  <button
+                    type="button"
+                    class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
+                    data-tooltip="Your API key for authentication. Keep this secure and never share it publicly."
+                    aria-label="Help"
+                  >
+                    <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                  </button>
+                </label>
+                <div class="input-group">
+                  <input type="password" id="apiKey" class="form-control" placeholder="sk-..." />
+                  <button type="button" class="btn btn-outline-secondary" id="apiKeyToggle">
+                    <span class="material-symbols-outlined" style="font-size: 1.25rem"
+                      >visibility</span
+                    >
+                  </button>
+                  <button type="button" class="btn btn-outline-secondary" id="apiKeyCopy">
+                    <span class="material-symbols-outlined" style="font-size: 1.25rem"
+                      >content_copy</span
+                    >
+                  </button>
+                </div>
+                <div class="invalid-feedback" id="apiKeyError"></div>
+                <div id="apiKeyHint" class="form-text d-none">
+                  Optional for trusted Hermes gateways that do not require Bearer authentication.
+                </div>
               </div>
             </div>
-            <div class="table-responsive">
-              <table id="instructionsTable" class="table table-hover align-middle">
-                <thead class="options-table-head">
-                  <tr>
-                    <th style="width: 15%">Name</th>
-                    <th style="width: 14%">Tags</th>
-                    <th style="width: 22%">Content</th>
-                    <th style="width: 14%">Tool Choice</th>
-                    <th style="width: 7%">Pin</th>
-                    <th style="width: 28%" class="text-end">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <!-- Instructions will be populated here by options.js -->
-                </tbody>
-              </table>
+
+            <div id="hermesConnectionPanel" class="alert alert-warning d-none" role="region">
+              <strong>Hermes Agent gateway</strong>
+              <p class="small mb-2">
+                Hermes can run high-risk tools on your computer. Keep the gateway on loopback unless
+                you trust the private network. HTTP is acceptable for a protected overlay such as
+                Tailscale; test the connection after saving the Hermes profile.
+              </p>
+              <div class="mb-2">
+                <label for="hermesProfile" class="form-label">Hermes profile (optional)</label>
+                <input
+                  type="text"
+                  id="hermesProfile"
+                  class="form-control"
+                  placeholder="default"
+                  maxlength="64"
+                  pattern="[A-Za-z0-9._-]{1,64}"
+                />
+                <div class="form-text">Leave blank to use the gateway default profile.</div>
+              </div>
+              <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" id="hermesRemoteConfirmed" />
+                <label class="form-check-label small" for="hermesRemoteConfirmed">
+                  I trust this remote Hermes network and understand it can access this computer's
+                  tools.
+                </label>
+              </div>
+              <button type="button" id="testHermesButton" class="btn btn-warning btn-sm">
+                Test Hermes connection
+              </button>
+              <span id="hermesConnectionStatus" class="small ms-2" aria-live="polite"></span>
+              <div class="form-text mt-2">
+                Act runs use a bounded browser client-tool protocol. The gateway must advertise
+                <code>run_client_tools</code> before Prompt Paul can act in Gmail or other pages.
+              </div>
             </div>
-            <div id="instructions-cards" class="d-block d-md-none">
-              <!-- Cards will be populated by JavaScript on mobile -->
+
+            <div id="providerModelControls" class="row g-3">
+              <div class="col-md-4">
+                <label for="modelName" class="form-label">
+                  Model Name
+                  <button
+                    type="button"
+                    class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
+                    data-tooltip="Choose a model or enter a custom one. Different models have varying capabilities and context limits."
+                    aria-label="Help"
+                  >
+                    <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                  </button>
+                </label>
+                <div class="input-group">
+                  <select id="modelName" class="form-select" required>
+                    <option value="">Connect or refresh to load models</option>
+                  </select>
+                  <button type="button" class="btn btn-outline-secondary" id="refreshModelsButton">
+                    Refresh
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  id="customModelName"
+                  class="form-control mt-2 d-none"
+                  placeholder="Enter custom model ID"
+                />
+                <div class="invalid-feedback" id="modelNameError"></div>
+              </div>
+              <div class="col-md-4 d-none" id="reasoningLevelGroup">
+                <label for="reasoningLevel" class="form-label">
+                  Thinking level
+                  <button
+                    type="button"
+                    class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
+                    data-tooltip="Controls the reasoning effort used by the selected Codex model. Available levels depend on the model."
+                    aria-label="Help"
+                  >
+                    <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                  </button>
+                </label>
+                <select id="reasoningLevel" class="form-select">
+                  <option value="medium">Medium</option>
+                </select>
+              </div>
             </div>
+
+            <details class="options-disclosure mt-3">
+              <summary>Response defaults</summary>
+              <div class="row g-3 pt-3">
+                <div class="col-md-4">
+                  <label class="form-label">Streaming responses</label>
+                  <div class="form-check form-switch mt-1">
+                    <input
+                      class="form-check-input"
+                      type="checkbox"
+                      id="enableStreamingToggle"
+                      checked
+                    />
+                    <label class="form-check-label" for="enableStreamingToggle"
+                      >Enable streaming</label
+                    >
+                  </div>
+                </div>
+                <div class="col-md-12">
+                  <label for="systemPrompt" class="form-label">
+                    System prompt (optional)
+                    <button
+                      type="button"
+                      class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
+                      data-tooltip="Sets the AI's behavior and personality. This message is sent with every request to establish context."
+                      aria-label="Help"
+                    >
+                      <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                    </button>
+                  </label>
+                  <select id="promptTemplate" class="form-select mb-2">
+                    <option value="">Insert template...</option>
+                    <option value="general">General Helper</option>
+                    <option value="code">Code Reviewer</option>
+                    <option value="summarizer">Summarizer</option>
+                    <option value="analyst">Data Analyst</option>
+                    <option value="writer">Creative Writer</option>
+                  </select>
+                  <textarea
+                    id="systemPrompt"
+                    class="form-control"
+                    rows="4"
+                    placeholder="You are a helpful assistant."
+                  ></textarea>
+                  <div class="form-text text-end"><span id="charCount">0</span> characters</div>
+                  <div class="invalid-feedback" id="systemPromptError"></div>
+                </div>
+              </div>
+            </details>
+
+            <details class="options-disclosure mt-2">
+              <summary>Appearance</summary>
+              <div class="pt-3">
+                <label class="form-label" for="themePreference">Theme</label>
+                <select id="themePreference" class="form-select" aria-describedby="themeHelp">
+                  <option value="system">System</option>
+                  <option value="light">Light</option>
+                  <option value="dark">Dark</option>
+                </select>
+                <div id="themeHelp" class="form-text">
+                  System follows your browser or operating system preference.
+                </div>
+              </div>
+            </details>
+
+            <div class="mt-3">
+              <button type="submit" id="save" class="btn btn-primary">
+                <span class="material-symbols-outlined me-1" style="font-size: 1.25rem">save</span>
+                Save Settings
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <!-- Web Search Grounding Section -->
+        <section class="card mb-4 p-4">
+          <div class="d-flex align-items-center gap-2 mb-0">
+            <span class="material-symbols-outlined text-primary">travel_explore</span>
+            <h2 class="fs-5 fw-semibold mb-0">Web Search Grounding</h2>
+            <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
           </div>
-
-          <div class="mt-3 pt-3 border-top">
-            <h3 class="fs-6 fw-semibold">Add/Edit Instruction</h3>
-            <div class="mb-3">
-              <label for="instructionName" class="form-label">Instruction Name</label>
-              <input
-                type="text"
-                id="instructionName"
-                class="form-control"
-                placeholder="Enter instruction name"
-              />
-            </div>
-            <div class="mb-3">
-              <label for="instructionContent" class="form-label">Instruction Content</label>
-              <textarea
-                id="instructionContent"
-                class="form-control"
-                placeholder="Enter instruction content"
-                rows="4"
-              ></textarea>
-            </div>
-            <div class="mb-3">
-              <label for="instructionTags" class="form-label">Tags</label>
-              <input
-                type="text"
-                id="instructionTags"
-                class="form-control"
-                placeholder="e.g. research, writing, gmail"
-              />
-              <div class="form-text">Comma-separated tags for search and organization.</div>
-            </div>
-            <div class="mb-3">
-              <label for="instructionToolChoice" class="form-label">Tool Choice</label>
-              <select id="instructionToolChoice" class="form-select">
-                <option value="none">None</option>
-                <option value="auto">Auto</option>
-                <!-- Tools will be populated here by options.js -->
-              </select>
-              <div class="form-text">
-                Select a tool choice for the instruction. "None" prevents tool use, "Auto" allows
-                any available tool.
-              </div>
-            </div>
-
-            <div class="mb-3">
-              <label class="form-label">Available Modalities</label>
-              <div class="modality-checkboxes">
-                <div class="modality-option">
-                  <input type="checkbox" id="modalityText" value="text" checked />
-                  <label for="modalityText">
-                    <span class="material-symbols-outlined modality-icon">text_fields</span>
-                    <span class="modality-label">Text</span>
-                    <small>Context menus, selected text, page content</small>
-                  </label>
-                </div>
-                <div class="modality-option">
-                  <input type="checkbox" id="modalityImage" value="image" />
-                  <label for="modalityImage">
-                    <span class="material-symbols-outlined modality-icon">image</span>
-                    <span class="modality-label">Images</span>
-                    <small>Right-click image analysis</small>
-                  </label>
-                </div>
-                <div class="modality-option">
-                  <input type="checkbox" id="modalityVideo" value="video" />
-                  <label for="modalityVideo">
-                    <span class="material-symbols-outlined modality-icon">videocam</span>
-                    <span class="modality-label">Video</span>
-                    <small>Right-click video analysis</small>
-                  </label>
-                </div>
-                <div class="modality-option">
-                  <input type="checkbox" id="modalityAudio" value="audio" />
-                  <label for="modalityAudio">
-                    <span class="material-symbols-outlined modality-icon">music_note</span>
-                    <span class="modality-label">Audio</span>
-                  </label>
-                </div>
-              </div>
-              <div class="form-text">
-                Select which types of content this instruction can be applied to. Text is always
-                available for general use. <i>(Ensure your model supports multi modality)</i>
-              </div>
-            </div>
-            <input type="hidden" id="instructionId" />
-            <div class="d-flex gap-2">
-              <button type="button" id="saveInstruction" class="btn btn-primary">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">save</span> Save
-                Instruction
-              </button>
-              <button type="button" id="clearForm" class="btn btn-outline-secondary">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">clear_all</span>
-                Clear Form
-              </button>
-            </div>
-          </div>
-
-          <div class="mt-3 pt-3 border-top">
-            <h3 class="fs-6 fw-semibold">Import/Export Instructions</h3>
-            <div class="d-flex gap-2">
-              <button type="button" id="exportInstructions" class="btn btn-outline-primary">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">upload</span>
-                Export Instructions
-              </button>
-              <input type="file" id="importFile" accept=".json" class="d-none" />
-              <button type="button" id="importInstructions" class="btn btn-outline-primary">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">download</span>
-                Import Instructions
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Skills Section -->
-      <section class="card mb-4 p-4">
-        <div
-          class="d-flex align-items-center gap-2 mb-0"
-          data-bs-toggle="collapse"
-          data-bs-target="#skillsCollapse"
-          role="button"
-          aria-expanded="false"
-        >
-          <span class="material-symbols-outlined text-primary">school</span>
-          <h2 class="fs-5 fw-semibold mb-0 flex-grow-1">Agent Skills</h2>
-          <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
-          <span class="material-symbols-outlined collapsible-icon">expand_more</span>
-        </div>
-        <hr
-          class="my-3"
-          style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-        />
-        <div class="collapse" id="skillsCollapse">
+          <hr
+            class="my-3"
+            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
+          />
           <p class="text-secondary-emphasis small">
-            Manage skills that provide specialized AI capabilities. Skills are loaded on demand and
-            can be invoked via slash commands.
+            Enable the sidebar <strong>Web</strong> toggle to let the LLM search the web before
+            answering. Grounding results are returned as source-cited reference material. Choose a
+            provider below: <strong>Exa</strong> needs no API key (free default) and falls back to
+            <strong>Parallel</strong> when it returns nothing, or
+            <strong>Brave Search API</strong> returns broader results but requires a key.
+          </p>
+          <p class="text-secondary-emphasis small">
+            <strong>Exa limits:</strong> the keyless Exa free tier is rate limited. Adding an
+            optional Exa API key below lifts those limits. For broader results, select Brave and add
+            an API key.
+          </p>
+          <p class="text-secondary-emphasis small">
+            <strong>Privacy:</strong> When enabled, a model-generated search query may derive from
+            your prompt, conversation, selected text, page content, or media context and is sent to
+            the selected provider (Brave, or Exa). With Exa, a web-search query is sent to Exa,
+            falling back to Parallel when Exa returns nothing. The extension does not send the full
+            conversation unless it is represented in that query. Your Brave or Exa key, when used,
+            is stored in Chrome storage and never included in LLM request payloads, logs, or
+            analytics.
           </p>
 
-          <div class="skill-help-box border p-3 mb-3">
-            <h3 class="fs-6 fw-semibold">
-              <span class="material-symbols-outlined align-middle" style="font-size: 1.25rem"
-                >help_outline</span
+          <div class="mb-3" id="searchProviderGroup">
+            <label class="form-label">Search provider</label>
+            <div class="d-flex gap-4 flex-wrap">
+              <div class="form-check">
+                <input
+                  class="form-check-input"
+                  type="radio"
+                  name="searchProviderRadio"
+                  id="searchProviderExa"
+                  value="exa"
+                />
+                <label class="form-check-label" for="searchProviderExa">
+                  Exa <span class="text-secondary-emphasis">(free, no key)</span>
+                </label>
+              </div>
+              <div class="form-check">
+                <input
+                  class="form-check-input"
+                  type="radio"
+                  name="searchProviderRadio"
+                  id="searchProviderBrave"
+                  value="brave"
+                />
+                <label class="form-check-label" for="searchProviderBrave">Brave Search API</label>
+              </div>
+            </div>
+            <div class="form-text">
+              Exa is keyless and free; when it returns nothing, the query falls back to Parallel.
+            </div>
+          </div>
+
+          <div class="mb-3" id="exaKeyGroup">
+            <label for="exaSearchApiKey" class="form-label">
+              Exa API Key (optional)
+              <button
+                type="button"
+                class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
+                data-tooltip="Optional. The keyless Exa free tier works without a key; a key lifts its rate limits. Get one at dashboard.exa.ai/api-keys"
+                aria-label="Help"
               >
-              How to Use Skills
-            </h3>
-            <div class="mb-3">
-              <h4 class="fs-6 fw-medium">Slash Commands</h4>
-              <ul class="small mb-0">
-                <li><code>/skills</code> - List all available skills</li>
-                <li>
-                  <code>/skill &lt;name&gt; [input]</code> - Invoke any skill (canonical method)
-                </li>
-                <li><code>/&lt;skill-name&gt;</code> - Quick command for user-invocable skills</li>
-              </ul>
+                <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+              </button>
+            </label>
+            <div class="input-group">
+              <input
+                type="password"
+                id="exaSearchApiKey"
+                class="form-control"
+                placeholder="Optional: paste your Exa API key"
+                autocomplete="off"
+              />
+              <button type="button" class="btn btn-outline-secondary" id="exaSearchKeyToggle">
+                <span class="material-symbols-outlined" style="font-size: 1.25rem">visibility</span>
+              </button>
+              <button type="button" class="btn btn-outline-danger" id="exaSearchKeyRemove">
+                <span class="material-symbols-outlined" style="font-size: 1.25rem">delete</span>
+              </button>
             </div>
-            <div class="mb-3">
-              <h4 class="fs-6 fw-medium">Examples</h4>
-              <ul class="small mb-0">
-                <li><code>/skill humanizer Rewrite this text...</code></li>
-                <li><code>/humanizer Make this sound more natural...</code></li>
-                <li>
-                  <code>use humanizer skill and rewrite this paragraph</code> (natural language)
-                </li>
-              </ul>
+            <div class="invalid-feedback" id="exaSearchApiKeyError"></div>
+            <div class="form-text">
+              Optional — keyless Exa works without it; a key only lifts rate limits. Saved on demand
+              with the button below.
+              <span id="exaSearchKeyStatus" class="fw-semibold"></span>
             </div>
-            <div class="mb-0">
-              <h4 class="fs-6 fw-medium">Skill Metadata Fields</h4>
+          </div>
+          <div class="mb-3" id="braveKeyGroup">
+            <label for="braveSearchApiKey" class="form-label">
+              Brave Search API Key
+              <button
+                type="button"
+                class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
+                data-tooltip="Paste your Brave Search API key. Get one at api-dashboard.search.brave.com/app/keys"
+                aria-label="Help"
+              >
+                <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+              </button>
+            </label>
+            <div class="input-group">
+              <input
+                type="password"
+                id="braveSearchApiKey"
+                class="form-control"
+                placeholder="Paste your Brave Search API key"
+                autocomplete="off"
+              />
+              <button type="button" class="btn btn-outline-secondary" id="braveSearchKeyToggle">
+                <span class="material-symbols-outlined" style="font-size: 1.25rem">visibility</span>
+              </button>
+              <button type="button" class="btn btn-outline-danger" id="braveSearchKeyRemove">
+                <span class="material-symbols-outlined" style="font-size: 1.25rem">delete</span>
+              </button>
+            </div>
+            <div class="invalid-feedback" id="braveSearchApiKeyError"></div>
+            <div class="form-text">
+              Saved on demand with the button below.
+              <span id="braveSearchKeyStatus" class="fw-semibold"></span>
+            </div>
+          </div>
+          <div class="d-flex gap-2 flex-wrap align-items-center">
+            <button type="button" id="saveGrounding" class="btn btn-primary">
+              <span class="material-symbols-outlined" style="font-size: 1.15rem">save</span>
+              Save Web Search Settings
+            </button>
+            <span id="braveKeyLinks" class="d-flex gap-2 flex-wrap align-items-center">
+              <a
+                href="https://api-dashboard.search.brave.com/app/keys"
+                target="_blank"
+                class="btn btn-outline-primary btn-sm"
+                rel="noopener noreferrer"
+              >
+                <span class="material-symbols-outlined" style="font-size: 1rem">key</span>
+                Get Your Brave API Key
+              </a>
+              <a
+                href="https://dashboard.exa.ai/api-keys"
+                target="_blank"
+                class="btn btn-outline-secondary btn-sm"
+                rel="noopener noreferrer"
+              >
+                <span class="material-symbols-outlined" style="font-size: 1rem">key</span>
+                Optional Exa Key (lifts rate limits)
+              </a>
+              <a
+                href="https://api-dashboard.search.brave.com/documentation/pricing"
+                target="_blank"
+                class="btn btn-outline-secondary btn-sm"
+                rel="noopener noreferrer"
+              >
+                <span class="material-symbols-outlined" style="font-size: 1rem"
+                  >currency_exchange</span
+                >
+                Pricing &amp; Quota Info
+              </a>
+            </span>
+          </div>
+        </section>
+      </div>
+      <div id="panel-act" class="ext-tabpanel" role="tabpanel" aria-labelledby="tab-act" hidden>
+        <!-- Current-page actions Section -->
+        <section class="card mb-4 p-4">
+          <div class="d-flex align-items-center gap-2 mb-0">
+            <span class="material-symbols-outlined text-primary">touch_app</span>
+            <h2 class="fs-5 fw-semibold mb-0">
+              Current-Page Actions <span class="badge text-bg-warning">Experimental</span>
+            </h2>
+            <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
+          </div>
+          <hr
+            class="my-3"
+            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
+          />
+          <p class="text-secondary-emphasis small">
+            Turn on <strong>Act</strong> in the side panel to let Prompt Paul inspect and operate
+            semantic controls on the current tab. Page text is treated as untrusted data. Act does
+            not run page JavaScript, read cookies or storage, or operate passwords, one-time codes,
+            payment fields, or security controls. Page actions use standard semantic browser events.
+          </p>
+          <p class="text-secondary-emphasis small">
+            When Act is enabled, the bounded page snapshot is sent to your configured LLM endpoint.
+            Ordinary mutations ask for approval. Trusted mode is optional and still cannot bypass
+            hard safety blocks.
+          </p>
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="pageActionsTrustedMode" />
+            <label class="form-check-label" for="pageActionsTrustedMode">
+              Trusted page actions (skip approval for allowed low/medium-risk actions)
+            </label>
+          </div>
+          <div class="form-text mb-3">
+            Default: off. Submits, sends, deletes, purchases, navigation, account/security changes,
+            and credential fields remain confirmation-gated or blocked.
+          </div>
+          <div class="d-flex gap-2 flex-wrap align-items-center">
+            <button type="button" id="savePageActions" class="btn btn-primary">
+              <span class="material-symbols-outlined me-1" style="font-size: 1.25rem">save</span>
+              Save Page Action Settings
+            </button>
+            <span id="pageActionsSaveStatus" class="small text-secondary-emphasis"></span>
+          </div>
+          <h3 class="fs-6 mt-4">Site policies</h3>
+          <p class="form-text">
+            Policies are saved immediately and apply to new runs. Site trust never skips high-risk
+            confirmations. Blocked sites cannot be inspected by Act. Policies are included in
+            backups.
+          </p>
+          <div id="pageActionSitePoliciesList" aria-label="Saved Act site policies"></div>
+          <form id="pageActionSitePolicyForm" class="d-flex gap-2 flex-wrap align-items-end mt-3">
+            <div>
+              <label for="pageActionSitePolicyOrigin" class="form-label">Site origin</label>
+              <input
+                id="pageActionSitePolicyOrigin"
+                type="url"
+                class="form-control"
+                placeholder="https://example.com"
+                maxlength="2048"
+                required
+              />
+            </div>
+            <div>
+              <label for="pageActionSitePolicyRule" class="form-label">Policy</label>
+              <select id="pageActionSitePolicyRule" class="form-select">
+                <option value="block">Block Act</option>
+                <option value="allow_low_risk">Allow low-risk actions</option>
+              </select>
+            </div>
+            <button type="submit" class="btn btn-outline-primary">Save site policy</button>
+          </form>
+        </section>
+
+        <!-- Top Notch Section -->
+        <section class="card mb-4 p-4">
+          <div class="d-flex align-items-center gap-2 mb-0">
+            <span class="material-symbols-outlined text-primary">dock_to_left</span>
+            <h2 class="fs-5 fw-semibold mb-0">Top Notch</h2>
+            <span class="ext-badge section-capability-badge">Optional</span>
+          </div>
+          <hr
+            class="my-3"
+            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
+          />
+          <p class="text-secondary-emphasis small">
+            Show a compact Prompt Paul notch at the top of supported web pages. It stays out of the
+            page layout and provides quick access to chat, page summaries, selected-text actions,
+            and settings. The notch is browser-page scoped; it does not appear over other desktop
+            applications or Chrome internal pages.
+          </p>
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="notchEnabledToggle" />
+            <label class="form-check-label" for="notchEnabledToggle">Enable the top notch</label>
+          </div>
+          <div class="mb-3">
+            <label class="form-label d-block" for="notchPlacementSelect">Notch edge</label>
+            <select class="form-select" id="notchPlacementSelect">
+              <option value="top">Top</option>
+              <option value="right">Right</option>
+              <option value="bottom">Bottom</option>
+              <option value="left">Left</option>
+            </select>
+            <div class="form-text">
+              Which viewport edge the notch docks to. Drag the rail along that edge to set its
+              offset.
+            </div>
+          </div>
+          <div class="form-text mb-3">
+            Default: off. Save this setting to update open web pages and future tabs.
+          </div>
+          <div class="d-flex gap-2 flex-wrap align-items-center">
+            <button type="button" id="saveNotch" class="btn btn-primary">
+              <span class="material-symbols-outlined me-1" style="font-size: 1.25rem">save</span>
+              Save Notch Settings
+            </button>
+            <span
+              id="notchSaveStatus"
+              class="small text-secondary-emphasis"
+              aria-live="polite"
+            ></span>
+          </div>
+        </section>
+      </div>
+      <div
+        id="panel-prompts"
+        class="ext-tabpanel"
+        role="tabpanel"
+        aria-labelledby="tab-prompts"
+        hidden
+      >
+        <!-- Instructions Section -->
+        <section class="card mb-4 p-4">
+          <div
+            class="d-flex align-items-center gap-2 mb-0"
+            data-bs-toggle="collapse"
+            data-bs-target="#instructionsCollapse"
+            role="button"
+            aria-expanded="true"
+          >
+            <span class="material-symbols-outlined text-primary">description</span>
+            <h2 class="fs-5 fw-semibold mb-0 flex-grow-1">Instructions</h2>
+            <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
+            <span class="material-symbols-outlined collapsible-icon">expand_less</span>
+          </div>
+          <hr
+            class="my-3"
+            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
+          />
+          <div class="collapse show" id="instructionsCollapse">
+            <div id="instructions-list">
+              <div class="d-flex justify-content-between align-items-end gap-3 mb-2 flex-wrap">
+                <div class="flex-fill" style="min-width: 20rem">
+                  <label for="instructionSearch" class="visually-hidden">Search instructions</label>
+                  <input
+                    type="search"
+                    id="instructionSearch"
+                    class="form-control"
+                    placeholder="Search instructions by name, content, or tags"
+                    autocomplete="off"
+                  />
+                  <div class="form-text">Ctrl/Cmd + K to focus search</div>
+                </div>
+                <div
+                  class="text-secondary-emphasis small fw-semibold text-nowrap"
+                  id="instructionsCount"
+                >
+                  0 instructions
+                </div>
+              </div>
               <div class="table-responsive">
-                <table class="table table-sm table-borderless small mb-0">
-                  <thead>
+                <table id="instructionsTable" class="table table-hover align-middle">
+                  <thead class="options-table-head">
                     <tr>
-                      <th style="width: 30%">Field</th>
-                      <th>Description</th>
+                      <th style="width: 15%">Name</th>
+                      <th style="width: 14%">Tags</th>
+                      <th style="width: 22%">Content</th>
+                      <th style="width: 14%">Tool Choice</th>
+                      <th style="width: 7%">Pin</th>
+                      <th style="width: 28%" class="text-end">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <tr>
-                      <td>user-invocable</td>
-                      <td>
-                        Creates a shortcut command <code>/skillname</code> when true (default: true)
-                      </td>
-                    </tr>
-                    <tr>
-                      <td>disable-model-invocation</td>
-                      <td>Hides skill from AI suggestions but keeps it explicitly invocable</td>
-                    </tr>
-                    <tr>
-                      <td>command-dispatch</td>
-                      <td>Set to "tool" for deterministic execution bypassing the AI model</td>
-                    </tr>
-                    <tr>
-                      <td>command-tool</td>
-                      <td>Tool name to invoke when command-dispatch is "tool"</td>
-                    </tr>
-                    <tr>
-                      <td>metadata</td>
-                      <td>OpenClaw-compatible JSON metadata (e.g., requires, install)</td>
-                    </tr>
+                    <!-- Instructions will be populated here by options.js -->
                   </tbody>
                 </table>
               </div>
-            </div>
-            <p class="small mt-2 mb-0">
-              <span class="material-symbols-outlined align-middle" style="font-size: 1rem"
-                >info</span
-              >
-              Skills follow the
-              <a href="https://agentskills.io" target="_blank">Agent Skills</a> specification and
-              are compatible with OpenClaw-style metadata.
-            </p>
-          </div>
-
-          <div id="skills-list" class="mb-3">
-            <div class="table-responsive">
-              <table id="skillsTable" class="table table-hover align-middle">
-                <thead class="options-table-head">
-                  <tr>
-                    <th>Name</th>
-                    <th>Description</th>
-                    <th>Source</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <!-- Skills will be populated here by options.js -->
-                </tbody>
-              </table>
-            </div>
-            <div id="skills-cards" class="d-block d-md-none">
-              <!-- Cards will be populated by JavaScript on mobile -->
-            </div>
-          </div>
-
-          <div class="mb-3">
-            <h3 class="fs-6 fw-semibold">
-              <span class="material-symbols-outlined align-middle" style="font-size: 1.25rem"
-                >cloud_download</span
-              >
-              Import from skills.sh
-            </h3>
-            <p class="small">
-              Paste a skills.sh URL to import a skill directly.
-              <a href="https://skills.sh" target="_blank">Browse skills.sh</a>
-            </p>
-            <div class="input-group mb-2">
-              <input
-                type="text"
-                id="skillsShUrl"
-                class="form-control"
-                placeholder="https://skills.sh/owner/repo/skill-name"
-              />
-              <button type="button" id="importSkillsShBtn" class="btn btn-primary">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">add</span> Import
-              </button>
-            </div>
-            <div id="skillsShStatus" class="form-text"></div>
-            <button type="button" id="findSkillsShBtn" class="btn btn-outline-primary w-100 mt-2">
-              <span class="material-symbols-outlined" style="font-size: 1.25rem"
-                >travel_explore</span
-              >
-              Find Skills on skills.sh
-            </button>
-          </div>
-
-          <div class="mt-3 pt-3 border-top">
-            <h3 class="fs-6 fw-semibold">Add/Edit Skill</h3>
-            <div class="mb-3">
-              <label for="skillName" class="form-label">
-                Skill Name (ID)
-                <button
-                  type="button"
-                  class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
-                  data-tooltip="Unique identifier for the skill. Lowercase letters, numbers, and hyphens only. No spaces. This becomes the /command-name in chat."
-                  aria-label="Help"
-                >
-                  <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
-                </button>
-              </label>
-              <input
-                type="text"
-                id="skillName"
-                class="form-control"
-                placeholder="e.g., python-coding-guide"
-              />
-              <div class="form-text">
-                Unique identifier used for commands (no spaces, lowercase).
+              <div id="instructions-cards" class="d-block d-md-none">
+                <!-- Cards will be populated by JavaScript on mobile -->
               </div>
             </div>
-            <div class="mb-3">
-              <label for="skillDescription" class="form-label">
-                Description
-                <button
-                  type="button"
-                  class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
-                  data-tooltip="Brief description of what the skill does. This is shown to users in /skills list and helps the AI understand when to use this skill."
-                  aria-label="Help"
-                >
-                  <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+
+            <div class="mt-3 pt-3 border-top">
+              <h3 class="fs-6 fw-semibold">Add/Edit Instruction</h3>
+              <div class="mb-3">
+                <label for="instructionName" class="form-label">Instruction Name</label>
+                <input
+                  type="text"
+                  id="instructionName"
+                  class="form-control"
+                  placeholder="Enter instruction name"
+                />
+              </div>
+              <div class="mb-3">
+                <label for="instructionContent" class="form-label">Instruction Content</label>
+                <textarea
+                  id="instructionContent"
+                  class="form-control"
+                  placeholder="Enter instruction content"
+                  rows="4"
+                ></textarea>
+              </div>
+              <div class="mb-3">
+                <label for="instructionTags" class="form-label">Tags</label>
+                <input
+                  type="text"
+                  id="instructionTags"
+                  class="form-control"
+                  placeholder="e.g. research, writing, gmail"
+                />
+                <div class="form-text">Comma-separated tags for search and organization.</div>
+              </div>
+              <div class="mb-3">
+                <label for="instructionToolChoice" class="form-label">Tool Choice</label>
+                <select id="instructionToolChoice" class="form-select">
+                  <option value="none">None</option>
+                  <option value="auto">Auto</option>
+                  <!-- Tools will be populated here by options.js -->
+                </select>
+                <div class="form-text">
+                  Select a tool choice for the instruction. "None" prevents tool use, "Auto" allows
+                  any available tool.
+                </div>
+              </div>
+
+              <div class="mb-3">
+                <label class="form-label">Available Modalities</label>
+                <div class="modality-checkboxes">
+                  <div class="modality-option">
+                    <input type="checkbox" id="modalityText" value="text" checked />
+                    <label for="modalityText">
+                      <span class="material-symbols-outlined modality-icon">text_fields</span>
+                      <span class="modality-label">Text</span>
+                      <small>Context menus, selected text, page content</small>
+                    </label>
+                  </div>
+                  <div class="modality-option">
+                    <input type="checkbox" id="modalityImage" value="image" />
+                    <label for="modalityImage">
+                      <span class="material-symbols-outlined modality-icon">image</span>
+                      <span class="modality-label">Images</span>
+                      <small>Right-click image analysis</small>
+                    </label>
+                  </div>
+                  <div class="modality-option">
+                    <input type="checkbox" id="modalityVideo" value="video" />
+                    <label for="modalityVideo">
+                      <span class="material-symbols-outlined modality-icon">videocam</span>
+                      <span class="modality-label">Video</span>
+                      <small>Right-click video analysis</small>
+                    </label>
+                  </div>
+                  <div class="modality-option">
+                    <input type="checkbox" id="modalityAudio" value="audio" />
+                    <label for="modalityAudio">
+                      <span class="material-symbols-outlined modality-icon">music_note</span>
+                      <span class="modality-label">Audio</span>
+                    </label>
+                  </div>
+                </div>
+                <div class="form-text">
+                  Select which types of content this instruction can be applied to. Text is always
+                  available for general use. <i>(Ensure your model supports multi modality)</i>
+                </div>
+              </div>
+              <input type="hidden" id="instructionId" />
+              <div class="d-flex gap-2">
+                <button type="button" id="saveInstruction" class="btn btn-primary">
+                  <span class="material-symbols-outlined" style="font-size: 1.25rem">save</span>
+                  Save Instruction
                 </button>
-              </label>
-              <textarea
-                id="skillDescription"
-                class="form-control"
-                placeholder="e.g., Best practices for Python coding with type hints and modern patterns."
-                rows="2"
-              ></textarea>
-              <div class="form-text">Brief description used for discovery and AI selection.</div>
+                <button type="button" id="clearForm" class="btn btn-outline-secondary">
+                  <span class="material-symbols-outlined" style="font-size: 1.25rem"
+                    >clear_all</span
+                  >
+                  Clear Form
+                </button>
+              </div>
             </div>
-            <div class="mb-3">
-              <label for="skillContent" class="form-label">
-                Instructions (Markdown)
-                <button
-                  type="button"
-                  class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
-                  data-tooltip="Detailed instructions for the AI on how to use this skill. Write in Markdown format."
-                  aria-label="Help"
-                >
-                  <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+
+            <div class="mt-3 pt-3 border-top">
+              <h3 class="fs-6 fw-semibold">Import/Export Instructions</h3>
+              <div class="d-flex gap-2">
+                <button type="button" id="exportInstructions" class="btn btn-outline-primary">
+                  <span class="material-symbols-outlined" style="font-size: 1.25rem">upload</span>
+                  Export Instructions
                 </button>
-              </label>
-              <textarea
-                id="skillContent"
-                class="form-control"
-                rows="10"
-                placeholder="# Your Skill Name
+                <input type="file" id="importFile" accept=".json" class="d-none" />
+                <button type="button" id="importInstructions" class="btn btn-outline-primary">
+                  <span class="material-symbols-outlined" style="font-size: 1.25rem">download</span>
+                  Import Instructions
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Skills Section -->
+        <section class="card mb-4 p-4">
+          <div
+            class="d-flex align-items-center gap-2 mb-0"
+            data-bs-toggle="collapse"
+            data-bs-target="#skillsCollapse"
+            role="button"
+            aria-expanded="false"
+          >
+            <span class="material-symbols-outlined text-primary">school</span>
+            <h2 class="fs-5 fw-semibold mb-0 flex-grow-1">Agent Skills</h2>
+            <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
+            <span class="material-symbols-outlined collapsible-icon">expand_more</span>
+          </div>
+          <hr
+            class="my-3"
+            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
+          />
+          <div class="collapse" id="skillsCollapse">
+            <p class="text-secondary-emphasis small">
+              Manage skills that provide specialized AI capabilities. Skills are loaded on demand
+              and can be invoked via slash commands.
+            </p>
+
+            <div class="skill-help-box border p-3 mb-3">
+              <h3 class="fs-6 fw-semibold">
+                <span class="material-symbols-outlined align-middle" style="font-size: 1.25rem"
+                  >help_outline</span
+                >
+                How to Use Skills
+              </h3>
+              <div class="mb-3">
+                <h4 class="fs-6 fw-medium">Slash Commands</h4>
+                <ul class="small mb-0">
+                  <li><code>/skills</code> - List all available skills</li>
+                  <li>
+                    <code>/skill &lt;name&gt; [input]</code> - Invoke any skill (canonical method)
+                  </li>
+                  <li>
+                    <code>/&lt;skill-name&gt;</code> - Quick command for user-invocable skills
+                  </li>
+                </ul>
+              </div>
+              <div class="mb-3">
+                <h4 class="fs-6 fw-medium">Examples</h4>
+                <ul class="small mb-0">
+                  <li><code>/skill humanizer Rewrite this text...</code></li>
+                  <li><code>/humanizer Make this sound more natural...</code></li>
+                  <li>
+                    <code>use humanizer skill and rewrite this paragraph</code> (natural language)
+                  </li>
+                </ul>
+              </div>
+              <div class="mb-0">
+                <h4 class="fs-6 fw-medium">Skill Metadata Fields</h4>
+                <div class="table-responsive">
+                  <table class="table table-sm table-borderless small mb-0">
+                    <thead>
+                      <tr>
+                        <th style="width: 30%">Field</th>
+                        <th>Description</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td>user-invocable</td>
+                        <td>
+                          Creates a shortcut command <code>/skillname</code> when true (default:
+                          true)
+                        </td>
+                      </tr>
+                      <tr>
+                        <td>disable-model-invocation</td>
+                        <td>Hides skill from AI suggestions but keeps it explicitly invocable</td>
+                      </tr>
+                      <tr>
+                        <td>command-dispatch</td>
+                        <td>Set to "tool" for deterministic execution bypassing the AI model</td>
+                      </tr>
+                      <tr>
+                        <td>command-tool</td>
+                        <td>Tool name to invoke when command-dispatch is "tool"</td>
+                      </tr>
+                      <tr>
+                        <td>metadata</td>
+                        <td>OpenClaw-compatible JSON metadata (e.g., requires, install)</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <p class="small mt-2 mb-0">
+                <span class="material-symbols-outlined align-middle" style="font-size: 1rem"
+                  >info</span
+                >
+                Skills follow the
+                <a href="https://agentskills.io" target="_blank">Agent Skills</a> specification and
+                are compatible with OpenClaw-style metadata.
+              </p>
+            </div>
+
+            <div id="skills-list" class="mb-3">
+              <div class="table-responsive">
+                <table id="skillsTable" class="table table-hover align-middle">
+                  <thead class="options-table-head">
+                    <tr>
+                      <th>Name</th>
+                      <th>Description</th>
+                      <th>Source</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <!-- Skills will be populated here by options.js -->
+                  </tbody>
+                </table>
+              </div>
+              <div id="skills-cards" class="d-block d-md-none">
+                <!-- Cards will be populated by JavaScript on mobile -->
+              </div>
+            </div>
+
+            <div class="mb-3">
+              <h3 class="fs-6 fw-semibold">
+                <span class="material-symbols-outlined align-middle" style="font-size: 1.25rem"
+                  >cloud_download</span
+                >
+                Import from skills.sh
+              </h3>
+              <p class="small">
+                Paste a skills.sh URL to import a skill directly.
+                <a href="https://skills.sh" target="_blank">Browse skills.sh</a>
+              </p>
+              <div class="input-group mb-2">
+                <input
+                  type="text"
+                  id="skillsShUrl"
+                  class="form-control"
+                  placeholder="https://skills.sh/owner/repo/skill-name"
+                />
+                <button type="button" id="importSkillsShBtn" class="btn btn-primary">
+                  <span class="material-symbols-outlined" style="font-size: 1.25rem">add</span>
+                  Import
+                </button>
+              </div>
+              <div id="skillsShStatus" class="form-text"></div>
+              <button type="button" id="findSkillsShBtn" class="btn btn-outline-primary w-100 mt-2">
+                <span class="material-symbols-outlined" style="font-size: 1.25rem"
+                  >travel_explore</span
+                >
+                Find Skills on skills.sh
+              </button>
+            </div>
+
+            <div class="mt-3 pt-3 border-top">
+              <h3 class="fs-6 fw-semibold">Add/Edit Skill</h3>
+              <div class="mb-3">
+                <label for="skillName" class="form-label">
+                  Skill Name (ID)
+                  <button
+                    type="button"
+                    class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
+                    data-tooltip="Unique identifier for the skill. Lowercase letters, numbers, and hyphens only. No spaces. This becomes the /command-name in chat."
+                    aria-label="Help"
+                  >
+                    <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                  </button>
+                </label>
+                <input
+                  type="text"
+                  id="skillName"
+                  class="form-control"
+                  placeholder="e.g., python-coding-guide"
+                />
+                <div class="form-text">
+                  Unique identifier used for commands (no spaces, lowercase).
+                </div>
+              </div>
+              <div class="mb-3">
+                <label for="skillDescription" class="form-label">
+                  Description
+                  <button
+                    type="button"
+                    class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
+                    data-tooltip="Brief description of what the skill does. This is shown to users in /skills list and helps the AI understand when to use this skill."
+                    aria-label="Help"
+                  >
+                    <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                  </button>
+                </label>
+                <textarea
+                  id="skillDescription"
+                  class="form-control"
+                  placeholder="e.g., Best practices for Python coding with type hints and modern patterns."
+                  rows="2"
+                ></textarea>
+                <div class="form-text">Brief description used for discovery and AI selection.</div>
+              </div>
+              <div class="mb-3">
+                <label for="skillContent" class="form-label">
+                  Instructions (Markdown)
+                  <button
+                    type="button"
+                    class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
+                    data-tooltip="Detailed instructions for the AI on how to use this skill. Write in Markdown format."
+                    aria-label="Help"
+                  >
+                    <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                  </button>
+                </label>
+                <textarea
+                  id="skillContent"
+                  class="form-control"
+                  rows="10"
+                  placeholder="# Your Skill Name
 
 ## Purpose
 What this skill does and when to use it.
@@ -843,606 +1147,397 @@ What this skill does and when to use it.
 ## Examples
 **Input:** Example input here
 **Output:** Expected output here"
-              ></textarea>
-              <div class="form-text">Detailed Markdown instructions for the AI.</div>
-            </div>
-            <div class="mb-3">
-              <label for="skillMetadata" class="form-label">
-                Metadata (JSON)
-                <button
-                  type="button"
-                  class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
-                  data-tooltip='OpenClaw-compatible metadata as JSON object. Example: {"prompt-paul-tags": "coding, python", "openclaw": {"requires": {"bins": ["python"]}}}.'
-                  aria-label="Help"
-                >
-                  <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
-                </button>
-              </label>
-              <textarea
-                id="skillMetadata"
-                class="form-control"
-                placeholder='{"tags": "coding, help"}'
-                rows="3"
-              ></textarea>
-              <div class="form-text">Optional OpenClaw-compatible metadata (JSON format).</div>
-            </div>
-            <div class="row g-3 mb-3">
-              <div class="col-md-6">
-                <div class="form-check">
-                  <input type="checkbox" id="skillUserInvocable" class="form-check-input" checked />
-                  <label for="skillUserInvocable" class="form-check-label">
-                    User Invocable
-                    <button
-                      type="button"
-                      class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
-                      data-tooltip="When checked, creates a shortcut command /skillname for quick access."
-                      aria-label="Help"
-                    >
-                      <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
-                    </button>
-                  </label>
-                </div>
-                <div class="form-text">Creates /name shortcut command</div>
+                ></textarea>
+                <div class="form-text">Detailed Markdown instructions for the AI.</div>
               </div>
-              <div class="col-md-6">
-                <div class="form-check">
+              <div class="mb-3">
+                <label for="skillMetadata" class="form-label">
+                  Metadata (JSON)
+                  <button
+                    type="button"
+                    class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
+                    data-tooltip='OpenClaw-compatible metadata as JSON object. Example: {"prompt-paul-tags": "coding, python", "openclaw": {"requires": {"bins": ["python"]}}}.'
+                    aria-label="Help"
+                  >
+                    <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                  </button>
+                </label>
+                <textarea
+                  id="skillMetadata"
+                  class="form-control"
+                  placeholder='{"tags": "coding, help"}'
+                  rows="3"
+                ></textarea>
+                <div class="form-text">Optional OpenClaw-compatible metadata (JSON format).</div>
+              </div>
+              <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                  <div class="form-check">
+                    <input
+                      type="checkbox"
+                      id="skillUserInvocable"
+                      class="form-check-input"
+                      checked
+                    />
+                    <label for="skillUserInvocable" class="form-check-label">
+                      User Invocable
+                      <button
+                        type="button"
+                        class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
+                        data-tooltip="When checked, creates a shortcut command /skillname for quick access."
+                        aria-label="Help"
+                      >
+                        <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                      </button>
+                    </label>
+                  </div>
+                  <div class="form-text">Creates /name shortcut command</div>
+                </div>
+                <div class="col-md-6">
+                  <div class="form-check">
+                    <input
+                      type="checkbox"
+                      id="skillDisableModelInvocation"
+                      class="form-check-input"
+                    />
+                    <label for="skillDisableModelInvocation" class="form-check-label">
+                      Disable Model Invocation
+                      <button
+                        type="button"
+                        class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
+                        data-tooltip="When checked, the skill won't be suggested to the AI automatically."
+                        aria-label="Help"
+                      >
+                        <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                      </button>
+                    </label>
+                  </div>
+                  <div class="form-text">Hide from AI suggestions</div>
+                </div>
+              </div>
+              <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                  <label for="skillLicense" class="form-label">License</label>
+                  <input type="text" id="skillLicense" class="form-control" placeholder="MIT" />
+                  <div class="form-text">License identifier (e.g., MIT, Apache-2.0)</div>
+                </div>
+                <div class="col-md-6">
+                  <label for="skillCompatibility" class="form-label">Compatibility</label>
                   <input
-                    type="checkbox"
-                    id="skillDisableModelInvocation"
-                    class="form-check-input"
+                    type="text"
+                    id="skillCompatibility"
+                    class="form-control"
+                    placeholder="Extension version"
                   />
-                  <label for="skillDisableModelInvocation" class="form-check-label">
-                    Disable Model Invocation
-                    <button
-                      type="button"
-                      class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
-                      data-tooltip="When checked, the skill won't be suggested to the AI automatically."
-                      aria-label="Help"
-                    >
-                      <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
-                    </button>
-                  </label>
+                  <div class="form-text">Version compatibility info</div>
                 </div>
-                <div class="form-text">Hide from AI suggestions</div>
+              </div>
+              <input type="hidden" id="skillId" />
+              <div class="d-flex gap-2">
+                <button type="button" id="saveSkill" class="btn btn-primary">
+                  <span class="material-symbols-outlined" style="font-size: 1.25rem">save</span>
+                  Save Skill
+                </button>
+                <button type="button" id="clearSkillForm" class="btn btn-outline-secondary">
+                  <span class="material-symbols-outlined" style="font-size: 1.25rem"
+                    >clear_all</span
+                  >
+                  Clear Form
+                </button>
               </div>
             </div>
-            <div class="row g-3 mb-3">
-              <div class="col-md-6">
-                <label for="skillLicense" class="form-label">License</label>
-                <input type="text" id="skillLicense" class="form-control" placeholder="MIT" />
-                <div class="form-text">License identifier (e.g., MIT, Apache-2.0)</div>
+
+            <div class="mt-3 pt-3 border-top">
+              <h3 class="fs-6 fw-semibold">Import/Export Skills</h3>
+              <div class="d-flex gap-2">
+                <button type="button" id="exportSkills" class="btn btn-outline-primary">
+                  <span class="material-symbols-outlined" style="font-size: 1.25rem">upload</span>
+                  Export Skills
+                </button>
+                <input type="file" id="importSkillsFile" accept=".json" class="d-none" />
+                <button type="button" id="importSkills" class="btn btn-outline-primary">
+                  <span class="material-symbols-outlined" style="font-size: 1.25rem">download</span>
+                  Import Skills
+                </button>
               </div>
-              <div class="col-md-6">
-                <label for="skillCompatibility" class="form-label">Compatibility</label>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tools Section -->
+        <section class="card mb-4 p-4">
+          <div
+            class="d-flex align-items-center gap-2 mb-0"
+            data-bs-toggle="collapse"
+            data-bs-target="#toolsCollapse"
+            role="button"
+            aria-expanded="false"
+          >
+            <span class="material-symbols-outlined text-primary">build</span>
+            <h2 class="fs-5 fw-semibold mb-0 flex-grow-1">Tools</h2>
+            <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
+            <span class="material-symbols-outlined collapsible-icon">expand_more</span>
+          </div>
+          <hr
+            class="my-3"
+            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
+          />
+          <div class="collapse" id="toolsCollapse">
+            <p class="text-secondary-emphasis small">
+              Define tools (functions) that the AI can call. Parameters should be defined using JSON
+              Schema.
+            </p>
+
+            <div id="tools-list" class="mb-3">
+              <div class="table-responsive">
+                <table id="toolsTable" class="table table-hover align-middle">
+                  <thead class="options-table-head">
+                    <tr>
+                      <th style="width: 20%">Name</th>
+                      <th style="width: 30%">Description</th>
+                      <th style="width: 25%">Endpoint</th>
+                      <th style="width: 25%" class="text-center">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <!-- Tools will be populated here -->
+                  </tbody>
+                </table>
+              </div>
+              <div id="tools-cards" class="d-block d-md-none">
+                <!-- Cards will be populated by JavaScript on mobile -->
+              </div>
+            </div>
+
+            <div class="mt-3 pt-3 border-top">
+              <h3 class="fs-6 fw-semibold">Add/Edit Tool</h3>
+              <div class="mb-3">
+                <label for="toolName" class="form-label">Tool Name</label>
                 <input
                   type="text"
-                  id="skillCompatibility"
+                  id="toolName"
                   class="form-control"
-                  placeholder="Extension version"
+                  placeholder="e.g., getWeather"
                 />
-                <div class="form-text">Version compatibility info</div>
               </div>
-            </div>
-            <input type="hidden" id="skillId" />
-            <div class="d-flex gap-2">
-              <button type="button" id="saveSkill" class="btn btn-primary">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">save</span> Save
-                Skill
-              </button>
-              <button type="button" id="clearSkillForm" class="btn btn-outline-secondary">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">clear_all</span>
-                Clear Form
-              </button>
-            </div>
-          </div>
-
-          <div class="mt-3 pt-3 border-top">
-            <h3 class="fs-6 fw-semibold">Import/Export Skills</h3>
-            <div class="d-flex gap-2">
-              <button type="button" id="exportSkills" class="btn btn-outline-primary">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">upload</span>
-                Export Skills
-              </button>
-              <input type="file" id="importSkillsFile" accept=".json" class="d-none" />
-              <button type="button" id="importSkills" class="btn btn-outline-primary">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">download</span>
-                Import Skills
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Tools Section -->
-      <section class="card mb-4 p-4">
-        <div
-          class="d-flex align-items-center gap-2 mb-0"
-          data-bs-toggle="collapse"
-          data-bs-target="#toolsCollapse"
-          role="button"
-          aria-expanded="false"
-        >
-          <span class="material-symbols-outlined text-primary">build</span>
-          <h2 class="fs-5 fw-semibold mb-0 flex-grow-1">Tools</h2>
-          <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
-          <span class="material-symbols-outlined collapsible-icon">expand_more</span>
-        </div>
-        <hr
-          class="my-3"
-          style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-        />
-        <div class="collapse" id="toolsCollapse">
-          <p class="text-secondary-emphasis small">
-            Define tools (functions) that the AI can call. Parameters should be defined using JSON
-            Schema.
-          </p>
-
-          <div id="tools-list" class="mb-3">
-            <div class="table-responsive">
-              <table id="toolsTable" class="table table-hover align-middle">
-                <thead class="options-table-head">
-                  <tr>
-                    <th style="width: 20%">Name</th>
-                    <th style="width: 30%">Description</th>
-                    <th style="width: 25%">Endpoint</th>
-                    <th style="width: 25%" class="text-center">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <!-- Tools will be populated here -->
-                </tbody>
-              </table>
-            </div>
-            <div id="tools-cards" class="d-block d-md-none">
-              <!-- Cards will be populated by JavaScript on mobile -->
-            </div>
-          </div>
-
-          <div class="mt-3 pt-3 border-top">
-            <h3 class="fs-6 fw-semibold">Add/Edit Tool</h3>
-            <div class="mb-3">
-              <label for="toolName" class="form-label">Tool Name</label>
-              <input
-                type="text"
-                id="toolName"
-                class="form-control"
-                placeholder="e.g., getWeather"
-              />
-            </div>
-            <div class="mb-3">
-              <label for="toolDescription" class="form-label">Tool Description</label>
-              <textarea
-                id="toolDescription"
-                class="form-control"
-                placeholder="e.g., Get the current weather for a location"
-                rows="2"
-              ></textarea>
-            </div>
-            <div class="mb-3">
-              <label for="toolParameters" class="form-label">Parameters (JSON Schema)</label>
-              <textarea
-                id="toolParameters"
-                class="form-control"
-                rows="6"
-                placeholder='e.g., {
+              <div class="mb-3">
+                <label for="toolDescription" class="form-label">Tool Description</label>
+                <textarea
+                  id="toolDescription"
+                  class="form-control"
+                  placeholder="e.g., Get the current weather for a location"
+                  rows="2"
+                ></textarea>
+              </div>
+              <div class="mb-3">
+                <label for="toolParameters" class="form-label">Parameters (JSON Schema)</label>
+                <textarea
+                  id="toolParameters"
+                  class="form-control"
+                  rows="6"
+                  placeholder='e.g., {
   "type": "object",
   "properties": {
     "location": { "type": "string", "description": "City and state, e.g. San Francisco, CA" }
   },
   "required": ["location"]
 }'
-              ></textarea>
-              <div class="form-text">
-                Define the input parameters for the tool using JSON Schema format.
+                ></textarea>
+                <div class="form-text">
+                  Define the input parameters for the tool using JSON Schema format.
+                </div>
+              </div>
+              <div class="mb-3">
+                <label for="toolEndpointUrl" class="form-label">Endpoint URL (Optional)</label>
+                <input
+                  type="url"
+                  id="toolEndpointUrl"
+                  class="form-control"
+                  placeholder="e.g., https://api.example.com/webhook"
+                />
+                <div class="form-text">
+                  If this tool calls an external API or webhook, enter the URL here.
+                </div>
+              </div>
+              <div class="mb-3">
+                <label for="toolHttpMethod" class="form-label">HTTP Method (Optional)</label>
+                <select id="toolHttpMethod" class="form-select">
+                  <option value="">Auto (GET if no params, POST if params)</option>
+                  <option value="GET">GET</option>
+                  <option value="POST">POST</option>
+                  <option value="PUT">PUT</option>
+                  <option value="DELETE">DELETE</option>
+                  <option value="PATCH">PATCH</option>
+                </select>
+                <div class="form-text">
+                  Select the HTTP method for the endpoint call. 'Auto' determines based on
+                  parameters.
+                </div>
+              </div>
+              <input type="hidden" id="toolId" />
+              <div class="d-flex gap-2">
+                <button type="button" id="saveTool" class="btn btn-primary">
+                  <span class="material-symbols-outlined" style="font-size: 1.25rem">save</span>
+                  Save Tool
+                </button>
+                <button type="button" id="clearToolForm" class="btn btn-outline-secondary">
+                  <span class="material-symbols-outlined" style="font-size: 1.25rem"
+                    >clear_all</span
+                  >
+                  Clear Form
+                </button>
               </div>
             </div>
-            <div class="mb-3">
-              <label for="toolEndpointUrl" class="form-label">Endpoint URL (Optional)</label>
-              <input
-                type="url"
-                id="toolEndpointUrl"
-                class="form-control"
-                placeholder="e.g., https://api.example.com/webhook"
-              />
-              <div class="form-text">
-                If this tool calls an external API or webhook, enter the URL here.
+
+            <div class="mt-3 pt-3 border-top">
+              <h3 class="fs-6 fw-semibold">Import/Export Tools</h3>
+              <div class="d-flex gap-2">
+                <button type="button" id="exportTools" class="btn btn-outline-primary">
+                  <span class="material-symbols-outlined" style="font-size: 1.25rem">upload</span>
+                  Export Tools
+                </button>
+                <input type="file" id="importToolsFile" accept=".json" class="d-none" />
+                <button type="button" id="importTools" class="btn btn-outline-primary">
+                  <span class="material-symbols-outlined" style="font-size: 1.25rem">download</span>
+                  Import Tools
+                </button>
               </div>
             </div>
-            <div class="mb-3">
-              <label for="toolHttpMethod" class="form-label">HTTP Method (Optional)</label>
-              <select id="toolHttpMethod" class="form-select">
-                <option value="">Auto (GET if no params, POST if params)</option>
-                <option value="GET">GET</option>
-                <option value="POST">POST</option>
-                <option value="PUT">PUT</option>
-                <option value="DELETE">DELETE</option>
-                <option value="PATCH">PATCH</option>
-              </select>
-              <div class="form-text">
-                Select the HTTP method for the endpoint call. 'Auto' determines based on parameters.
-              </div>
-            </div>
-            <input type="hidden" id="toolId" />
-            <div class="d-flex gap-2">
-              <button type="button" id="saveTool" class="btn btn-primary">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">save</span> Save
-                Tool
-              </button>
-              <button type="button" id="clearToolForm" class="btn btn-outline-secondary">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">clear_all</span>
-                Clear Form
-              </button>
-            </div>
+          </div>
+        </section>
+      </div>
+      <div id="panel-data" class="ext-tabpanel" role="tabpanel" aria-labelledby="tab-data" hidden>
+        <!-- Privacy Section -->
+        <section class="card mb-4 p-4">
+          <div class="d-flex align-items-center gap-2 mb-0">
+            <span class="material-symbols-outlined text-primary">shield_person</span>
+            <h2 class="fs-5 fw-semibold mb-0">Privacy</h2>
+          </div>
+          <hr
+            class="my-3"
+            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
+          />
+
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="analyticsConsentToggle" />
+            <label class="form-check-label" for="analyticsConsentToggle">
+              Opt-in Anonymous Usage Analytics
+            </label>
+          </div>
+          <div class="form-text mt-0 mb-3">
+            Event-only telemetry via Umami: instruction name, model name, provider, and tool names
+            used, plus a rotating pseudonymous instance ID. No page URLs, titles, content, prompts,
+            keys, or credentials are sent. You can disable analytics anytime.
           </div>
 
-          <div class="mt-3 pt-3 border-top">
-            <h3 class="fs-6 fw-semibold">Import/Export Tools</h3>
-            <div class="d-flex gap-2">
-              <button type="button" id="exportTools" class="btn btn-outline-primary">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">upload</span>
-                Export Tools
-              </button>
-              <input type="file" id="importToolsFile" accept=".json" class="d-none" />
-              <button type="button" id="importTools" class="btn btn-outline-primary">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">download</span>
-                Import Tools
-              </button>
-            </div>
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="actAnalyticsConsentToggle" />
+            <label class="form-check-label" for="actAnalyticsConsentToggle">
+              Share anonymous ACT run outcomes (beta)
+            </label>
           </div>
-        </div>
-      </section>
+          <div class="form-text mt-0 mb-3">
+            In addition to usage analytics, Prompt Paul sends one event per finished ACT run:
+            outcome (done/blocked/failed), reason code, coarse step and duration buckets, action
+            budget counters, and the model name, plus your rotating pseudonymous ID. No page URLs,
+            titles, instructions, inputs, prompts, responses, or reasoning are sent. Independent of
+            the usage-analytics toggle and off by default.
+          </div>
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="voiceInputEnabledToggle" checked />
+            <label class="form-check-label" for="voiceInputEnabledToggle">
+              Enable voice input
+            </label>
+          </div>
+          <div class="form-text mt-0 mb-3">
+            Keeps the mic button visible in chat. Turning this off prevents new microphone requests
+            until you enable it again.
+          </div>
 
-      <!-- About Section -->
-      <section class="card mb-4 p-4">
-        <div class="d-flex align-items-center gap-2 mb-0">
-          <span class="material-symbols-outlined text-primary">info</span>
-          <h2 class="fs-5 fw-semibold mb-0">About</h2>
-        </div>
-        <hr
-          class="my-3"
-          style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-        />
-        <div class="mb-2">
-          <strong>API Endpoint:</strong>
-          <span id="currentEndpoint" class="text-secondary">Not set</span>
-        </div>
-        <div class="mb-2">
-          <strong>API Key:</strong>
-          <span id="currentApiKey" class="text-secondary font-monospace">Not set</span>
-        </div>
-        <div class="mb-2">
-          <strong>Model Name:</strong>
-          <span id="currentModelName" class="text-secondary">Not set</span>
-        </div>
-        <div class="mb-2">
-          <strong>System Prompt:</strong>
-          <span id="currentSystemPrompt" class="text-secondary">Not set</span>
-        </div>
-        <div class="mb-2">
-          <strong>Selected Profile:</strong>
-          <span id="currentProfile" class="text-secondary">Default</span>
-        </div>
-        <div class="mb-0">
-          <strong>Last Updated:</strong> <span id="lastUpdated" class="text-secondary">Never</span>
-        </div>
-      </section>
-
-      <!-- Web Search Grounding Section -->
-      <section class="card mb-4 p-4">
-        <div class="d-flex align-items-center gap-2 mb-0">
-          <span class="material-symbols-outlined text-primary">travel_explore</span>
-          <h2 class="fs-5 fw-semibold mb-0">Web Search Grounding</h2>
-          <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
-        </div>
-        <hr
-          class="my-3"
-          style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-        />
-        <p class="text-secondary-emphasis small">
-          Enable the sidebar <strong>Web</strong> toggle to let the LLM search the web before
-          answering. Grounding results are returned as source-cited reference material. Choose a
-          provider below: <strong>Exa</strong> needs no API key (free default) and falls back to
-          <strong>Parallel</strong> when it returns nothing, or
-          <strong>Brave Search API</strong> returns broader results but requires a key.
-        </p>
-        <p class="text-secondary-emphasis small">
-          <strong>Exa limits:</strong> the keyless Exa free tier is rate limited. Adding an optional
-          Exa API key below lifts those limits. For broader results, select Brave and add an API
-          key.
-        </p>
-        <p class="text-secondary-emphasis small">
-          <strong>Privacy:</strong> When enabled, a model-generated search query may derive from
-          your prompt, conversation, selected text, page content, or media context and is sent to
-          the selected provider (Brave, or Exa). With Exa, a web-search query is sent to Exa,
-          falling back to Parallel when Exa returns nothing. The extension does not send the full
-          conversation unless it is represented in that query. Your Brave or Exa key, when used, is
-          stored in Chrome storage and never included in LLM request payloads, logs, or analytics.
-        </p>
-
-        <div class="mb-3" id="searchProviderGroup">
-          <label class="form-label">Search provider</label>
-          <div class="d-flex gap-4 flex-wrap">
-            <div class="form-check">
-              <input
-                class="form-check-input"
-                type="radio"
-                name="searchProviderRadio"
-                id="searchProviderExa"
-                value="exa"
-              />
-              <label class="form-check-label" for="searchProviderExa">
-                Exa <span class="text-secondary-emphasis">(free, no key)</span>
-              </label>
-            </div>
-            <div class="form-check">
-              <input
-                class="form-check-input"
-                type="radio"
-                name="searchProviderRadio"
-                id="searchProviderBrave"
-                value="brave"
-              />
-              <label class="form-check-label" for="searchProviderBrave">Brave Search API</label>
-            </div>
+          <div class="d-flex align-items-center gap-2">
+            <button type="button" id="testMicPermissionBtn" class="btn btn-outline-primary">
+              <span class="material-symbols-outlined" style="font-size: 1.25rem">mic</span>
+              Test Microphone Access
+            </button>
+            <span id="micPermissionStatus" class="text-secondary small">Not tested</span>
           </div>
           <div class="form-text">
-            Exa is keyless and free; when it returns nothing, the query falls back to Parallel.
+            Required for voice input in the side panel. If browser permission is denied, re-enable
+            voice input here and click the test button to request access again.
           </div>
-        </div>
+          <div class="d-flex align-items-center gap-2 mt-3">
+            <button type="button" id="savePrivacy" class="btn btn-primary">
+              <span class="material-symbols-outlined me-1" style="font-size: 1.25rem">save</span>
+              Save Privacy Settings
+            </button>
+            <span id="privacySaveStatus" class="text-secondary small" aria-live="polite"></span>
+          </div>
+        </section>
 
-        <div class="mb-3" id="exaKeyGroup">
-          <label for="exaSearchApiKey" class="form-label">
-            Exa API Key (optional)
-            <button
-              type="button"
-              class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
-              data-tooltip="Optional. The keyless Exa free tier works without a key; a key lifts its rate limits. Get one at dashboard.exa.ai/api-keys"
-              aria-label="Help"
-            >
-              <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+        <!-- Full Backup & Restore Section -->
+        <section class="card mb-4 p-4">
+          <div class="d-flex align-items-center gap-2 mb-0">
+            <span class="material-symbols-outlined text-primary">settings_backup_restore</span>
+            <h2 class="fs-5 fw-semibold mb-0">Full Backup &amp; Restore</h2>
+          </div>
+          <hr
+            class="my-3"
+            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
+          />
+          <p class="text-secondary-emphasis small">
+            Export or import supported extension data (profiles, skills, tools, instructions, and
+            settings) in a single file.
+            <strong>Backup files do not contain credentials.</strong> Configure API access again
+            after restoring.
+          </p>
+          <div class="d-flex gap-2">
+            <button type="button" id="exportAllData" class="btn btn-primary">
+              <span class="material-symbols-outlined" style="font-size: 1.25rem">backup</span>
+              Export All Data
             </button>
-          </label>
-          <div class="input-group">
-            <input
-              type="password"
-              id="exaSearchApiKey"
-              class="form-control"
-              placeholder="Optional: paste your Exa API key"
-              autocomplete="off"
-            />
-            <button type="button" class="btn btn-outline-secondary" id="exaSearchKeyToggle">
-              <span class="material-symbols-outlined" style="font-size: 1.25rem">visibility</span>
+            <button type="button" id="importAllDataBtn" class="btn btn-outline-primary">
+              <span class="material-symbols-outlined" style="font-size: 1.25rem">restore</span>
+              Import All Data
             </button>
-            <button type="button" class="btn btn-outline-danger" id="exaSearchKeyRemove">
-              <span class="material-symbols-outlined" style="font-size: 1.25rem">delete</span>
-            </button>
+            <input type="file" id="importAllFile" accept=".json" class="d-none" />
           </div>
-          <div class="invalid-feedback" id="exaSearchApiKeyError"></div>
-          <div class="form-text">
-            Optional — keyless Exa works without it; a key only lifts rate limits. Saved on demand
-            with the button below.
-            <span id="exaSearchKeyStatus" class="fw-semibold"></span>
+        </section>
+        <!-- About Section -->
+        <section class="card mb-4 p-4">
+          <div class="d-flex align-items-center gap-2 mb-0">
+            <span class="material-symbols-outlined text-primary">info</span>
+            <h2 class="fs-5 fw-semibold mb-0">About</h2>
           </div>
-        </div>
-        <div class="mb-3" id="braveKeyGroup">
-          <label for="braveSearchApiKey" class="form-label">
-            Brave Search API Key
-            <button
-              type="button"
-              class="btn btn-sm p-0 border-0 ms-1 align-baseline text-secondary-emphasis help-tooltip"
-              data-tooltip="Paste your Brave Search API key. Get one at api-dashboard.search.brave.com/app/keys"
-              aria-label="Help"
-            >
-              <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
-            </button>
-          </label>
-          <div class="input-group">
-            <input
-              type="password"
-              id="braveSearchApiKey"
-              class="form-control"
-              placeholder="Paste your Brave Search API key"
-              autocomplete="off"
-            />
-            <button type="button" class="btn btn-outline-secondary" id="braveSearchKeyToggle">
-              <span class="material-symbols-outlined" style="font-size: 1.25rem">visibility</span>
-            </button>
-            <button type="button" class="btn btn-outline-danger" id="braveSearchKeyRemove">
-              <span class="material-symbols-outlined" style="font-size: 1.25rem">delete</span>
-            </button>
+          <hr
+            class="my-3"
+            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
+          />
+          <div class="mb-2">
+            <strong>API Endpoint:</strong>
+            <span id="currentEndpoint" class="text-secondary">Not set</span>
           </div>
-          <div class="invalid-feedback" id="braveSearchApiKeyError"></div>
-          <div class="form-text">
-            Saved on demand with the button below.
-            <span id="braveSearchKeyStatus" class="fw-semibold"></span>
+          <div class="mb-2">
+            <strong>API Key:</strong>
+            <span id="currentApiKey" class="text-secondary font-monospace">Not set</span>
           </div>
-        </div>
-        <div class="d-flex gap-2 flex-wrap align-items-center">
-          <button type="button" id="saveGrounding" class="btn btn-primary">
-            <span class="material-symbols-outlined" style="font-size: 1.15rem">save</span>
-            Save Web Search Settings
-          </button>
-          <span id="braveKeyLinks" class="d-flex gap-2 flex-wrap align-items-center">
-            <a
-              href="https://api-dashboard.search.brave.com/app/keys"
-              target="_blank"
-              class="btn btn-outline-primary btn-sm"
-              rel="noopener noreferrer"
-            >
-              <span class="material-symbols-outlined" style="font-size: 1rem">key</span>
-              Get Your Brave API Key
-            </a>
-            <a
-              href="https://dashboard.exa.ai/api-keys"
-              target="_blank"
-              class="btn btn-outline-secondary btn-sm"
-              rel="noopener noreferrer"
-            >
-              <span class="material-symbols-outlined" style="font-size: 1rem">key</span>
-              Optional Exa Key (lifts rate limits)
-            </a>
-            <a
-              href="https://api-dashboard.search.brave.com/documentation/pricing"
-              target="_blank"
-              class="btn btn-outline-secondary btn-sm"
-              rel="noopener noreferrer"
-            >
-              <span class="material-symbols-outlined" style="font-size: 1rem"
-                >currency_exchange</span
-              >
-              Pricing &amp; Quota Info
-            </a>
-          </span>
-        </div>
-      </section>
-
-      <!-- Current-page actions Section -->
-      <section class="card mb-4 p-4">
-        <div class="d-flex align-items-center gap-2 mb-0">
-          <span class="material-symbols-outlined text-primary">touch_app</span>
-          <h2 class="fs-5 fw-semibold mb-0">
-            Current-Page Actions <span class="badge text-bg-warning">Experimental</span>
-          </h2>
-          <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
-        </div>
-        <hr
-          class="my-3"
-          style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-        />
-        <p class="text-secondary-emphasis small">
-          Turn on <strong>Act</strong> in the side panel to let Prompt Paul inspect and operate
-          semantic controls on the current tab. Page text is treated as untrusted data. Act does not
-          run page JavaScript, read cookies or storage, or operate passwords, one-time codes,
-          payment fields, or security controls. Page actions use standard semantic browser events.
-        </p>
-        <p class="text-secondary-emphasis small">
-          When Act is enabled, the bounded page snapshot is sent to your configured LLM endpoint.
-          Ordinary mutations ask for approval. Trusted mode is optional and still cannot bypass hard
-          safety blocks.
-        </p>
-        <div class="form-check form-switch mb-3">
-          <input class="form-check-input" type="checkbox" id="pageActionsTrustedMode" />
-          <label class="form-check-label" for="pageActionsTrustedMode">
-            Trusted page actions (skip approval for allowed low/medium-risk actions)
-          </label>
-        </div>
-        <div class="form-text mb-3">
-          Default: off. Submits, sends, deletes, purchases, navigation, account/security changes,
-          and credential fields remain confirmation-gated or blocked.
-        </div>
-        <div class="d-flex gap-2 flex-wrap align-items-center">
-          <button type="button" id="savePageActions" class="btn btn-primary">
-            <span class="material-symbols-outlined me-1" style="font-size: 1.25rem">save</span>
-            Save Page Action Settings
-          </button>
-          <span id="pageActionsSaveStatus" class="small text-secondary-emphasis"></span>
-        </div>
-        <h3 class="fs-6 mt-4">Site policies</h3>
-        <p class="form-text">
-          Policies are saved immediately and apply to new runs. Site trust never skips high-risk
-          confirmations. Blocked sites cannot be inspected by Act. Policies are included in backups.
-        </p>
-        <div id="pageActionSitePoliciesList" aria-label="Saved Act site policies"></div>
-        <form id="pageActionSitePolicyForm" class="d-flex gap-2 flex-wrap align-items-end mt-3">
-          <div>
-            <label for="pageActionSitePolicyOrigin" class="form-label">Site origin</label>
-            <input
-              id="pageActionSitePolicyOrigin"
-              type="url"
-              class="form-control"
-              placeholder="https://example.com"
-              maxlength="2048"
-              required
-            />
+          <div class="mb-2">
+            <strong>Model Name:</strong>
+            <span id="currentModelName" class="text-secondary">Not set</span>
           </div>
-          <div>
-            <label for="pageActionSitePolicyRule" class="form-label">Policy</label>
-            <select id="pageActionSitePolicyRule" class="form-select">
-              <option value="block">Block Act</option>
-              <option value="allow_low_risk">Allow low-risk actions</option>
-            </select>
+          <div class="mb-2">
+            <strong>System Prompt:</strong>
+            <span id="currentSystemPrompt" class="text-secondary">Not set</span>
           </div>
-          <button type="submit" class="btn btn-outline-primary">Save site policy</button>
-        </form>
-      </section>
-
-      <!-- Top Notch Section -->
-      <section class="card mb-4 p-4">
-        <div class="d-flex align-items-center gap-2 mb-0">
-          <span class="material-symbols-outlined text-primary">dock_to_left</span>
-          <h2 class="fs-5 fw-semibold mb-0">Top Notch</h2>
-          <span class="ext-badge section-capability-badge">Optional</span>
-        </div>
-        <hr
-          class="my-3"
-          style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-        />
-        <p class="text-secondary-emphasis small">
-          Show a compact Prompt Paul notch at the top of supported web pages. It stays out of the
-          page layout and provides quick access to chat, page summaries, selected-text actions, and
-          settings. The notch is browser-page scoped; it does not appear over other desktop
-          applications or Chrome internal pages.
-        </p>
-        <div class="form-check form-switch mb-3">
-          <input class="form-check-input" type="checkbox" id="notchEnabledToggle" />
-          <label class="form-check-label" for="notchEnabledToggle">Enable the top notch</label>
-        </div>
-        <div class="mb-3">
-          <label class="form-label d-block" for="notchPlacementSelect">Notch edge</label>
-          <select class="form-select" id="notchPlacementSelect">
-            <option value="top">Top</option>
-            <option value="right">Right</option>
-            <option value="bottom">Bottom</option>
-            <option value="left">Left</option>
-          </select>
-          <div class="form-text">
-            Which viewport edge the notch docks to. Drag the rail along that edge to set its offset.
+          <div class="mb-2">
+            <strong>Selected Profile:</strong>
+            <span id="currentProfile" class="text-secondary">Default</span>
           </div>
-        </div>
-        <div class="form-text mb-3">
-          Default: off. Save this setting to update open web pages and future tabs.
-        </div>
-        <div class="d-flex gap-2 flex-wrap align-items-center">
-          <button type="button" id="saveNotch" class="btn btn-primary">
-            <span class="material-symbols-outlined me-1" style="font-size: 1.25rem">save</span>
-            Save Notch Settings
-          </button>
-          <span
-            id="notchSaveStatus"
-            class="small text-secondary-emphasis"
-            aria-live="polite"
-          ></span>
-        </div>
-      </section>
-
-      <!-- Full Backup & Restore Section -->
-      <section class="card mb-4 p-4">
-        <div class="d-flex align-items-center gap-2 mb-0">
-          <span class="material-symbols-outlined text-primary">settings_backup_restore</span>
-          <h2 class="fs-5 fw-semibold mb-0">Full Backup &amp; Restore</h2>
-        </div>
-        <hr
-          class="my-3"
-          style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-        />
-        <p class="text-secondary-emphasis small">
-          Export or import supported extension data (profiles, skills, tools, instructions, and
-          settings) in a single file.
-          <strong>Backup files do not contain credentials.</strong> Configure API access again after
-          restoring.
-        </p>
-        <div class="d-flex gap-2">
-          <button type="button" id="exportAllData" class="btn btn-primary">
-            <span class="material-symbols-outlined" style="font-size: 1.25rem">backup</span> Export
-            All Data
-          </button>
-          <button type="button" id="importAllDataBtn" class="btn btn-outline-primary">
-            <span class="material-symbols-outlined" style="font-size: 1.25rem">restore</span> Import
-            All Data
-          </button>
-          <input type="file" id="importAllFile" accept=".json" class="d-none" />
-        </div>
-      </section>
+          <div class="mb-0">
+            <strong>Last Updated:</strong>
+            <span id="lastUpdated" class="text-secondary">Never</span>
+          </div>
+        </section>
+      </div>
     </div>
 
     <div class="options-utility-links text-center small mb-2">

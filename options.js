@@ -32,6 +32,7 @@ import { getHermesEndpoint, resolvePreferredProfile } from './src/utils/profileR
 import {
   applyCredentialMask,
   createDirtyTracker,
+  initOptionsTabs,
   initUnsavedGuard,
   announceDirtyChange,
   resolveCredentialValue,
@@ -1142,6 +1143,7 @@ function applySetupDeepLink() {
 
 // Add event listeners
 document.addEventListener('DOMContentLoaded', () => {
+  initOptionsTabs();
   loadOptions(); // This will now also populate profiles and set up listener
 
   // Chat-led setup status (Get Started banner)

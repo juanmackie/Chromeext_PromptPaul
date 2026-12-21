@@ -106,7 +106,8 @@ with each capability-sized move.
 
 ### Options Layer
 
-- `src/options/OptionsUI.js` setup status, dirty tracking, unsaved-changes guard, and credential masking helpers
+- `src/options/OptionsUI.js` setup status, dirty tracking, unsaved-changes guard, credential masking, and accessible Options tab navigation with URL hash deep-linking helpers
+- `options.html` groups its setting cards into four tabs (Connection, Act & Safety, Prompts & Skills, Data & Privacy) with `role="tablist"`/`role="tab"`/`role="tabpanel"`; inactive panels are `hidden` and `#<id>` hashes activate the owning tab
 - `src/options/OptionsPageActions.js` renders the bounded site-policy list; explicit add/block/remove controls save through the authenticated background bridge and refresh on storage changes
 - The Top Notch section persists `notchEnabled` with an explicit save and participates in the combined unsaved-changes guard
 

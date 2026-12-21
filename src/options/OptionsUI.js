@@ -389,3 +389,207 @@ export function endpointHost(endpoint) {
     return endpoint;
   }
 }
+
+/**
+ * Normalizes a URL hash into a bare element id.
+ * @param {string} hash - Hash such as '#connection' or 'connection'.
+ * @returns {string} Decoded id without the leading '#'.
+ */
+function normalizeHashId(hash) {
+  const raw = String(hash || '');
+  const withoutHash = raw.startsWith('#') ? raw.slice(1) : raw;
+  try {
+    return decodeURIComponent(withoutHash).trim();
+  } catch {
+    return withoutHash.trim();
+  }
+}
+
+/**
+ * Returns the tabpanel a tab controls, or null.
+ * @param {Object} tab - Tab element.
+ * @param {Array} panels - Tab panel elements.
+ * @returns {Object|null} Controlled panel.
+ */
+function tabControlsPanel(tab, panels) {
+  if (!tab || typeof tab.getAttribute !== 'function') return null;
+  const controlsId = tab.getAttribute('aria-controls');
+  if (!controlsId) return null;
+  return panels.find((panel) => panel && panel.id === controlsId) || null;
+}
+
+/**
+ * Resolves which tab owns a URL hash. Matches a tab id, a panel id, or any
+ * element id nested inside a tab panel.
+ * @param {string} hash - URL hash (with or without '#').
+ * @param {Object} [options] - Resolution inputs.
+ * @param {Array} [options.tabs] - Tab elements.
+ * @param {Array} [options.panels] - Tab panel elements.
+ * @param {Function} [options.getElementById] - Element lookup for nested ids.
+ * @returns {Object|null} The owning tab, or null when the hash matches no tab.
+ */
+export function resolveTabForHash(hash, options = {}) {
+  const id = normalizeHashId(hash);
+  if (!id) return null;
+  const tabs = Array.isArray(options.tabs) ? options.tabs : [];
+  const panels = Array.isArray(options.panels) ? options.panels : [];
+  const directTab = tabs.find(
+    (tab) =>
+      tab &&
+      (tab.id === id ||
+        (typeof tab.getAttribute === 'function' && tab.getAttribute('aria-controls') === id))
+  );
+  if (directTab) return directTab;
+  const directPanel = panels.find((panel) => panel && panel.id === id);
+  if (directPanel) {
+    return tabs.find((tab) => tabControlsPanel(tab, panels) === directPanel) || null;
+  }
+  if (typeof options.getElementById === 'function') {
+    const target = options.getElementById(id);
+    if (target) {
+      const panel = panels.find(
+        (candidate) =>
+          candidate &&
+          (candidate === target ||
+            (typeof candidate.contains === 'function' && candidate.contains(target)))
+      );
+      if (panel) return tabs.find((tab) => tabControlsPanel(tab, panels) === panel) || null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Wires up the Options tab bar: click and keyboard switching, ARIA state,
+ * hidden inactive panels, and hash deep-linking.
+ * @param {Object} [options] - DOM inputs, overridable for tests.
+ * @param {Object} [options.document] - Document-like lookup object.
+ * @param {Object} [options.window] - Window-like event/location source.
+ * @param {Array} [options.tabs] - Explicit tab elements.
+ * @param {Array} [options.panels] - Explicit tab panel elements.
+ * @param {Function} [options.getHash] - Returns the current URL hash.
+ * @param {Function} [options.getElementById] - Lookup for nested element ids.
+ * @returns {Object} Controller API.
+ */
+export function initOptionsTabs(options = {}) {
+  const doc = options.document || (typeof document !== 'undefined' ? document : null);
+  const win = options.window || (typeof window !== 'undefined' ? window : null);
+  const queryAll = (selector) =>
+    doc && typeof doc.querySelectorAll === 'function'
+      ? Array.from(doc.querySelectorAll(selector))
+      : [];
+  const tabs = Array.isArray(options.tabs) ? options.tabs : queryAll('[role="tab"]');
+  const panels = Array.isArray(options.panels) ? options.panels : queryAll('[role="tabpanel"]');
+  if (tabs.length === 0) {
+    return {
+      activate: () => false,
+      applyHash: () => false,
+      getActiveTab: () => null,
+      destroy: () => {},
+    };
+  }
+  const getHash =
+    typeof options.getHash === 'function'
+      ? options.getHash
+      : () => (win && win.location ? String(win.location.hash || '') : '');
+  const lookupById =
+    typeof options.getElementById === 'function'
+      ? options.getElementById
+      : doc && typeof doc.getElementById === 'function'
+        ? (id) => doc.getElementById(id)
+        : undefined;
+
+  let activeTab = null;
+
+  function activate(tab, { focus = false } = {}) {
+    if (!tab || !tabs.includes(tab)) return false;
+    const controlledPanel = tabControlsPanel(tab, panels);
+    const controlledId = controlledPanel
+      ? controlledPanel.id
+      : typeof tab.getAttribute === 'function'
+        ? tab.getAttribute('aria-controls')
+        : null;
+    for (const item of tabs) {
+      const selected = item === tab;
+      if (item && typeof item.setAttribute === 'function') {
+        item.setAttribute('aria-selected', selected ? 'true' : 'false');
+        item.setAttribute('tabindex', selected ? '0' : '-1');
+      }
+    }
+    for (const panel of panels) {
+      if (panel) panel.hidden = panel.id !== controlledId;
+    }
+    activeTab = tab;
+    if (focus && typeof tab.focus === 'function') tab.focus();
+    return true;
+  }
+
+  function applyHash(hash, { smooth = true } = {}) {
+    const tab = resolveTabForHash(hash, {
+      tabs,
+      panels,
+      getElementById: lookupById,
+    });
+    if (!tab) return false;
+    activate(tab);
+    const id = normalizeHashId(hash);
+    const target = id && typeof lookupById === 'function' ? lookupById(id) : null;
+    const isTopLevel = target && (tabs.includes(target) || panels.includes(target));
+    if (target && !isTopLevel && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+    }
+    return true;
+  }
+
+  const listeners = [];
+  const addListener = (target, type, listener) => {
+    if (target && typeof target.addEventListener === 'function') {
+      target.addEventListener(type, listener);
+      listeners.push({ target, type, listener });
+    }
+  };
+
+  tabs.forEach((tab, index) => {
+    addListener(tab, 'click', () => activate(tab));
+    addListener(tab, 'keydown', (event) => {
+      const key = event && event.key;
+      let nextIndex = null;
+      if (key === 'ArrowLeft') nextIndex = (index - 1 + tabs.length) % tabs.length;
+      else if (key === 'ArrowRight') nextIndex = (index + 1) % tabs.length;
+      else if (key === 'Home') nextIndex = 0;
+      else if (key === 'End') nextIndex = tabs.length - 1;
+      if (nextIndex === null) return;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      activate(tabs[nextIndex], { focus: true });
+    });
+  });
+
+  addListener(win, 'hashchange', () => {
+    applyHash(getHash(), { smooth: true });
+  });
+
+  if (!applyHash(getHash(), { smooth: false })) {
+    const initial =
+      tabs.find(
+        (tab) =>
+          tab &&
+          typeof tab.getAttribute === 'function' &&
+          tab.getAttribute('aria-selected') === 'true'
+      ) || tabs[0];
+    activate(initial);
+  }
+
+  return {
+    activate,
+    applyHash,
+    getActiveTab: () => activeTab,
+    destroy: () => {
+      for (const { target, type, listener } of listeners) {
+        if (target && typeof target.removeEventListener === 'function') {
+          target.removeEventListener(type, listener);
+        }
+      }
+      listeners.length = 0;
+    },
+  };
+}

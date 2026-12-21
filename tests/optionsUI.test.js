@@ -13,6 +13,8 @@ import {
   resolveProfileCredentialValue,
   runErrorAwareSave,
   renderSetupStatus,
+  resolveTabForHash,
+  initOptionsTabs,
 } from '../src/options/OptionsUI.js';
 
 function makeInput(value = '') {
@@ -229,5 +231,226 @@ describe('connection status rendering', () => {
     };
     renderSetupStatus(makeTextEl(), null, { connected: true, provider: 'api' }, hiddenAction);
     expect(hiddenAction.classList.add).toHaveBeenCalledWith('d-none');
+  });
+});
+
+function makeFakeElement({ id, attributes = {}, children = [] }) {
+  const attrs = { ...attributes };
+  const listeners = new Map();
+  const element = {
+    id,
+    hidden: false,
+    focused: false,
+    scrollCalls: [],
+    children,
+    getAttribute: (name) => (name in attrs ? attrs[name] : null),
+    setAttribute: (name, value) => {
+      attrs[name] = String(value);
+    },
+    addEventListener: (type, listener) => {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(listener);
+    },
+    removeEventListener: (type, listener) => {
+      listeners.set(
+        type,
+        (listeners.get(type) || []).filter((item) => item !== listener)
+      );
+    },
+    dispatch: (type, event = {}) => {
+      for (const listener of [...(listeners.get(type) || [])]) {
+        listener({ type, preventDefault: vi.fn(), ...event });
+      }
+    },
+    focus: () => {
+      element.focused = true;
+    },
+    contains: (target) => {
+      if (target === element) return true;
+      return children.some(
+        (child) =>
+          child === target || (typeof child.contains === 'function' && child.contains(target))
+      );
+    },
+    scrollIntoView: (options) => {
+      element.scrollCalls.push(options);
+    },
+  };
+  return element;
+}
+
+function makeTabsFixture(hash = '') {
+  const sections = {
+    connectionSection: makeFakeElement({ id: 'connection' }),
+    endpoint: makeFakeElement({ id: 'llmEndpoint' }),
+    skillsCollapse: makeFakeElement({ id: 'skillsCollapse' }),
+    toolsTable: makeFakeElement({ id: 'toolsTable' }),
+    privacyStatus: makeFakeElement({ id: 'privacySaveStatus' }),
+  };
+  const tabs = [
+    makeFakeElement({
+      id: 'tab-connection',
+      attributes: { 'aria-controls': 'panel-connection', 'aria-selected': 'true', tabindex: '0' },
+    }),
+    makeFakeElement({
+      id: 'tab-act',
+      attributes: { 'aria-controls': 'panel-act', 'aria-selected': 'false', tabindex: '-1' },
+    }),
+    makeFakeElement({
+      id: 'tab-prompts',
+      attributes: { 'aria-controls': 'panel-prompts', 'aria-selected': 'false', tabindex: '-1' },
+    }),
+    makeFakeElement({
+      id: 'tab-data',
+      attributes: { 'aria-controls': 'panel-data', 'aria-selected': 'false', tabindex: '-1' },
+    }),
+  ];
+  const panels = [
+    makeFakeElement({
+      id: 'panel-connection',
+      children: [sections.connectionSection, sections.endpoint],
+    }),
+    makeFakeElement({ id: 'panel-act', children: [] }),
+    makeFakeElement({
+      id: 'panel-prompts',
+      children: [sections.skillsCollapse, sections.toolsTable],
+    }),
+    makeFakeElement({ id: 'panel-data', children: [sections.privacyStatus] }),
+  ];
+  const byId = new Map(
+    [...tabs, ...panels, ...Object.values(sections)].map((element) => [element.id, element])
+  );
+  const fakeDocument = {
+    querySelectorAll: (selector) => {
+      if (selector === '[role="tab"]') return tabs;
+      if (selector === '[role="tabpanel"]') return panels;
+      return [];
+    },
+    getElementById: (id) => byId.get(id) || null,
+  };
+  const windowListeners = new Map();
+  const fakeWindow = {
+    location: { hash },
+    addEventListener: (type, listener) => {
+      if (!windowListeners.has(type)) windowListeners.set(type, []);
+      windowListeners.get(type).push(listener);
+    },
+    removeEventListener: (type, listener) => {
+      windowListeners.set(
+        type,
+        (windowListeners.get(type) || []).filter((item) => item !== listener)
+      );
+    },
+    setHash: (nextHash) => {
+      fakeWindow.location.hash = nextHash;
+      for (const listener of [...(windowListeners.get('hashchange') || [])]) {
+        listener({ type: 'hashchange' });
+      }
+    },
+  };
+  return {
+    tabs,
+    panels,
+    sections,
+    document: fakeDocument,
+    window: fakeWindow,
+  };
+}
+
+describe('options tabs', () => {
+  it('switches panels on click and keeps ARIA state in sync', () => {
+    const fixture = makeTabsFixture();
+    const controller = initOptionsTabs(fixture);
+
+    expect(controller.getActiveTab()).toBe(fixture.tabs[0]);
+    expect(fixture.tabs[0].getAttribute('aria-selected')).toBe('true');
+    expect(fixture.tabs[0].getAttribute('tabindex')).toBe('0');
+    expect(fixture.tabs[1].getAttribute('aria-selected')).toBe('false');
+    expect(fixture.tabs[1].getAttribute('tabindex')).toBe('-1');
+    expect(fixture.panels.map((panel) => panel.hidden)).toEqual([false, true, true, true]);
+
+    fixture.tabs[2].dispatch('click');
+    expect(controller.getActiveTab()).toBe(fixture.tabs[2]);
+    expect(fixture.tabs[2].getAttribute('aria-selected')).toBe('true');
+    expect(fixture.tabs[2].getAttribute('tabindex')).toBe('0');
+    expect(fixture.tabs[0].getAttribute('aria-selected')).toBe('false');
+    expect(fixture.tabs[0].getAttribute('tabindex')).toBe('-1');
+    expect(fixture.panels.map((panel) => panel.hidden)).toEqual([true, true, false, true]);
+    controller.destroy();
+  });
+
+  it('moves between tabs with ArrowLeft, ArrowRight, Home and End', () => {
+    const fixture = makeTabsFixture();
+    const controller = initOptionsTabs(fixture);
+
+    const right = { key: 'ArrowRight', preventDefault: vi.fn() };
+    fixture.tabs[0].dispatch('keydown', right);
+    expect(right.preventDefault).toHaveBeenCalledOnce();
+    expect(controller.getActiveTab()).toBe(fixture.tabs[1]);
+    expect(fixture.tabs[1].focused).toBe(true);
+
+    fixture.tabs[1].dispatch('keydown', { key: 'End' });
+    expect(controller.getActiveTab()).toBe(fixture.tabs[3]);
+
+    fixture.tabs[3].dispatch('keydown', { key: 'ArrowRight' });
+    expect(controller.getActiveTab()).toBe(fixture.tabs[0]);
+
+    fixture.tabs[0].dispatch('keydown', { key: 'ArrowLeft' });
+    expect(controller.getActiveTab()).toBe(fixture.tabs[3]);
+
+    fixture.tabs[3].dispatch('keydown', { key: 'Home' });
+    expect(controller.getActiveTab()).toBe(fixture.tabs[0]);
+
+    const ignored = { key: 'KeyA', preventDefault: vi.fn() };
+    fixture.tabs[0].dispatch('keydown', ignored);
+    expect(ignored.preventDefault).not.toHaveBeenCalled();
+    expect(controller.getActiveTab()).toBe(fixture.tabs[0]);
+    controller.destroy();
+  });
+
+  it('deep-links #connection and nested section hashes to the owning tab', () => {
+    const fixture = makeTabsFixture('#connection');
+    const controller = initOptionsTabs(fixture);
+
+    expect(controller.getActiveTab()).toBe(fixture.tabs[0]);
+    expect(fixture.panels.map((panel) => panel.hidden)).toEqual([false, true, true, true]);
+    expect(fixture.sections.connectionSection.scrollCalls).toEqual([
+      { behavior: 'auto', block: 'start' },
+    ]);
+
+    fixture.window.setHash('#skillsCollapse');
+    expect(controller.getActiveTab()).toBe(fixture.tabs[2]);
+    expect(fixture.panels.map((panel) => panel.hidden)).toEqual([true, true, false, true]);
+    expect(fixture.sections.skillsCollapse.scrollCalls).toEqual([
+      { behavior: 'smooth', block: 'start' },
+    ]);
+
+    fixture.window.setHash('#privacySaveStatus');
+    expect(controller.getActiveTab()).toBe(fixture.tabs[3]);
+    expect(fixture.sections.privacyStatus.scrollCalls).toHaveLength(1);
+
+    fixture.window.setHash('#panel-act');
+    expect(controller.getActiveTab()).toBe(fixture.tabs[1]);
+    expect(fixture.panels.map((panel) => panel.hidden)).toEqual([true, false, true, true]);
+    expect(fixture.sections.privacyStatus.scrollCalls).toHaveLength(1);
+
+    fixture.window.setHash('#missing');
+    expect(controller.getActiveTab()).toBe(fixture.tabs[1]);
+    controller.destroy();
+  });
+
+  it('resolves tab ids, panel ids and unknown hashes', () => {
+    const fixture = makeTabsFixture();
+    const lookup = (id) =>
+      [...fixture.tabs, ...fixture.panels, ...Object.values(fixture.sections)].find(
+        (element) => element.id === id
+      ) || null;
+    const options = { tabs: fixture.tabs, panels: fixture.panels, getElementById: lookup };
+
+    expect(resolveTabForHash('', options)).toBeNull();
+    expect(resolveTabForHash('#tab-data', options)).toBe(fixture.tabs[3]);
+    expect(resolveTabForHash('#panel-prompts', options)).toBe(fixture.tabs[2]);
+    expect(resolveTabForHash('#toolsTable', options)).toBe(fixture.tabs[2]);
+    expect(resolveTabForHash('#missing', options)).toBeNull();
   });
 });

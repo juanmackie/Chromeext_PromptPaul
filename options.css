@@ -1634,3 +1634,66 @@ footer a:hover {
   color: var(--ext-primary);
   text-decoration: underline;
 }
+
+/* Options tab navigation */
+.ext-tablist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 1rem;
+  padding: 0.3rem;
+  background: var(--ext-card);
+  border: 1px solid var(--ext-border);
+  border-radius: var(--ext-radius-interactive);
+  box-shadow: var(--ext-shadow-sm);
+}
+
+.ext-tab {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 2.5rem;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid transparent;
+  border-radius: var(--ext-radius-interactive);
+  background: transparent;
+  color: var(--ext-muted-foreground);
+  font-family: var(--ext-font-family);
+  font-size: var(--ext-font-size-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: var(--ext-transition-fast);
+}
+
+.ext-tab .material-symbols-outlined {
+  font-size: 1.2rem;
+}
+
+.ext-tab:hover {
+  color: var(--ext-primary);
+  background: var(--ext-muted);
+}
+
+.ext-tab[aria-selected='true'] {
+  color: var(--ext-primary-foreground);
+  background: var(--ext-primary);
+  border-color: var(--ext-primary);
+  box-shadow: var(--ext-shadow-sm);
+}
+
+.ext-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--ext-focus-ring);
+}
+
+.ext-tabpanel[hidden] {
+  display: none;
+}
+
+@media (max-width: 575.98px) {
+  .ext-tab {
+    flex: 1 1 45%;
+  }
+}
