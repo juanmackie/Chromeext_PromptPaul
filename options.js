@@ -17,6 +17,7 @@ import { setupPageActionSitePolicies } from './src/options/OptionsPageActions.js
 import { setupSkillHandlers } from './src/options/OptionsSkills.js';
 import { setupInstructionHandlers as setupOptionsInstructionHandlers } from './src/options/OptionsInstructions.js';
 import { setupToolHandlers as setupOptionsToolHandlers } from './src/options/OptionsTools.js';
+import { setupMemoryHandlers } from './src/options/OptionsMemory.js';
 import { MAX_IMPORT_FILE_BYTES, MAX_IMPORTED_RECORDS } from './src/options/OptionsLimits.js';
 import { prepareProfileWrite } from './src/options/OptionsProfiles.js';
 import {
@@ -1719,6 +1720,10 @@ document.addEventListener('DOMContentLoaded', () => {
   setupGroundingHandlers(); // Brave web search key
   setupPageActionHandlers();
   setupNotchHandlers();
+  setupMemoryHandlers({
+    container: document.getElementById('memoryManager'),
+    loadingManager,
+  });
 
   // Add event listener for the Revert button
   const revertButton = document.getElementById('revertDefaultsButton');

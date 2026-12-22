@@ -4,6 +4,7 @@
  */
 
 import { normalizePageActionSitePolicies } from './pageActionSitePolicies.js';
+import { normalizeMemoryEntriesForBackup } from './memoryEntries.js';
 
 const MAX_TOOL_NAME_LENGTH = 64;
 const MAX_TOOL_DESCRIPTION_LENGTH = 1024;
@@ -81,6 +82,8 @@ export const BACKUP_LOCAL_KEYS = Object.freeze([
   'notchPlacement',
   'pinnedQuickActions',
   'customSiteSuggestions',
+  'memoryEntries',
+  'memoryEnabled',
 ]);
 
 export const BACKUP_SYNC_KEYS = Object.freeze(['darkTheme', 'themePreference']);
@@ -381,6 +384,10 @@ function normalizeStorageArea(area, allowedKeys, areaName) {
       const pins = normalizePinArray(value, key);
       if (!pins.valid) return pins;
       result[key] = pins.value;
+    } else if (key === 'memoryEntries') {
+      const entries = normalizeMemoryEntriesForBackup(value);
+      if (!entries.valid) return entries;
+      result[key] = entries.value;
     } else if (
       [
         'analyticsConsent',
@@ -392,6 +399,7 @@ function normalizeStorageArea(area, allowedKeys, areaName) {
         'pageActionsTrustedMode',
         'pageActionsPreciseInput',
         'pageActionsMultiTabEnabled',
+        'memoryEnabled',
         'darkTheme',
       ].includes(key)
     ) {

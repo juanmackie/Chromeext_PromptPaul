@@ -6,7 +6,7 @@
  * @module MemoryTool
  */
 
-import { MEMORY_CAPS, validateMemoryText } from './MemoryLimits.js';
+import { MEMORY_CAPS, validateMemoryText } from '../utils/memoryEntries.js';
 import { createMemoryStore, getDefaultMemoryStore } from './MemoryStore.js';
 
 const REMEMBER_DESCRIPTION =

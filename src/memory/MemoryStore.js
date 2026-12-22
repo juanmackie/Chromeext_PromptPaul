@@ -15,7 +15,7 @@ import {
   normalizeMemoryTimestamp,
   normalizeStoredMemoryEntries,
   validateMemoryText,
-} from './MemoryLimits.js';
+} from '../utils/memoryEntries.js';
 
 const MEMORY_LOCK_NAME = 'promptPaulMemoryStore';
 

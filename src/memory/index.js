@@ -15,7 +15,7 @@ export {
   normalizeMemoryTimestamp,
   normalizeStoredMemoryEntries,
   validateMemoryText,
-} from './MemoryLimits.js';
+} from '../utils/memoryEntries.js';
 export { createMemoryStore, getDefaultMemoryStore } from './MemoryStore.js';
 export {
   buildMemoryContextEntry,

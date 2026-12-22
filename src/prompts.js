@@ -47,7 +47,7 @@ export function buildAnalyzePrompt(contextLabel) {
 
 /**
  * Context types that can be composed into a final user prompt.
- * @typedef {'none'|'selected_text'|'page_content'|'media'|'previous_response'|'document'} ContextType
+ * @typedef {'none'|'selected_text'|'page_content'|'media'|'previous_response'|'document'|'memory'} ContextType
  */
 
 /**
@@ -68,6 +68,7 @@ function getContextLabel(type) {
     media: 'Attached media',
     previous_response: 'Previous response',
     document: 'Attached document',
+    memory: 'Saved memory',
   };
   return labels[type] || 'Context';
 }

@@ -2,7 +2,7 @@
  * @fileoverview Bounds, sanitization, and validation for user-visible saved
  * memory. Entries are small, explicit, editable facts or preferences; secrets,
  * dumps, and URL-only content are refused instead of stored or truncated.
- * @module MemoryLimits
+ * @module utils/memoryEntries
  */
 
 import { hashString } from '../utils/ids.js';

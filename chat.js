@@ -109,6 +109,7 @@ import { initQuickActionsMenu } from './src/chat/ChatActionMenu.js';
 import { readCurrentPageSelection } from './src/chat/ChatSelection.js';
 import { PanelActionTracker } from './src/chat/PanelActionTracker.js';
 import { shouldReleaseSelectionTabId } from './src/chat/ChatTabOwnership.js';
+import { loadMemoryContextEntry } from './src/memory/index.js';
 import {
   initializeDevDiagnostics,
   installDevErrorHandlers,
@@ -3270,8 +3271,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (composer?.getActCorrection?.()) composer.clearActCorrection();
         const config = await getApiConfigCached();
         setEffectiveProfile(null);
+        const memoryContext = await loadMemoryContextEntry({
+          instruction: getPromptInstruction(promptRequest),
+        });
         const effectiveRequest = buildEffectivePromptRequest({
           promptRequest,
+          activeContexts: memoryContext ? [memoryContext] : [],
           pinnedContexts: composer?.getPinnedContexts?.() || [],
           hasMedia: true,
           modelId: config.modelName,
@@ -3651,11 +3656,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const pageActionsEnabled = await isPageActionsEnabled();
         const procedureRequested = procedureValues != null;
         const effectivePageActions = pageActionsEnabled || procedureRequested;
-        // Merge the base request context with explicit session pins inside one
-        // token budget. The effective request is what retry replays and what
-        // the user-message citation list reads.
+        // Merge the base request context, saved memory, and explicit session
+        // pins inside one token budget. The effective request is what retry
+        // replays and what the user-message citation list reads.
+        const memoryContext = await loadMemoryContextEntry({
+          instruction: getPromptInstruction(promptRequest),
+        });
         const effectiveRequest = buildEffectivePromptRequest({
           promptRequest,
+          activeContexts: memoryContext ? [memoryContext] : [],
           pinnedContexts: composer?.getPinnedContexts?.() || [],
           hasMedia: Boolean(mediaData),
           modelId: effectiveConfig.modelName,

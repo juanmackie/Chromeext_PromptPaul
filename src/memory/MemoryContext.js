@@ -12,7 +12,7 @@ import {
   normalizeMemoryTimestamp,
   normalizeStoredMemoryEntries,
   validateMemoryText,
-} from './MemoryLimits.js';
+} from '../utils/memoryEntries.js';
 import { createMemoryStore, getDefaultMemoryStore } from './MemoryStore.js';
 
 const STOP_WORDS = new Set([
