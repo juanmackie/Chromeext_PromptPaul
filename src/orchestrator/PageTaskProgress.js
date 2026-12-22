@@ -111,6 +111,7 @@ export function buildPageTaskProgressEvent(run) {
     type: 'page_task_progress',
     status: run.status || 'running',
     hasPlanner,
+    ...(pa?.errand === true ? { errand: true } : {}),
     steps,
     currentStep,
     currentAction: pa?.currentActivityAction ? String(pa.currentActivityAction).slice(0, 64) : null,

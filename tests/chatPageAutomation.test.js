@@ -23,7 +23,7 @@ describe('ChatPageAutomation Act permission', () => {
 
   beforeEach(() => {
     sessionState = {};
-    localState = { pageActionsEnabled: true };
+    localState = {};
     requestedStorage = [];
     const makeStorage = (state, area) => ({
       get: (keys, callback) => {
@@ -57,10 +57,27 @@ describe('ChatPageAutomation Act permission', () => {
     delete global.chrome;
   });
 
-  it('uses session storage instead of a local value left by an older version', async () => {
+  it('defaults off until enabled and reads the persisted local value first', async () => {
     expect(await isPageActionsEnabled()).toBe(false);
-    expect(requestedStorage[0]).toMatchObject({ area: 'session', operation: 'get' });
-    expect(requestedStorage).not.toContainEqual(expect.objectContaining({ area: 'local' }));
+    expect(requestedStorage[0]).toMatchObject({ area: 'local', operation: 'get' });
+
+    localState.pageActionsEnabled = true;
+    sessionState.pageActionsEnabled = false;
+    expect(await isPageActionsEnabled()).toBe(true);
+
+    localState.pageActionsEnabled = false;
+    sessionState.pageActionsEnabled = true;
+    expect(await isPageActionsEnabled()).toBe(false);
+  });
+
+  it('honors a legacy session value until the next toggle writes local', async () => {
+    sessionState.pageActionsEnabled = true;
+    expect(await isPageActionsEnabled()).toBe(true);
+
+    await setPageActionsEnabled(true);
+    expect(localState.pageActionsEnabled).toBe(true);
+    expect(sessionState.pageActionsEnabled).toBeUndefined();
+    expect(await isPageActionsEnabled()).toBe(true);
   });
 
   it('reports Act storage failures instead of claiming success', async () => {
@@ -69,15 +86,16 @@ describe('ChatPageAutomation Act permission', () => {
     await expect(setPageActionsEnabled(true)).rejects.toThrow('quota exceeded');
   });
 
-  it('keeps Act enabled across runs until explicitly disabled', async () => {
+  it('keeps Act enabled across runs and browser sessions until explicitly disabled', async () => {
     await setPageActionsEnabled(true);
 
     expect(await isPageActionsEnabled()).toBe(true);
     expect(await isPageActionsEnabled()).toBe(true);
-    expect(sessionState.pageActionsEnabled).toBe(true);
+    expect(localState.pageActionsEnabled).toBe(true);
 
     await setPageActionsEnabled(false);
     expect(await isPageActionsEnabled()).toBe(false);
+    expect(localState.pageActionsEnabled).toBe(false);
   });
 
   it('keeps the sidebar Act shading through the active run', async () => {
@@ -195,6 +213,45 @@ describe('ChatPageAutomation run-card reuse', () => {
       return this.children[0] || null;
     }
   }
+
+  it('renders a clear bounded errand result summary for done, blocked, and failed outcomes', () => {
+    withCardDocument(() => {
+      const cases = [
+        ['done', null, 'Errand result: done.'],
+        ['blocked', 'site_blocked', 'Errand result: blocked — Site policy blocked work.'],
+        ['failed', 'ambiguous', 'Errand result: failed — Completion not verified.'],
+      ];
+      for (const [status, reason, expected] of cases) {
+        const chatArea = new CardElement('main');
+        const card = updatePageTaskProgress(
+          chatArea,
+          {
+            runId: `errand-${status}`,
+            status: 'complete',
+            errand: true,
+            taskComplete: status === 'done',
+            actOutcome: { status, reason },
+            outcome: {
+              status: 'complete',
+              waiting: null,
+              taskComplete: status === 'done',
+              unverified: false,
+              notDelivered: false,
+              verified: status === 'done',
+              declined: false,
+              completedSteps: status === 'done' ? 1 : 0,
+              blockedSteps: 0,
+              remainingSteps: 0,
+            },
+          },
+          `errand-${status}`
+        );
+        const body = card.querySelector('.page-task-progress-outcome-body');
+        const text = (body.children || []).map((child) => String(child.textContent || '')).join('');
+        expect(text).toContain(expected);
+      }
+    });
+  });
 
   it('shows completed and remaining planner work with blocked or skipped steps', () => {
     withCardDocument(() => {

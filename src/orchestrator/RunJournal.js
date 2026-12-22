@@ -122,6 +122,7 @@ export class RunJournal {
     if (event.type === 'page_task_progress') {
       safe.status = String(event.status || 'running').slice(0, 32);
       safe.hasPlanner = Boolean(event.hasPlanner);
+      if (event.errand === true) safe.errand = true;
       safe.taskComplete = Boolean(event.taskComplete);
       if (typeof event.currentStep === 'string') safe.currentStep = event.currentStep.slice(0, 240);
       if (typeof event.currentAction === 'string')
@@ -208,6 +209,7 @@ export class RunJournal {
       pageActions: run.pageActions
         ? {
             enabled: Boolean(run.pageActions.enabled),
+            errand: run.pageActions.errand === true,
             actions: Number(run.pageActions.actions || 0),
             budgets: { ...(run.pageActions.budgets || {}) },
             noteCount: Array.isArray(run.pageActions.notes) ? run.pageActions.notes.length : 0,

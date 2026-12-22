@@ -219,12 +219,21 @@ export class ActExecutionMethods {
   _buildActMissionRecord(run, overrides = {}) {
     const pageActions = run.pageActions;
     const planner = pageActions.planner;
+    const targetTabId =
+      Number(pageActions.targetTabId || (pageActions.errand ? 0 : run.sourceTabId) || 0) || null;
+    // An errand's saved mission binds to its own background tab so an explicit
+    // resume never targets the user's source tab.
+    const sourceTabId =
+      pageActions.errand === true && targetTabId ? targetTabId : Number(run.sourceTabId) || null;
     return {
       runId: run.id,
-      sourceTabId: Number(run.sourceTabId) || null,
-      targetTabId: Number(pageActions.targetTabId || run.sourceTabId) || null,
+      sourceTabId,
+      targetTabId,
       sourceTabOrigin: safeTabOrigin(
-        pageActions.documentUrl || pageActions.snapshot?.url || run.config?.sourceTabOrigin
+        pageActions.documentUrl ||
+          pageActions.snapshot?.url ||
+          (pageActions.errand === true ? pageActions.trustedSourceUrl : '') ||
+          run.config?.sourceTabOrigin
       ),
       profileId: run.config?.profileId,
       provider: run.config?.provider,
@@ -571,7 +580,7 @@ export class ActExecutionMethods {
         },
       };
     }
-    const targetTabId = Number(run.pageActions.targetTabId || run.sourceTabId || 0) || null;
+    const targetTabId = this._currentPageActionTabId(run);
     const siteBlock = await this._pageActionSiteGate(run, targetTabId);
     this._assertPageActionRunActive(run);
     if (siteBlock) return siteBlock;
@@ -906,6 +915,17 @@ export class ActExecutionMethods {
       throw new DOMException('The run was aborted.', 'AbortError');
   }
 
+  /**
+   * Current owned Act target tab. An errand never falls back to the user's
+   * source tab, even after its background work tab is quarantined.
+   */
+  _currentPageActionTabId(run) {
+    const target = Number(run?.pageActions?.targetTabId || 0);
+    if (target > 0) return target;
+    if (run?.pageActions?.errand === true) return null;
+    return Number(run?.sourceTabId || 0) || null;
+  }
+
   _recordPlannerActionResult(run, actionName, outcome) {
     const result = outcome?.result;
     // A loop guard's snapshot is the already-observed page state returned for
@@ -920,7 +940,7 @@ export class ActExecutionMethods {
   }
 
   _quarantinePageActionTab(run, error, failedTabId = null) {
-    const tabId = Number(failedTabId || run.pageActions?.targetTabId || run.sourceTabId || 0);
+    const tabId = Number(failedTabId || this._currentPageActionTabId(run) || 0);
     if (!run.pageActions.unavailableTabs) run.pageActions.unavailableTabs = new Set();
     if (tabId) run.pageActions.unavailableTabs.add(tabId);
     let recovery = { tabId, nextTargetTabId: null, available: false };
@@ -950,6 +970,9 @@ export class ActExecutionMethods {
     run.pageActions.freshActionSnapshotAfterUnverified = false;
     if (recovery.nextTargetTabId) {
       run.pageActions.targetTabId = recovery.nextTargetTabId;
+    } else if (run.pageActions.errand === true) {
+      // An errand must never retarget the user's source tab after failure.
+      run.pageActions.targetTabId = null;
     } else {
       // Keep the failed source tab addressable for a fresh page_get_state
       // probe after the user reloads it. Non-source tabs remain skipped.
@@ -1018,9 +1041,7 @@ export class ActExecutionMethods {
     }
     let current;
     try {
-      current = await this.pageActionDocumentProvider(
-        run.pageActions.targetTabId || run.sourceTabId
-      );
+      current = await this.pageActionDocumentProvider(this._currentPageActionTabId(run));
     } catch (_) {
       current = null;
     }
@@ -1353,7 +1374,7 @@ export class ActExecutionMethods {
       runId,
       toolCallId: toolCall?.id,
       action: actionName,
-      targetTabId: run?.pageActions?.targetTabId || run?.sourceTabId || null,
+      targetTabId: this._currentPageActionTabId(run),
       enabled: Boolean(run?.pageActions?.enabled),
     });
     if (!run || !run.pageActions?.enabled) {
@@ -1381,7 +1402,7 @@ export class ActExecutionMethods {
         },
       };
     }
-    const currentTargetTabId = Number(run.pageActions.targetTabId || run.sourceTabId || 0) || null;
+    const currentTargetTabId = this._currentPageActionTabId(run);
     const siteBlock = await this._pageActionSiteGate(run, currentTargetTabId);
     this._assertPageActionRunActive(run);
     if (siteBlock) return siteBlock;
@@ -1738,7 +1759,7 @@ export class ActExecutionMethods {
       actionName,
       target,
       args,
-      trustedMode: run.pageActions.trustedMode,
+      strictMode: run.pageActions.strictMode === true,
       origin: actionOrigin,
       documentOrigin,
       sitePolicies: run.pageActions.sitePolicies,
@@ -1928,7 +1949,8 @@ export class ActExecutionMethods {
     // use the normal confirmation policy.
     const requiresConfirmation =
       policy.risk === PAGE_ACTION_RISKS.HIGH ||
-      (policy.requiresConfirmation && !safeLinkNavigation && !sessionApproval);
+      (policy.requiresConfirmation &&
+        (sensitiveOrigin || (!safeLinkNavigation && !sessionApproval)));
     if (requiresConfirmation) {
       recordDevDiagnostic('page_action_approval_requested', {
         runId,
@@ -1998,16 +2020,11 @@ export class ActExecutionMethods {
     const previousSnapshot = run.pageActions.snapshot;
     const previousDocumentUrl = run.pageActions.documentUrl;
     try {
-      result = await this.pageActionExecutor(
-        run.pageActions.targetTabId || run.sourceTabId,
-        actionName,
-        args,
-        {
-          runId,
-          signal: run.abortController.signal,
-          expectNavigation: expectedNavigation,
-        }
-      );
+      result = await this.pageActionExecutor(this._currentPageActionTabId(run), actionName, args, {
+        runId,
+        signal: run.abortController.signal,
+        expectNavigation: expectedNavigation,
+      });
       const landedUrl = sanitizePageActionUrl(result?.navigationUrl || result?.snapshot?.url || '');
       if (landedUrl && isPrivateDestinationBlocked(landedUrl, sourceUrlBeforeAction)) {
         return this._blockPageActionPrivateDestination(run, {
@@ -2415,7 +2432,7 @@ export class ActExecutionMethods {
           'Re-read the current snapshot before your next action and use the latest index numbers.';
       }
       if (result && typeof result === 'object') {
-        result.tabId = Number(run.pageActions.targetTabId || run.sourceTabId || 0) || null;
+        result.tabId = this._currentPageActionTabId(run);
       }
       run.pageActions.navigationPending = false;
       await this._settlePageActionCheckpoint(
@@ -2439,7 +2456,7 @@ export class ActExecutionMethods {
         runId,
         toolCallId: toolCall?.id,
         action: actionName,
-        tabId: run.pageActions.targetTabId || run.sourceTabId || null,
+        tabId: this._currentPageActionTabId(run),
         snapshot: result?.snapshot
           ? {
               snapshotId: result.snapshot.snapshotId,
@@ -2701,7 +2718,7 @@ export class ActExecutionMethods {
     const args = normalized.value;
     // Validate the current owned target first. Requested tab IDs must pass the
     // tab controller's ownership check before any metadata is read from them.
-    const currentTabId = run.pageActions.targetTabId || run.sourceTabId;
+    const currentTabId = this._currentPageActionTabId(run);
     const siteBlock =
       (await this._pageActionSiteGate(run, currentTabId)) ||
       (actionName === 'page_open_tab'
@@ -2755,13 +2772,15 @@ export class ActExecutionMethods {
           }
         }
       );
-      if (
-        sourceOrigin &&
-        destination.origin !== sourceOrigin &&
+      const sensitiveDestination = isPageActionSensitiveOrigin(destination.origin);
+      const sensitiveSourcePage = isPageActionSensitiveOrigin(sourceUrl || sourceOrigin);
+      const needsExternalApproval =
         !explicitlyRequested &&
         !observedLink &&
-        (!run.pageActions.sessionApproval || isPageActionSensitiveOrigin(destination.origin))
-      ) {
+        (sensitiveDestination ||
+          sensitiveSourcePage ||
+          (run.pageActions.strictMode === true && !run.pageActions.sessionApproval));
+      if (sourceOrigin && destination.origin !== sourceOrigin && needsExternalApproval) {
         const approved = await this._requestPageActionConfirmation(
           run,
           actionName,
@@ -2811,7 +2830,7 @@ export class ActExecutionMethods {
       const policy = evaluatePageActionPolicy({
         actionName,
         target,
-        trustedMode: run.pageActions.trustedMode,
+        strictMode: run.pageActions.strictMode === true,
         origin: getPageActionSiteOrigin(
           run.pageActions.snapshot?.url || run.pageActions.documentUrl
         ),
@@ -2840,9 +2859,13 @@ export class ActExecutionMethods {
         origin = '';
       }
       // Opening a safe HTTP(S) link is covered by the Act lease. Keep
-      // destructive/download controls blocked by the page policy, but do not
-      // add a confirmation card for each newly visited origin.
-      if (policy.risk === PAGE_ACTION_RISKS.HIGH) {
+      // destructive/download controls blocked by the page policy and every
+      // mutation on a sensitive origin confirmed; do not add a card for each
+      // newly visited public origin.
+      const sensitivePageOrigin = isPageActionSensitiveOrigin(
+        getPageActionSiteOrigin(run.pageActions.snapshot?.url || run.pageActions.documentUrl)
+      );
+      if (policy.risk === PAGE_ACTION_RISKS.HIGH || sensitivePageOrigin) {
         const approved = await this._requestPageActionConfirmation(
           run,
           actionName,
@@ -2862,7 +2885,7 @@ export class ActExecutionMethods {
       }
       const linkBlock = await this._pageActionSiteGate(
         run,
-        run.pageActions.targetTabId || run.sourceTabId,
+        this._currentPageActionTabId(run),
         target.href
       );
       if (linkBlock) return linkBlock;
@@ -2893,7 +2916,7 @@ export class ActExecutionMethods {
       });
       try {
         const resolved = await this.pageActionExecutor(
-          run.pageActions.targetTabId || run.sourceTabId,
+          this._currentPageActionTabId(run),
           actionName,
           args,
           { runId, signal: run.abortController.signal }
@@ -2914,7 +2937,7 @@ export class ActExecutionMethods {
           throw error;
         }
         const background = args.background === true;
-        const targetTabId = run.pageActions.targetTabId || run.sourceTabId;
+        const targetTabId = this._currentPageActionTabId(run);
         const result = await this.pageTabExecutor(
           runId,
           background ? 'page_open_tab' : 'page_navigate_tab',
@@ -3085,7 +3108,15 @@ export class ActExecutionMethods {
         };
       }
     }
-    if (actionName === 'page_close_tab' && !run.pageActions.sessionApproval) {
+    const closeTabSensitive =
+      isPageActionSensitiveOrigin(run.pageActions.trustedSourceUrl || '') ||
+      isPageActionSensitiveOrigin(run.pageActions.documentUrl || '') ||
+      isPageActionSensitiveOrigin(run.pageActions.snapshot?.url || '');
+    if (
+      actionName === 'page_close_tab' &&
+      (closeTabSensitive ||
+        (run.pageActions.strictMode === true && !run.pageActions.sessionApproval))
+    ) {
       const approved = await this._requestPageActionConfirmation(
         run,
         actionName,
@@ -3115,10 +3146,7 @@ export class ActExecutionMethods {
     await this._savePageActionCheckpoint(run, actionName, toolCall, actionHash);
     this._assertPageActionRunActive(run);
     this._emitEvent(run.id, { type: 'page_action_state', state: 'running', action: actionName });
-    const tabSourceUrl = await this._getPageActionSourceUrl(
-      run,
-      run.pageActions.targetTabId || run.sourceTabId
-    );
+    const tabSourceUrl = await this._getPageActionSourceUrl(run, this._currentPageActionTabId(run));
     let settledDestinationUrl = '';
     try {
       const result = await this.pageTabExecutor(runId, actionName, args, {
@@ -3133,8 +3161,7 @@ export class ActExecutionMethods {
           result?.openedTabId ||
             result?.targetTabId ||
             args.tabId ||
-            run.pageActions.targetTabId ||
-            run.sourceTabId
+            this._currentPageActionTabId(run)
         );
         if (settledTabUrl && isPrivateDestinationBlocked(settledTabUrl, tabSourceUrl)) {
           return this._blockPageActionPrivateDestination(run, {
@@ -3165,8 +3192,7 @@ export class ActExecutionMethods {
           result?.openedTabId ||
             result?.targetTabId ||
             args.tabId ||
-            run.pageActions.targetTabId ||
-            run.sourceTabId
+            this._currentPageActionTabId(run)
         );
         if (landedBlock) return landedBlock;
       }
@@ -3364,7 +3390,7 @@ export class ActExecutionMethods {
       activeOrigin = '';
     }
     const activeTab = {
-      tabId: Number(run.pageActions.targetTabId || run.sourceTabId || 0),
+      tabId: Number(this._currentPageActionTabId(run) || 0),
       title: String(observedSnapshot.title || '')
         .trim()
         .slice(0, 120),
@@ -3410,7 +3436,7 @@ export class ActExecutionMethods {
           run.pageActions.pendingManualIntervention = null;
           try {
             await this.pageActionExecutor(
-              run.pageActions.targetTabId || run.sourceTabId,
+              this._currentPageActionTabId(run),
               'clearPageActionSession',
               {},
               { runId, signal: run.abortController.signal }

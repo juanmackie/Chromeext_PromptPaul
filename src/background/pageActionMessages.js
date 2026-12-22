@@ -117,7 +117,8 @@ export function handlePageActionMessage(request, sender, dependencies) {
       }
       void (async () => {
         const current = await pageActionDocumentProvider(
-          decisionRun.pageActions.targetTabId || decisionRun.sourceTabId
+          decisionRun.pageActions.targetTabId ||
+            (decisionRun.pageActions.errand ? null : decisionRun.sourceTabId)
         );
         if (getPageActionSiteOrigin(current?.url) !== pending.documentOrigin)
           throw new Error('The target site changed. Re-inspect before approving a site policy.');
