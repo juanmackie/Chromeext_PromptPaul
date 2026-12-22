@@ -111,6 +111,12 @@ import { PanelActionTracker } from './src/chat/PanelActionTracker.js';
 import { shouldReleaseSelectionTabId } from './src/chat/ChatTabOwnership.js';
 import { loadMemoryContextEntry } from './src/memory/index.js';
 import {
+  createVoiceLoop,
+  describeVoiceLoopState,
+  getHandsFreeEnabled,
+} from './src/chat/ChatVoiceLoop.js';
+import { speakText, stopSpeaking } from './src/chat/ChatSpeech.js';
+import {
   initializeDevDiagnostics,
   installDevErrorHandlers,
   recordDevDiagnostic,
@@ -1178,6 +1184,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const quickActionsRow = document.getElementById('quick-actions-row');
   const streamState = new StreamStateManager();
   streamState.setChatAreaRef(chatArea);
+  /** @type {ReturnType<typeof createVoiceLoop> | null} */
+  let voiceLoopManager = null;
   function hasLiveStreamingRun() {
     return (
       Boolean(streamState.getRunId()) && Boolean(streamState.getCurrentStreamingContentElement())
@@ -2957,6 +2965,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // The rendered body adds sources and notices; history keeps only the
             // model's answer so presentation is never replayed as its own turn.
             const answer = resolveAssistantHistoryContent(event, streamState.getStreamedText());
+            voiceLoopManager?.onRunFinished(answer);
 
             const completedMessageDiv = streamState.getCurrentStreamingMessageDiv();
             if (streamState.getCurrentStreamingContentElement()) {
@@ -3009,6 +3018,7 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           case 'aborted': {
             hermesChat.settleHermesApprovals(chatArea, 'aborted');
+            voiceLoopManager?.onRunFinished('');
             cancelPageActionConfirmations(chatArea);
             if (!settleStreamingBubble('Response stopped')) {
               chatUI.addMessage('System', 'Response stopped');
@@ -3032,6 +3042,7 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           case 'error': {
             hermesChat.settleHermesApprovals(chatArea, 'error');
+            voiceLoopManager?.onRunFinished('');
             // Terminal page-action cards use the same explicit state === 'error' guard.
             cancelPageActionConfirmations(chatArea);
             if (!settleStreamingBubble(`❌ Error: ${event.error}`)) {
@@ -4018,11 +4029,13 @@ document.addEventListener('DOMContentLoaded', () => {
     voice.syncVoiceInputSettings().then(() => {
       voice.updateVoiceToggleButtonState(voiceToggleButton);
     });
+    setupHandsFreeVoice(voice);
     // Clean up voice input on page unload
     window.addEventListener('beforeunload', function () {
       if (voice.getIsListening()) {
         voice.stopVoiceInput(voiceToggleButton, userInput);
       }
+      voiceLoopManager?.stop();
     });
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') {
@@ -4033,8 +4046,54 @@ document.addEventListener('DOMContentLoaded', () => {
           voice.updateVoiceToggleButtonState(voiceToggleButton);
         });
       }
+      if (changes['handsFreeVoiceEnabled'] && voiceLoopManager) {
+        const enabled = changes['handsFreeVoiceEnabled'].newValue === true;
+        const loopEnabled = voiceLoopManager.getSnapshot().enabled;
+        if (enabled !== loopEnabled) {
+          void voiceLoopManager.toggleHandsFree(enabled);
+        }
+      }
     });
   });
+
+  /**
+   * Wire the hands-free voice loop: listen, send, speak the reply, listen again.
+   * @param {object} voice - Lazy-loaded ChatVoice module.
+   */
+  function setupHandsFreeVoice(voice) {
+    const handsFreeButton = document.getElementById('hands-free-toggle-button');
+    const updateUi = (snapshot) => {
+      if (!handsFreeButton) return;
+      const view = describeVoiceLoopState(snapshot);
+      handsFreeButton.setAttribute('aria-pressed', view.ariaPressed);
+      handsFreeButton.setAttribute('aria-label', view.label);
+      handsFreeButton.title = view.statusText || view.label;
+      handsFreeButton.classList.toggle('active', snapshot.enabled === true);
+    };
+    voiceLoopManager = createVoiceLoop({
+      listenOnce: voice.listenOnce,
+      speakText,
+      stopSpeaking,
+      sendInstruction: async (transcript) => {
+        if (isResponseBusy()) throw new Error('A response is already running');
+        if (!userInput || userInput.disabled) throw new Error('Chat input is unavailable');
+        userInput.value = transcript;
+        userInput.dispatchEvent(new Event('input', { bubbles: true }));
+        await sendMessage();
+        if (!streamState.getRunId() && !hasLiveStreamingRun()) {
+          throw new Error('Voice instruction was not sent');
+        }
+      },
+      onStateChange: updateUi,
+    });
+    updateUi(voiceLoopManager.getSnapshot());
+    handsFreeButton?.addEventListener('click', () => {
+      void voiceLoopManager?.toggleHandsFree();
+    });
+    getHandsFreeEnabled().then((enabled) => {
+      if (enabled) void voiceLoopManager?.toggleHandsFree(true);
+    });
+  }
   recordDevDiagnostic('panel_ready', {
     openMs: Math.round(
       (typeof performance !== 'undefined' && typeof performance.now === 'function'
