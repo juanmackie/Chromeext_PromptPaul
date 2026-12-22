@@ -26,6 +26,7 @@ const CONTEXT_LABELS = Object.freeze({
   selected_text: 'Selected text',
   document: 'Attached document',
   media: 'Attached media',
+  memory: 'Saved memory',
   previous_response: 'Previous response',
 });
 
@@ -36,6 +37,7 @@ const SOURCE_PRIORITY = Object.freeze({
   pinned: 4,
   page_content: 3,
   document: 2,
+  memory: 2,
   media: 1,
   previous_response: 0,
 });

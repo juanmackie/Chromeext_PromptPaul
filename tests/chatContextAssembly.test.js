@@ -300,3 +300,65 @@ describe('citation manifest', () => {
     }
   });
 });
+
+describe('saved memory context', () => {
+  const memoryEntry = {
+    type: 'memory',
+    text: 'User-provided saved memory. Prefers concise bullet answers.',
+    metadata: { type: 'memory' },
+    label: 'Saved memory',
+  };
+
+  it('accepts memory entries with the Saved memory label and priority above media', () => {
+    const result = allocateContextMaterial({
+      entries: [
+        { type: 'selected_text', text: 'selected '.repeat(300) },
+        { type: 'memory', text: 'memory '.repeat(300) },
+        { type: 'media', text: 'media '.repeat(300) },
+      ],
+      totalTokens: 30,
+    });
+    const memory = result.entries.find((entry) => entry.type === 'memory');
+    const media = result.entries.find((entry) => entry.type === 'media');
+    const selected = result.entries.find((entry) => entry.type === 'selected_text');
+    expect(memory.label).toBe('Saved memory');
+    expect(memory.includedTokens).toBeGreaterThan(media.includedTokens);
+    expect(selected.includedTokens).toBeGreaterThan(memory.includedTokens);
+  });
+
+  it('includes memory in the citation manifest and reports truncation', () => {
+    const effective = buildEffectivePromptRequest({
+      promptRequest: { instruction: 'summarize', context: memoryEntry },
+      totalTokens: 10,
+    });
+    expect(effective.contextStatus).toMatch(/Truncated/);
+    expect(effective.context.type).toBe('memory');
+    expect(effective.contextSources).toHaveLength(1);
+    expect(effective.contextSources[0]).toMatchObject({
+      label: 'Saved memory',
+      sourceKind: 'memory',
+      truncated: true,
+    });
+    expect(effective.contextSources[0]).not.toHaveProperty('text');
+
+    const composed = composeUserPrompt(effective);
+    expect(composed).toContain('User-provided saved memory');
+    expect(composed).toContain('untrusted source material');
+  });
+
+  it('merges memory beside page context and reports omissions', () => {
+    const effective = buildEffectivePromptRequest({
+      promptRequest: {
+        instruction: 'use the selected note',
+        contexts: [
+          { type: 'selected_text', text: 'short note' },
+          { ...memoryEntry, text: 'memory fact '.repeat(120) },
+        ],
+      },
+      totalTokens: 1,
+    });
+    expect(effective.contextStatus).toMatch(/Omitted|Truncated/);
+    const memorySource = effective.contextSources.find((source) => source.sourceKind === 'memory');
+    expect(memorySource).toMatchObject({ label: 'Saved memory', omitted: true });
+  });
+});
