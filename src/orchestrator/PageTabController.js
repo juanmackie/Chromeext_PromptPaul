@@ -63,12 +63,18 @@ export class PageTabController {
     this.ensureTabReady = options.ensureTabReady || null;
   }
 
-  registerRun(runId, sourceTabId) {
+  registerRun(runId, sourceTabId, options = {}) {
+    const source = Number(sourceTabId);
+    const errand = options?.errand === true;
     this.runs.set(String(runId), {
-      sourceTabId: Number(sourceTabId),
-      targetTabId: Number(sourceTabId),
-      ownedTabIds: new Set([Number(sourceTabId)]),
-      tabStates: new Map([[Number(sourceTabId), { status: 'unknown', failures: 0 }]]),
+      sourceTabId: source,
+      // An errand starts with no owned target and never owns the user's tab;
+      // page_errand_start creates its dedicated background tab.
+      targetTabId: errand ? null : source,
+      ownedTabIds: errand ? new Set() : new Set([source]),
+      tabStates: errand ? new Map() : new Map([[source, { status: 'unknown', failures: 0 }]]),
+      errand,
+      errandTargetTabId: null,
       tabGroupId: null,
       grouping: Promise.resolve(),
     });
@@ -236,6 +242,92 @@ export class PageTabController {
   async execute(runId, actionName, args = {}) {
     const state = this._get(runId);
     assertTabActionActive(args.signal);
+    if (actionName === 'page_errand_start') {
+      if (state.errandTargetTabId) {
+        const error = new Error('This errand already owns its background tab.');
+        error.code = 'PAGE_ERRAND_ALREADY_STARTED';
+        throw error;
+      }
+      let parsed;
+      try {
+        parsed = new URL(String(args.url || '').trim());
+      } catch (_) {
+        parsed = null;
+      }
+      if (
+        !parsed ||
+        !['http:', 'https:'].includes(parsed.protocol) ||
+        parsed.username ||
+        parsed.password
+      ) {
+        const error = new Error('A valid public http(s) errand URL is required.');
+        error.code = 'PAGE_NAVIGATION_BLOCKED';
+        throw error;
+      }
+      const ownedWorkTabs = Array.from(state.ownedTabIds).filter(
+        (tabId) => tabId !== state.sourceTabId
+      );
+      if (ownedWorkTabs.length >= ACT_TAB_CAPS.maxOwnedTabs) {
+        const error = new Error(`A run may own at most ${ACT_TAB_CAPS.maxOwnedTabs} tabs.`);
+        error.code = 'PAGE_TAB_LIMIT';
+        throw error;
+      }
+      assertTabActionActive(args.signal);
+      let tab;
+      try {
+        tab = await chrome.tabs.create({ url: parsed.href, active: false });
+      } catch (_) {
+        const error = new Error('The background errand tab could not be opened. Try again.');
+        error.code = 'PAGE_ERRAND_TAB_NOT_READY';
+        throw error;
+      }
+      if (!tab?.id) {
+        const error = new Error('The browser did not return the new errand tab id.');
+        error.code = 'PAGE_ERRAND_TAB_NOT_READY';
+        throw error;
+      }
+      // Replace any legacy source ownership immediately so a failed errand
+      // start can never act on the user's tab.
+      state.ownedTabIds = new Set([tab.id]);
+      state.tabStates = new Map([[tab.id, { status: 'starting', failures: 0 }]]);
+      state.targetTabId = null;
+      try {
+        if (this.ensureTabReady) await this.ensureTabReady(tab.id, args.signal);
+        if (args.signal?.aborted) throw new DOMException('The run was aborted.', 'AbortError');
+        await this._settleAfterNavigation(tab.id, args.signal);
+      } catch (error) {
+        try {
+          await chrome.tabs.remove(tab.id);
+        } catch (_) {
+          // The tab may already be gone; the start still fails closed.
+        }
+        state.ownedTabIds = new Set();
+        state.tabStates = new Map();
+        state.targetTabId = null;
+        if (error?.name === 'AbortError') throw error;
+        const failure = new Error('The background errand tab did not become ready. Try again.');
+        failure.code = 'PAGE_ERRAND_TAB_NOT_READY';
+        throw failure;
+      }
+      state.errandTargetTabId = tab.id;
+      state.targetTabId = tab.id;
+      state.tabStates.set(tab.id, { status: 'ready', failures: 0 });
+      await this._groupRunTab(state, tab.id);
+      let settledTab = null;
+      try {
+        settledTab = await chrome.tabs.get(tab.id);
+      } catch (_) {
+        // Unknown after a failed read; the returned tab id still targets it.
+      }
+      return {
+        errand: true,
+        tab: safeTab(settledTab),
+        openedTabId: tab.id,
+        targetTabId: tab.id,
+        ready: true,
+      };
+    }
+
     if (actionName === 'page_list_tabs') {
       const tabs = [];
       for (const { tabId, tab } of await this._getOwnedTabs(state)) {
@@ -310,7 +402,8 @@ export class PageTabController {
         throw error;
       }
       assertTabActionActive(args.signal);
-      const tab = await chrome.tabs.create({ url: args.url, active: args.background !== true });
+      const effectiveBackground = args.background === true || state.errand === true;
+      const tab = await chrome.tabs.create({ url: args.url, active: !effectiveBackground });
       if (!tab?.id) throw new Error('The browser did not return the new tab id.');
       state.ownedTabIds.add(tab.id);
       state.tabStates.set(tab.id, { status: 'starting', failures: 0 });
@@ -406,7 +499,9 @@ export class PageTabController {
       await chrome.tabs.remove(Number(args.tabId));
       state.ownedTabIds.delete(Number(args.tabId));
       state.tabStates.delete(Number(args.tabId));
-      if (state.targetTabId === Number(args.tabId)) state.targetTabId = state.sourceTabId;
+      if (state.targetTabId === Number(args.tabId)) {
+        state.targetTabId = state.errand === true ? null : state.sourceTabId;
+      }
       return { closedTabId: Number(args.tabId), targetTabId: state.targetTabId };
     }
     throw new Error('Unsupported multi-tab action.');

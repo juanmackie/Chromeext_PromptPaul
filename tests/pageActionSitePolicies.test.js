@@ -55,16 +55,18 @@ describe('Act site policy boundaries', () => {
     );
   });
 
-  it('blocks before inspection and applies allow-low-risk to its origin only', () => {
+  it('blocks before inspection and never lets site policies bypass sensitive origins or high risk', () => {
     const policies = { 'https://example.test': 'allow_low_risk', 'https://blocked.test': 'block' };
-    expect(
-      evaluatePageActionPolicy({
-        actionName: 'page_get_state',
-        origin: 'https://blocked.test',
-        sitePolicies: policies,
-        trustedMode: true,
-      })
-    ).toMatchObject({ allowed: false, code: 'PAGE_ACTION_SITE_BLOCKED' });
+    for (const strictMode of [false, true]) {
+      expect(
+        evaluatePageActionPolicy({
+          actionName: 'page_get_state',
+          origin: 'https://blocked.test',
+          sitePolicies: policies,
+          strictMode,
+        })
+      ).toMatchObject({ allowed: false, code: 'PAGE_ACTION_SITE_BLOCKED' });
+    }
     expect(
       evaluatePageActionPolicy({
         actionName: 'page_input',
@@ -73,6 +75,15 @@ describe('Act site policy boundaries', () => {
         sitePolicies: policies,
       }).requiresConfirmation
     ).toBe(false);
+    expect(
+      evaluatePageActionPolicy({
+        actionName: 'page_input',
+        target: { tag: 'input', label: 'City' },
+        origin: 'https://example.test',
+        sitePolicies: policies,
+        strictMode: true,
+      }).requiresConfirmation
+    ).toBe(true);
     expect(
       evaluatePageActionPolicy({
         actionName: 'page_input',
@@ -90,14 +101,23 @@ describe('Act site policy boundaries', () => {
         sitePolicies: { 'https://frame.test': 'allow_low_risk' },
       }).requiresConfirmation
     ).toBe(true);
-    // An unlisted origin still confirms field entry; only state-only controls
-    // (menu, tab, option) skip the card now.
+    // Autonomous mode auto-approves ordinary field entry on an unlisted origin;
+    // strict mode still asks for it.
     expect(
       evaluatePageActionPolicy({
         actionName: 'page_input',
         target: { tag: 'input', label: 'City' },
         origin: 'https://other.test',
         sitePolicies: policies,
+      }).requiresConfirmation
+    ).toBe(false);
+    expect(
+      evaluatePageActionPolicy({
+        actionName: 'page_input',
+        target: { tag: 'input', label: 'City' },
+        origin: 'https://other.test',
+        sitePolicies: policies,
+        strictMode: true,
       }).requiresConfirmation
     ).toBe(true);
     expect(
@@ -108,7 +128,6 @@ describe('Act site policy boundaries', () => {
         sitePolicies: policies,
       }).requiresConfirmation
     ).toBe(false);
-    // A plain control with no reversible-state marker still confirms.
     expect(
       evaluatePageActionPolicy({
         actionName: 'page_click',
@@ -116,7 +135,7 @@ describe('Act site policy boundaries', () => {
         origin: 'https://other.test',
         sitePolicies: policies,
       }).requiresConfirmation
-    ).toBe(true);
+    ).toBe(false);
     expect(
       evaluatePageActionPolicy({
         actionName: 'page_click',

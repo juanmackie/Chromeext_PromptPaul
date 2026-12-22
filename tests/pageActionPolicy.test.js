@@ -294,7 +294,7 @@ describe('pageActionPolicy', () => {
     }
   });
 
-  it('allows read-only observation without confirmation and confirms a default mutation', () => {
+  it('allows read-only observation and auto-approves low/medium risk in autonomous mode', () => {
     for (const actionName of ['page_get_state', 'page_scroll', 'page_find_text', 'page_wait']) {
       expect(evaluatePageActionPolicy({ actionName })).toMatchObject({
         allowed: true,
@@ -304,36 +304,73 @@ describe('pageActionPolicy', () => {
     expect(evaluatePageActionPolicy({ actionName: 'page_get_state' })).toMatchObject({
       risk: PAGE_ACTION_RISKS.READ_ONLY,
     });
-    expect(
-      evaluatePageActionPolicy({
-        actionName: 'page_click',
-        target: { tag: 'button', text: 'Open details' },
-      })
-    ).toMatchObject({
-      allowed: true,
-      requiresConfirmation: true,
-      risk: PAGE_ACTION_RISKS.MEDIUM,
-    });
+    // Default autonomous mode: ordinary fields, medium controls, and public
+    // link/tab navigation need no per-action card on non-sensitive origins.
+    for (const [actionName, target] of [
+      ['page_input', { tag: 'textarea', label: 'Search', text: 'Search' }],
+      ['page_click', { tag: 'button', text: 'Open details' }],
+      ['page_click', { tag: 'button', text: 'Continue' }],
+      [
+        'page_click',
+        { tag: 'a', role: 'link', text: 'Open', href: 'https://external.example/docs' },
+      ],
+      ['page_click', { tag: 'button', text: 'Next' }],
+    ]) {
+      expect(evaluatePageActionPolicy({ actionName, target })).toMatchObject({
+        allowed: true,
+        requiresConfirmation: false,
+        requiresExplicitConfirmation: false,
+      });
+    }
   });
 
-  it('lets trusted mode skip only low/medium risk and keep high and navigation gated', () => {
+  it('keeps strict mode as the old confirm-everything confirmation path', () => {
+    for (const [actionName, target] of [
+      ['page_input', { tag: 'textarea', label: 'Search', text: 'Search' }],
+      ['page_click', { tag: 'button', text: 'Open details' }],
+      ['page_click', { tag: 'button', text: 'Continue' }],
+      [
+        'page_click',
+        { tag: 'a', role: 'link', text: 'Open', href: 'https://external.example/docs' },
+      ],
+    ]) {
+      expect(evaluatePageActionPolicy({ actionName, target, strictMode: true })).toMatchObject({
+        allowed: true,
+        requiresConfirmation: true,
+      });
+    }
+    // Same-origin search GETs stay confirmation-free, as in the old default.
     expect(
       evaluatePageActionPolicy({
         actionName: 'page_input',
-        trustedMode: true,
-        target: { tag: 'textarea', label: 'Search', text: 'Search' },
+        strictMode: true,
+        args: { submit: true },
+        target: {
+          tag: 'textarea',
+          name: 'q',
+          label: 'Search',
+          frameOrigin: 'https://www.google.com',
+          formMethod: 'get',
+          formActionOrigin: 'https://www.google.com',
+          submitControl: {
+            tag: 'input',
+            name: 'btnK',
+            label: 'Google Search',
+            type: 'submit',
+            formMethod: 'get',
+          },
+        },
       })
-    ).toMatchObject({
-      allowed: true,
-      requiresConfirmation: false,
-      requiresExplicitConfirmation: false,
-    });
-    for (const text of ['Submit order', 'Submit form']) {
+    ).toMatchObject({ allowed: true, requiresConfirmation: false, risk: PAGE_ACTION_RISKS.LOW });
+  });
+
+  it('always confirms high-risk actions and every mutation on sensitive origins', () => {
+    for (const strictMode of [false, true]) {
       expect(
         evaluatePageActionPolicy({
           actionName: 'page_click',
-          trustedMode: true,
-          target: { tag: 'button', type: 'submit', text },
+          strictMode,
+          target: { tag: 'button', type: 'submit', text: 'Submit order' },
         })
       ).toMatchObject({
         allowed: true,
@@ -341,37 +378,52 @@ describe('pageActionPolicy', () => {
         requiresExplicitConfirmation: true,
         risk: PAGE_ACTION_RISKS.HIGH,
       });
+      for (const origin of ['https://accounts.google.com', 'https://vault.bitwarden.com']) {
+        expect(
+          evaluatePageActionPolicy({
+            actionName: 'page_click',
+            strictMode,
+            origin,
+            target: { tag: 'div', role: 'option', label: 'Japan' },
+            sitePolicies: { [origin]: 'allow_low_risk' },
+          })
+        ).toMatchObject({
+          allowed: true,
+          requiresConfirmation: true,
+          requiresExplicitConfirmation: true,
+        });
+      }
     }
-    for (const text of ['Open', 'Continue', 'Next', 'Sign in', 'Log in']) {
-      const result = evaluatePageActionPolicy({
-        actionName: 'page_click',
-        trustedMode: true,
-        target: { tag: 'button', text },
-      });
-      expect(result).toMatchObject({
-        allowed: true,
-        requiresConfirmation: true,
-        risk: PAGE_ACTION_RISKS.MEDIUM,
-      });
-      expect(result.reason).toContain('navigate');
+  });
+
+  it('keeps site blocks, hard blocks, and private-destination blocks unchanged in both modes', () => {
+    for (const strictMode of [false, true]) {
+      expect(
+        evaluatePageActionPolicy({
+          actionName: 'page_get_state',
+          strictMode,
+          origin: 'https://blocked.test',
+          sitePolicies: { 'https://blocked.test': 'block' },
+        })
+      ).toMatchObject({ allowed: false, code: 'PAGE_ACTION_SITE_BLOCKED' });
+      expect(
+        evaluatePageActionPolicy({
+          actionName: 'page_click',
+          strictMode,
+          target: { tag: 'button', label: 'Delete account', text: 'Delete account' },
+        })
+      ).toMatchObject({ allowed: true, requiresConfirmation: true, risk: PAGE_ACTION_RISKS.HIGH });
+      expect(
+        evaluatePageActionPolicy({
+          actionName: 'page_input',
+          strictMode,
+          target: { tag: 'input', type: 'password', name: 'password', sensitive: true },
+        })
+      ).toMatchObject({ allowed: false, prohibited: true, risk: PAGE_ACTION_RISKS.PROHIBITED });
     }
-    expect(
-      evaluatePageActionPolicy({
-        actionName: 'page_click',
-        target: {
-          tag: 'a',
-          role: 'link',
-          text: 'Open external page',
-          href: 'https://external.example/docs',
-        },
-        trustedMode: true,
-      })
-    ).toMatchObject({
-      prohibited: false,
-      navigation: true,
-      requiresConfirmation: true,
-      risk: PAGE_ACTION_RISKS.MEDIUM,
-    });
+    expect(isPrivateDestinationBlocked('http://127.0.0.1/admin', 'https://example.com/')).toBe(
+      true
+    );
   });
 
   it('blocks unsafe and download links from page_click', () => {

@@ -1,5 +1,5 @@
 /**
- * @fileoverview Page-action schemas, risk classification, and trusted-mode policy.
+ * @fileoverview Page-action schemas, risk classification, and action policy.
  * @module pageActionPolicy
  */
 
@@ -9,6 +9,7 @@ import {
   PAGE_DOM_CAPS,
   capPageText,
   isSensitivePageElement,
+  normalizePageActionHttpUrl,
   normalizeRegionId,
 } from './pageDom.js';
 
@@ -126,6 +127,28 @@ export const PAGE_ACTION_KEYS = Object.freeze([
 ]);
 
 export const PAGE_ACTION_TITLE_MAX_CHARS = 80;
+
+/**
+ * Validate an optional errand destination URL. Only plain HTTP(S) URLs without
+ * embedded credentials are accepted; query strings and fragments are dropped
+ * so tokens do not travel through the errand tab metadata.
+ * @param {unknown} raw
+ * @returns {string} Sanitized HTTP(S) URL, or '' when invalid.
+ */
+export function normalizePageActionErrandUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > PAGE_DOM_CAPS.maxUrlChars) return '';
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_) {
+    return '';
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password)
+    return '';
+  return normalizePageActionHttpUrl(parsed.href);
+}
 
 /**
  * Distinct error code for a mutation whose target is covered by another
@@ -644,8 +667,9 @@ export function normalizePageUserInputArgs(args = {}) {
 
 // Roles whose click only changes in-page UI state (a tab, a menu item, a
 // switch, an option). These are reversible and send nothing on their own, so
-// they do not deserve a human card. Submit-capable controls, links, and
-// anything matching the high-risk pattern still confirm.
+// the classifier marks them confirmation-free. Submit-capable controls,
+// links, and anything matching the high-risk pattern keep their classified
+// risk; strict mode confirms them while autonomous mode allows low/medium.
 const REVERSIBLE_STATE_ROLES = new Set([
   'tab',
   'menuitem',
@@ -889,7 +913,12 @@ function isSameOriginSearchForm(target) {
 }
 
 /**
- * Apply the default confirmation policy or trusted-mode preference.
+ * Apply the autonomous default policy or the strict confirm-everything
+ * preference. Autonomous mode auto-approves low/medium risk actions on
+ * non-sensitive origins, including ordinary navigation controls and public
+ * links. High-risk actions, every mutation on a sensitive origin, and all
+ * strict-mode mutations keep a human confirmation card. Site blocks, hard
+ * blocks, privacy blocks and sensitive controls are never relaxed.
  * @param {object} input
  * @returns {{allowed: boolean, requiresConfirmation: boolean, requiresExplicitConfirmation: boolean, risk: string, reason: string}}
  */
@@ -916,24 +945,21 @@ export function evaluatePageActionPolicy(input = {}) {
     return { allowed: false, ...classification };
   }
 
-  const trustedMode = input.trustedMode === true || sitePolicy === 'allow_low_risk';
-  // High-risk and navigation-capable controls stay confirmation-gated in
-  // persistent trusted mode. Explicit run approval never bypasses high risk.
-  const requiresExplicitConfirmation =
-    classification.risk === PAGE_ACTION_RISKS.HIGH || classification.navigation === true;
+  const strictMode = input.strictMode === true;
+  const highRisk = classification.risk === PAGE_ACTION_RISKS.HIGH;
   // A sensitive origin (mail, banking, accounts) keeps a human card on every
-  // mutation, whatever the default relaxation or trusted mode says. Read-only
-  // inspection stays unrestricted, and a site can still be blocked outright.
+  // mutation, in autonomous and strict mode alike. Read-only inspection stays
+  // unrestricted, and a site can still be blocked outright.
   const originForcesConfirmation =
     sensitiveOrigin && classification.risk !== PAGE_ACTION_RISKS.READ_ONLY;
-  const effectiveTrustedMode = originForcesConfirmation ? false : trustedMode;
-  const requiresConfirmation =
-    (classification.requiresConfirmation || originForcesConfirmation) &&
-    !(
-      effectiveTrustedMode &&
-      !requiresExplicitConfirmation &&
-      [PAGE_ACTION_RISKS.LOW, PAGE_ACTION_RISKS.MEDIUM].includes(classification.risk)
-    );
+  const requiresExplicitConfirmation =
+    highRisk || originForcesConfirmation || (strictMode && classification.navigation === true);
+  // Strict mode restores the old default confirmation path: every mutation
+  // classified as confirmation-worthy asks, except same-origin search GETs
+  // that the classifier already marks confirmation-free.
+  const requiresConfirmation = strictMode
+    ? Boolean(classification.requiresConfirmation || originForcesConfirmation)
+    : highRisk || originForcesConfirmation;
 
   return {
     allowed: true,
@@ -942,9 +968,9 @@ export function evaluatePageActionPolicy(input = {}) {
     requiresExplicitConfirmation,
     reason: requiresConfirmation
       ? classification.reason
-      : trustedMode
-        ? 'Trusted page-actions mode approved this allowed action.'
-        : classification.reason,
+      : strictMode
+        ? classification.reason
+        : 'Autonomous page-actions mode approved this allowed low or medium risk action.',
   };
 }
 

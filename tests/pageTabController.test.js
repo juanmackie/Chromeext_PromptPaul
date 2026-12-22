@@ -218,4 +218,64 @@ describe('PageTabController', () => {
       code: 'PAGE_ACTION_TIMEOUT',
     });
   });
+
+  it('starts an errand in a dedicated background tab without touching the source tab', async () => {
+    controller.ensureTabReady = vi.fn(async () => {});
+    controller.registerRun('errand-1', 1, { errand: true });
+    const opened = await controller.execute('errand-1', 'page_errand_start', {
+      url: 'https://errand.example/task',
+    });
+    expect(chrome.tabs.create).toHaveBeenCalledWith({
+      url: 'https://errand.example/task',
+      active: false,
+    });
+    expect(opened).toMatchObject({
+      errand: true,
+      openedTabId: 2,
+      targetTabId: 2,
+      ready: true,
+    });
+    expect(controller.getOwnedTabIds('errand-1')).toEqual([2]);
+    expect(controller.getTargetTabId('errand-1')).toBe(2);
+    expect(chrome.tabs.update).not.toHaveBeenCalled();
+    expect((await chrome.tabs.get(1)).url).toBe('https://example.com/start?secret=1');
+    expect((await chrome.tabs.get(1)).active).toBe(true);
+
+    // Tabs opened by the errand model also stay in the background.
+    await controller.execute('errand-1', 'page_open_tab', {
+      url: 'https://other.example/path',
+    });
+    expect(chrome.tabs.create).toHaveBeenLastCalledWith({
+      url: 'https://other.example/path',
+      active: false,
+    });
+    expect(chrome.tabs.update).not.toHaveBeenCalled();
+
+    // Disposing the run leaves the errand tab open for review.
+    controller.disposeRun('errand-1');
+    expect(tabs.has(2)).toBe(true);
+    expect(tabs.has(3)).toBe(true);
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
+  });
+
+  it('closes an unready errand tab and returns a bounded failure without owning the source', async () => {
+    controller.ensureTabReady = vi.fn(async () => {
+      const error = new Error('bridge unavailable');
+      error.code = 'PAGE_ACTION_NO_CONTENT_SCRIPT';
+      throw error;
+    });
+    controller.registerRun('errand-fail', 1, { errand: true });
+    await expect(
+      controller.execute('errand-fail', 'page_errand_start', {
+        url: 'https://errand.example/task',
+      })
+    ).rejects.toMatchObject({
+      code: 'PAGE_ERRAND_TAB_NOT_READY',
+      message: 'The background errand tab did not become ready. Try again.',
+    });
+    expect(chrome.tabs.remove).toHaveBeenCalledWith(2);
+    expect(controller.getOwnedTabIds('errand-fail')).toEqual([]);
+    expect(controller.getTargetTabId('errand-fail')).toBeNull();
+    expect((await chrome.tabs.get(1)).url).toBe('https://example.com/start?secret=1');
+  });
 });

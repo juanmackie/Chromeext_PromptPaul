@@ -258,7 +258,7 @@ const PAGE_ACTION_TOOL_SCHEMAS = [
           submit: {
             type: 'boolean',
             description:
-              'Submit the containing form, or press Enter, after entering text. Submission stays confirmation-gated by the submit control.',
+              'Submit the containing form, or press Enter, after entering text. Submission follows the submit control risk: high-risk submits and sensitive origins need confirmation.',
           },
           expect: PAGE_ACTION_EXPECT_SCHEMA,
           title: PAGE_ACTION_TITLE_SCHEMA,
@@ -362,7 +362,8 @@ const PAGE_TAB_TOOLS = [
     type: 'function',
     function: {
       name: 'page_close_tab',
-      description: 'Close one owned non-source tab. Confirmation-gated browser action.',
+      description:
+        'Close one owned non-source tab. Confirmation applies in strict mode or on sensitive origins.',
       parameters: {
         type: 'object',
         properties: { tabId: { type: 'integer' } },

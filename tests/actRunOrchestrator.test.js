@@ -186,6 +186,7 @@ describe('RunOrchestrator page actions', () => {
     };
     const runId = await orch.startRun({
       pageActions: true,
+      pageActionsStrictMode: true,
       sourceTabId: 7,
       tool_choice: 'auto',
     });
@@ -382,7 +383,12 @@ describe('RunOrchestrator page actions', () => {
     });
     const events = [];
     orch._emitEvent = (_runId, event) => events.push(event);
-    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    const runId = await orch.startRun({
+      pageActions: true,
+      pageActionsStrictMode: true,
+      sourceTabId: 7,
+      tool_choice: 'auto',
+    });
     await orch.executeTool(runId, makeCall('state-1', 'page_get_state', {}));
 
     const actionPromise = orch.executeTool(
@@ -413,7 +419,12 @@ describe('RunOrchestrator page actions', () => {
           : { success: true, message: 'updated', snapshot: makeSnapshot() },
     });
     orch._emitEvent = (_runId, event) => events.push(event);
-    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    const runId = await orch.startRun({
+      pageActions: true,
+      pageActionsStrictMode: true,
+      sourceTabId: 7,
+      tool_choice: 'auto',
+    });
     await orch.executeTool(runId, makeCall('preview-state', 'page_get_state', {}));
 
     const pending = orch.executeTool(
@@ -543,7 +554,12 @@ describe('RunOrchestrator page actions', () => {
       },
     });
     orch._emitEvent = (_runId, event) => events.push(event);
-    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    const runId = await orch.startRun({
+      pageActions: true,
+      pageActionsStrictMode: true,
+      sourceTabId: 7,
+      tool_choice: 'auto',
+    });
     await orch.executeTool(runId, makeCall('unresponsive-state', 'page_get_state', {}));
     const pending = orch.executeTool(
       runId,
@@ -584,7 +600,12 @@ describe('RunOrchestrator page actions', () => {
       },
     });
     orch._emitEvent = (_runId, event) => events.push(event);
-    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    const runId = await orch.startRun({
+      pageActions: true,
+      pageActionsStrictMode: true,
+      sourceTabId: 7,
+      tool_choice: 'auto',
+    });
     await orch.executeTool(runId, makeCall('timeout-state', 'page_get_state', {}));
     const pending = orch.executeTool(
       runId,
@@ -673,6 +694,7 @@ describe('RunOrchestrator page actions', () => {
     orch._emitEvent = (_runId, event) => events.push(event);
     const runId = await orch.startRun({
       pageActions: true,
+      pageActionsStrictMode: true,
       sourceTabId: 7,
       tool_choice: 'auto',
       messages: [{ role: 'user', content: 'Review the current page.' }],
@@ -1251,7 +1273,12 @@ describe('RunOrchestrator page actions', () => {
       pageActionExecutor: async () => ({ success: true, snapshot: makeSnapshot() }),
     });
     orch._emitEvent = (_runId, event) => events.push(event);
-    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    const runId = await orch.startRun({
+      pageActions: true,
+      pageActionsStrictMode: true,
+      sourceTabId: 7,
+      tool_choice: 'auto',
+    });
     await orch.executeTool(runId, makeCall('state-session', 'page_get_state', {}));
 
     const firstAction = orch.executeTool(
@@ -1309,6 +1336,7 @@ describe('RunOrchestrator page actions', () => {
       orch._emitEvent = (_runId, event) => events.push(event);
       const runId = await orch.startRun({
         pageActions: true,
+        pageActionsStrictMode: true,
         sourceTabId: 7,
         tool_choice: 'auto',
         pageActionConfirmationTimeoutMs: 1_000,
@@ -1341,7 +1369,12 @@ describe('RunOrchestrator page actions', () => {
       }),
     });
     orch._emitEvent = (_runId, event) => events.push(event);
-    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    const runId = await orch.startRun({
+      pageActions: true,
+      pageActionsStrictMode: true,
+      sourceTabId: 7,
+      tool_choice: 'auto',
+    });
     const run = orch.activeRuns.get(runId);
     await orch.executeTool(runId, makeCall('deny-state', 'page_get_state', {}));
 
@@ -1829,7 +1862,12 @@ describe('RunOrchestrator page actions', () => {
       },
     });
     orch._emitEvent = (_runId, event) => events.push(event);
-    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    const runId = await orch.startRun({
+      pageActions: true,
+      pageActionsStrictMode: true,
+      sourceTabId: 7,
+      tool_choice: 'auto',
+    });
     await orch.executeTool(runId, makeCall('state-approved', 'page_get_state', {}));
 
     const pending = orch.executeTool(
@@ -2811,6 +2849,7 @@ describe('RunOrchestrator page actions', () => {
     orch._emitEvent = (_runId, event) => events.push(event);
     const runId = await orch.startRun({
       pageActions: true,
+      pageActionsStrictMode: true,
       sourceTabId: 7,
       profileId: 'default',
       provider: 'api',
@@ -3124,5 +3163,281 @@ describe('RunOrchestrator saved procedure replay', () => {
       origin: 'https://example.test',
       steps: [{ index: 0, tool: 'page_click', label: 'Continue' }],
     });
+  });
+});
+
+describe('RunOrchestrator Act autonomy and errands', () => {
+  function makeSnapshot() {
+    return {
+      snapshotId: 'page-snap-1',
+      url: 'https://example.test/form',
+      title: 'Example form',
+      header: 'Current page',
+      content: '[0] <input label="Search">\n[1] <button label="Open details">',
+      footer: 'End of page',
+      elements: [
+        { index: 0, tag: 'input', label: 'Search', type: 'text', sensitive: false },
+        { index: 1, tag: 'button', label: 'Open details', text: 'Open details', sensitive: false },
+      ],
+    };
+  }
+
+  function makeCall(id, name, args) {
+    return { id, function: { name, arguments: JSON.stringify(args) } };
+  }
+
+  async function waitForEvent(events, type) {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      if (events.some((event) => event.type === type)) return;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    throw new Error(`Timed out waiting for ${type}`);
+  }
+
+  it('auto-approves ordinary low and medium actions by default and still confirms high risk', async () => {
+    const events = [];
+    const executed = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionExecutor: async (_tabId, actionName) => {
+        executed.push(actionName);
+        return { success: true, snapshot: makeSnapshot() };
+      },
+    });
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      tool_choice: 'auto',
+    });
+    await orch.executeTool(runId, makeCall('auto-state', 'page_get_state', {}));
+
+    const click = await orch.executeTool(
+      runId,
+      makeCall('auto-click', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
+    );
+    expect(click.result.success).toBe(true);
+    const input = await orch.executeTool(
+      runId,
+      makeCall('auto-input', 'page_input', {
+        snapshotId: 'page-snap-1',
+        index: 0,
+        text: 'hello',
+      })
+    );
+    expect(input.result.success).toBe(true);
+    expect(events.some((event) => event.type === 'page_action_confirmation')).toBe(false);
+
+    await orch.executeTool(runId, makeCall('auto-state-2', 'page_get_state', {}));
+    const run = orch.activeRuns.get(runId);
+    run.pageActions.snapshot.elements[1] = {
+      ...run.pageActions.snapshot.elements[1],
+      label: 'Submit order',
+      text: 'Submit order',
+    };
+    orch._mergePageActionElements(run, run.pageActions.snapshot);
+    const pending = orch.executeTool(
+      runId,
+      makeCall('high-risk-click', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
+    );
+    await waitForEvent(events, 'page_action_confirmation');
+    const confirmation = events.find((event) => event.type === 'page_action_confirmation');
+    expect(confirmation).toMatchObject({ action: 'page_click', risk: 'high' });
+    expect(executed.filter((name) => name === 'page_click')).toHaveLength(1);
+    expect(orch.resolvePageActionDecision(runId, confirmation.confirmationId, false)).toBe(true);
+    const denied = await pending;
+    expect(denied.result.error).toBe('PAGE_ACTION_DENIED');
+    expect(executed.filter((name) => name === 'page_click')).toHaveLength(1);
+  });
+
+  it('uses the strict-mode setting provider to require confirmation for ordinary actions', async () => {
+    const events = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionStrictModeProvider: async () => true,
+      pageActionExecutor: async () => ({ success: true, snapshot: makeSnapshot() }),
+    });
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      pageActions: true,
+      sourceTabId: 7,
+      tool_choice: 'auto',
+    });
+    expect(orch.activeRuns.get(runId).pageActions.strictMode).toBe(true);
+    await orch.executeTool(runId, makeCall('strict-state', 'page_get_state', {}));
+
+    const pending = orch.executeTool(
+      runId,
+      makeCall('strict-input', 'page_input', {
+        snapshotId: 'page-snap-1',
+        index: 0,
+        text: 'hello',
+      })
+    );
+    await waitForEvent(events, 'page_action_confirmation');
+    const confirmation = events.find((event) => event.type === 'page_action_confirmation');
+    expect(confirmation).toMatchObject({ action: 'page_input', risk: 'low' });
+    expect(orch.resolvePageActionDecision(runId, confirmation.confirmationId, true)).toBe(true);
+    await expect(pending).resolves.toMatchObject({ result: { success: true } });
+  });
+
+  it('runs an errand in a dedicated background owned tab and never targets the source tab', async () => {
+    const events = [];
+    const pageCalls = [];
+    const tabCalls = [];
+    const registrar = vi.fn();
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionDocumentProvider: async () => ({ url: 'https://source.example/page' }),
+      pageActionExecutor: async (tabId, actionName) => {
+        pageCalls.push({ tabId, actionName });
+        return {
+          success: true,
+          snapshot: { ...makeSnapshot(), url: 'https://errand.example/queue' },
+        };
+      },
+      pageTabExecutor: async (_runId, actionName, args) => {
+        tabCalls.push({ actionName, args });
+        return {
+          errand: true,
+          ready: true,
+          openedTabId: 9,
+          targetTabId: 9,
+          tab: { tabId: 9, url: args.url },
+        };
+      },
+      pageTabRunRegistrar: registrar,
+    });
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      pageActions: true,
+      errand: true,
+      errandUrl: 'https://errand.example/queue?token=supersecret#fragment',
+      sourceTabId: 7,
+      tool_choice: 'auto',
+    });
+    const run = orch.activeRuns.get(runId);
+    expect(tabCalls).toEqual([
+      { actionName: 'page_errand_start', args: { url: 'https://errand.example/queue' } },
+    ]);
+    expect(registrar).toHaveBeenCalledWith(runId, 7, { errand: true });
+    expect(run.sourceTabId).toBe(7);
+    expect(run.pageActions).toMatchObject({
+      errand: true,
+      targetTabId: 9,
+      trustedSourceUrl: 'https://errand.example/queue',
+    });
+
+    const observed = await orch.executeTool(runId, makeCall('errand-state', 'page_get_state', {}));
+    expect(observed.result.snapshot.url).toBe('https://errand.example/queue');
+    expect(pageCalls).toEqual([{ tabId: 9, actionName: 'page_get_state' }]);
+    expect(orch._buildPageTaskProgressEvent(run)).toMatchObject({ errand: true });
+
+    const record = orch._buildActMissionRecord(run, { status: 'paused' });
+    expect(record).toMatchObject({
+      sourceTabId: 9,
+      targetTabId: 9,
+      sourceTabOrigin: 'https://errand.example',
+    });
+    expect(JSON.stringify(record)).not.toContain('supersecret');
+    expect(JSON.stringify(record)).not.toContain('token');
+  });
+
+  it('seeds an errand from the source tab URL when no errandUrl is given', async () => {
+    const tabCalls = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionDocumentProvider: async () => ({ url: 'https://source.example/queue' }),
+      pageTabExecutor: async (_runId, actionName, args) => {
+        tabCalls.push({ actionName, args });
+        return { errand: true, ready: true, openedTabId: 9, targetTabId: 9 };
+      },
+    });
+    orch._emitEvent = () => {};
+    await orch.startRun({
+      pageActions: true,
+      errand: true,
+      sourceTabId: 7,
+      tool_choice: 'auto',
+    });
+    expect(tabCalls).toEqual([
+      { actionName: 'page_errand_start', args: { url: 'https://source.example/queue' } },
+    ]);
+  });
+
+  it('rejects an invalid errand before creating a tab and reports bounded failures', async () => {
+    const tabCalls = [];
+    const disposer = vi.fn(async () => {});
+    const make = (options = {}) =>
+      new RunOrchestrator(createStubSkillManager(), {
+        pageActionDocumentProvider: async () => ({ url: 'https://source.example/page' }),
+        pageTabExecutor: async (_runId, actionName, args) => {
+          tabCalls.push({ actionName, args });
+          return { ready: true, openedTabId: 9, targetTabId: 9 };
+        },
+        pageTabRunDisposer: disposer,
+        ...options,
+      });
+
+    await expect(
+      make().startRun({ pageActions: true, errand: true, sourceTabId: null, tool_choice: 'auto' })
+    ).rejects.toMatchObject({ code: 'PAGE_ERRAND_NO_SOURCE_TAB' });
+    await expect(
+      make().startRun({
+        pageActions: true,
+        errand: true,
+        errandUrl: 'http://127.0.0.1:8080/admin',
+        sourceTabId: 7,
+        tool_choice: 'auto',
+      })
+    ).rejects.toMatchObject({ code: 'PAGE_ACTION_PRIVATE_DESTINATION' });
+    await expect(
+      make({
+        pageActionSitePolicyProvider: async () => ({ 'https://blocked.example': 'block' }),
+      }).startRun({
+        pageActions: true,
+        errand: true,
+        errandUrl: 'https://blocked.example/task',
+        sourceTabId: 7,
+        tool_choice: 'auto',
+      })
+    ).rejects.toMatchObject({ code: 'PAGE_ACTION_SITE_BLOCKED' });
+    await expect(
+      make().startRun({
+        pageActions: true,
+        errand: true,
+        errandUrl: 'javascript:alert(1)',
+        sourceTabId: 7,
+        tool_choice: 'auto',
+      })
+    ).rejects.toMatchObject({ code: 'PAGE_ERRAND_URL_INVALID' });
+    expect(tabCalls).toHaveLength(0);
+    expect(disposer).not.toHaveBeenCalled();
+  });
+
+  it('cleans up an errand run when its background tab cannot become ready', async () => {
+    const disposer = vi.fn(async () => {});
+    const events = [];
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionDocumentProvider: async () => ({ url: 'https://source.example/page' }),
+      pageTabExecutor: async () => {
+        const error = new Error('The background errand tab did not become ready. Try again.');
+        error.code = 'PAGE_ERRAND_TAB_NOT_READY';
+        throw error;
+      },
+      pageTabRunDisposer: disposer,
+    });
+    orch._emitEvent = (_runId, event) => events.push(event);
+    await expect(
+      orch.startRun({
+        pageActions: true,
+        errand: true,
+        errandUrl: 'https://errand.example/task',
+        sourceTabId: 7,
+        tool_choice: 'auto',
+      })
+    ).rejects.toMatchObject({
+      code: 'PAGE_ERRAND_TAB_NOT_READY',
+      message: 'The background errand tab did not become ready. Try again.',
+    });
+    expect(orch.activeRuns.size).toBe(0);
+    expect(disposer).toHaveBeenCalledTimes(1);
+    expect(events.some((event) => ['complete', 'error'].includes(event.type))).toBe(false);
   });
 });

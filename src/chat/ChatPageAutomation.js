@@ -7,15 +7,36 @@ import { isLiveRunStatus } from '../utils/runState.js';
 import { selectActRecoveryOutcome } from './ChatRunRecovery.js';
 
 const PAGE_ACTIONS_ENABLED_KEY = 'pageActionsEnabled';
-const PAGE_ACTIONS_STORAGE = 'session';
+const PAGE_ACTIONS_STORAGE = 'local';
+// Older builds stored the permission in session storage. It is honored read
+// only until the next toggle writes the persisted local value.
+const PAGE_ACTIONS_LEGACY_STORAGE = 'session';
 
 let pageActionsToggleElement = null;
 let pageActionsArmed = false;
 let pageActionsRunActive = false;
 let pageActionsStateVersion = 0;
 
-function getPageActionsStorage() {
-  return chrome.storage[PAGE_ACTIONS_STORAGE];
+function getPageActionsStorage(area = PAGE_ACTIONS_STORAGE) {
+  return chrome.storage[area];
+}
+
+function readPageActionsStorage(area) {
+  return new Promise((resolve) => {
+    const storage = getPageActionsStorage(area);
+    if (!storage?.get) {
+      resolve({ present: false, value: undefined });
+      return;
+    }
+    storage.get([PAGE_ACTIONS_ENABLED_KEY], (result) => {
+      resolve({
+        present: Boolean(
+          result && Object.prototype.hasOwnProperty.call(result, PAGE_ACTIONS_ENABLED_KEY)
+        ),
+        value: result?.[PAGE_ACTIONS_ENABLED_KEY],
+      });
+    });
+  });
 }
 
 function storageError() {
@@ -29,19 +50,19 @@ function renderPageActionsToggle() {
 }
 
 /**
- * Read the session-scoped page-action opt-in state without consuming it.
+ * Read the persisted page-action opt-in state without consuming it. Honors a
+ * legacy session value only when no local value has been written yet.
  * @returns {Promise<boolean>}
  */
-export function isPageActionsEnabled() {
-  return new Promise((resolve) => {
-    getPageActionsStorage().get([PAGE_ACTIONS_ENABLED_KEY], (result) => {
-      resolve(Boolean(result?.[PAGE_ACTIONS_ENABLED_KEY]));
-    });
-  });
+export async function isPageActionsEnabled() {
+  const local = await readPageActionsStorage(PAGE_ACTIONS_STORAGE);
+  if (local.present) return Boolean(local.value);
+  const legacy = await readPageActionsStorage(PAGE_ACTIONS_LEGACY_STORAGE);
+  return legacy.present ? Boolean(legacy.value) : false;
 }
 
 /**
- * Enable or disable page actions for the current browser session.
+ * Enable or disable page actions persistently in extension local storage.
  * @param {boolean} enabled
  * @returns {Promise<string>} Bounded tool-support warning, or an empty string.
  */
@@ -52,8 +73,16 @@ export function setPageActionsEnabled(enabled, feedback = null) {
   return new Promise((resolve, reject) => {
     getPageActionsStorage().set({ [PAGE_ACTIONS_ENABLED_KEY]: pageActionsArmed }, () => {
       const error = storageError();
-      if (error) reject(error);
-      else resolve();
+      if (error) {
+        reject(error);
+        return;
+      }
+      try {
+        chrome.storage?.[PAGE_ACTIONS_LEGACY_STORAGE]?.remove?.([PAGE_ACTIONS_ENABLED_KEY]);
+      } catch (_) {
+        // A stale legacy value cannot override the persisted local value.
+      }
+      resolve();
     });
   }).then(async () => {
     if (!enabled) return '';
@@ -335,7 +364,10 @@ export function updatePageTaskProgress(chatArea, event = {}, runId = '', handler
         site_blocked: 'Site policy blocked work',
       };
       const reason = reasons[event.actOutcome.reason];
-      lines.push(`Result: ${event.actOutcome.status}${reason ? ` — ${reason}` : ''}.`);
+      const label = event.errand === true ? 'Errand result' : 'Result';
+      lines.push(`${label}: ${event.actOutcome.status}${reason ? ` — ${reason}` : ''}.`);
+    } else if (event.errand === true && !isLiveRunStatus(event.status)) {
+      lines.push(`Errand result: ${String(event.status || 'finished').slice(0, 24)}.`);
     }
     if (computed.hasVerifiedWork) {
       lines.push(
@@ -772,7 +804,7 @@ function applyPageActionsToggle(element, enabled) {
   element.title = pageActionsRunActive
     ? 'Act is running. Page actions stay enabled for this run.'
     : active
-      ? 'Page actions are on for this browser session. Click to disable bounded page and tab actions.'
+      ? 'Page actions are on. Click to disable bounded page and tab actions.'
       : 'Page actions are off. Click to enable bounded page and tab actions.';
 }
 
@@ -799,8 +831,8 @@ export function initPageActionsToggle(toggleElement, loadingManagerRef) {
       loadingManagerRef?.showToast?.(
         warning ||
           (next
-            ? 'Page actions enabled for this browser session. Risky actions still require approval.'
-            : 'Page actions disabled for this browser session.'),
+            ? 'Page actions enabled. High-risk actions and sensitive origins still require approval.'
+            : 'Page actions disabled.'),
         warning ? 'warning' : 'info'
       );
     } catch (error) {
