@@ -14,6 +14,7 @@ const {
   createSharedBrowserContext,
   fixtureUrl,
   resetExtensionState,
+  setActStrictMode,
   startFixtureServer,
 } = require('./browserTestSupport.js');
 
@@ -33,6 +34,7 @@ test.afterAll(async () => {
 
 test.beforeEach(async () => {
   await resetExtensionState(shared.context, shared.harness);
+  await setActStrictMode(shared.harness);
 });
 
 /** Open the chat surface once its composer, run recovery and drop listeners are ready. */

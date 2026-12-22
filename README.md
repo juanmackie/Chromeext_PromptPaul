@@ -13,8 +13,12 @@ Prompt Paul is a Chrome extension for sending selected text or page content to a
 - Save custom instructions and quick actions, surfaced as compact pinned prompts in the Top Notch
 - Support OpenClaw-compatible Agent Skills
 - Use page-aware action cards for sites like YouTube, GitHub, Gmail, and docs
-- Opt into guarded natural-language actions on the current page (inspect, click, fill, select, scroll)
+- Opt into guarded natural-language actions on the current page (inspect, click, fill, select, scroll); ordinary low/medium-risk actions run autonomously by default, with an optional strict confirm-everything mode
+- Run a background **errand** in a separate non-focused tab while you keep working, with the result reported back in the progress card
 - Receive bounded action receipts and safe recovery when a page action is not verified
+- Save small, bounded, user-editable **saved memory** facts and let chats use them as reference material
+- Ask about pages you were just working on through a local **recent work** index (sanitized titles/URLs only, 24-hour expiry, sensitive and incognito pages excluded)
+- Use a **hands-free voice loop** with built-in Chrome voices: speak an instruction, hear the answer, and listen again
 - Save a verified Act workflow as a skill fast path: preview its steps once, replay them with no model calls, or fall back to Paul when the page drifted
 - Trim loaded content to stay within context limits
 - Store settings locally with opt-in analytics that send coarse event labels and a rotating pseudonymous instance ID
@@ -48,7 +52,7 @@ npm run build:dev
    - Web grounding is available for API-key and Codex connections. The selected endpoint/model must support function calling; otherwise grounding will be disabled for that request
 4. Optionally set a system prompt and create custom instructions
 5. Choose **Light**, **Dark**, or **System** in Appearance. System follows your browser or operating system preference.
-6. Optional: enable **Trusted page actions** in Options to skip approvals for permitted low/medium-risk non-navigation controls. High-risk actions always ask; hard blocks stay unchanged. Prefer origin-scoped trust from an approval card, or review, block and remove sites under **Act site policies** in Options. Site changes save immediately and generally apply to new runs.
+6. Optional: turn on **Strict mode** in Options — Act & Safety to ask before every page action. By default Act runs autonomously for permitted low/medium-risk actions; high-risk actions and every mutation on sensitive origins always ask, and hard blocks stay unchanged. Review, block and remove sites under **Act site policies** in Options; site changes save immediately and generally apply to new runs.
 7. Optional: enable **Top Notch** in Options. The notch is off by default, appears only inside supported browser pages, can dock to any viewport edge, and is not an OS-wide overlay.
 8. Save section settings explicitly with their Save buttons. Act site-policy add/block/remove controls save their own changes immediately. Stored API keys stay masked; unsaved section changes trigger a close warning.
 
@@ -67,11 +71,13 @@ npm run build:dev
 
 ### Side panel Page Actions toggle
 
-- Click **Act** to opt the next run into bounded page and owned-tab semantic actions. Act page actions stay enabled for the rest of the browser session until you turn them off; the session-scoped toggle does not reset after a single run.
+- Click **Act** to opt the next run into bounded page and owned-tab semantic actions. Act permission (`pageActionsEnabled`) persists in extension local storage across browser restarts until you turn it off; it is off by default and does not reset after a single run.
+- Click the **errand** button beside the voice controls to arm the next typed task as a background errand. It opens a dedicated non-focused tab, runs Act there without navigating or focusing your current tab, leaves the tab open for review, and reports the outcome on the progress card as an errand result.
+- Act runs autonomously by default for allowed low/medium-risk actions, including ordinary navigation controls and public links. **Strict mode** in Options asks before every page action. High-risk actions (send, delete, purchase, publish, account/security changes) and every mutation on sensitive origins (mail, banking, accounts) always confirm; prohibited controls, site blocks, and private/internal destinations always apply.
 - Prompt Paul inspects before its first non-Hermes model request. The bounded viewport outline includes nearby text, stable control IDs and safe field values. It supports keyboard, click/double-click, hover, text replacement/append, scalar fields, native/ARIA selection, nested scrolling and open shadow roots. Closed shadow roots, frame content and trusted-input-only controls are not supported in DOM mode yet.
 - Page text is untrusted reference data. Passwords, OTPs, credentials, payment fields, security/account controls, destructive actions, unsafe links, JavaScript, and unsupported visual interactions are blocked or confirmation-gated. Act can search bounded page text for exact filters, labels, and prices without scrolling. Valid HTTP(S) links can run through `page_click`, including `_blank` links (followed safely in the current target tab); `page_open_link` remains supported internally. Safe navigation across sites does not create a second permission prompt.
 - Act uses a bounded owned-tab lease, readiness checks and separate observation/navigation/mutation budgets (256/96/64). Background tabs do not retarget the task; failed tabs can be re-probed after reload. The model may maintain a checklist (12 steps, 200 characters each, 5 revisions) through `page_update_plan`; completion needs new observed evidence. Notes do not advance steps, and planning never grants consent. Unfinished tasks keep a metadata-only mission record for up to seven days, across panel and browser restarts; explicit Resume starts fresh inspection, never automatic replay.
-- Ordinary mutations require approval by default. **Approve similar actions this run** covers permitted low/medium-risk actions only. **Always allow low-risk actions on this site** saves origin-scoped trusted-mode behavior; high-risk actions still ask. Options can block a site before inspection, including redirected destinations. Policies are included in backups; session Act permission is not.
+- In strict mode, ordinary mutations require approval; **Approve similar actions this run** covers permitted low/medium-risk actions only. In autonomous mode (the default), allowed low/medium-risk actions proceed without a card while receipts, budgets, and verification still apply. Options can block a site before inspection, including redirected destinations. Policies and the strict-mode setting are included in backups; the Act permission itself is not.
 - Enabling Act warns when the selected API model advertises no tools or its support is unknown. Change the model in Options if needed. This check makes no generation request and does not measure model quality.
 - If the active page changes after a snapshot, Prompt Paul discards the stale snapshot, inspects the current page, and continues the request. It never acts on stale targets.
 - Mutations report `not_delivered`, `delivered_unverified`, or `delivered_verified`; an unverified mutation is not repeated until the page is inspected again. Successful non-navigation mutations may include bounded selector-free scope/diff evidence. When all planner sub-goals resolve, Act performs one final fresh inspection before its summary.
@@ -152,6 +158,9 @@ Prompt Paul works with OpenAI-compatible endpoints, including Mistral, OpenAI, c
 
 - API keys and settings stay in Chrome storage
 - When **Act** is enabled, bounded DOM/page metadata is sent to the configured LLM endpoint for that run. Non-sensitive field values are limited to 160 characters per field and 8K total; sensitive values stay masked or omitted. Values remain in live model context, not journals or checkpoints. Page text is untrusted data.
+- Saved memory is optional, bounded (40 entries, 280 characters each), stored locally, and editable or deletable under Options -> Data & Privacy. It requires an explicit user request before the assistant saves a fact, refuses secrets and credentials, and is sent only as bounded reference material with a chat request.
+- Recent work context records only page title, sanitized address (query and fragment removed), host, and visit time in local storage for 24 hours (up to 50 entries). Page text is never stored; sensitive, private, incognito, browser-internal, and store pages are excluded, and you can disable or clear it in Options -> Data & Privacy. Nothing is sent until you send a chat message and the model queries it.
+- Hands-free voice uses the browser's Web Speech recognition and built-in Chrome text-to-speech (`tts`); no recording is stored by Prompt Paul and no external TTS service is used.
 - Action receipts expose only bounded status and postcondition evidence. The evaluation harness stores counts and sizes, not credentials, raw page history, or screenshots.
 - Analytics are opt-in and disabled by default
 - When enabled, analytics sends only coarse event labels such as instruction name, model name, provider, and tool names, plus a rotating pseudonymous instance ID
@@ -165,6 +174,7 @@ Prompt Paul works with OpenAI-compatible endpoints, including Mistral, OpenAI, c
 - The extension is designed to work across all pages and uses broad host permissions for that behavior.
 - Content extraction and context-menu workflows rely on this all-pages scope.
 - Restricted browser pages (for example `chrome://`, extension pages, and the Chrome Web Store) are detected and reported with user-friendly errors before extraction.
+- The `tts` permission is used only for the optional hands-free voice loop's built-in Chrome voices.
 
 ## Contributing
 

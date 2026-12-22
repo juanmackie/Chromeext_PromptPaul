@@ -211,6 +211,7 @@ describe('RunOrchestrator approval-wait deadline pause', () => {
       orch._emitEvent = () => {};
       const runId = await orch.startRun({
         pageActions: true,
+        pageActionsStrictMode: true,
         sourceTabId: 7,
         tool_choice: 'auto',
       });
@@ -272,6 +273,7 @@ describe('RunOrchestrator approval-wait deadline pause', () => {
       orch._emitEvent = () => {};
       const runId = await orch.startRun({
         pageActions: true,
+        pageActionsStrictMode: true,
         sourceTabId: 7,
         tool_choice: 'auto',
         pageActionConfirmationTimeoutMs: 60_000,

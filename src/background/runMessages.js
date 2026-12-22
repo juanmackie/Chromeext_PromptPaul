@@ -85,7 +85,7 @@ export function handleRunMessage(request, sender, dependencies) {
         ) {
           throw new Error('Hermes New chat is still resetting the previous session.');
         }
-        if (effectiveConfig.pageActions) {
+        if (effectiveConfig.pageActions || effectiveConfig.errand) {
           effectiveConfig.sourceTabId = await resolveActSourceTab(
             { chrome, resolvePanelTabId },
             sender,

@@ -13,6 +13,7 @@ const {
   closeSharedBrowserContext,
   createSharedBrowserContext,
   resetExtensionState,
+  setActStrictMode,
   startAndInspect,
   startFixtureServer,
 } = require('./browserTestSupport.js');
@@ -32,6 +33,7 @@ test.afterAll(async () => {
 
 test.beforeEach(async () => {
   await resetExtensionState(shared.context, shared.harness);
+  await setActStrictMode(shared.harness);
 });
 
 function runTool(runId, id, name, args = {}) {
@@ -281,9 +283,7 @@ test('Options stores discovered tools and Act distinguishes unsupported, unknown
           chrome.runtime.sendMessage({ action: 'getActModelSupport' })
         )
       ).toMatchObject({ success: true, supportsTools: support });
-      await shared.harness.evaluate(() =>
-        chrome.storage.session.set({ pageActionsEnabled: false })
-      );
+      await shared.harness.evaluate(() => chrome.storage.local.set({ pageActionsEnabled: false }));
       await chat.goto(`chrome-extension://${new URL(shared.harness.url()).hostname}/chat.html`);
       await expect(chat.locator('#page-actions-toggle')).toHaveAttribute('aria-pressed', 'false');
       await chat

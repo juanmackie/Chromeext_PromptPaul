@@ -16,6 +16,7 @@ const {
   openAiSsePayload,
   openAiToolCallSsePayload,
   resetExtensionState,
+  setActStrictMode,
   startFixtureServer,
 } = require('./browserTestSupport.js');
 
@@ -49,6 +50,7 @@ test.afterAll(async () => {
 
 test.beforeEach(async () => {
   await resetExtensionState(shared.context, shared.harness);
+  await setActStrictMode(shared.harness);
   provider = await startDelayedProvider();
 });
 
@@ -387,7 +389,7 @@ async function enableAct(chat) {
   await expect
     .poll(() =>
       chat.evaluate(async () => {
-        const stored = await chrome.storage.session.get('pageActionsEnabled');
+        const stored = await chrome.storage.local.get('pageActionsEnabled');
         return stored.pageActionsEnabled === true;
       })
     )

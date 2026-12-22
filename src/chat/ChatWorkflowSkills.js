@@ -157,7 +157,7 @@ export function formatPermissionPreview({ toolsUsed, procedure } = {}) {
     toolsLine,
     procedureLine,
     'Saving grants no approvals and carries no page content, selected text, documents, or session permission.',
-    'Each run still asks for its own confirmations, and a high-risk action always asks.',
+    'Low and medium-risk steps run autonomously unless strict page actions are enabled; a high-risk action always asks, and sensitive origins always confirm.',
   ]
     .filter(Boolean)
     .join(' ');

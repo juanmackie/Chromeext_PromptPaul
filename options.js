@@ -1360,7 +1360,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const pageActionsTracker = createDirtyTracker(
     [
       {
-        element: document.getElementById('pageActionsTrustedMode'),
+        element: document.getElementById('pageActionsStrictMode'),
         getValue: (el) => String(Boolean(el && el.checked)),
       },
     ],
@@ -2488,7 +2488,7 @@ function setupNotchHandlers() {
 }
 
 /**
- * Setup the trusted current-page action preference.
+ * Setup the current-page action strict/autonomous preference.
  */
 function setupPageActionHandlers() {
   setupPageActionSitePolicies({
@@ -2498,15 +2498,15 @@ function setupPageActionHandlers() {
     ruleInput: document.getElementById('pageActionSitePolicyRule'),
     notify: showStatus,
   });
-  const toggle = document.getElementById('pageActionsTrustedMode');
+  const toggle = document.getElementById('pageActionsStrictMode');
   const saveButton = document.getElementById('savePageActions');
   const status = document.getElementById('pageActionsSaveStatus');
   if (!toggle) return;
 
-  chrome.storage.local.get(['pageActionsTrustedMode'], (result) => {
-    toggle.checked = result.pageActionsTrustedMode === true;
+  chrome.storage.local.get(['pageActionsStrictMode'], (result) => {
+    toggle.checked = result.pageActionsStrictMode === true;
     if (status)
-      status.textContent = toggle.checked ? 'Trusted mode is on.' : 'Trusted mode is off.';
+      status.textContent = toggle.checked ? 'Strict mode is on.' : 'Autonomous mode is on.';
     markPageActionsTrackerClean?.();
   });
 
@@ -2525,14 +2525,14 @@ function setupPageActionHandlers() {
       notify: showStatus,
       onSuccess: () => {
         if (status) {
-          const modeStatus = toggle.checked ? 'Trusted mode is on.' : 'Trusted mode is off.';
+          const modeStatus = toggle.checked ? 'Strict mode is on.' : 'Autonomous mode is on.';
           status.textContent = modeStatus;
         }
       },
       markClean: markPageActionsTrackerClean,
       write: () =>
         setChromeStorage(chrome.storage.local, {
-          pageActionsTrustedMode: toggle.checked,
+          pageActionsStrictMode: toggle.checked,
         }),
     })
   );

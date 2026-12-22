@@ -1186,6 +1186,7 @@ document.addEventListener('DOMContentLoaded', () => {
   streamState.setChatAreaRef(chatArea);
   /** @type {ReturnType<typeof createVoiceLoop> | null} */
   let voiceLoopManager = null;
+  let errandArmed = false;
   function hasLiveStreamingRun() {
     return (
       Boolean(streamState.getRunId()) && Boolean(streamState.getCurrentStreamingContentElement())
@@ -2046,7 +2047,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // and keep it in sync with the sidebar Act toggle and the starter action.
   isPageActionsEnabled().then((enabled) => composer.setActEnabled(enabled));
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'session' && changes.pageActionsEnabled) {
+    if (area === 'local' && changes.pageActionsEnabled) {
       const enabled = Boolean(changes.pageActionsEnabled.newValue);
       composer.setActEnabled(enabled);
       if (!enabled && composer.getActCorrection()) {
@@ -3565,12 +3566,16 @@ document.addEventListener('DOMContentLoaded', () => {
         // A typed send carries the attached page as structured `page_content`
         // context instead of relying on the earlier history turn. With no
         // attached page, buildPageScopedRequest returns the bare instruction.
+        const errandForSend = errandArmed;
+        if (errandForSend) setErrandArmed(false);
         await makeApiCall(
           buildPageScopedRequest(effectiveMessage),
           'auto',
           requestedSkill,
           undefined,
-          submissionDraft
+          submissionDraft,
+          null,
+          errandForSend
         );
       }
     }
@@ -3591,7 +3596,8 @@ document.addEventListener('DOMContentLoaded', () => {
     requestedSkill = null,
     sourceTabIdOverride = undefined,
     submittedDraft = null,
-    procedureValues = null
+    procedureValues = null,
+    errand = false
   ) {
     const outcome = await runWithResponseGuard(async () => {
       const draft =
@@ -3666,7 +3672,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const webSearchEnabled = await isWebSearchEnabled();
         const pageActionsEnabled = await isPageActionsEnabled();
         const procedureRequested = procedureValues != null;
-        const effectivePageActions = pageActionsEnabled || procedureRequested;
+        const errandRequested = errand === true;
+        const effectivePageActions = pageActionsEnabled || procedureRequested || errandRequested;
         // Merge the base request context, saved memory, and explicit session
         // pins inside one token budget. The effective request is what retry
         // replays and what the user-message citation list reads.
@@ -3697,6 +3704,7 @@ document.addEventListener('DOMContentLoaded', () => {
           webSearch: webSearchEnabled,
           pageActions: effectivePageActions,
           pageActionsMultiTab: effectivePageActions,
+          ...(errandRequested ? { errand: true } : {}),
           ...(procedureRequested
             ? { actProcedure: true, actProcedureValues: procedureValues }
             : {}),
@@ -4060,6 +4068,34 @@ document.addEventListener('DOMContentLoaded', () => {
    * Wire the hands-free voice loop: listen, send, speak the reply, listen again.
    * @param {object} voice - Lazy-loaded ChatVoice module.
    */
+  function setErrandArmed(next) {
+    errandArmed = Boolean(next);
+    const button = document.getElementById('errand-toggle-button');
+    if (!button) return;
+    button.setAttribute('aria-pressed', String(errandArmed));
+    button.classList.toggle('active', errandArmed);
+    button.title = errandArmed
+      ? 'Next task runs as a background errand in a separate tab. Click to cancel.'
+      : 'Run the next task as a background errand in a separate tab';
+  }
+
+  function setupErrandToggle() {
+    const button = document.getElementById('errand-toggle-button');
+    if (!button) return;
+    setErrandArmed(false);
+    button.addEventListener('click', () => {
+      const next = !errandArmed;
+      setErrandArmed(next);
+      loadingManager.showToast(
+        next
+          ? 'Errand armed: the next task runs in a background tab while you keep working.'
+          : 'Errand cancelled.',
+        'info'
+      );
+      if (next) userInput.focus();
+    });
+  }
+
   function setupHandsFreeVoice(voice) {
     const handsFreeButton = document.getElementById('hands-free-toggle-button');
     const updateUi = (snapshot) => {
@@ -4094,6 +4130,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (enabled) void voiceLoopManager?.toggleHandsFree(true);
     });
   }
+  setupErrandToggle();
   recordDevDiagnostic('panel_ready', {
     openMs: Math.round(
       (typeof performance !== 'undefined' && typeof performance.now === 'function'

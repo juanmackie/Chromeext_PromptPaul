@@ -1234,7 +1234,9 @@ button:focus-visible {
 }
 
 #page-actions-toggle[aria-pressed='true'],
-#web-search-toggle[aria-pressed='true'] {
+#web-search-toggle[aria-pressed='true'],
+#hands-free-toggle-button[aria-pressed='true'],
+#errand-toggle-button[aria-pressed='true'] {
   border-color: var(--ext-primary);
   background: var(--ext-info-muted);
   color: var(--ext-primary);

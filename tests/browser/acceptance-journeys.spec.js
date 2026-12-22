@@ -18,6 +18,7 @@ const {
   createSharedBrowserContext,
   fixtureUrl,
   resetExtensionState,
+  setActStrictMode,
   startFixtureServer,
 } = require('./browserTestSupport.js');
 
@@ -176,6 +177,7 @@ test('summarizes the current article with its context attached', async () => {
 });
 
 test('filters a table and reports the matching rows', async () => {
+  await setActStrictMode(shared.harness);
   const targetUrl = fixtureUrl(fixtureServer, 'tables.html');
   const target = await shared.context.newPage();
   await target.goto(targetUrl);

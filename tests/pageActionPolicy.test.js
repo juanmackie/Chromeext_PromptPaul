@@ -339,6 +339,26 @@ describe('pageActionPolicy', () => {
         requiresConfirmation: true,
       });
     }
+    // Persistent site trust keeps its low/medium non-navigation allowance in
+    // strict mode; high-risk and sensitive-origin rules still win.
+    expect(
+      evaluatePageActionPolicy({
+        actionName: 'page_input',
+        target: { tag: 'input', label: 'City' },
+        origin: 'https://example.test',
+        strictMode: true,
+        sitePolicies: { 'https://example.test': 'allow_low_risk' },
+      }).requiresConfirmation
+    ).toBe(false);
+    expect(
+      evaluatePageActionPolicy({
+        actionName: 'page_click',
+        target: { tag: 'button', text: 'Continue' },
+        origin: 'https://example.test',
+        strictMode: true,
+        sitePolicies: { 'https://example.test': 'allow_low_risk' },
+      }).requiresConfirmation
+    ).toBe(true);
     // Same-origin search GETs stay confirmation-free, as in the old default.
     expect(
       evaluatePageActionPolicy({

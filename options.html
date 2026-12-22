@@ -637,18 +637,19 @@
           </p>
           <p class="text-secondary-emphasis small">
             When Act is enabled, the bounded page snapshot is sent to your configured LLM endpoint.
-            Ordinary mutations ask for approval. Trusted mode is optional and still cannot bypass
-            hard safety blocks.
+            Act runs autonomously by default for allowed low and medium-risk actions. High-risk
+            actions and sensitive origins always ask, and hard safety blocks always apply.
           </p>
           <div class="form-check form-switch mb-3">
-            <input class="form-check-input" type="checkbox" id="pageActionsTrustedMode" />
-            <label class="form-check-label" for="pageActionsTrustedMode">
-              Trusted page actions (skip approval for allowed low/medium-risk actions)
+            <input class="form-check-input" type="checkbox" id="pageActionsStrictMode" />
+            <label class="form-check-label" for="pageActionsStrictMode">
+              Strict mode: ask before every page action
             </label>
           </div>
           <div class="form-text mb-3">
-            Default: off. Submits, sends, deletes, purchases, navigation, account/security changes,
-            and credential fields remain confirmation-gated or blocked.
+            Default: off (autonomous for allowed low/medium-risk actions). When on, every mutation
+            asks for approval. Submits, sends, deletes, purchases, account/security changes, and
+            credential fields always remain confirmation-gated or blocked in both modes.
           </div>
           <div class="d-flex gap-2 flex-wrap align-items-center">
             <button type="button" id="savePageActions" class="btn btn-primary">

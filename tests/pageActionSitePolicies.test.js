@@ -75,6 +75,8 @@ describe('Act site policy boundaries', () => {
         sitePolicies: policies,
       }).requiresConfirmation
     ).toBe(false);
+    // Persistent site trust keeps covering allowed low/medium non-navigation
+    // actions in strict mode; high-risk and sensitive origins still confirm.
     expect(
       evaluatePageActionPolicy({
         actionName: 'page_input',
@@ -83,7 +85,7 @@ describe('Act site policy boundaries', () => {
         sitePolicies: policies,
         strictMode: true,
       }).requiresConfirmation
-    ).toBe(true);
+    ).toBe(false);
     expect(
       evaluatePageActionPolicy({
         actionName: 'page_input',

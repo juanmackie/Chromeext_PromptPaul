@@ -51,7 +51,12 @@ import { waitForRetry } from './src/utils/retryBackoff.js';
 import { createPageActionReadinessCache } from './src/utils/pageActionReadiness.js';
 import { getPdfSourceUrl, isLikelyPdfUrl, probePdfUrl } from './src/utils/pdfDetection.js';
 import { PageTabController } from './src/orchestrator/PageTabController.js';
-import { createRecentWorkTracker } from './src/context/index.js';
+import {
+  createRecentWorkTracker,
+  isRecentWorkEnabled,
+  loadRecentWork,
+} from './src/context/index.js';
+import { getDefaultMemoryStore } from './src/memory/index.js';
 import { ACT_PAGE_DOM_CAPS, createPageFrameCoordinator } from './src/act/index.js';
 import {
   ACT_TELEMETRY_EVENT_NAME,
@@ -1471,6 +1476,11 @@ const pageActionPolicyProvider = async () => {
   return result.pageActionsTrustedMode === true;
 };
 
+const pageActionStrictModeProvider = async () => {
+  const result = await chrome.storage.local.get(['pageActionsStrictMode']);
+  return result.pageActionsStrictMode === true;
+};
+
 const PAGE_ACTION_PING_TIMEOUT_MS = 1500;
 const PAGE_ACTION_PING_RETRY_DELAY_MS = 250;
 const PAGE_ACTION_INJECTION_TIMEOUT_MS = 5000;
@@ -2353,15 +2363,19 @@ runOrchestrator = new RunOrchestrator(skillManager, {
   webSearchPageReader: readSearchResultPage,
   pageScreenshotCapture: captureRunPageScreenshot,
   pageActionPolicyProvider,
+  pageActionStrictModeProvider,
+  memoryStore: getDefaultMemoryStore(),
+  recentWorkLoader: () => loadRecentWork(chrome.storage.local),
+  recentWorkEnabledProvider: () => isRecentWorkEnabled(chrome.storage.local),
   pageActionSitePolicyProvider,
   pageActionAvailabilityProvider,
   pageActionDocumentProvider,
   pageActionExecutor,
   pageTabExecutor: (runId, actionName, args, options = {}) =>
     pageTabController.execute(runId, actionName, { ...args, signal: options.signal }),
-  pageTabRunRegistrar: (runId, sourceTabId) => {
-    pageTabController.registerRun(runId, sourceTabId);
-    activateNotchRunTab(String(runId), sourceTabId);
+  pageTabRunRegistrar: (runId, sourceTabId, options = {}) => {
+    pageTabController.registerRun(runId, sourceTabId, options);
+    if (options.errand !== true) activateNotchRunTab(String(runId), sourceTabId);
   },
   pageTabRunDisposer: (runId) => {
     pageFrameCoordinator.deleteRun(runId);

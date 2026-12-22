@@ -954,11 +954,18 @@ export function evaluatePageActionPolicy(input = {}) {
     sensitiveOrigin && classification.risk !== PAGE_ACTION_RISKS.READ_ONLY;
   const requiresExplicitConfirmation =
     highRisk || originForcesConfirmation || (strictMode && classification.navigation === true);
+  // Persistent site trust (allow_low_risk) keeps its low/medium non-navigation
+  // meaning even in strict mode; high-risk and sensitive origins never inherit it.
+  const trustedBySite =
+    sitePolicy === 'allow_low_risk' &&
+    !sensitiveOrigin &&
+    !classification.navigation &&
+    [PAGE_ACTION_RISKS.LOW, PAGE_ACTION_RISKS.MEDIUM].includes(classification.risk);
   // Strict mode restores the old default confirmation path: every mutation
   // classified as confirmation-worthy asks, except same-origin search GETs
-  // that the classifier already marks confirmation-free.
+  // that the classifier already marks confirmation-free and site-trusted actions.
   const requiresConfirmation = strictMode
-    ? Boolean(classification.requiresConfirmation || originForcesConfirmation)
+    ? Boolean((classification.requiresConfirmation || originForcesConfirmation) && !trustedBySite)
     : highRisk || originForcesConfirmation;
 
   return {

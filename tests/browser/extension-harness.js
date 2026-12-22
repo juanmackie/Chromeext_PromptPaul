@@ -198,7 +198,8 @@
     },
 
     async setTrustedMode(enabled) {
-      await chrome.storage.local.set({ pageActionsTrustedMode: Boolean(enabled) });
+      // Autonomous (non-strict) mode is the current equivalent of trusted mode.
+      await chrome.storage.local.set({ pageActionsStrictMode: !enabled });
       return { success: true };
     },
 

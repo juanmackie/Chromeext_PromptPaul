@@ -13,6 +13,7 @@ const {
   createSharedBrowserContext,
   fixtureUrl,
   resetExtensionState,
+  setActStrictMode,
   startAndInspect,
   startFixtureServer,
 } = require('./browserTestSupport.js');
@@ -32,6 +33,7 @@ test.afterAll(async () => {
 
 test.beforeEach(async () => {
   await resetExtensionState(shared.context, shared.harness);
+  await setActStrictMode(shared.harness);
 });
 
 function directAction(url, runId, action, args = {}) {

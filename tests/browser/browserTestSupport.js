@@ -584,6 +584,19 @@ async function createSharedBrowserContext(tmpPrefix = 'prompt-paul-shared-', opt
 }
 
 /**
+ * Toggle Act strict mode (confirm every page action) in extension local storage.
+ * @param {object} harness
+ * @param {boolean} [enabled]
+ * @returns {Promise<void>}
+ */
+async function setActStrictMode(harness, enabled = true) {
+  await harness.evaluate(
+    (value) => chrome.storage.local.set({ pageActionsStrictMode: Boolean(value) }),
+    enabled
+  );
+}
+
+/**
  * Close a context from createSharedBrowserContext and delete its profile.
  * @param {{context: object, userDataDir: string}} [shared]
  * @returns {Promise<void>}
@@ -607,6 +620,7 @@ module.exports = {
   openHarness,
   removeUserDataDir,
   resetExtensionState,
+  setActStrictMode,
   startAndInspect,
   startFixtureServer,
 };
