@@ -1471,11 +1471,6 @@ const braveSearchExecutor = async (query, options = {}) => {
 const pageActionSitePolicyStore = createPageActionSitePolicyStore(chrome.storage.local);
 const pageActionSitePolicyProvider = () => pageActionSitePolicyStore.read();
 
-const pageActionPolicyProvider = async () => {
-  const result = await chrome.storage.local.get(['pageActionsTrustedMode']);
-  return result.pageActionsTrustedMode === true;
-};
-
 const pageActionStrictModeProvider = async () => {
   const result = await chrome.storage.local.get(['pageActionsStrictMode']);
   return result.pageActionsStrictMode === true;
@@ -2362,7 +2357,6 @@ runOrchestrator = new RunOrchestrator(skillManager, {
   braveSearchExecutor,
   webSearchPageReader: readSearchResultPage,
   pageScreenshotCapture: captureRunPageScreenshot,
-  pageActionPolicyProvider,
   pageActionStrictModeProvider,
   memoryStore: getDefaultMemoryStore(),
   recentWorkLoader: () => loadRecentWork(chrome.storage.local),
@@ -3240,7 +3234,12 @@ function updateNotchActState(run, event) {
 
   const runId = String(run.id);
   const targetTabId =
-    Number(event?.tabId || run.pageActions.targetTabId || run.sourceTabId || 0) || null;
+    Number(
+      event?.tabId ||
+        run.pageActions.targetTabId ||
+        (run.pageActions.errand === true ? 0 : run.sourceTabId) ||
+        0
+    ) || null;
   const isRunFinished = ['complete', 'error', 'aborted'].includes(event?.type);
 
   if (isRunFinished) {

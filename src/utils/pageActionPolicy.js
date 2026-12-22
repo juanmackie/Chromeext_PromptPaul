@@ -180,7 +180,7 @@ const CREDENTIAL_TITLE_PATTERN =
   /password|passcode|one[-_ ]?time|otp|2fa|secret|api[-_ ]?key|token|credit|debit|card|\bcvv\b|\bcvc\b|ssn|social security|credential|previous password|pincode|bank/i;
 
 const RISK_PATTERN =
-  /\b(?:submit|send|delete|remove|purchase|buy|checkout|pay|payment|transfer|publish|post|sign out|log out|account|security|password|passcode|one[-_ ]?time|otp|2fa|credential|api[-_ ]?key|token|secret|permission|authorize|allow|deny)\b/i;
+  /\b(?:submit|send|delete|remove|purchase|buy|checkout|pay|payment|transfer|publish|post|sign out|log out|log ?in|sign ?in|sign ?up|register|create account|continue with (?:google|apple|microsoft|facebook|github)|account|security|password|passcode|one[-_ ]?time|otp|2fa|credential|api[-_ ]?key|token|secret|permission|authorize|allow|deny)\b/i;
 const NAVIGATION_PATTERN =
   /\b(?:log ?in|sign ?in|register|create account|continue|next|back|open|navigate)\b/i;
 const SEARCH_FORM_PATTERN = /\b(?:search|query|find)\b|\bq\b/i;
@@ -803,6 +803,17 @@ export function classifyPageAction(target = {}, actionName = '', args = {}) {
       requiresConfirmation: true,
       prohibited: false,
       reason: 'This control may send, delete, purchase, publish, or change account/security state.',
+    };
+  }
+
+  // A non-search form submit can send data or change account state even when
+  // its label is neutral (for example Continue or Next).
+  if (targetCanSubmit(target) && !isSameOriginSearchForm(target)) {
+    return {
+      risk: PAGE_ACTION_RISKS.HIGH,
+      requiresConfirmation: true,
+      prohibited: false,
+      reason: 'This control submits a form and may send data or change state.',
     };
   }
 

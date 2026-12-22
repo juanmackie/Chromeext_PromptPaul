@@ -7,6 +7,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import { normalizeBackupPayload } from '../src/utils/validation.js';
+import { runRecentWorkQuery } from '../src/context/index.js';
 
 function createSkillManager() {
   return {
@@ -107,6 +108,27 @@ describe('saved memory and recent work tool wiring', () => {
       host: 'example.test',
     });
     expect(loadEntries).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a hallucinated recent_work call on Act and Hermes runs without loading history', async () => {
+    const loadEntries = vi.fn().mockResolvedValue([]);
+    const orch = makeOrchestrator({
+      recentWorkLoader: loadEntries,
+      recentWorkEnabledProvider: async () => true,
+    });
+    const actRun = chatRun({
+      id: 'act-dispatch',
+      pageActions: { enabled: true, snapshot: { url: 'https://example.test/page' } },
+    });
+    orch.activeRuns.set(actRun.id, actRun);
+    const actResult = await orch.executeTool(actRun.id, {
+      id: 'call-act-recent',
+      function: { name: 'recent_work', arguments: '{}' },
+    });
+    expect(actResult.result.error).toBe('RECENT_WORK_UNAVAILABLE');
+    const direct = await runRecentWorkQuery(actRun, {}, { loadEntries });
+    expect(direct.result.error).toBe('RECENT_WORK_UNAVAILABLE');
+    expect(loadEntries).not.toHaveBeenCalled();
   });
 
   it('withholds recent_work from Act and Hermes runs', async () => {

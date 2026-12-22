@@ -33,7 +33,6 @@ test.afterAll(async () => {
 
 test.beforeEach(async () => {
   await resetExtensionState(shared.context, shared.harness);
-  await setActStrictMode(shared.harness);
 });
 
 function directAction(url, runId, action, args = {}) {
@@ -52,6 +51,7 @@ function executeTool(runId, id, name, args = {}) {
 }
 
 test('an already-satisfied field skips confirmation while a real change still confirms', async () => {
+  await setActStrictMode(shared.harness);
   const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=prefilled-form');
   const target = await shared.context.newPage();
   await target.goto(url);
@@ -107,6 +107,36 @@ test('an already-satisfied field skips confirmation while a real change still co
     expect(changed.result.error).toBe('PAGE_ACTION_DENIED');
     await expect(target.locator('input[aria-label="Team"]')).toHaveValue('Birch');
     expect(await target.locator('input[aria-label="Team"]').getAttribute('data-edits')).toBe('0');
+  } finally {
+    await abortRun(shared.harness, started.runId);
+  }
+});
+
+test('autonomous mode applies a low-risk field edit without a confirmation card', async () => {
+  const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=prefilled-form');
+  const target = await shared.context.newPage();
+  await target.goto(url);
+  await target.bringToFront();
+  const started = await startAndInspect(shared.harness, url, 'autonomous');
+
+  try {
+    const team = started.snapshot.elements.find((entry) => entry.label === 'Team');
+    expect(team, JSON.stringify(started.snapshot.elements)).toBeTruthy();
+    const changed = await executeTool(started.runId, 'auto-team', 'page_input', {
+      snapshotId: started.snapshot.snapshotId,
+      index: team.index,
+      text: 'Cedar',
+    });
+    expect(changed.result).toMatchObject({
+      actionReceipt: { disposition: 'delivered_verified' },
+    });
+    await expect(target.locator('input[aria-label="Team"]')).toHaveValue('Cedar');
+    expect(
+      await shared.harness.evaluate(
+        (id) => window.pageActionHarness.getConfirmation(id),
+        started.runId
+      )
+    ).toBeNull();
   } finally {
     await abortRun(shared.harness, started.runId);
   }

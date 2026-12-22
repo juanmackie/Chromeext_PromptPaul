@@ -207,6 +207,35 @@ describe('hands-free voice loop', () => {
     expect(h.listenOnce).toHaveBeenCalledTimes(1);
   });
 
+  it('dispose cancels activity without wiping the persisted toggle', async () => {
+    const store = {};
+    globalThis.chrome = {
+      runtime: { lastError: null },
+      storage: {
+        local: {
+          get: (keys, callback) => callback({ ...store }),
+          set: (values, callback) => {
+            Object.assign(store, values);
+            callback?.();
+          },
+        },
+      },
+    };
+    const h = createHarness();
+    await h.loop.toggleHandsFree();
+    expect(store.handsFreeVoiceEnabled).toBe(true);
+    const activeListen = h.listens[0];
+
+    h.loop.dispose();
+
+    expect(activeListen.stopped).toBe(true);
+    expect(h.stopSpeaking).toHaveBeenCalled();
+    expect(h.loop.getState()).toBe(VOICE_LOOP_STATES.IDLE);
+    expect(store.handsFreeVoiceEnabled).toBe(true);
+    activeListen.callbacks.onFinal('late transcript');
+    expect(h.sendInstruction).not.toHaveBeenCalled();
+  });
+
   it('persists handsFreeVoiceEnabled with default false', async () => {
     const store = {};
     globalThis.chrome = {

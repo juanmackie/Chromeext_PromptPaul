@@ -166,6 +166,42 @@ describe('lookAtRunPage', () => {
     expect(fallbackCapture).toHaveBeenCalledWith(7);
   });
 
+  it('never falls back to the user source tab for an errand without a work tab', async () => {
+    const errand = chatRun({
+      sourceTabId: 7,
+      pageActions: {
+        enabled: true,
+        errand: true,
+        targetTabId: null,
+        snapshot: { url: 'https://example.test/page' },
+      },
+    });
+    const capture = captureReturning({ dataUrl: SMALL_PNG, url: 'https://example.test/page' });
+    const refused = await lookAtRunPage(errand, capture);
+    expect(refused.success).toBe(true);
+    expect(refused.result.error).toBe('SCREENSHOT_UNAVAILABLE');
+    expect(capture).not.toHaveBeenCalled();
+    expect(drainPendingScreenshots(errand)).toEqual([]);
+
+    const activeErrand = chatRun({
+      sourceTabId: 7,
+      pageActions: {
+        enabled: true,
+        errand: true,
+        targetTabId: 19,
+        snapshot: { url: 'https://example.test/page' },
+      },
+    });
+    const errandCapture = captureReturning({
+      dataUrl: SMALL_PNG,
+      url: 'https://example.test/page',
+    });
+    const attached = await lookAtRunPage(activeErrand, errandCapture);
+    expect(attached.result.attached).toBe(true);
+    expect(errandCapture).toHaveBeenCalledWith(19);
+    drainPendingScreenshots(activeErrand);
+  });
+
   it('refuses captures on blocked Act runs and sensitive Act origins without calling capture', async () => {
     const cases = [
       chatRun({

@@ -9,7 +9,7 @@ vi.mock('../loadingManager.js', () => ({
   loadingManager: { showToast: vi.fn() },
 }));
 
-import { getIsListening, listenOnce } from '../src/chat/ChatVoice.js';
+import { getIsListening, listenOnce, syncVoiceInputSettings } from '../src/chat/ChatVoice.js';
 
 function installSpeechRecognition(RecognitionClass) {
   const instances = [];
@@ -160,6 +160,49 @@ describe('listenOnce', () => {
       results: [{ 0: { transcript: 'fresh' }, isFinal: true }],
     });
     expect(secondFinal).toHaveBeenCalledWith('fresh');
+  });
+
+  it('refuses to listen when voice input is disabled or microphone permission is denied', async () => {
+    const instances = installSpeechRecognition();
+    const store = { voiceInputEnabled: false };
+    globalThis.chrome = {
+      runtime: { lastError: null },
+      storage: {
+        local: {
+          get: (keys, callback) => callback({ ...store }),
+          set: (values, callback) => {
+            Object.assign(store, values);
+            callback?.();
+          },
+        },
+      },
+    };
+    try {
+      await syncVoiceInputSettings();
+      const onError = vi.fn();
+      const onEnd = vi.fn();
+      const stop = listenOnce({ onError, onEnd });
+      expect(typeof stop).toBe('function');
+      expect(instances).toHaveLength(0);
+      await Promise.resolve();
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError.mock.calls[0][0].code).toBe('disabled');
+      expect(onEnd).toHaveBeenCalledTimes(1);
+
+      store.voiceInputEnabled = true;
+      store.voiceInputPermissionState = 'denied';
+      await syncVoiceInputSettings();
+      const deniedError = vi.fn();
+      listenOnce({ onError: deniedError });
+      await Promise.resolve();
+      expect(deniedError.mock.calls[0][0].code).toBe('denied');
+      expect(instances).toHaveLength(0);
+    } finally {
+      store.voiceInputEnabled = true;
+      store.voiceInputPermissionState = 'unknown';
+      await syncVoiceInputSettings().catch(() => {});
+      delete globalThis.chrome;
+    }
   });
 
   it('fails gracefully when speech recognition is unsupported or cannot start', async () => {

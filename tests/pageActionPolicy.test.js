@@ -384,6 +384,24 @@ describe('pageActionPolicy', () => {
     ).toMatchObject({ allowed: true, requiresConfirmation: false, risk: PAGE_ACTION_RISKS.LOW });
   });
 
+  it('confirms auth controls and neutral form submits in autonomous mode', () => {
+    for (const target of [
+      { tag: 'button', text: 'Sign in' },
+      { tag: 'button', text: 'Log in' },
+      { tag: 'button', text: 'Register' },
+      { tag: 'a', role: 'link', href: 'https://example.test/login', text: 'Sign in' },
+      { tag: 'button', type: 'submit', text: 'Continue' },
+      { tag: 'button', inForm: true, text: 'Next' },
+    ]) {
+      expect(evaluatePageActionPolicy({ actionName: 'page_click', target })).toMatchObject({
+        allowed: true,
+        risk: PAGE_ACTION_RISKS.HIGH,
+        requiresConfirmation: true,
+        requiresExplicitConfirmation: true,
+      });
+    }
+  });
+
   it('always confirms high-risk actions and every mutation on sensitive origins', () => {
     for (const strictMode of [false, true]) {
       expect(

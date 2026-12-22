@@ -402,7 +402,7 @@ export function createVoiceLoop({
     }
   }
 
-  function stop() {
+  function stopInternal(persist) {
     cancelActiveListen();
     cancelActiveSpeech();
     runToken += 1;
@@ -411,8 +411,20 @@ export function createVoiceLoop({
     error = null;
     speechErrorCount = 0;
     emit();
-    persistEnabled(false);
+    if (persist) persistEnabled(false);
     return getSnapshot();
+  }
+
+  function stop() {
+    return stopInternal(true);
+  }
+
+  /**
+   * Cancel active recognition and speech without changing the persisted toggle.
+   * Used when the panel unloads so reopening resumes the user's chosen setting.
+   */
+  function dispose() {
+    return stopInternal(false);
   }
 
   async function toggleHandsFree(forceEnabled) {
@@ -446,6 +458,7 @@ export function createVoiceLoop({
     toggleHandsFree,
     onRunFinished,
     stop,
+    dispose,
     getState: () => state,
     getSnapshot,
   };

@@ -17,7 +17,7 @@ Apply the active global agent instructions. This file defines repository-wide ow
 - Secrets and provider credentials stay in Chrome storage and resolve in the background. Never expose them in Options, profiles, messages, logs, backups, or run records. Privileged background messages require an extension-page sender; content requests are bound to their sender tab.
 - Preserve canonical storage keys and backup rules. Keep remote calls user-initiated. Bound and validate external input, public media fetches, page context, and provider output. Block browser-internal, extension, and store pages before extraction.
 - Context-bearing prompts use structured prompt requests and `composeUserPrompt`; untrusted page/user context stays bounded and marked as source material.
-- Act is default-off, DOM/semantic, and confirmation-gated. Never execute page JavaScript. Sensitive controls stay masked or blocked; high-risk actions always confirm. See `src/act/AGENTS.md` for policy and `src/act/ActLimits.js` for numeric limits.
+- Act is default-off, DOM/semantic; allowed low/medium-risk actions run autonomously on non-sensitive origins by default, with `pageActionsStrictMode` restoring confirm-everything. Never execute page JavaScript. Sensitive controls stay masked or blocked; high-risk actions and sensitive-origin mutations always confirm. Background errands never focus or navigate the user's source tab. See `src/act/AGENTS.md` for policy and `src/act/ActLimits.js` for numeric limits.
 - Keep release and runtime behavior aligned with `CHANGELOG.md`, `docs/STORE_LISTING.md`, and the production readiness checklist. Never package development/evaluation output.
 - Keep transient plans untracked.
 

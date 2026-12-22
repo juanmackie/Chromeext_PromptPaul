@@ -1187,6 +1187,7 @@ document.addEventListener('DOMContentLoaded', () => {
   /** @type {ReturnType<typeof createVoiceLoop> | null} */
   let voiceLoopManager = null;
   let errandArmed = false;
+  let refreshHandsFreeAvailability = () => {};
   function hasLiveStreamingRun() {
     return (
       Boolean(streamState.getRunId()) && Boolean(streamState.getCurrentStreamingContentElement())
@@ -3444,6 +3445,15 @@ document.addEventListener('DOMContentLoaded', () => {
         mediaData: hasMedia ? mediaData : null,
         document: hasDocument ? pendingDocument : null,
       });
+      const errandArmedForSend = errandArmed;
+      if (errandArmedForSend) setErrandArmed(false);
+      const errandForSend = errandArmedForSend && hasText && !hasMedia && !hasDocument;
+      if (errandArmedForSend && !errandForSend) {
+        loadingManager.showToast(
+          'Errands accept typed text only; this attached task runs as a normal request.',
+          'info'
+        );
+      }
       const actCorrection = composer.getActCorrection();
       if (actCorrection && hasText && !hasMedia && !hasDocument) {
         const actEnabled = await isPageActionsEnabled();
@@ -3566,8 +3576,6 @@ document.addEventListener('DOMContentLoaded', () => {
         // A typed send carries the attached page as structured `page_content`
         // context instead of relying on the earlier history turn. With no
         // attached page, buildPageScopedRequest returns the bare instruction.
-        const errandForSend = errandArmed;
-        if (errandForSend) setErrandArmed(false);
         await makeApiCall(
           buildPageScopedRequest(effectiveMessage),
           'auto',
@@ -4036,6 +4044,7 @@ document.addEventListener('DOMContentLoaded', () => {
   getChatVoice().then((voice) => {
     voice.syncVoiceInputSettings().then(() => {
       voice.updateVoiceToggleButtonState(voiceToggleButton);
+      refreshHandsFreeAvailability();
     });
     setupHandsFreeVoice(voice);
     // Clean up voice input on page unload
@@ -4043,7 +4052,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (voice.getIsListening()) {
         voice.stopVoiceInput(voiceToggleButton, userInput);
       }
-      voiceLoopManager?.stop();
+      voiceLoopManager?.dispose?.();
     });
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') {
@@ -4052,6 +4061,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (changes['voiceInputEnabled'] || changes['voiceInputPermissionState']) {
         voice.syncVoiceInputSettings().then(() => {
           voice.updateVoiceToggleButtonState(voiceToggleButton);
+          refreshHandsFreeAvailability();
         });
       }
       if (changes['handsFreeVoiceEnabled'] && voiceLoopManager) {
@@ -4103,9 +4113,34 @@ document.addEventListener('DOMContentLoaded', () => {
       const view = describeVoiceLoopState(snapshot);
       handsFreeButton.setAttribute('aria-pressed', view.ariaPressed);
       handsFreeButton.setAttribute('aria-label', view.label);
-      handsFreeButton.title = view.statusText || view.label;
+      if (!handsFreeButton.disabled) {
+        handsFreeButton.title = view.statusText || view.label;
+      }
       handsFreeButton.classList.toggle('active', snapshot.enabled === true);
     };
+    refreshHandsFreeAvailability = () => {
+      if (!handsFreeButton) return;
+      let reason = null;
+      try {
+        reason =
+          typeof voice.getVoiceToggleDisabledReason === 'function'
+            ? voice.getVoiceToggleDisabledReason()
+            : null;
+      } catch (_) {
+        /* Keep the button enabled when the availability check fails. */
+      }
+      handsFreeButton.disabled = Boolean(reason);
+      if (reason) {
+        handsFreeButton.title =
+          reason === 'disabled'
+            ? 'Voice input is disabled in Options'
+            : reason === 'denied'
+              ? 'Microphone permission is denied'
+              : 'Voice input is not supported in this browser';
+        if (voiceLoopManager?.getSnapshot().enabled) voiceLoopManager.stop();
+      }
+    };
+    refreshHandsFreeAvailability();
     voiceLoopManager = createVoiceLoop({
       listenOnce: voice.listenOnce,
       speakText,

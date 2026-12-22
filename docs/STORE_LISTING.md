@@ -12,6 +12,9 @@ Context-aware AI in the browser. Short feedback loops for selected text, without
 
 ## What's new (version 6.4.0)
 
+- Act now works alongside you: allowed low and medium-risk page actions run without an approval card by default, while high-risk actions and sensitive account/payment pages still confirm. Turn on **Strict mode** in Options to ask before every page action. Click **Errand** to run the next typed task in a background tab without taking over the tab you are working in.
+- Saved memory lets you ask Paul to remember a small fact or preference, then edit or delete it under Options -> Data & Privacy. Recent work context remembers the pages you were just using (titles and clean addresses only, never page text) so Paul can answer questions like "the page I opened earlier". A hands-free voice loop speaks replies with Chrome's built-in voices and listens again.
+- The optional hands-free voice loop uses the built-in Chrome text-to-speech (`tts`) permission; no external speech service is added.
 - Cleaner right-click menus: the decorative emoji are gone, so Prompt Paul's actions match Chrome's native menu style.
 - Markdown answers stay readable while they stream. Code blocks keep their highlighting, and the instruction box no longer locks up during rendering.
 - Fewer false "response already in progress" warnings. After a browser restart or a recovered Act run, your next message sends normally without reloading the side panel.
@@ -40,7 +43,7 @@ Analyze, explain, proofread, summarize, or run a custom instruction against sele
 Load the current page into the side panel, ask follow-up questions, and keep the page context attached to the conversation.
 
 **Experimental current-page actions (Act)**
-Act can inspect and interact with page controls through a bounded workflow. It is off by default and asks before high-risk actions. While a task is running, **Change task** beside **Stop** stops it immediately and opens the instruction for editing; sending continues on the same page with the remaining budgets.
+Act can inspect and interact with page controls through a bounded workflow. It is off by default, runs allowed low and medium-risk actions autonomously on non-sensitive pages, and has a **Strict mode** switch that asks before every action. High-risk actions (send, delete, purchase, publish, account/security changes) and every mutation on sensitive origins always ask. **Errand** runs the next typed task in a dedicated background tab while you keep working. While a task is running, **Change task** beside **Stop** stops it immediately and opens the instruction for editing; sending continues on the same page with the remaining budgets.
 
 **Media-aware prompts**
 Work with images, video, and audio when your provider and model support them. Codex connections in this release support text and images; video and audio require a compatible API profile. Right-click media, ask, and get a response. YouTube workflows can include transcript context and visual moments when available.
@@ -69,5 +72,7 @@ Prompt Paul stores your configuration locally in Chrome and only sends selected 
 When you enable Act and submit a task, the selected provider receives a bounded outline of the inspected page, including non-sensitive field values (up to 160 characters per field and 8,000 per snapshot). Password, OTP, payment, credential, hidden and file values remain masked or excluded. Field values are not stored in activity journals or recovery checkpoints.
 
 API keys stay in Chrome storage. Analytics is opt-in and disabled by default; if enabled, it sends coarse event labels and a rotating pseudonymous instance ID, not page content, prompts, keys, or credentials. An additional, independent opt-in Anonymous ACT outcome toggle (also default off) sends one bounded outcome/reason event per finished ACT run with step and duration buckets; it never sends page URLs, titles, instructions, inputs, prompts, responses, or reasoning.
+
+Saved memory entries and the 24-hour recent-work list are stored only on your computer and can be edited, paused, or cleared in Options -> Data & Privacy. Page text is never stored in recent work, and sensitive, private, incognito, internal, and store pages are excluded. Hands-free voice uses the browser's Web Speech recognition and Chrome's built-in text-to-speech; Prompt Paul does not store recordings.
 
 No ceremony. Just a short loop from context to answer.

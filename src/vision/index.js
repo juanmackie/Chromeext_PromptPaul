@@ -228,6 +228,12 @@ function actPageUrl(run) {
  */
 function actLookRefusal(run) {
   if (!run?.pageActions?.enabled) return null;
+  if (run.pageActions.errand === true && !(Number(run.pageActions.targetTabId) > 0)) {
+    return unavailable(
+      'SCREENSHOT_UNAVAILABLE',
+      'The errand work tab is not available for a screenshot. Answer from the available text and say you could not see the page.'
+    );
+  }
   if (run.pageActions.siteBlocked || run.pageActions.privateDestinationBlocked) {
     return unavailable(
       'SCREENSHOT_UNAVAILABLE',
@@ -274,7 +280,9 @@ export async function lookAtRunPage(run, capture, options = {}) {
   }
 
   const targetTabId = run?.pageActions?.enabled
-    ? run.pageActions.targetTabId || run.sourceTabId
+    ? run.pageActions.errand === true
+      ? run.pageActions.targetTabId
+      : run.pageActions.targetTabId || run.sourceTabId
     : run?.sourceTabId;
   let captured = null;
   try {

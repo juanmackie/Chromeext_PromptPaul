@@ -169,7 +169,6 @@ class RunOrchestrator {
       typeof options.recentWorkEnabledProvider === 'function'
         ? options.recentWorkEnabledProvider
         : null;
-    this.pageActionPolicyProvider = options.pageActionPolicyProvider;
     this.pageActionStrictModeProvider = options.pageActionStrictModeProvider;
     this.pageActionSitePolicyProvider = options.pageActionSitePolicyProvider;
     this.pageActionAvailabilityProvider = options.pageActionAvailabilityProvider;
@@ -697,8 +696,9 @@ class RunOrchestrator {
       normalizedToolChoice !== 'web_search'
         ? normalizedToolChoice
         : null;
+    const errandRequested = config.errand === true;
     let hermesClientToolsEnabled = false;
-    if (config.provider === 'hermes' && config.pageActions) {
+    if (config.provider === 'hermes' && (config.pageActions || errandRequested)) {
       if (typeof this.hermesClientToolsProvider !== 'function') {
         throw new Error('Hermes Act requires a gateway with the documented client-tool protocol.');
       }
@@ -710,7 +710,6 @@ class RunOrchestrator {
         );
       }
     }
-    const errandRequested = config.errand === true;
     if (errandRequested && !(Number.isInteger(config.sourceTabId) && config.sourceTabId > 0)) {
       const error = new Error(
         'An errand needs the open page it was started from. Open a web page and try again.'
@@ -763,9 +762,6 @@ class RunOrchestrator {
         }
       }
     }
-    const trustedPageActions = pageActionsEnabled
-      ? Boolean(await this.pageActionPolicyProvider?.())
-      : false;
     const strictPageActions = pageActionsEnabled
       ? config.pageActionsStrictMode === true ||
         Boolean(await this.pageActionStrictModeProvider?.())
@@ -818,7 +814,6 @@ class RunOrchestrator {
       },
       pageActions: {
         enabled: pageActionsEnabled,
-        trustedMode: trustedPageActions,
         strictMode: strictPageActions,
         // Background errand mode: a dedicated non-focused owned tab is the Act
         // target; the user's source tab is never navigated or focused.
@@ -920,7 +915,7 @@ class RunOrchestrator {
         // cannot establish its own private-source exemption.
         trustedSourceUrl:
           errandTargetUrl || normalizePageActionHttpUrl(config.sourceTabOrigin) || null,
-        targetTabId: config.sourceTabId || null,
+        targetTabId: errandRequested ? null : config.sourceTabId || null,
         allowedOrigins: new Set(),
         // Semantic records of verified mutations for a later procedure compile.
         // Bounded, in memory only, and never part of a mission checkpoint.
@@ -1022,7 +1017,6 @@ class RunOrchestrator {
       profileId: config.profileId,
       sourceTabId: runState.sourceTabId,
       pageActions: runState.pageActions.enabled,
-      trustedPageActions: runState.pageActions.trustedMode,
       strictPageActions: runState.pageActions.strictMode,
       errand: runState.pageActions.errand,
       webSearch: runState.webSearch.enabled,
@@ -1754,7 +1748,7 @@ class RunOrchestrator {
       if (name === 'recent_work') {
         const args = this._parseToolArguments(toolCall.function.arguments);
         return await runRecentWorkQuery(run, args, {
-          loadEntries: this.recentWorkLoader,
+          loadEntries: recentWorkAvailable(run) ? this.recentWorkLoader : null,
           isEnabled: this.recentWorkEnabledProvider || undefined,
           now: Date.now,
         });

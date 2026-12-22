@@ -153,7 +153,7 @@ function normalizeLoadedEntries(loaded) {
  */
 export async function runRecentWorkQuery(run, rawArgs, deps = {}) {
   try {
-    if (!run || typeof run !== 'object') {
+    if (!run || typeof run !== 'object' || !recentWorkAvailable(run)) {
       return failure(
         'RECENT_WORK_UNAVAILABLE',
         'Recent browser work is not available in this run.'

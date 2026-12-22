@@ -487,6 +487,26 @@ export function listenOnce({
 } = {}) {
   stopActiveRecognitionForNewStart();
 
+  const settingBlock =
+    voiceInputSettings.voiceInputEnabled === false
+      ? 'disabled'
+      : voiceInputSettings.voiceInputPermissionState === 'denied'
+        ? 'denied'
+        : null;
+  if (settingBlock) {
+    scheduleMicrotask(() => {
+      const error = new Error(
+        settingBlock === 'disabled'
+          ? 'Voice input is disabled in Options.'
+          : 'Microphone permission is denied. Re-enable voice input in Options.'
+      );
+      error.code = settingBlock;
+      callSafely(onError, error);
+      callSafely(onEnd);
+    });
+    return function stopDisabled() {};
+  }
+
   const Recognition = getSpeechRecognitionConstructor();
   if (!Recognition) {
     scheduleMicrotask(() => {

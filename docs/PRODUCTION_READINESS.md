@@ -18,7 +18,7 @@ This checklist links the release gates. The root [AGENTS.md](../AGENTS.md) owns 
 
 ## Act release gates
 
-- Keep Act default-off and semantic/DOM-only. Mutations need bounded receipts, high-risk actions need confirmation, and unverified actions must not be retried blindly. The canonical rules live in [src/act/AGENTS.md](../src/act/AGENTS.md).
+- Keep Act default-off (the persisted permission starts off) and semantic/DOM-only. Low/medium-risk actions are autonomous on non-sensitive origins by default, with `pageActionsStrictMode` restoring confirm-everything; mutations need bounded receipts, high-risk actions and sensitive-origin mutations always confirm, and unverified actions must not be retried blindly. Background errands must never focus or navigate the user's source tab. The canonical rules live in [src/act/AGENTS.md](../src/act/AGENTS.md).
 - Act procedure compile/replay stays inside the live Act gates: exact HTTP(S) origin for every step, no sensitive-target matching, high-risk confirmation even after an upfront preview, and a bailout with the remaining steps instead of a blind replay of a possibly-landed mutation.
 - Run the focused real-browser suite for frame routing, hidden-tab settlement, policy decisions, and lifecycle cleanup.
 - For Act procedure UI changes, run the focused browser/manual smoke for save-as-skill fast-path toggle, the procedure preview card (Run fast path / Run with Paul / Cancel), slot collection, and the drift-bailout handoff. Keep browser proof separate from `npm run validate`.
