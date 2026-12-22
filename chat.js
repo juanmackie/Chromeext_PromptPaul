@@ -4061,32 +4061,44 @@ document.addEventListener('DOMContentLoaded', () => {
       if (area !== 'local') {
         return;
       }
-      if (changes['voiceInputEnabled'] || changes['voiceInputPermissionState']) {
-        voice.syncVoiceInputSettings().then(() => {
-          voice.updateVoiceToggleButtonState(voiceToggleButton);
-          refreshHandsFreeAvailability();
-          const button = document.getElementById('hands-free-toggle-button');
-          if (
-            button &&
-            !button.disabled &&
-            voiceLoopManager &&
-            !voiceLoopManager.getSnapshot().enabled
-          ) {
-            getHandsFreeEnabled().then((enabled) => {
-              if (enabled && !button.disabled && !voiceLoopManager.getSnapshot().enabled) {
-                void voiceLoopManager.toggleHandsFree(true);
-              }
-            });
+      const voiceChanged = Boolean(
+        changes['voiceInputEnabled'] || changes['voiceInputPermissionState']
+      );
+      const handsFreeChanged = Boolean(changes['handsFreeVoiceEnabled'] && voiceLoopManager);
+      const settleVoice = voiceChanged
+        ? voice
+            .syncVoiceInputSettings()
+            .then(() => {
+              voice.updateVoiceToggleButtonState(voiceToggleButton);
+              refreshHandsFreeAvailability();
+            })
+            .catch(() => {})
+        : Promise.resolve();
+      settleVoice.then(() => {
+        const button = document.getElementById('hands-free-toggle-button');
+        if (handsFreeChanged) {
+          const enabled = changes['handsFreeVoiceEnabled'].newValue === true;
+          const loopEnabled = voiceLoopManager.getSnapshot().enabled;
+          if (enabled !== loopEnabled) {
+            if (enabled && button?.disabled) return;
+            void voiceLoopManager.toggleHandsFree(enabled);
           }
-        });
-      }
-      if (changes['handsFreeVoiceEnabled'] && voiceLoopManager) {
-        const enabled = changes['handsFreeVoiceEnabled'].newValue === true;
-        const loopEnabled = voiceLoopManager.getSnapshot().enabled;
-        if (enabled !== loopEnabled) {
-          void voiceLoopManager.toggleHandsFree(enabled);
+          return;
         }
-      }
+        if (
+          voiceChanged &&
+          button &&
+          !button.disabled &&
+          voiceLoopManager &&
+          !voiceLoopManager.getSnapshot().enabled
+        ) {
+          getHandsFreeEnabled().then((enabled) => {
+            if (enabled && !button.disabled && !voiceLoopManager.getSnapshot().enabled) {
+              void voiceLoopManager.toggleHandsFree(true);
+            }
+          });
+        }
+      });
     });
   });
 

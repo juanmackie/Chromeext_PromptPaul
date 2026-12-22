@@ -3123,7 +3123,9 @@ async function captureRunPageScreenshot(preferredTabId = null) {
     const tabId = preferred !== null ? preferred : await resolvePanelTabId(null);
     if (tabId == null) return null;
     const tab = await chrome.tabs.get(tabId);
-    if (tab?.active !== true || !Number.isInteger(tab.windowId)) return null;
+    if (tab?.active !== true || !Number.isInteger(tab.windowId) || !isUsablePanelTab(tab)) {
+      return null;
+    }
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
     return typeof dataUrl === 'string' ? { dataUrl, url: String(tab.url || '') } : null;
   } catch (error) {

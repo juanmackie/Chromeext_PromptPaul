@@ -285,12 +285,12 @@ export class ActExecutionMethods {
 
   async _settlePageActionCheckpoint(run, actionName, toolCall, actionHash, receipt) {
     if (!run?.id) return;
-    if (!this._errandHasLiveTarget(run)) {
-      await clearPageActionCheckpoint(run.id);
-      return;
-    }
     const inFlight = run.pageActions?.inFlightAction;
     try {
+      if (!this._errandHasLiveTarget(run)) {
+        await clearPageActionCheckpoint(run.id);
+        return;
+      }
       if (actionName === 'page_get_state') {
         // A fresh inspection settles only the prior action's uncertainty; it
         // does not finish the mission. Re-save it as paused (with any unknown
