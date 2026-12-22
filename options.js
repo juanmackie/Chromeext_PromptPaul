@@ -18,6 +18,7 @@ import { setupSkillHandlers } from './src/options/OptionsSkills.js';
 import { setupInstructionHandlers as setupOptionsInstructionHandlers } from './src/options/OptionsInstructions.js';
 import { setupToolHandlers as setupOptionsToolHandlers } from './src/options/OptionsTools.js';
 import { setupMemoryHandlers } from './src/options/OptionsMemory.js';
+import { setupRecentWorkHandlers } from './src/options/OptionsRecentWork.js';
 import { MAX_IMPORT_FILE_BYTES, MAX_IMPORTED_RECORDS } from './src/options/OptionsLimits.js';
 import { prepareProfileWrite } from './src/options/OptionsProfiles.js';
 import {
@@ -1722,6 +1723,10 @@ document.addEventListener('DOMContentLoaded', () => {
   setupNotchHandlers();
   setupMemoryHandlers({
     container: document.getElementById('memoryManager'),
+    loadingManager,
+  });
+  setupRecentWorkHandlers({
+    container: document.getElementById('recentWorkManager'),
     loadingManager,
   });
 

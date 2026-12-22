@@ -84,6 +84,7 @@ export const BACKUP_LOCAL_KEYS = Object.freeze([
   'customSiteSuggestions',
   'memoryEntries',
   'memoryEnabled',
+  'recentWorkEnabled',
 ]);
 
 export const BACKUP_SYNC_KEYS = Object.freeze(['darkTheme', 'themePreference']);
@@ -400,6 +401,7 @@ function normalizeStorageArea(area, allowedKeys, areaName) {
         'pageActionsPreciseInput',
         'pageActionsMultiTabEnabled',
         'memoryEnabled',
+        'recentWorkEnabled',
         'darkTheme',
       ].includes(key)
     ) {

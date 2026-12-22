@@ -51,6 +51,7 @@ import { waitForRetry } from './src/utils/retryBackoff.js';
 import { createPageActionReadinessCache } from './src/utils/pageActionReadiness.js';
 import { getPdfSourceUrl, isLikelyPdfUrl, probePdfUrl } from './src/utils/pdfDetection.js';
 import { PageTabController } from './src/orchestrator/PageTabController.js';
+import { createRecentWorkTracker } from './src/context/index.js';
 import { ACT_PAGE_DOM_CAPS, createPageFrameCoordinator } from './src/act/index.js';
 import {
   ACT_TELEMETRY_EVENT_NAME,
@@ -767,6 +768,8 @@ const markPageActionReadiness = async (tabId, documentUrl) => {
   return pageActionReadinessCache.mark(tabId, documentUrl);
 };
 
+const recentWorkTracker = createRecentWorkTracker({ storage: chrome.storage.local });
+
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === 'loading' || typeof changeInfo.url === 'string') {
     pageActionReadinessCache.invalidate(tabId);
@@ -774,6 +777,16 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
       if (key.startsWith(`${tabId}:`)) extractionDependencyPromises.delete(key);
     }
     actFeedbackInjectionPromises.delete(tabId);
+  }
+  if (
+    changeInfo.status === 'complete' ||
+    typeof changeInfo.url === 'string' ||
+    typeof changeInfo.title === 'string'
+  ) {
+    chrome.tabs
+      .get(tabId)
+      .then((tab) => recentWorkTracker.track(tab))
+      .catch(() => {});
   }
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
@@ -792,6 +805,10 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 chrome.sidePanel.setOptions({ path: 'chat.html' }).catch((error) => console.error(error));
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {
+  chrome.tabs
+    .get(tabId)
+    .then((tab) => recentWorkTracker.track(tab))
+    .catch(() => {});
   chrome.sidePanel
     .setOptions({
       tabId,
