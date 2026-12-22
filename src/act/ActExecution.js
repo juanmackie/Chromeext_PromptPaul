@@ -221,10 +221,9 @@ export class ActExecutionMethods {
     const planner = pageActions.planner;
     const targetTabId =
       Number(pageActions.targetTabId || (pageActions.errand ? 0 : run.sourceTabId) || 0) || null;
-    // An errand's saved mission binds to its own background tab so an explicit
-    // resume never targets the user's source tab.
-    const sourceTabId =
-      pageActions.errand === true && targetTabId ? targetTabId : Number(run.sourceTabId) || null;
+    // An errand's saved mission binds only to its own background tab, never the
+    // user's source tab; a missing work tab leaves no source tab to resume.
+    const sourceTabId = pageActions.errand === true ? targetTabId : Number(run.sourceTabId) || null;
     return {
       runId: run.id,
       sourceTabId,
@@ -267,6 +266,7 @@ export class ActExecutionMethods {
 
   async _savePageActionCheckpoint(run, actionName, toolCall, actionHash) {
     if (!run?.pageActions?.enabled || !this._isPageActionMutation(actionName)) return;
+    if (!this._errandHasLiveTarget(run)) return;
     // Remember the mutation synchronously before any storage await so a pause
     // during pre-dispatch persistence still knows an action may be in flight.
     run.pageActions.inFlightAction = {
@@ -285,6 +285,10 @@ export class ActExecutionMethods {
 
   async _settlePageActionCheckpoint(run, actionName, toolCall, actionHash, receipt) {
     if (!run?.id) return;
+    if (!this._errandHasLiveTarget(run)) {
+      await clearPageActionCheckpoint(run.id);
+      return;
+    }
     const inFlight = run.pageActions?.inFlightAction;
     try {
       if (actionName === 'page_get_state') {
@@ -395,9 +399,14 @@ export class ActExecutionMethods {
    * @param {object} run
    * @returns {boolean}
    */
+  _errandHasLiveTarget(run) {
+    return !(run?.pageActions?.errand === true && !(Number(run.pageActions.targetTabId) > 0));
+  }
+
   _shouldKeepActMission(run) {
     const pageActions = run?.pageActions;
     if (!pageActions?.enabled || !run?.sourceTabId) return false;
+    if (!this._errandHasLiveTarget(run)) return false;
     // A task paused by the user for a change must stay resumable even when no
     // checklist work remains: the corrected instruction continues it.
     if (pageActions.pausedForCorrection === true) return true;
@@ -424,6 +433,9 @@ export class ActExecutionMethods {
    * @returns {Promise<object>}
    */
   _saveActMissionSnapshot(run, checkpointHint = null) {
+    if (!this._errandHasLiveTarget(run)) {
+      return clearPageActionCheckpoint(run.id).then(() => ({ cleared: true }));
+    }
     const recovery = run.pageActions.recoveryCheckpoint;
     // A verified inspection settles an earlier unknown delivery. The stale
     // unverified receipt must not survive it (it would recreate the
@@ -3270,6 +3282,11 @@ export class ActExecutionMethods {
           run.pageActions.snapshot = null;
           if (settledDestinationUrl) run.pageActions.trustedSourceUrl = settledDestinationUrl;
         }
+      } else if (actionName === 'page_close_tab' && run.pageActions.errand === true) {
+        // An errand has no user source tab fallback if its own work tab closes.
+        run.pageActions.targetTabId = null;
+        run.pageActions.documentUrl = null;
+        run.pageActions.snapshot = null;
       }
       await this._settlePageActionCheckpoint(
         run,

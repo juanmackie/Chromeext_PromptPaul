@@ -3116,7 +3116,11 @@ function isActiveUnsupportedBrowserTab(tab, preferredTabId = null) {
  */
 async function captureRunPageScreenshot(preferredTabId = null) {
   try {
-    const tabId = await resolvePanelTabId(Number.isInteger(preferredTabId) ? preferredTabId : null);
+    // A preferred tab (Act target or errand work tab) must be captured as-is;
+    // if it is gone or not the visible tab, refuse instead of borrowing another
+    // tab such as the user's active source tab.
+    const preferred = Number.isInteger(preferredTabId) ? preferredTabId : null;
+    const tabId = preferred !== null ? preferred : await resolvePanelTabId(null);
     if (tabId == null) return null;
     const tab = await chrome.tabs.get(tabId);
     if (tab?.active !== true || !Number.isInteger(tab.windowId)) return null;

@@ -3338,6 +3338,15 @@ describe('RunOrchestrator Act autonomy and errands', () => {
     });
     expect(JSON.stringify(record)).not.toContain('supersecret');
     expect(JSON.stringify(record)).not.toContain('token');
+
+    // If the errand work tab is gone, its mission never falls back to the
+    // user's source tab and is not retained for resume.
+    run.pageActions.targetTabId = null;
+    run.pageActions.actOutcome = { status: 'blocked', reason: 'page_closed' };
+    const lost = orch._buildActMissionRecord(run, { status: 'paused' });
+    expect(lost.sourceTabId).toBeNull();
+    expect(lost.targetTabId).toBeNull();
+    expect(orch._shouldKeepActMission(run)).toBe(false);
   });
 
   it('seeds an errand from the source tab URL when no errandUrl is given', async () => {

@@ -4040,12 +4040,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     voiceToggleButton.addEventListener('click', debouncedToggleVoiceInput);
   }
-  // Initialize voice input settings
-  getChatVoice().then((voice) => {
-    voice.syncVoiceInputSettings().then(() => {
-      voice.updateVoiceToggleButtonState(voiceToggleButton);
-      refreshHandsFreeAvailability();
-    });
+  // Initialize voice input settings before wiring hands-free auto-start so a
+  // disabled or denied microphone setting is known before any listening starts.
+  getChatVoice().then(async (voice) => {
+    try {
+      await voice.syncVoiceInputSettings();
+    } catch (_) {
+      /* Keep default settings if storage is unavailable. */
+    }
+    voice.updateVoiceToggleButtonState(voiceToggleButton);
     setupHandsFreeVoice(voice);
     // Clean up voice input on page unload
     window.addEventListener('beforeunload', function () {
@@ -4062,6 +4065,19 @@ document.addEventListener('DOMContentLoaded', () => {
         voice.syncVoiceInputSettings().then(() => {
           voice.updateVoiceToggleButtonState(voiceToggleButton);
           refreshHandsFreeAvailability();
+          const button = document.getElementById('hands-free-toggle-button');
+          if (
+            button &&
+            !button.disabled &&
+            voiceLoopManager &&
+            !voiceLoopManager.getSnapshot().enabled
+          ) {
+            getHandsFreeEnabled().then((enabled) => {
+              if (enabled && !button.disabled && !voiceLoopManager.getSnapshot().enabled) {
+                void voiceLoopManager.toggleHandsFree(true);
+              }
+            });
+          }
         });
       }
       if (changes['handsFreeVoiceEnabled'] && voiceLoopManager) {
@@ -4138,6 +4154,8 @@ document.addEventListener('DOMContentLoaded', () => {
               ? 'Microphone permission is denied'
               : 'Voice input is not supported in this browser';
         if (voiceLoopManager?.getSnapshot().enabled) voiceLoopManager.stop();
+      } else if (voiceLoopManager) {
+        updateUi(voiceLoopManager.getSnapshot());
       }
     };
     refreshHandsFreeAvailability();
@@ -4158,12 +4176,17 @@ document.addEventListener('DOMContentLoaded', () => {
       onStateChange: updateUi,
     });
     updateUi(voiceLoopManager.getSnapshot());
+    refreshHandsFreeAvailability();
     handsFreeButton?.addEventListener('click', () => {
       void voiceLoopManager?.toggleHandsFree();
     });
-    getHandsFreeEnabled().then((enabled) => {
-      if (enabled) void voiceLoopManager?.toggleHandsFree(true);
-    });
+    if (!handsFreeButton?.disabled) {
+      getHandsFreeEnabled().then((enabled) => {
+        if (enabled && !handsFreeButton?.disabled && !voiceLoopManager.getSnapshot().enabled) {
+          void voiceLoopManager.toggleHandsFree(true);
+        }
+      });
+    }
   }
   setupErrandToggle();
   recordDevDiagnostic('panel_ready', {
