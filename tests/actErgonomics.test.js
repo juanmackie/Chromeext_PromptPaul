@@ -1,12 +1,14 @@
 /**
  * @fileoverview Focused Act tool ergonomics: seamless new-tab page_click
- * routing and conditional WebMCP tool advertisement.
+ * routing, page_input dispatch for select and scalar controls, and conditional
+ * WebMCP tool advertisement.
  * @module actErgonomicsTests
  */
 import { describe, expect, it } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import { getPageActionTools, getPageTabTools } from '../src/act/ActTools.js';
 import { normalizePageSnapshot } from '../src/utils/pageDom.js';
+import { normalizePageActionArgs } from '../src/utils/pageActionPolicy.js';
 
 function createStubSkillManager() {
   return {
@@ -195,5 +197,125 @@ describe('Focused Act tool ergonomics', () => {
     run.pageActions.snapshot = normalizePageSnapshot(makeSnapshot({ webMcpAvailable: true }));
     const withTools = (await orch._buildTools(run)).map((tool) => tool.function.name);
     expect(withTools).toEqual(expect.arrayContaining(['page_webmcp_tools', 'page_webmcp_call']));
+  });
+
+  it('routes page_input on select and scalar controls to the matching internal action', async () => {
+    const calls = [];
+    const snapshot = () => ({
+      ...makeSnapshot(),
+      elements: [
+        { index: 0, tag: 'select', label: 'Country', value: 'United States', sensitive: false },
+        { index: 1, tag: 'input', type: 'range', label: 'Volume', value: '50', sensitive: false },
+        { index: 2, tag: 'input', type: 'text', label: 'Query', value: '', sensitive: false },
+        {
+          index: 3,
+          tag: 'input',
+          type: 'number',
+          label: 'One-time code',
+          value: '',
+          sensitive: true,
+        },
+      ],
+    });
+    const receipt = (kind) => ({
+      disposition: 'delivered_verified',
+      evidence: { kind, matched: true },
+    });
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      pageActionPolicyProvider: async () => true,
+      pageActionExecutor: async (_tabId, actionName, args) => {
+        calls.push({ actionName, args });
+        if (actionName === 'page_get_state') return { success: true, snapshot: snapshot() };
+        if (actionName === 'page_select') {
+          return {
+            success: true,
+            snapshot: snapshot(),
+            actionReceipt: receipt('selected_option_match'),
+          };
+        }
+        if (actionName === 'page_set_value') {
+          return {
+            success: true,
+            snapshot: snapshot(),
+            actionReceipt: receipt('scalar_value_match'),
+          };
+        }
+        return { success: true, snapshot: snapshot(), actionReceipt: receipt('input_value_match') };
+      },
+    });
+    orch._emitEvent = () => {};
+    const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+    await orch.executeTool(runId, makeCall('state', 'page_get_state', {}));
+
+    const selectResult = await orch.executeTool(
+      runId,
+      makeCall('select-via-input', 'page_input', {
+        snapshotId: 'page-snap-1',
+        index: 0,
+        text: 'Japan',
+      })
+    );
+    expect(selectResult.result.actionReceipt).toMatchObject({
+      disposition: 'delivered_verified',
+      evidence: { kind: 'selected_option_match' },
+    });
+    expect(calls.at(-1)).toMatchObject({
+      actionName: 'page_select',
+      args: { snapshotId: 'page-snap-1', index: 0, option: 'Japan' },
+    });
+
+    const rangeResult = await orch.executeTool(
+      runId,
+      makeCall('range-via-input', 'page_input', {
+        snapshotId: 'page-snap-1',
+        index: 1,
+        text: '75',
+      })
+    );
+    expect(rangeResult.result.actionReceipt).toMatchObject({
+      disposition: 'delivered_verified',
+      evidence: { kind: 'scalar_value_match' },
+    });
+    expect(calls.at(-1)).toMatchObject({
+      actionName: 'page_set_value',
+      args: { snapshotId: 'page-snap-1', index: 1, value: '75' },
+    });
+
+    const textResult = await orch.executeTool(
+      runId,
+      makeCall('text-input', 'page_input', {
+        snapshotId: 'page-snap-1',
+        index: 2,
+        text: 'ada',
+      })
+    );
+    expect(textResult.result.actionReceipt).toMatchObject({
+      disposition: 'delivered_verified',
+      evidence: { kind: 'input_value_match' },
+    });
+    expect(calls.at(-1)).toMatchObject({
+      actionName: 'page_input',
+      args: { snapshotId: 'page-snap-1', index: 2, text: 'ada' },
+    });
+
+    const callsBeforeBlocked = calls.length;
+    const blocked = await orch.executeTool(
+      runId,
+      makeCall('sensitive-via-input', 'page_input', {
+        snapshotId: 'page-snap-1',
+        index: 3,
+        text: '123456',
+      })
+    );
+    expect(blocked.result.error).toBe('PAGE_ACTION_BLOCKED');
+    expect(calls).toHaveLength(callsBeforeBlocked);
+
+    expect(
+      normalizePageActionArgs('page_input', {
+        snapshotId: 'page-snap-1',
+        index: 0,
+        value: 'Japan',
+      })
+    ).toMatchObject({ valid: true, value: { text: 'Japan' } });
   });
 });

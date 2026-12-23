@@ -111,6 +111,23 @@ function isActSearchAction(actionName, args = {}) {
   if (actionName === 'page_input' && args?.submit === true) return true;
   return false;
 }
+/** Whether a page_input target is a select or non-editable dropdown/listbox. */
+function isPageInputSelectTarget(target = {}) {
+  const tag = String(target?.tag || '').toLowerCase();
+  if (tag === 'select') return true;
+  if (tag === 'input' || tag === 'textarea' || target?.editable === true) return false;
+  return ['combobox', 'listbox'].includes(String(target?.role || '').toLowerCase());
+}
+/** Whether a page_input target is a scalar value control. */
+function isPageInputScalarTarget(target = {}) {
+  if (isPageInputSelectTarget(target)) return false;
+  const role = String(target?.role || '').toLowerCase();
+  if (role === 'slider' || role === 'spinbutton') return true;
+  return (
+    String(target?.tag || '').toLowerCase() === 'input' &&
+    ['range', 'number', 'date', 'time', 'color'].includes(String(target?.type || '').toLowerCase())
+  );
+}
 /** Focused-control identity used to detect otherwise invisible focus moves. */
 function pageFocusIdentity(snapshot) {
   const focused =
@@ -1379,7 +1396,8 @@ export class ActExecutionMethods {
     };
   }
 
-  async _executePageAction(runId, actionName, toolCall) {
+  async _executePageAction(runId, requestedActionName, toolCall) {
+    let actionName = requestedActionName;
     const actionStartedAt = Date.now();
     const run = this.activeRuns.get(runId);
     recordDevDiagnostic('page_action_requested', {
@@ -1471,6 +1489,30 @@ export class ActExecutionMethods {
     else if (!isPageActionReadOnly(actionName) || indexedObservation)
       actionTarget = this._resolvePageActionElement(run, args.index);
     if (actionTarget?.elementKey) args.elementKey = actionTarget.elementKey;
+    // Models often call page_input on a <select> or scalar control. Route those
+    // to the matching internal action so selection and value receipts stay
+    // authoritative. Sensitive controls and explicit submits keep the normal
+    // page_input path so policy and submit behavior still apply.
+    if (
+      actionName === 'page_input' &&
+      actionTarget &&
+      actionTarget.sensitive !== true &&
+      args.submit !== true
+    ) {
+      if (isPageInputSelectTarget(actionTarget)) {
+        actionName = 'page_select';
+        args.option = args.text;
+        delete args.text;
+        delete args.mode;
+        run.pageActions.currentActivityAction = actionName;
+      } else if (isPageInputScalarTarget(actionTarget)) {
+        actionName = 'page_set_value';
+        args.value = args.text;
+        delete args.text;
+        delete args.mode;
+        run.pageActions.currentActivityAction = actionName;
+      }
+    }
     run.pageActions.memory ||= createActWorkingMemory();
     const stableTargetKey = actionTarget ? makeActTargetKey(actionTarget) : '';
     const scrollTargetContainer =

@@ -477,7 +477,9 @@ export function normalizePageActionArgs(actionName, args = {}) {
     const mode = args.mode ?? 'replace';
     if (!['replace', 'append'].includes(mode))
       return { valid: false, error: 'Input mode must be replace or append.' };
-    const text = String(args.text ?? '');
+    // A model may use page_input for a <select> or scalar control, supplying
+    // its value as text, value, or option. Keep one bounded string either way.
+    const text = String(args.text ?? args.value ?? args.option ?? '');
     if (!text.trim()) return { valid: false, error: 'Input text cannot be empty.' };
     if (text.length > PAGE_DOM_CAPS.maxInputChars) {
       return {
