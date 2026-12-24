@@ -1,8 +1,5 @@
-/**
- * @fileoverview Test-only direct Act-mode message hook for the evaluation build.
- * @module evalHookEvaluation
- */
-
+/** @fileoverview Test-only direct Act-mode message hook for the evaluation build.
+ * @module evalHookEvaluation */
 import {
   beginEvalTrace,
   finishEvalTrace,
@@ -10,17 +7,14 @@ import {
   recordEvalTrace,
   setEvalTraceActionCallback,
 } from './evalTrace.js';
-
 const MAX_TASK_ID_CHARS = 128;
 const MAX_TASK_CHARS = 4_000;
 const TASK_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
-
 function fail(sendResponse, error, code = 'EVAL_TASK_INVALID') {
   sendResponse({ success: false, code, error });
   return true;
 }
-
-function normalizeRequest(request) {
+function normalizeRequest(request, inspection = false) {
   const taskId = String(request?.taskId || '').trim();
   const task = String(request?.task || '').trim();
   if (!TASK_ID_PATTERN.test(taskId) || taskId.length > MAX_TASK_ID_CHARS) {
@@ -35,6 +29,7 @@ function normalizeRequest(request) {
   if (!Number.isInteger(sourceTabId) || sourceTabId < 1) {
     return { error: 'A valid sourceTabId is required.' };
   }
+  if (inspection) return { taskId, task, profileId, sourceTabId };
   const taskMode = request?.taskMode == null ? null : String(request.taskMode);
   if (taskMode !== null && taskMode !== 'mind2web') {
     return { error: 'Unsupported evaluation task mode.' };
@@ -56,31 +51,49 @@ function normalizeRequest(request) {
     evalTemperature,
   };
 }
-
-function normalizeInspectionRequest(request) {
-  const taskId = String(request?.taskId || '').trim();
-  const task = String(request?.task || '').trim();
-  const profileId = String(request?.profileId || '').trim();
-  const sourceTabId = Number(request?.sourceTabId);
-  if (!TASK_ID_PATTERN.test(taskId) || taskId.length > MAX_TASK_ID_CHARS) {
-    return { error: 'A bounded taskId is required.' };
-  }
-  if (!task || task.length > MAX_TASK_CHARS) {
-    return { error: `Task text must contain 1-${MAX_TASK_CHARS} characters.` };
-  }
-  if (!profileId || profileId.length > 128) return { error: 'A saved profileId is required.' };
-  if (!Number.isInteger(sourceTabId) || sourceTabId < 1) {
-    return { error: 'A valid sourceTabId is required.' };
-  }
-  return { taskId, task, profileId, sourceTabId };
+function runConfigFor(normalized, overrides = {}) {
+  return {
+    profileId: normalized.profileId,
+    pageActions: true,
+    pageActionsMultiTab: true,
+    sourceTabId: normalized.sourceTabId,
+    tool_choice: 'auto',
+    webSearch: false,
+    messages: [],
+    evalTaskId: normalized.taskId,
+    ...overrides,
+  };
 }
-
-/**
- * Install the direct test hook. This implementation is copied only into the
- * generated evaluation extension build.
- * @param {object} dependencies
- * @returns {void}
- */
+async function sendRunTaskResult(
+  runId,
+  normalized,
+  { abortPromise, abortFailure, failure = null }
+) {
+  if (abortPromise) await abortPromise;
+  const trace = getEvalTrace(runId);
+  const captured =
+    normalized.taskMode === 'mind2web' &&
+    normalized.dryRun &&
+    trace?.measurement?.terminalReason === 'prediction_captured';
+  const abortError = abortFailure?.message || (abortFailure ? String(abortFailure) : '');
+  const type = abortError
+    ? 'abort_error'
+    : captured
+      ? 'prediction_captured'
+      : failure
+        ? 'error'
+        : 'complete';
+  const error =
+    abortError ||
+    (failure && !captured ? failure.error?.message || String(failure.error) : undefined);
+  const result = finishEvalTrace(runId, { type, error }) || getEvalTrace(runId);
+  chrome.runtime.sendMessage({
+    action: 'TEST_RUN_TASK_RESULT',
+    taskId: normalized.taskId,
+    runId,
+    result,
+  });
+}
 export function registerEvalRunHook(dependencies = {}) {
   const {
     getExtensionOrigin,
@@ -97,7 +110,6 @@ export function registerEvalRunHook(dependencies = {}) {
   ) {
     return;
   }
-
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (!['TEST_RUN_TASK', 'TEST_INSPECT_PAGE', 'TEST_GET_TRACE'].includes(request?.action)) {
       return false;
@@ -118,31 +130,19 @@ export function registerEvalRunHook(dependencies = {}) {
       return false;
     }
     if (request.action === 'TEST_INSPECT_PAGE') {
-      const normalized = normalizeInspectionRequest(request);
+      const normalized = normalizeRequest(request, true);
       if (normalized.error) return fail(sendResponse, normalized.error);
       const ownerToken = createOwnerToken();
       let runId = '';
       let runAbortAttempted = false;
       const recordAbortFailure = (error) => {
-        recordEvalTrace(runId, {
-          kind: 'abort_error',
-          error: error?.message || String(error),
-        });
+        recordEvalTrace(runId, { kind: 'abort_error', error: error?.message || String(error) });
       };
       Promise.resolve()
         .then(async () => {
-          const config = await resolveStoredRunConfig({
-            profileId: normalized.profileId,
-            pageActions: true,
-            pageActionsMultiTab: true,
-            sourceTabId: normalized.sourceTabId,
-            tool_choice: 'auto',
-            webSearch: false,
-            messages: [],
-            evalTaskId: normalized.taskId,
-            evalDryRun: true,
-            evalTaskMode: 'mind2web',
-          });
+          const config = await resolveStoredRunConfig(
+            runConfigFor(normalized, { evalDryRun: true, evalTaskMode: 'mind2web' })
+          );
           runId = await runOrchestrator.startRun(config, ownerToken);
           beginEvalTrace({
             taskId: normalized.taskId,
@@ -157,11 +157,7 @@ export function registerEvalRunHook(dependencies = {}) {
           let inspectionError = null;
           try {
             const result = await runOrchestrator.executeTool(runId, toolCall);
-            recordEvalTrace(runId, {
-              kind: 'action',
-              action: toolCall,
-              actionResult: result,
-            });
+            recordEvalTrace(runId, { kind: 'action', action: toolCall, actionResult: result });
             const snapshot = result?.result?.snapshot || result?.snapshot;
             const actionError = result?.result?.error || result?.error;
             if (result?.success === false || actionError || !snapshot) {
@@ -216,16 +212,12 @@ export function registerEvalRunHook(dependencies = {}) {
     }
     const normalized = normalizeRequest(request);
     if (normalized.error) return fail(sendResponse, normalized.error);
-
     const ownerToken = createOwnerToken();
     let abortPromise = null;
     let abortFailure = null;
     const recordAbortFailure = (runId, error) => {
       abortFailure = error;
-      recordEvalTrace(runId, {
-        kind: 'abort_error',
-        error: error?.message || String(error),
-      });
+      recordEvalTrace(runId, { kind: 'abort_error', error: error?.message || String(error) });
       const activeRun = runOrchestrator.activeRuns?.get?.(runId);
       if (
         activeRun &&
@@ -237,19 +229,13 @@ export function registerEvalRunHook(dependencies = {}) {
     };
     Promise.resolve()
       .then(async () => {
-        const config = await resolveStoredRunConfig({
-          profileId: normalized.profileId,
-          pageActions: true,
-          pageActionsMultiTab: true,
-          sourceTabId: normalized.sourceTabId,
-          tool_choice: 'auto',
-          webSearch: false,
-          messages: [],
-          evalTaskId: normalized.taskId,
-          evalDryRun: normalized.dryRun,
-          evalTaskMode: normalized.taskMode,
-          evalTemperature: normalized.evalTemperature,
-        });
+        const config = await resolveStoredRunConfig(
+          runConfigFor(normalized, {
+            evalDryRun: normalized.dryRun,
+            evalTaskMode: normalized.taskMode,
+            evalTemperature: normalized.evalTemperature,
+          })
+        );
         const runId = await runOrchestrator.startRun(config, ownerToken);
         beginEvalTrace({
           taskId: normalized.taskId,
@@ -289,42 +275,13 @@ export function registerEvalRunHook(dependencies = {}) {
         void runOrchestrator
           .execute(runId, { messages: [{ role: 'user', content: normalized.task }] })
           .then(async () => {
-            if (abortPromise) await abortPromise;
-            const trace = getEvalTrace(runId);
-            const captured =
-              normalized.taskMode === 'mind2web' &&
-              normalized.dryRun &&
-              trace?.measurement?.terminalReason === 'prediction_captured';
-            const abortError = abortFailure?.message || (abortFailure ? String(abortFailure) : '');
-            const result =
-              finishEvalTrace(runId, {
-                type: abortError ? 'abort_error' : captured ? 'prediction_captured' : 'complete',
-                error: abortError || undefined,
-              }) || getEvalTrace(runId);
-            chrome.runtime.sendMessage({
-              action: 'TEST_RUN_TASK_RESULT',
-              taskId: normalized.taskId,
-              runId,
-              result,
-            });
+            await sendRunTaskResult(runId, normalized, { abortPromise, abortFailure });
           })
           .catch(async (error) => {
-            if (abortPromise) await abortPromise;
-            const trace = getEvalTrace(runId);
-            const captured =
-              normalized.taskMode === 'mind2web' &&
-              normalized.dryRun &&
-              trace?.measurement?.terminalReason === 'prediction_captured';
-            const abortError = abortFailure?.message || (abortFailure ? String(abortFailure) : '');
-            const result = finishEvalTrace(runId, {
-              type: abortError ? 'abort_error' : captured ? 'prediction_captured' : 'error',
-              error: abortError || (captured ? undefined : error?.message || String(error)),
-            });
-            chrome.runtime.sendMessage({
-              action: 'TEST_RUN_TASK_RESULT',
-              taskId: normalized.taskId,
-              runId,
-              result,
+            await sendRunTaskResult(runId, normalized, {
+              abortPromise,
+              abortFailure,
+              failure: { error },
             });
           });
       })

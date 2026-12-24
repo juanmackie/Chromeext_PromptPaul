@@ -1,10 +1,6 @@
-/**
- * @fileoverview Track safe block boundaries while streaming Markdown.
- * @module streamMarkdown
- */
-
+/** @fileoverview Track safe block boundaries while streaming Markdown.
+ * @module streamMarkdown */
 export const STREAM_MARKDOWN_MAX_TAIL_CHARS = 2_000;
-
 export function createStreamingMarkdownState() {
   return {
     tail: '',
@@ -19,13 +15,6 @@ export function createStreamingMarkdownState() {
     needsFullRender: false,
   };
 }
-
-/**
- * Append text and commit complete Markdown blocks while retaining a small tail.
- * @param {{tail: string, inFence: boolean, fenceChar: string, fenceLength: number}} state
- * @param {unknown} text
- * @returns {{committed: string, tail: string, inFence: boolean, fenceClosed: boolean}}
- */
 export function advanceStreamingMarkdown(state, text) {
   const input = `${state.tail || ''}${String(text ?? '')}`;
   let inFence = Boolean(state.tailInFence ?? state.inFence);
@@ -33,12 +22,11 @@ export function advanceStreamingMarkdown(state, text) {
   let fenceLength = Math.max(0, Number(state.tailFenceLength ?? state.fenceLength) || 0);
   let committedIndex = 0;
   let committedState = { inFence, fenceChar, fenceLength };
-  let trimBoundaryPosition =
+  const trimBoundaryPosition =
     input.lastIndexOf('\n', input.length - STREAM_MARKDOWN_MAX_TAIL_CHARS) + 1;
   let trimBoundaryState = null;
   let fenceClosed = false;
   let lineStart = 0;
-
   for (let newline = input.indexOf('\n'); newline >= 0; newline = input.indexOf('\n', lineStart)) {
     const line = input.slice(lineStart, newline).replace(/\r$/u, '');
     let closedFenceThisLine = false;
@@ -70,7 +58,6 @@ export function advanceStreamingMarkdown(state, text) {
     }
     lineStart = newline + 1;
   }
-
   if (input.length - committedIndex > STREAM_MARKDOWN_MAX_TAIL_CHARS && !inFence) {
     const boundary = input.lastIndexOf('\n', input.length - STREAM_MARKDOWN_MAX_TAIL_CHARS);
     const boundaryPosition = boundary + 1;
@@ -95,7 +82,6 @@ export function advanceStreamingMarkdown(state, text) {
     fenceClosed,
   };
 }
-
 function rescanAccumulatedText(state, accumulatedText) {
   state.tail = '';
   state.tailInFence = false;
@@ -106,7 +92,6 @@ function rescanAccumulatedText(state, accumulatedText) {
   state.fenceLength = 0;
   return advanceStreamingMarkdown(state, accumulatedText);
 }
-
 function renderFullAccumulatedState({
   element,
   state,
@@ -119,7 +104,6 @@ function renderFullAccumulatedState({
   state.tailElement?.remove();
   state.tailElement = null;
   state.renderedTailText = '';
-
   if (typeof DOMParserCtor !== 'function' || !documentRef) {
     element.innerHTML = renderMarkdown(accumulatedText);
     state.needsFullRender = true;
@@ -141,32 +125,18 @@ function renderFullAccumulatedState({
   }
   state.renderedElement = element;
 }
-
-/**
- * Render only newly committed blocks and the bounded unfinished tail.
- * @param {{element: HTMLElement, delta: string, state: object, accumulatedText: string,
- *   renderMarkdown: (markdown: string) => string, documentRef: Document|null,
- *   DOMParserCtor: typeof DOMParser|null, hidden: boolean}} input
- */
-export function renderStreamingMarkdownDelta({
-  element,
-  delta,
-  state,
-  accumulatedText,
-  renderMarkdown,
-  documentRef,
-  DOMParserCtor,
-  hidden = false,
-}) {
+export function renderStreamingMarkdownDelta(input) {
+  const {
+    element,
+    delta,
+    state,
+    renderMarkdown,
+    documentRef,
+    DOMParserCtor,
+    hidden = false,
+  } = input;
   if (!documentRef || typeof DOMParserCtor !== 'function') {
-    renderFullAccumulatedState({
-      element,
-      state,
-      accumulatedText,
-      renderMarkdown,
-      documentRef,
-      DOMParserCtor,
-    });
+    renderFullAccumulatedState(input);
     return;
   }
   if (hidden) {
@@ -178,17 +148,9 @@ export function renderStreamingMarkdownDelta({
     (state.renderedElement && state.renderedElement !== element) ||
     (state.tailElement?.parentElement && state.tailElement.parentElement !== element)
   ) {
-    renderFullAccumulatedState({
-      element,
-      state,
-      accumulatedText,
-      renderMarkdown,
-      documentRef,
-      DOMParserCtor,
-    });
+    renderFullAccumulatedState(input);
     return;
   }
-
   const update = advanceStreamingMarkdown(state, delta);
   if (!state.renderedElement) {
     element.replaceChildren();
@@ -202,8 +164,9 @@ export function renderStreamingMarkdownDelta({
       'text/html'
     );
     const fragment = documentRef.createDocumentFragment();
-    for (const node of parsed.body.childNodes)
+    for (const node of parsed.body.childNodes) {
       fragment.appendChild(documentRef.importNode(node, true));
+    }
     element.appendChild(fragment);
   }
   if (!update.tail) return;

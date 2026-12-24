@@ -1,58 +1,33 @@
-/**
- * @fileoverview Background-owned ChatGPT subscription authentication for Codex profiles.
- * @module codexAuth
- */
-
+/** @fileoverview Background-owned ChatGPT subscription authentication for Codex profiles.
+ * @module codexAuth */
+import { storageGet, storageSet } from './chromeStorageAccess.js';
 export const CODEX_AUTH_STORAGE_KEY = 'codexAuthByProfile';
 export const CODEX_PENDING_LOGIN_STORAGE_KEY = 'codexPendingLoginByProfile';
 export const CODEX_AUTH_ISSUER = 'https://auth.openai.com';
 export const CODEX_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
 export const CODEX_API_ENDPOINT = 'https://chatgpt.com/backend-api/codex/responses';
-const TOKEN_REFRESH_SKEW_MS = 60_000;
+const AUTH_KEY = CODEX_AUTH_STORAGE_KEY;
+const PENDING_KEY = CODEX_PENDING_LOGIN_STORAGE_KEY;
+const ISSUER = CODEX_AUTH_ISSUER;
+const CLIENT_ID = CODEX_CLIENT_ID;
 const DEVICE_AUTH_MAX_AGE_MS = 15 * 60_000;
-
-function storageGet(storage, keys) {
-  return new Promise((resolve, reject) => {
-    storage.get(keys, (result) => {
-      const error = typeof chrome !== 'undefined' ? chrome.runtime?.lastError : null;
-      if (error) reject(new Error(error.message));
-      else resolve(result || {});
-    });
-  });
-}
-
-function storageSet(storage, value) {
-  return new Promise((resolve, reject) => {
-    storage.set(value, () => {
-      const error = typeof chrome !== 'undefined' ? chrome.runtime?.lastError : null;
-      if (error) reject(new Error(error.message));
-      else resolve();
-    });
-  });
-}
-
-function decodeBase64Url(value) {
-  const normalized = String(value || '')
-    .replace(/-/g, '+')
-    .replace(/_/g, '/');
-  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
-  const binary = atob(padded);
-  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
-}
-
+const RESPONSES_ENDPOINT = `${ISSUER}/oauth/token`;
 export function parseJwtClaims(token) {
   const parts = String(token || '').split('.');
   if (parts.length !== 3) return null;
   try {
-    return JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[1])));
+    const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const binary = atob(normalized + '='.repeat((4 - (normalized.length % 4)) % 4));
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
   } catch (_) {
     return null;
   }
 }
-
 export function extractCodexAccountId(tokens) {
-  const tokenClaims = [tokens?.id_token, tokens?.access_token].map(parseJwtClaims).filter(Boolean);
-  for (const claims of tokenClaims) {
+  for (const claims of [tokens?.id_token, tokens?.access_token]
+    .map(parseJwtClaims)
+    .filter(Boolean)) {
     const accountId =
       claims.chatgpt_account_id ||
       claims['https://api.openai.com/auth']?.chatgpt_account_id ||
@@ -61,38 +36,27 @@ export function extractCodexAccountId(tokens) {
   }
   return '';
 }
-
-function extractEmail(tokens) {
+function normalizeTokenResponse(tokens, previous = {}) {
+  const expiresIn = Number(tokens?.expires_in);
   const claims = parseJwtClaims(tokens?.id_token) || parseJwtClaims(tokens?.access_token);
-  return typeof claims?.email === 'string' ? claims.email : '';
-}
-
-function extractPlanType(tokens) {
-  const claims = parseJwtClaims(tokens?.id_token) || parseJwtClaims(tokens?.access_token);
-  return String(
+  const email = typeof claims?.email === 'string' ? claims.email : '';
+  const planType = String(
     claims?.plan_type ||
       claims?.chatgpt_plan_type ||
       claims?.['https://api.openai.com/auth']?.plan_type ||
       ''
   );
-}
-
-function normalizeTokenResponse(tokens, previous = {}) {
-  const accessToken = String(tokens?.access_token || previous.accessToken || '');
-  const refreshToken = String(tokens?.refresh_token || previous.refreshToken || '');
-  const expiresIn = Number(tokens?.expires_in);
   return {
-    accessToken,
-    refreshToken,
+    accessToken: String(tokens?.access_token || previous.accessToken || ''),
+    refreshToken: String(tokens?.refresh_token || previous.refreshToken || ''),
     expiresAt: Number.isFinite(expiresIn)
       ? Date.now() + Math.max(expiresIn, 60) * 1000
       : Number(previous.expiresAt || 0),
     accountId: extractCodexAccountId(tokens) || String(previous.accountId || ''),
-    email: extractEmail(tokens) || String(previous.email || ''),
-    planType: extractPlanType(tokens) || String(previous.planType || ''),
+    email: email || String(previous.email || ''),
+    planType: planType || String(previous.planType || ''),
   };
 }
-
 export function sanitizeCodexAuth(auth) {
   if (!auth?.accessToken) {
     return { connected: false, email: '', accountId: '', planType: '', expiresAt: 0 };
@@ -105,60 +69,40 @@ export function sanitizeCodexAuth(auth) {
     expiresAt: Number(auth.expiresAt || 0),
   };
 }
-
-async function postJson(fetchImpl, url, body, signal) {
-  const response = await fetchImpl(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  });
+async function postRequest(fetchImpl, url, options, failureLabel) {
+  const response = await fetchImpl(url, { method: 'POST', ...options });
   if (!response.ok) {
-    const error = new Error(`Codex authentication request failed with HTTP ${response.status}.`);
+    const error = new Error(`${failureLabel} with HTTP ${response.status}.`);
     error.status = response.status;
     throw error;
   }
   return response.json();
 }
-
-async function exchangeAuthorizationCode(fetchImpl, authorizationCode, codeVerifier) {
-  const response = await fetchImpl(`${CODEX_AUTH_ISSUER}/oauth/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'authorization_code',
-      code: authorizationCode,
-      redirect_uri: `${CODEX_AUTH_ISSUER}/deviceauth/callback`,
-      client_id: CODEX_CLIENT_ID,
-      code_verifier: codeVerifier,
-    }).toString(),
-  });
-  if (!response.ok) {
-    const error = new Error(`Codex token exchange failed with HTTP ${response.status}.`);
-    error.status = response.status;
-    throw error;
-  }
-  return response.json();
-}
-
+const postJson = (fetchImpl, url, body) =>
+  postRequest(
+    fetchImpl,
+    url,
+    { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+    'Codex authentication request failed'
+  );
+const postForm = (fetchImpl, fields, failureLabel) =>
+  postRequest(
+    fetchImpl,
+    RESPONSES_ENDPOINT,
+    {
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(fields).toString(),
+    },
+    failureLabel
+  );
 async function refreshCodexToken(fetchImpl, auth) {
-  const response = await fetchImpl(`${CODEX_AUTH_ISSUER}/oauth/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'refresh_token',
-      refresh_token: auth.refreshToken,
-      client_id: CODEX_CLIENT_ID,
-    }).toString(),
-  });
-  if (!response.ok) {
-    const error = new Error(`Codex token refresh failed with HTTP ${response.status}.`);
-    error.status = response.status;
-    throw error;
-  }
-  return normalizeTokenResponse(await response.json(), auth);
+  const tokens = await postForm(
+    fetchImpl,
+    { grant_type: 'refresh_token', refresh_token: auth.refreshToken, client_id: CLIENT_ID },
+    'Codex token refresh failed'
+  );
+  return normalizeTokenResponse(tokens, auth);
 }
-
 export function createCodexAuthManager({
   storage = chrome.storage.local,
   pendingStorage = chrome.storage.session || chrome.storage.local,
@@ -166,34 +110,32 @@ export function createCodexAuthManager({
   tabs = chrome.tabs,
 } = {}) {
   const refreshPromises = new Map();
-
-  async function readAuthMap() {
-    const result = await storageGet(storage, [CODEX_AUTH_STORAGE_KEY]);
-    return result[CODEX_AUTH_STORAGE_KEY] || {};
-  }
-
-  async function writeAuthMap(authMap) {
-    await storageSet(storage, { [CODEX_AUTH_STORAGE_KEY]: authMap });
-  }
-
-  async function getStoredAuth(profileId) {
-    const authMap = await readAuthMap();
-    return authMap[profileId] || null;
-  }
-
+  const readAuthMap = async () => {
+    const result = await storageGet(storage, [AUTH_KEY]);
+    return result[AUTH_KEY] || {};
+  };
+  const writeAuthMap = async (authMap) => {
+    await storageSet(storage, { [AUTH_KEY]: authMap });
+  };
+  const getStoredAuth = async (profileId) => (await readAuthMap())[profileId] || null;
+  const readPendingMap = async () => {
+    const result = await storageGet(pendingStorage, [PENDING_KEY]);
+    return result[PENDING_KEY] || {};
+  };
+  const writePendingMap = async (value) => {
+    await storageSet(pendingStorage, { [PENDING_KEY]: value });
+  };
   async function getAuthStatus(profileId) {
     try {
       return sanitizeCodexAuth(await getValidAuth(profileId));
     } catch (_) {
-      return { connected: false, email: '', accountId: '', planType: '', expiresAt: 0 };
+      return sanitizeCodexAuth(null);
     }
   }
-
   async function getValidAuth(profileId) {
     const auth = await getStoredAuth(profileId);
     if (!auth?.accessToken || !auth.refreshToken) return null;
-    if (Number(auth.expiresAt || 0) > Date.now() + TOKEN_REFRESH_SKEW_MS) return auth;
-
+    if (Number(auth.expiresAt || 0) > Date.now() + 60_000) return auth;
     if (!refreshPromises.has(profileId)) {
       const refreshPromise = refreshCodexToken(fetchImpl, auth)
         .then(async (refreshed) => {
@@ -202,21 +144,16 @@ export function createCodexAuthManager({
           await writeAuthMap(authMap);
           return refreshed;
         })
-        .finally(() => {
-          refreshPromises.delete(profileId);
-        });
+        .finally(() => refreshPromises.delete(profileId));
       refreshPromises.set(profileId, refreshPromise);
     }
     return refreshPromises.get(profileId);
   }
-
   async function startLogin(profileId) {
     if (!profileId) throw new Error('A Codex profile is required for sign-in.');
-    const device = await postJson(
-      fetchImpl,
-      `${CODEX_AUTH_ISSUER}/api/accounts/deviceauth/usercode`,
-      { client_id: CODEX_CLIENT_ID }
-    );
+    const device = await postJson(fetchImpl, `${ISSUER}/api/accounts/deviceauth/usercode`, {
+      client_id: CLIENT_ID,
+    });
     const pending = {
       profileId,
       deviceAuthId: String(device.device_auth_id || ''),
@@ -227,29 +164,23 @@ export function createCodexAuthManager({
     if (!pending.deviceAuthId || !pending.userCode) {
       throw new Error('Codex did not return a valid device sign-in request.');
     }
-    await storageSet(pendingStorage, {
-      [CODEX_PENDING_LOGIN_STORAGE_KEY]: { [profileId]: pending },
-    });
+    await writePendingMap({ [profileId]: pending });
     if (tabs?.create) {
-      await new Promise((resolve) =>
-        tabs.create({ url: `${CODEX_AUTH_ISSUER}/codex/device` }, resolve)
-      );
+      await new Promise((resolve) => tabs.create({ url: `${ISSUER}/codex/device` }, resolve));
     }
     return {
-      verificationUrl: `${CODEX_AUTH_ISSUER}/codex/device`,
+      verificationUrl: `${ISSUER}/codex/device`,
       userCode: pending.userCode,
       intervalSeconds: pending.intervalSeconds,
       expiresAt: pending.expiresAt,
     };
   }
-
   async function pollLogin(profileId) {
-    const pendingResult = await storageGet(pendingStorage, [CODEX_PENDING_LOGIN_STORAGE_KEY]);
-    const pending = pendingResult[CODEX_PENDING_LOGIN_STORAGE_KEY]?.[profileId];
+    const pending = (await readPendingMap())[profileId];
     if (!pending || pending.expiresAt <= Date.now()) {
       throw new Error('The Codex sign-in code expired. Start sign-in again.');
     }
-    const response = await fetchImpl(`${CODEX_AUTH_ISSUER}/api/accounts/deviceauth/token`, {
+    const response = await fetchImpl(`${ISSUER}/api/accounts/deviceauth/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ device_auth_id: pending.deviceAuthId, user_code: pending.userCode }),
@@ -262,7 +193,17 @@ export function createCodexAuthManager({
     }
     const code = await response.json();
     const tokens = normalizeTokenResponse(
-      await exchangeAuthorizationCode(fetchImpl, code.authorization_code, code.code_verifier)
+      await postForm(
+        fetchImpl,
+        {
+          grant_type: 'authorization_code',
+          code: code.authorization_code,
+          redirect_uri: `${ISSUER}/deviceauth/callback`,
+          client_id: CLIENT_ID,
+          code_verifier: code.code_verifier,
+        },
+        'Codex token exchange failed'
+      )
     );
     if (!tokens.accessToken || !tokens.refreshToken) {
       throw new Error('Codex sign-in did not return usable credentials.');
@@ -270,19 +211,16 @@ export function createCodexAuthManager({
     const authMap = await readAuthMap();
     authMap[profileId] = tokens;
     await writeAuthMap(authMap);
-    await storageSet(pendingStorage, { [CODEX_PENDING_LOGIN_STORAGE_KEY]: {} });
+    await writePendingMap({});
     return { pending: false, status: sanitizeCodexAuth(tokens) };
   }
-
   async function logout(profileId) {
     const authMap = await readAuthMap();
     delete authMap[profileId];
     await writeAuthMap(authMap);
-    const pendingResult = await storageGet(pendingStorage, [CODEX_PENDING_LOGIN_STORAGE_KEY]);
-    const pending = pendingResult[CODEX_PENDING_LOGIN_STORAGE_KEY] || {};
+    const pending = await readPendingMap();
     delete pending[profileId];
-    await storageSet(pendingStorage, { [CODEX_PENDING_LOGIN_STORAGE_KEY]: pending });
+    await writePendingMap(pending);
   }
-
   return { getValidAuth, getAuthStatus, startLogin, pollLogin, logout };
 }

@@ -1,9 +1,6 @@
-/**
- * @fileoverview Bounded, document-scoped cache for page-action bridge readiness.
- * @module pageActionReadiness
- */
-
-const normalizeDocumentKey = (url) => {
+/** @fileoverview Bounded, document-scoped cache for page-action bridge readiness.
+ * @module pageActionReadiness */
+function normalizeDocumentKey(url) {
   try {
     const parsed = new URL(String(url || ''));
     if (!['http:', 'https:'].includes(parsed.protocol)) return '';
@@ -11,31 +8,23 @@ const normalizeDocumentKey = (url) => {
   } catch (_) {
     return '';
   }
-};
-
-/**
- * Create a small TTL cache for verified page-action content-script bridges.
- * @param {{ttlMs?: number, maxEntries?: number}} [options]
- */
+}
 export function createPageActionReadinessCache({ ttlMs = 60_000, maxEntries = 32 } = {}) {
   const entries = new Map();
   const capacity = Math.max(1, Math.floor(Number(maxEntries) || 32));
   const ttl = Math.max(1, Number(ttlMs) || 60_000);
-
   const pruneExpired = (now) => {
-    for (const [tabId, entry] of entries) {
-      if (entry.expiresAt <= now) entries.delete(tabId);
-    }
+    for (const [tabId, entry] of entries) if (entry.expiresAt <= now) entries.delete(tabId);
   };
-
   return {
     get(tabId, documentUrl, now = Date.now()) {
       pruneExpired(now);
-      const entry = entries.get(Number(tabId));
+      const id = Number(tabId);
+      const entry = entries.get(id);
       const documentKey = normalizeDocumentKey(documentUrl);
       if (!entry || !documentKey || entry.documentKey !== documentKey) return false;
-      entries.delete(Number(tabId));
-      entries.set(Number(tabId), entry);
+      entries.delete(id);
+      entries.set(id, entry);
       return true;
     },
     mark(tabId, documentUrl, now = Date.now()) {
