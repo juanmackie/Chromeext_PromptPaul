@@ -1,25 +1,50 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import {
-  createStubSkillManager as createSkillManager,
-  makeToolCall as makeCall,
+  createStubSkillManager as skills,
+  makeToolCall as callOf,
+  pageActionFailure,
 } from './helpers/runOrchestrator.js';
 import {
   clearPageActionCheckpoint,
-  GENERIC_ACT_CONTINUATION_INSTRUCTION,
+  GENERIC_ACT_CONTINUATION_INSTRUCTION as GENERIC,
   getPageActionCheckpoint,
   listPageActionCheckpoints,
-  PAGE_ACTION_CHECKPOINT_STORAGE_KEY,
-  PAGE_ACTION_CHECKPOINT_TTL_MS,
-  REDACTED_TASK_DETAIL,
-  resetPageActionCheckpointsForTests,
+  PAGE_ACTION_CHECKPOINT_STORAGE_KEY as KEY,
+  PAGE_ACTION_CHECKPOINT_TTL_MS as TTL,
+  REDACTED_TASK_DETAIL as REDACTED,
+  resetPageActionCheckpointsForTests as reset,
   savePageActionCheckpoint,
 } from '../src/utils/pageActionCheckpoint.js';
+const save = savePageActionCheckpoint;
+const ck = getPageActionCheckpoint;
+const list = listPageActionCheckpoints;
+const clear = clearPageActionCheckpoint;
+const eq = (actual, expected) => expect(actual).toBe(expected);
+const eqAll = (...pairs) => {
+  for (let index = 0; index < pairs.length; index += 2) eq(pairs[index], pairs[index + 1]);
+};
+const match = (actual, expected) => expect(actual).toMatchObject(expected);
+const g = (description, status, extra = {}) => ({ description, status, ...extra });
+const plan = (subGoals, extra = {}) => ({ active: true, ...extra, subGoals });
+const entry = (key, status, evidenceVersion = 1, extra = {}) => ({
+  key,
+  status,
+  evidenceVersion,
+  ...extra,
+});
+const paused = (runId, extra = {}) => ({ runId, status: 'paused', ...extra });
+const saveP = (runId, extra = {}) => save(paused(runId, extra));
 afterEach(() => {
-  resetPageActionCheckpointsForTests();
+  reset();
   delete globalThis.chrome;
 });
-function installCheckpointStorage(storageData = {}) {
+function freezeNow(start) {
+  let now = start;
+  const spy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+  return { set: (value) => (now = value), restore: () => spy.mockRestore() };
+}
+function installStorage(storageData = {}, { listeners } = {}) {
   const local = {
     get: vi.fn((keys, callback) => {
       const key = Array.isArray(keys) ? keys[0] : keys;
@@ -30,123 +55,102 @@ function installCheckpointStorage(storageData = {}) {
       callback();
     }),
   };
-  globalThis.chrome = { runtime: {}, storage: { local } };
+  const storage = listeners
+    ? {
+        local,
+        onChanged: {
+          addListener: (fn) => listeners.add(fn),
+          removeListener: (fn) => listeners.delete(fn),
+        },
+      }
+    : { local };
+  globalThis.chrome = { runtime: {}, storage };
   return local;
+}
+function makeOrch(executor, emit = vi.fn()) {
+  const orch = new RunOrchestrator(skills(), {
+    pageActionPolicyProvider: async () => true,
+    pageActionExecutor: executor,
+  });
+  orch._emitEvent = emit;
+  return orch;
+}
+const mission = (orch, options = {}) =>
+  orch.startRun({
+    pageActions: true,
+    sourceTabId: 7,
+    profileId: 'default',
+    provider: 'api',
+    ...options,
+  });
+async function resume(checkpoint) {
+  const orch = new RunOrchestrator(skills());
+  orch._emitEvent = vi.fn();
+  const id = await orch.startRun({
+    pageActions: true,
+    sourceTabId: 7,
+    messages: [{ role: 'user', content: checkpoint.instruction }],
+    actCheckpoint: checkpoint,
+  });
+  return { orch, id, run: orch.getRun(id) };
+}
+async function calls(orch, runId, list) {
+  for (const [id, name, args] of list) await orch.executeTool(runId, callOf(id, name, args));
 }
 describe('pageActionCheckpoint', () => {
   it('hydrates durable mission records once and avoids read-modify-write for each checkpoint update', async () => {
     const storageData = {};
-    const local = {
-      get: vi.fn((keys, callback) => {
-        const key = Array.isArray(keys) ? keys[0] : keys;
-        callback({ [key]: structuredClone(storageData[key] || []) });
-      }),
-      set: vi.fn((value, callback) => {
-        Object.assign(storageData, structuredClone(value));
-        callback();
-      }),
-    };
-    globalThis.chrome = { runtime: {}, storage: { local } };
-    resetPageActionCheckpointsForTests();
-    await savePageActionCheckpoint({ runId: 'run-cache', status: 'in_flight' });
-    await savePageActionCheckpoint({ runId: 'run-cache', status: 'uncertain_delivery' });
-    await clearPageActionCheckpoint('run-cache');
-    expect(local.get).toHaveBeenCalledTimes(1);
-    expect(local.set).toHaveBeenCalledTimes(3);
+    const local = installStorage(storageData);
+    reset();
+    await save({ runId: 'run-cache', status: 'in_flight' });
+    await save({ runId: 'run-cache', status: 'uncertain_delivery' });
+    await clear('run-cache');
+    eqAll(local.get.mock.calls.length, 1, local.set.mock.calls.length, 3);
     expect(storageData.promptPaulActCheckpointsV1).toEqual([]);
   });
   it('invalidates the mission cache when another extension context writes checkpoints', async () => {
     const storageData = {};
     const listeners = new Set();
-    const local = {
-      get: vi.fn((keys, callback) => {
-        callback({
-          [PAGE_ACTION_CHECKPOINT_STORAGE_KEY]: structuredClone(
-            storageData[PAGE_ACTION_CHECKPOINT_STORAGE_KEY] || []
-          ),
-        });
-      }),
-      set: vi.fn((value, callback) => {
-        Object.assign(storageData, structuredClone(value));
-        callback();
-      }),
-    };
-    globalThis.chrome = {
-      runtime: {},
-      storage: {
-        local,
-        onChanged: {
-          addListener: (listener) => listeners.add(listener),
-          removeListener: (listener) => listeners.delete(listener),
-        },
-      },
-    };
-    resetPageActionCheckpointsForTests();
-    expect(await listPageActionCheckpoints()).toEqual([]);
-    storageData[PAGE_ACTION_CHECKPOINT_STORAGE_KEY] = [
-      { runId: 'background-run', status: 'in_flight' },
-    ];
-    for (const listener of listeners) {
-      listener(
-        {
-          [PAGE_ACTION_CHECKPOINT_STORAGE_KEY]: {
-            newValue: storageData[PAGE_ACTION_CHECKPOINT_STORAGE_KEY],
-          },
-        },
-        'local'
-      );
-    }
-    expect(await listPageActionCheckpoints()).toMatchObject([{ runId: 'background-run' }]);
-    expect(local.get).toHaveBeenCalledTimes(2);
+    const local = installStorage(storageData, { listeners });
+    reset();
+    expect(await list()).toEqual([]);
+    storageData[KEY] = [{ runId: 'background-run', status: 'in_flight' }];
+    for (const listener of listeners) listener({ [KEY]: { newValue: storageData[KEY] } }, 'local');
+    match(await list(), [{ runId: 'background-run' }]);
+    eq(local.get.mock.calls.length, 2);
   });
   it('preserves twelve short checklist descriptions and restores one active step', async () => {
-    await savePageActionCheckpoint({
-      runId: 'twelve',
-      status: 'paused',
+    await saveP('twelve', {
       instruction: 'Continue the public checklist',
-      planner: {
-        active: true,
-        currentSubGoalIndex: 8,
-        subGoals: Array.from({ length: 12 }, (_, index) => ({
-          description: `S${index}`,
-          status: index < 8 ? 'completed' : index === 8 ? 'in_progress' : 'pending',
-        })),
-      },
+      planner: plan(
+        Array.from({ length: 12 }, (_, i) =>
+          g(`S${i}`, i < 8 ? 'completed' : i === 8 ? 'in_progress' : 'pending')
+        ),
+        { currentSubGoalIndex: 8 }
+      ),
     });
-    const checkpoint = await getPageActionCheckpoint('twelve');
-    expect(checkpoint.planner.subGoals).toHaveLength(12);
-    const orchestrator = new RunOrchestrator(createSkillManager());
-    orchestrator._emitEvent = vi.fn();
-    const id = await orchestrator.startRun({
-      pageActions: true,
-      sourceTabId: 7,
-      messages: [{ role: 'user', content: checkpoint.instruction }],
-      actCheckpoint: checkpoint,
-    });
-    const plan = orchestrator.getRun(id).pageActions.planner;
-    expect(plan.subGoals).toHaveLength(12);
-    expect(plan.subGoals[0].description).toBe('S0');
-    expect(plan.currentSubGoalIndex).toBe(8);
-    expect(plan.subGoals.filter((goal) => goal.status === 'in_progress')).toHaveLength(1);
+    const checkpoint = await ck('twelve');
+    eq(checkpoint.planner.subGoals.length, 12);
+    const { run } = await resume(checkpoint);
+    const cached = run.pageActions.planner;
+    eqAll(cached.subGoals.length, 12, cached.subGoals[0].description, 'S0');
+    eq(cached.currentSubGoalIndex, 8);
+    eq(cached.subGoals.filter((goal) => goal.status === 'in_progress').length, 1);
   });
   it('round-trips bounded quota metadata without labels and restores it on resume', async () => {
-    await savePageActionCheckpoint({
-      runId: 'quota-run',
-      status: 'paused',
+    await saveP('quota-run', {
       instruction: 'Review three articles',
-      planner: {
-        active: true,
-        subGoals: [{ description: 'Read articles', status: 'in_progress' }],
+      planner: plan([g('Read articles', 'in_progress')], {
         quota: {
           target: 3,
           done: [
-            { key: 'key-1', label: 'First article title', status: 'done', evidenceVersion: 2 },
-            { key: 'key-2', label: 'Second article title', status: 'skipped', evidenceVersion: 2 },
+            entry('key-1', 'done', 2, { label: 'First article title' }),
+            entry('key-2', 'skipped', 2, { label: 'Second article title' }),
           ],
         },
-      },
+      }),
     });
-    const checkpoint = await getPageActionCheckpoint('quota-run');
+    const checkpoint = await ck('quota-run');
     expect(checkpoint.planner.quota).toEqual({
       target: 3,
       done: [
@@ -155,15 +159,8 @@ describe('pageActionCheckpoint', () => {
       ],
     });
     expect(JSON.stringify(checkpoint)).not.toMatch(/article title/i);
-    const orchestrator = new RunOrchestrator(createSkillManager());
-    orchestrator._emitEvent = vi.fn();
-    const id = await orchestrator.startRun({
-      pageActions: true,
-      sourceTabId: 7,
-      messages: [{ role: 'user', content: checkpoint.instruction }],
-      actCheckpoint: checkpoint,
-    });
-    expect(orchestrator.getRun(id).pageActions.planner).toMatchObject({
+    const { run } = await resume(checkpoint);
+    match(run.pageActions.planner, {
       quota: {
         target: 3,
         done: [
@@ -171,77 +168,47 @@ describe('pageActionCheckpoint', () => {
           { key: 'key-2', status: 'skipped' },
         ],
       },
-      evidenceVersion: 2,
-      lastUpdateEvidenceVersion: 2,
     });
+    match(run.pageActions.planner, { evidenceVersion: 2, lastUpdateEvidenceVersion: 2 });
   });
   it('caps oversized quota metadata from storage', async () => {
-    await savePageActionCheckpoint({
-      runId: 'quota-big',
-      status: 'paused',
-      planner: {
-        active: true,
-        subGoals: [{ description: 'Work', status: 'in_progress' }],
+    await saveP('quota-big', {
+      planner: plan([g('Work', 'in_progress')], {
         quota: {
           target: 999,
-          done: Array.from({ length: 60 }, (_, index) => ({
-            key: `k${index}`,
-            label: `Item ${index}`,
-            status: 'done',
-            evidenceVersion: 1,
-          })),
+          done: Array.from({ length: 60 }, (_, i) =>
+            entry(`k${i}`, 'done', 1, { label: `Item ${i}` })
+          ),
         },
-      },
+      }),
     });
-    const checkpoint = await getPageActionCheckpoint('quota-big');
-    expect(checkpoint.planner.quota.target).toBe(50);
-    expect(checkpoint.planner.quota.done).toHaveLength(50);
+    const checkpoint = await ck('quota-big');
+    eqAll(checkpoint.planner.quota.target, 50, checkpoint.planner.quota.done.length, 50);
     expect(JSON.stringify(checkpoint)).not.toMatch(/Item \d/);
   });
   it('caps done and skipped quota entries separately without losing done progress', async () => {
     const entries = [
-      ...Array.from({ length: 12 }, (_, index) => ({
-        key: `skip-${index}`,
-        status: 'skipped',
-        evidenceVersion: 1,
-      })),
-      ...Array.from({ length: 50 }, (_, index) => ({
-        key: `done-${index}`,
-        status: 'done',
-        evidenceVersion: 1,
-      })),
+      ...Array.from({ length: 12 }, (_, i) => entry(`skip-${i}`, 'skipped')),
+      ...Array.from({ length: 50 }, (_, i) => entry(`done-${i}`, 'done')),
     ];
-    await savePageActionCheckpoint({
-      runId: 'quota-mixed-cap',
-      status: 'paused',
+    await saveP('quota-mixed-cap', {
       instruction: 'Review fifty items',
-      planner: {
-        active: true,
-        subGoals: [{ description: 'Work', status: 'in_progress' }],
-        quota: { target: 50, done: entries },
-      },
+      planner: plan([g('Work', 'in_progress')], { quota: { target: 50, done: entries } }),
     });
-    const checkpoint = await getPageActionCheckpoint('quota-mixed-cap');
-    expect(checkpoint.planner.quota.done.filter((entry) => entry.status === 'done')).toHaveLength(
-      50
+    const checkpoint = await ck('quota-mixed-cap');
+    eq(checkpoint.planner.quota.done.filter((item) => item.status === 'done').length, 50);
+    eq(checkpoint.planner.quota.done.filter((item) => item.status === 'skipped').length, 12);
+    const { run } = await resume(checkpoint);
+    const restored = run.pageActions.planner.quota.done;
+    eqAll(
+      restored.filter((item) => item.status === 'done').length,
+      50,
+      restored.filter((item) => item.status === 'skipped').length,
+      12
     );
-    expect(
-      checkpoint.planner.quota.done.filter((entry) => entry.status === 'skipped')
-    ).toHaveLength(12);
-    const orchestrator = new RunOrchestrator(createSkillManager());
-    orchestrator._emitEvent = vi.fn();
-    const id = await orchestrator.startRun({
-      pageActions: true,
-      sourceTabId: 7,
-      messages: [{ role: 'user', content: checkpoint.instruction }],
-      actCheckpoint: checkpoint,
-    });
-    const restored = orchestrator.getRun(id).pageActions.planner.quota.done;
-    expect(restored.filter((entry) => entry.status === 'done')).toHaveLength(50);
-    expect(restored.filter((entry) => entry.status === 'skipped')).toHaveLength(12);
   });
   it('stores bounded execution metadata without note text or secrets', async () => {
-    await savePageActionCheckpoint({
+    await save({
       runId: 'run-1',
       sourceTabId: 7,
       targetTabId: 8,
@@ -254,15 +221,9 @@ describe('pageActionCheckpoint', () => {
       snapshotId: 'snapshot-1',
       status: 'in_flight',
       budgets: { observation: 2, navigation: 1, mutation: 3 },
-      planner: {
-        active: true,
-        currentSubGoalIndex: 0,
-        replanCount: 1,
-        notesCount: 2,
-        subGoals: [
-          {
-            description: 'Complete the public form',
-            status: 'blocked',
+      planner: plan(
+        [
+          g('Complete the public form', 'blocked', {
             blockReason: 'The safe control was not available.',
             outcome: 'The password was entered',
             attemptCount: 1,
@@ -273,103 +234,75 @@ describe('pageActionCheckpoint', () => {
               evidenceKind: 'button_state',
               receiptId: 1,
             },
-          },
+          }),
         ],
-      },
+        { currentSubGoalIndex: 0, replanCount: 1, notesCount: 2 }
+      ),
     });
-    const checkpoint = await getPageActionCheckpoint('run-1');
-    expect(checkpoint).toMatchObject({
-      runId: 'run-1',
-      sourceTabId: 7,
-      targetTabId: 8,
-      actionName: 'page_click',
-      status: 'in_flight',
-    });
+    const checkpoint = await ck('run-1');
+    match(checkpoint, { runId: 'run-1', sourceTabId: 7, targetTabId: 8 });
+    match(checkpoint, { actionName: 'page_click', status: 'in_flight' });
     expect(checkpoint.planner.subGoals[0]).not.toHaveProperty('outcome');
-    expect(checkpoint.planner.subGoals[0]).toMatchObject({
-      status: 'blocked',
-      blockReason: 'The safe control was not available.',
-      completionEvidence: { subGoalIndex: 0, evidenceKind: 'button_state' },
-    });
+    match(checkpoint.planner.subGoals[0], { status: 'blocked' });
+    match(checkpoint.planner.subGoals[0], { blockReason: 'The safe control was not available.' });
+    match(checkpoint.planner.subGoals[0].completionEvidence, { subGoalIndex: 0 });
+    match(checkpoint.planner.subGoals[0].completionEvidence, { evidenceKind: 'button_state' });
     expect(JSON.stringify(checkpoint)).not.toMatch(/password was entered/i);
   });
   it('keeps an uncertain mutation checkpoint and restores it only through explicit resume', async () => {
-    const orchestrator = new RunOrchestrator(createSkillManager(), {
-      pageActionPolicyProvider: async () => true,
-      pageActionExecutor: async (_tabId, actionName) => {
-        if (actionName === 'page_get_state') {
-          return {
-            success: true,
-            snapshot: {
-              snapshotId: 'snapshot-1',
-              url: 'https://example.test/form',
-              title: 'Form',
-              elements: [{ index: 0, tag: 'input', label: 'Search' }],
-            },
-          };
-        }
-        const error = new Error('bridge timed out after delivery');
-        error.code = 'PAGE_ACTION_TIMEOUT';
-        throw error;
-      },
+    const orch = makeOrch(async (_t, actionName) => {
+      if (actionName === 'page_get_state')
+        return {
+          success: true,
+          snapshot: {
+            snapshotId: 'snapshot-1',
+            url: 'https://example.test/form',
+            title: 'Form',
+            elements: [{ index: 0, tag: 'input', label: 'Search' }],
+          },
+        };
+      throw pageActionFailure('PAGE_ACTION_TIMEOUT', 'bridge timed out after delivery');
     });
-    orchestrator._emitEvent = vi.fn();
-    const runId = await orchestrator.startRun({
-      pageActions: true,
-      sourceTabId: 7,
-      profileId: 'default',
-      provider: 'api',
+    const runId = await mission(orch, {
       messages: [{ role: 'user', content: '1. Fill the search field\n2. Review results' }],
     });
-    await orchestrator.executeTool(
-      runId,
-      makeCall('plan-1', 'page_update_plan', {
-        steps: [
-          { description: 'Fill the search field', status: 'in_progress' },
-          { description: 'Review results', status: 'pending' },
-        ],
-      })
-    );
-    await orchestrator.executeTool(runId, makeCall('state-1', 'page_get_state', '{}'));
-    await orchestrator.executeTool(
-      runId,
-      makeCall('input-1', 'page_input', { snapshotId: 'snapshot-1', index: 0, text: 'query' })
-    );
-    const checkpoint = await getPageActionCheckpoint(runId);
-    expect(checkpoint).toMatchObject({ runId, actionName: 'page_input', status: 'in_flight' });
+    await calls(orch, runId, [
+      [
+        'plan-1',
+        'page_update_plan',
+        { steps: [g('Fill the search field', 'in_progress'), g('Review results', 'pending')] },
+      ],
+      ['state-1', 'page_get_state', '{}'],
+      ['input-1', 'page_input', { snapshotId: 'snapshot-1', index: 0, text: 'query' }],
+    ]);
+    const checkpoint = await ck(runId);
+    match(checkpoint, { runId, actionName: 'page_input', status: 'in_flight' });
     checkpoint.planner.subGoals[0].status = 'blocked';
     checkpoint.planner.subGoals[0].blockReason = 'The first page was unavailable.';
-    const resumedId = await orchestrator.startRun({
-      pageActions: true,
-      sourceTabId: 7,
-      profileId: 'default',
-      provider: 'api',
+    const resumedId = await mission(orch, {
       messages: [{ role: 'user', content: checkpoint.instruction }],
       actCheckpoint: checkpoint,
     });
-    const resumed = orchestrator.getRun(resumedId);
-    expect(resumed.pageActions.snapshot).toBeNull();
-    expect(resumed.pageActions.recoveryCheckpoint).toMatchObject({
+    const resumed = orch.getRun(resumedId);
+    eq(resumed.pageActions.snapshot, null);
+    match(resumed.pageActions.recoveryCheckpoint, {
       actionName: 'page_input',
       evidence: 'unknown_delivery_after_restart_or_task_change',
     });
-    expect(resumed.pageActions.planner.subGoals[0]).toMatchObject({
+    match(resumed.pageActions.planner.subGoals[0], {
       status: 'skipped',
       blockReason: 'The first page was unavailable.',
     });
-    expect(orchestrator._buildSystemPrompt(resumed, [])).toContain('ACT RECOVERY');
-    expect(orchestrator.getRunJournal(resumedId).pageActions.recovery).toMatchObject({
+    expect(orch._buildSystemPrompt(resumed, [])).toContain('ACT RECOVERY');
+    match(orch.getRunJournal(resumedId).pageActions.recovery, {
       actionName: 'page_input',
       evidence: 'unknown_delivery_after_restart_or_task_change',
     });
-    expect((await orchestrator._buildTools(resumed)).map((tool) => tool.function.name)).toEqual([
-      'page_get_state',
-    ]);
+    deepNames(await orch._buildTools(resumed), ['page_get_state']);
   });
   it('settles an unverified delivery checkpoint to paused on a later inspection', async () => {
-    const orchestrator = new RunOrchestrator(createSkillManager(), {
-      pageActionPolicyProvider: async () => true,
-      pageActionExecutor: async (_tabId, actionName) => ({
+    const orch = makeOrch(
+      async (_t, actionName) => ({
         success: true,
         snapshot: {
           snapshotId: actionName === 'page_get_state' ? 'snapshot-1' : 'snapshot-2',
@@ -377,254 +310,164 @@ describe('pageActionCheckpoint', () => {
           elements: [{ index: 0, tag: 'button', label: 'Save draft' }],
         },
       }),
-    });
-    orchestrator._emitEvent = () => {};
-    const runId = await orchestrator.startRun({
-      pageActions: true,
-      sourceTabId: 7,
-      profileId: 'default',
-      provider: 'api',
-    });
-    await orchestrator.executeTool(runId, makeCall('state-2', 'page_get_state', '{}'));
-    const result = await orchestrator.executeTool(
-      runId,
-      makeCall('click-uncertain', 'page_click', { snapshotId: 'snapshot-1', index: 0 })
+      () => {}
     );
-    expect(result.result.actionReceipt.disposition).toBe('delivered_unverified');
-    expect(await getPageActionCheckpoint(runId)).toMatchObject({
+    const runId = await mission(orch);
+    await orch.executeTool(runId, callOf('state-2', 'page_get_state', '{}'));
+    const result = await orch.executeTool(
       runId,
-      status: 'uncertain_delivery',
-      actionName: 'page_click',
-    });
-    await orchestrator.executeTool(
-      runId,
-      makeCall('state-after-uncertain', 'page_get_state', '{}')
+      callOf('click-uncertain', 'page_click', { snapshotId: 'snapshot-1', index: 0 })
     );
-    // The inspection settles the delivery uncertainty (status becomes
-    // paused) but must not delete the mid-run record: a worker death before
-    // the terminal decision would otherwise lose the mission. Termination
-    // makes the final keep/clear decision. The stale unverified receipt must
-    // not be re-persisted, or the next resume would recreate a false
-    // uncertainty and force a redundant re-inspection.
-    expect(await getPageActionCheckpoint(runId)).toMatchObject({
+    eq(result.result.actionReceipt.disposition, 'delivered_unverified');
+    match(await ck(runId), { runId, actionName: 'page_click', status: 'uncertain_delivery' });
+    await orch.executeTool(runId, callOf('state-after', 'page_get_state', '{}'));
+    const savedCheckpoint = await ck(runId);
+    eqAll(
+      savedCheckpoint.runId,
       runId,
-      status: 'paused',
-      receipt: null,
-    });
+      savedCheckpoint.status,
+      'paused',
+      savedCheckpoint.receipt,
+      null
+    );
   });
   it('drops mission records after the durable retention window', async () => {
-    await savePageActionCheckpoint({ runId: 'run-fresh', status: 'paused', savedAt: Date.now() });
-    await savePageActionCheckpoint({
-      runId: 'run-stale',
-      status: 'paused',
-      savedAt: Date.now() - PAGE_ACTION_CHECKPOINT_TTL_MS - 1_000,
-    });
-    const records = await listPageActionCheckpoints();
-    expect(records.map((record) => record.runId)).toEqual(['run-fresh']);
+    await saveP('run-fresh', { savedAt: Date.now() });
+    await saveP('run-stale', { savedAt: Date.now() - TTL - 1_000 });
+    expect((await list()).map((record) => record.runId)).toEqual(['run-fresh']);
   });
   it('bounds records and clears a completed run checkpoint', async () => {
-    for (let index = 0; index < 12; index += 1) {
-      await savePageActionCheckpoint({
+    for (let index = 0; index < 12; index += 1)
+      await save({
         runId: `run-${index}`,
         actionName: 'page_input',
         status: 'in_flight',
         actionHash: `hash-${index}`,
       });
-    }
-    const records = await listPageActionCheckpoints();
-    expect(records).toHaveLength(8);
-    expect(records[0].runId).toBe('run-4');
-    await clearPageActionCheckpoint('run-11');
-    expect(await getPageActionCheckpoint('run-11')).toBeNull();
+    const records = await list();
+    eqAll(records.length, 8, records[0].runId, 'run-4');
+    await clear('run-11');
+    eq(await ck('run-11'), null);
   });
   it('drops records with an unknown checkpoint status at the boundary', async () => {
     await expect(
-      savePageActionCheckpoint({ runId: 'run-bogus', status: 'bogus_status', profileId: 'p1' })
+      save({ runId: 'run-bogus', status: 'bogus_status', profileId: 'p1' })
     ).rejects.toThrow();
-    await savePageActionCheckpoint({ runId: 'run-valid', status: 'paused', profileId: 'p1' });
-    expect(await getPageActionCheckpoint('run-bogus')).toBeNull();
-    expect((await listPageActionCheckpoints()).map((record) => record.runId)).toEqual([
-      'run-valid',
-    ]);
+    await saveP('run-valid', { profileId: 'p1' });
+    eq(await ck('run-bogus'), null);
+    expect((await list()).map((record) => record.runId)).toEqual(['run-valid']);
   });
   it('expires warm-cached records past the retention window on every read', async () => {
-    const storageData = {};
-    const local = installCheckpointStorage(storageData);
-    resetPageActionCheckpointsForTests();
+    const local = installStorage({});
+    reset();
     const start = 1_700_000_000_000;
-    let now = start;
-    const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const clock = freezeNow(start);
     try {
-      await savePageActionCheckpoint({ runId: 'run-warm', status: 'paused', savedAt: start });
-      expect(await getPageActionCheckpoint('run-warm')).toMatchObject({ runId: 'run-warm' });
-      now = start + PAGE_ACTION_CHECKPOINT_TTL_MS + 1_000;
-      expect(await getPageActionCheckpoint('run-warm')).toBeNull();
-      expect(await listPageActionCheckpoints()).toEqual([]);
-      // Warm path: expiry is learned from the cache, with no second storage read.
-      expect(local.get).toHaveBeenCalledTimes(1);
+      await saveP('run-warm', { savedAt: start });
+      match(await ck('run-warm'), { runId: 'run-warm' });
+      clock.set(start + TTL + 1_000);
+      eq(await ck('run-warm'), null);
+      expect(await list()).toEqual([]);
+      eq(local.get.mock.calls.length, 1);
     } finally {
-      dateNow.mockRestore();
+      clock.restore();
     }
   });
   it('expires records past the retention window on a cold storage read', async () => {
     const start = 1_700_000_000_000;
-    const afterWindow = start + PAGE_ACTION_CHECKPOINT_TTL_MS + 1_000;
-    const storageData = {
-      [PAGE_ACTION_CHECKPOINT_STORAGE_KEY]: [
-        { runId: 'run-cold', status: 'paused', savedAt: start },
-        { runId: 'run-cold-fresh', status: 'paused', savedAt: afterWindow },
-      ],
-    };
-    const local = installCheckpointStorage(storageData);
-    resetPageActionCheckpointsForTests();
-    const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => afterWindow);
+    const after = start + TTL + 1_000;
+    const local = installStorage({
+      [KEY]: [paused('run-cold', { savedAt: start }), paused('run-cold-fresh', { savedAt: after })],
+    });
+    reset();
+    const clock = freezeNow(after);
     try {
-      expect(await getPageActionCheckpoint('run-cold')).toBeNull();
-      expect((await listPageActionCheckpoints()).map((record) => record.runId)).toEqual([
-        'run-cold-fresh',
-      ]);
-      expect(local.get).toHaveBeenCalledTimes(1);
+      eq(await ck('run-cold'), null);
+      expect((await list()).map((record) => record.runId)).toEqual(['run-cold-fresh']);
+      eq(local.get.mock.calls.length, 1);
     } finally {
-      dateNow.mockRestore();
+      clock.restore();
     }
   });
   it('prunes expired records from storage on the next checkpoint write', async () => {
     const storageData = {};
-    installCheckpointStorage(storageData);
-    resetPageActionCheckpointsForTests();
+    installStorage(storageData);
+    reset();
     const start = 1_700_000_000_000;
-    let now = start;
-    const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const clock = freezeNow(start);
     try {
-      await savePageActionCheckpoint({ runId: 'run-expired', status: 'paused', savedAt: start });
-      now = start + PAGE_ACTION_CHECKPOINT_TTL_MS + 1_000;
-      await savePageActionCheckpoint({ runId: 'run-next', status: 'paused', savedAt: now });
-      expect(storageData[PAGE_ACTION_CHECKPOINT_STORAGE_KEY].map((record) => record.runId)).toEqual(
-        ['run-next']
-      );
-      expect((await listPageActionCheckpoints()).map((record) => record.runId)).toEqual([
-        'run-next',
-      ]);
+      await saveP('run-expired', { savedAt: start });
+      clock.set(start + TTL + 1_000);
+      await saveP('run-next', { savedAt: start + TTL + 1_000 });
+      expect(storageData[KEY].map((record) => record.runId)).toEqual(['run-next']);
+      expect((await list()).map((record) => record.runId)).toEqual(['run-next']);
     } finally {
-      dateNow.mockRestore();
+      clock.restore();
     }
   });
   it('keeps only a bounded page origin for destination checks', async () => {
-    const storageData = {};
-    installCheckpointStorage(storageData);
-    resetPageActionCheckpointsForTests();
-    await savePageActionCheckpoint({
-      runId: 'run-origin',
-      status: 'paused',
-      sourceTabOrigin: 'https://mail.example.com/inbox?secret=1#frag',
-    });
-    await savePageActionCheckpoint({
-      runId: 'run-bad-origin',
-      status: 'paused',
-      sourceTabOrigin: 'javascript:alert(1)',
-    });
-    await savePageActionCheckpoint({ runId: 'run-no-origin', status: 'paused' });
-    expect((await getPageActionCheckpoint('run-origin')).sourceTabOrigin).toBe(
-      'https://mail.example.com'
-    );
-    expect((await getPageActionCheckpoint('run-bad-origin')).sourceTabOrigin).toBeNull();
-    // Older records without the field stay readable.
-    expect((await getPageActionCheckpoint('run-no-origin')).sourceTabOrigin).toBeNull();
+    installStorage({});
+    reset();
+    await saveP('run-origin', { sourceTabOrigin: 'https://mail.example.com/inbox?secret=1#frag' });
+    await saveP('run-bad-origin', { sourceTabOrigin: 'javascript:alert(1)' });
+    await saveP('run-no-origin');
+    eq((await ck('run-origin')).sourceTabOrigin, 'https://mail.example.com');
+    eq((await ck('run-bad-origin')).sourceTabOrigin, null);
+    eq((await ck('run-no-origin')).sourceTabOrigin, null);
   });
   it('round-trips sub-goal attempt counts through the stored attempts field', async () => {
     const storageData = {};
-    installCheckpointStorage(storageData);
-    resetPageActionCheckpointsForTests();
-    await savePageActionCheckpoint({
-      runId: 'run-attempts',
-      status: 'paused',
-      planner: {
-        active: true,
-        currentSubGoalIndex: 0,
-        subGoals: [{ description: 'Step one', status: 'in_progress', attemptCount: 3 }],
-      },
+    installStorage(storageData);
+    reset();
+    await saveP('run-attempts', {
+      planner: plan([g('Step one', 'in_progress', { attemptCount: 3 })]),
     });
-    const storedGoal = storageData[PAGE_ACTION_CHECKPOINT_STORAGE_KEY][0].planner.subGoals[0];
-    expect(storedGoal).toMatchObject({ attempts: 3 });
-    expect(storedGoal).not.toHaveProperty('attemptCount');
-    expect((await getPageActionCheckpoint('run-attempts')).planner.subGoals[0].attempts).toBe(3);
-    // Force a cold re-read of the stored record.
-    resetPageActionCheckpointsForTests();
-    expect((await getPageActionCheckpoint('run-attempts')).planner.subGoals[0].attempts).toBe(3);
+    const stored = storageData[KEY][0].planner.subGoals[0];
+    match(stored, { attempts: 3 });
+    expect(stored).not.toHaveProperty('attemptCount');
+    eq((await ck('run-attempts')).planner.subGoals[0].attempts, 3);
+    reset();
+    eq((await ck('run-attempts')).planner.subGoals[0].attempts, 3);
   });
   it('reads attempt counts from older stored records using either field name', async () => {
     const savedAt = Date.now();
-    const storageData = {
-      [PAGE_ACTION_CHECKPOINT_STORAGE_KEY]: [
-        {
-          runId: 'run-stored-attempts',
-          status: 'paused',
-          savedAt,
-          planner: {
-            active: true,
-            subGoals: [{ description: 'Stored step', status: 'in_progress', attempts: 3 }],
-          },
-        },
-        {
-          runId: 'run-stored-attempt-count',
-          status: 'paused',
-          savedAt,
-          planner: {
-            active: true,
-            subGoals: [{ description: 'Writer step', status: 'in_progress', attemptCount: 2 }],
-          },
-        },
-        {
-          runId: 'run-stored-attempts-both',
-          status: 'paused',
-          savedAt,
-          planner: {
-            active: true,
-            // Both fields present with different values: keep the larger
-            // count instead of discarding attempts behind a zero attemptCount.
-            subGoals: [
-              { description: 'Both step', status: 'in_progress', attemptCount: 0, attempts: 3 },
-            ],
-          },
-        },
-      ],
-    };
-    installCheckpointStorage(storageData);
-    resetPageActionCheckpointsForTests();
-    expect(
-      (await getPageActionCheckpoint('run-stored-attempts')).planner.subGoals[0].attempts
-    ).toBe(3);
-    expect(
-      (await getPageActionCheckpoint('run-stored-attempt-count')).planner.subGoals[0].attempts
-    ).toBe(2);
-    expect(
-      (await getPageActionCheckpoint('run-stored-attempts-both')).planner.subGoals[0].attempts
-    ).toBe(3);
+    const records = [
+      paused('run-stored-attempts', {
+        savedAt,
+        planner: plan([g('Stored step', 'in_progress', { attempts: 3 })]),
+      }),
+      paused('run-stored-attempt-count', {
+        savedAt,
+        planner: plan([g('Writer step', 'in_progress', { attemptCount: 2 })]),
+      }),
+      paused('run-stored-attempts-both', {
+        savedAt,
+        planner: plan([g('Both step', 'in_progress', { attemptCount: 0, attempts: 3 })]),
+      }),
+    ];
+    installStorage({ [KEY]: records });
+    reset();
+    eqAll(
+      (await ck('run-stored-attempts')).planner.subGoals[0].attempts,
+      3,
+      (await ck('run-stored-attempt-count')).planner.subGoals[0].attempts,
+      2
+    );
+    eq((await ck('run-stored-attempts-both')).planner.subGoals[0].attempts, 3);
   });
   it('resumes a redacted instruction with the generic continuation, never the placeholder', async () => {
-    await savePageActionCheckpoint({
-      runId: 'run-sensitive',
-      status: 'paused',
+    await saveP('run-sensitive', {
       instruction: 'Type the password hunter2 into the login form',
-      planner: {
-        active: true,
-        subGoals: [{ description: 'Enter the password', status: 'pending' }],
-      },
+      planner: plan([g('Enter the password', 'pending')]),
     });
-    const checkpoint = await getPageActionCheckpoint('run-sensitive');
-    expect(checkpoint.instruction).toBe(GENERIC_ACT_CONTINUATION_INSTRUCTION);
-    // Only the instruction is normalized; other fields keep the placeholder.
-    expect(checkpoint.planner.subGoals[0].description).toBe(REDACTED_TASK_DETAIL);
+    const checkpoint = await ck('run-sensitive');
+    eqAll(checkpoint.instruction, GENERIC, checkpoint.planner.subGoals[0].description, REDACTED);
     expect(JSON.stringify(checkpoint)).not.toContain('hunter2');
   });
   it('treats a legacy redaction placeholder as redacted', async () => {
-    await savePageActionCheckpoint({
-      runId: 'run-legacy-redacted',
-      status: 'paused',
-      instruction: REDACTED_TASK_DETAIL,
-    });
-    expect((await getPageActionCheckpoint('run-legacy-redacted')).instruction).toBe(
-      GENERIC_ACT_CONTINUATION_INSTRUCTION
-    );
+    await saveP('run-legacy', { instruction: REDACTED });
+    eq((await ck('run-legacy')).instruction, GENERIC);
   });
 });
+const deepNames = (tools, expected) =>
+  expect(tools.map((tool) => tool.function.name)).toEqual(expected);
