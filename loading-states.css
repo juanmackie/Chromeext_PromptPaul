@@ -1,35 +1,3 @@
-/* Loading States and Error Handling Styles */
-
-/* Loading Bar (Horizontal) */
-.loading-spinner {
-  display: inline-block;
-  width: 100px;
-  height: 4px;
-  background: var(--ext-muted);
-  border: 1px solid var(--ext-border);
-  border-radius: var(--ext-radius-interactive);
-  position: relative;
-  overflow: hidden;
-  box-shadow: var(--ext-shadow-sm);
-}
-
-.loading-spinner::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  height: 100%;
-  width: 40%;
-  background: var(--ext-gradient-header);
-  animation: loading-slide 1.5s linear infinite;
-  border-right: 1px solid var(--ext-primary-bright);
-}
-
-.loading-spinner.large {
-  width: 200px;
-  height: 6px;
-}
-
 @keyframes loading-slide {
   0% {
     transform: translateX(-100%);
@@ -38,53 +6,11 @@
     transform: translateX(350%);
   }
 }
-
-/* Loading States */
-.loading-state {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px;
-  background: var(--ext-muted);
-  border-radius: var(--ext-radius-md);
-  border: 1px solid var(--ext-border);
-  color: var(--ext-foreground);
-  font-size: 14px;
-  box-shadow: var(--ext-shadow);
-  font-family: var(--ext-font-family);
-}
-
-.loading-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgb(252 251 247 / 0.92);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--ext-radius-md);
-  z-index: var(--ext-z-overlay);
-  border: 1px solid var(--ext-border);
-  box-shadow: var(--ext-shadow-md);
-}
-
-.dark-theme .loading-overlay {
-  background: rgb(16 21 42 / 0.9);
-}
-
-/* Button Loading States */
 .button-loading {
   position: relative;
   pointer-events: none;
   opacity: 0.8;
 }
-
-.button-loading .button-text {
-  opacity: 0.3;
-}
-
 .button-loading::after {
   content: '';
   position: absolute;
@@ -99,7 +25,6 @@
   overflow: hidden;
   box-shadow: var(--ext-shadow-sm);
 }
-
 .button-loading::before {
   content: '';
   position: absolute;
@@ -111,11 +36,6 @@
   animation: loading-slide 1.5s linear infinite;
   z-index: 1;
 }
-
-/* Toast Notifications */
-/* These are loadingManager's own toast classes. They deliberately avoid Bootstrap's
-   `.toast`/`.toast-container` names: Bootstrap's `.toast:not(.show){display:none}`
-   (specificity 0,2,0) outranks a plain `.toast` rule and silently hid every toast. */
 .ext-toast-container {
   position: fixed;
   top: 20px;
@@ -126,7 +46,6 @@
   gap: 8px;
   max-width: 400px;
 }
-
 .ext-toast {
   padding: 12px 16px;
   border-radius: var(--ext-radius-md);
@@ -140,39 +59,32 @@
   animation: slideIn 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   position: relative;
   overflow: hidden;
-  font-family: var(--ext-font-family);
 }
-
 .ext-toast.success {
   background: var(--ext-success);
   color: var(--ext-success-foreground);
   border-color: var(--ext-success-deep);
 }
-
 .ext-toast.error {
   background: var(--ext-destructive);
   color: var(--ext-destructive-foreground);
   border-color: var(--ext-destructive);
 }
-
 .ext-toast.warning {
   background: var(--ext-warning);
   color: var(--ext-warning-foreground);
   border-color: var(--ext-warning-deep);
 }
-
 .ext-toast.info {
   background: var(--ext-info);
   color: var(--ext-info-foreground);
   border-color: var(--ext-info-deep);
 }
-
 .toast-icon {
   flex-shrink: 0;
   width: 16px;
   height: 16px;
 }
-
 .toast-close {
   background: none;
   border: none;
@@ -184,11 +96,9 @@
   font-size: 18px;
   line-height: 1;
 }
-
 .toast-close:hover {
   opacity: 1;
 }
-
 @keyframes slideIn {
   from {
     transform: translateX(100%);
@@ -199,211 +109,15 @@
     opacity: 1;
   }
 }
-
 .ext-toast.fade-out {
   animation: slideOut 0.3s ease-in forwards;
 }
-
 @keyframes slideOut {
   to {
     transform: translateX(100%);
     opacity: 0;
   }
 }
-
-/* Error States */
-.error-state {
-  padding: 16px;
-  border: 1px solid var(--ext-destructive);
-  border-radius: var(--ext-radius-md);
-  background: var(--ext-muted);
-  color: var(--ext-destructive);
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  box-shadow: var(--ext-shadow);
-  font-family: var(--ext-font-family);
-}
-
-.error-icon {
-  flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-  margin-top: 2px;
-}
-
-.error-content {
-  flex: 1;
-}
-
-.error-title {
-  font-weight: 600;
-  margin-bottom: 4px;
-}
-
-.error-message {
-  font-size: 14px;
-  line-height: 1.4;
-  margin-bottom: 8px;
-}
-
-.error-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.error-retry-btn {
-  background: var(--ext-destructive);
-  color: var(--ext-destructive-foreground);
-  border: 1px solid var(--ext-destructive);
-  padding: 6px 12px;
-  border-radius: var(--ext-radius-interactive);
-  font-size: 12px;
-  cursor: pointer;
-  transition: var(--ext-transition-fast);
-  box-shadow: var(--ext-shadow-sm);
-  font-family: var(--ext-font-family);
-}
-
-.error-retry-btn:hover {
-  transform: translate(-1px, -1px);
-  box-shadow: var(--ext-shadow);
-}
-
-.error-retry-btn:active {
-  transform: translate(1px, 1px);
-  box-shadow: var(--ext-shadow-active);
-}
-
-.error-dismiss-btn {
-  background: transparent;
-  color: var(--ext-destructive);
-  border: 1px solid var(--ext-destructive);
-  padding: 6px 12px;
-  border-radius: var(--ext-radius-interactive);
-  font-size: 12px;
-  cursor: pointer;
-  transition: var(--ext-transition-fast);
-  font-family: var(--ext-font-family);
-}
-
-.error-dismiss-btn:hover {
-  background: var(--ext-muted);
-  transform: translate(-1px, -1px);
-}
-
-/* Progress Indicators */
-.progress-bar {
-  width: 100%;
-  height: 4px;
-  background: var(--ext-muted);
-  border-radius: var(--ext-radius-interactive);
-  border: 1px solid var(--ext-border);
-  overflow: hidden;
-  box-shadow: var(--ext-shadow-sm);
-}
-
-.progress-fill {
-  height: 100%;
-  background: var(--ext-gradient-header);
-  transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  border-radius: var(--ext-radius-interactive);
-  border-right: 1px solid var(--ext-primary-bright);
-}
-
-.progress-indeterminate {
-  background: var(--ext-gradient-sharp);
-  background-size: 200% 100%;
-  animation: progress-slide 1.5s infinite linear;
-}
-
-@keyframes progress-slide {
-  0% {
-    background-position: -200% 0;
-  }
-  100% {
-    background-position: 200% 0;
-  }
-}
-
-/* Skeleton Loading */
-.skeleton {
-  background: linear-gradient(
-    90deg,
-    var(--ext-muted) 25%,
-    var(--ext-input) 50%,
-    var(--ext-muted) 75%
-  );
-  background-size: 200% 100%;
-  animation: skeleton-loading 1.5s infinite linear;
-  border-radius: var(--ext-radius-sm);
-  border: 1px solid var(--ext-border);
-}
-
-@keyframes skeleton-loading {
-  0% {
-    background-position: -200% 0;
-  }
-  100% {
-    background-position: 200% 0;
-  }
-}
-
-.skeleton-text {
-  height: 1em;
-  margin-bottom: 0.5em;
-  box-shadow: var(--ext-shadow-sm);
-}
-
-.skeleton-text:last-child {
-  margin-bottom: 0;
-  width: 60%;
-}
-
-/* Connection Status */
-.connection-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  padding: 4px 8px;
-  border-radius: var(--ext-radius-interactive);
-  border: 1px solid var(--ext-border);
-  box-shadow: var(--ext-shadow-sm);
-  font-family: var(--ext-font-family);
-}
-
-.connection-status.connected {
-  background: var(--ext-muted);
-  color: var(--ext-primary);
-  border-color: var(--ext-primary);
-}
-
-.connection-status.disconnected {
-  background: var(--ext-muted);
-  color: var(--ext-destructive);
-  border-color: var(--ext-destructive);
-}
-
-.connection-status.connecting {
-  background: var(--ext-muted);
-  color: var(--ext-running);
-  border-color: var(--ext-running);
-}
-
-.status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  box-shadow: var(--ext-shadow-sm);
-}
-
-.status-dot.pulse {
-  animation: pulse 2s infinite;
-}
-
 @keyframes pulse {
   0%,
   100% {
@@ -413,13 +127,10 @@
     opacity: 0.5;
   }
 }
-
-/* Sync Spin Animation */
 .sync-spin {
   display: inline-block;
   animation: spin 1s linear infinite;
 }
-
 @keyframes spin {
   from {
     transform: rotate(0deg);
