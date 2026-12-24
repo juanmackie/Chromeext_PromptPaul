@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import { RUN_JOURNAL_CAPS } from '../src/orchestrator/RunJournal.js';
+import { match } from './helpers/assertions.js';
 const RUN_JOURNAL_STORAGE_KEY = 'promptPaulRunJournalsV1';
+const eq = (actual, expected) => expect(actual).toBe(expected);
+const same = (actual, expected) => expect(actual).toEqual(expected);
+const probe = () => ({ type: 'tool_start', toolCall: { function: { name: 'probe' } } });
 function deferred() {
   let resolve;
   let reject;
@@ -45,16 +49,30 @@ function createRun(id) {
     terminal: false,
   };
 }
+function setupRuntime(store = createStorageMock()) {
+  const { storageData, session } = store;
+  globalThis.chrome = { runtime: { sendMessage: vi.fn(async () => {}) }, storage: { session } };
+  return { storageData, session, orch: new RunOrchestrator({}) };
+}
+function setupJournal(id, store) {
+  const ctx = setupRuntime(store);
+  const run = createRun(id);
+  ctx.orch.activeRuns.set(run.id, run);
+  return { ...ctx, run };
+}
+const streamBurst = (orch, run) => {
+  for (let index = 0; index < 250; index += 1) {
+    orch._emitEvent(run.id, { type: index % 2 ? 'content' : 'reasoning', data: 'x' });
+  }
+};
+const journalBounded = (session) =>
+  [journalReadCount(session), journalWriteCount(session)].every((count) => count <= 2);
 describe('run journal persistence', () => {
   afterEach(() => {
     delete globalThis.chrome;
   });
   it('coalesces a synchronous lifecycle-event burst into one storage batch', async () => {
-    const { storageData, session } = createStorageMock();
-    globalThis.chrome = { runtime: { sendMessage: vi.fn(async () => {}) }, storage: { session } };
-    const orch = new RunOrchestrator({});
-    const run = createRun('burst-run');
-    orch.activeRuns.set(run.id, run);
+    const { storageData, session, orch, run } = setupJournal('burst-run');
     for (let index = 0; index < 20; index += 1) {
       orch._emitEvent(run.id, {
         type: 'tool_start',
@@ -62,60 +80,49 @@ describe('run journal persistence', () => {
       });
     }
     await orch.runJournal.writePromise;
-    expect(journalReadCount(session)).toBe(1);
-    expect(journalWriteCount(session)).toBe(1);
-    expect(storageData[RUN_JOURNAL_STORAGE_KEY][run.id].eventSequence).toBe(20);
+    same([journalReadCount(session), journalWriteCount(session)], [1, 1]);
+    eq(storageData[RUN_JOURNAL_STORAGE_KEY][run.id].eventSequence, 20);
   });
   it('coalesces stream events while storage is blocked and persists the terminal snapshot', async () => {
     const firstGet = deferred();
-    const { storageData, session } = createStorageMock();
-    session.get.mockImplementationOnce(async () => {
+    const store = createStorageMock();
+    store.session.get.mockImplementationOnce(async () => {
       await firstGet.promise;
       return {
-        [RUN_JOURNAL_STORAGE_KEY]: structuredClone(storageData[RUN_JOURNAL_STORAGE_KEY] || {}),
+        [RUN_JOURNAL_STORAGE_KEY]: structuredClone(
+          store.storageData[RUN_JOURNAL_STORAGE_KEY] || {}
+        ),
       };
     });
-    globalThis.chrome = { runtime: { sendMessage: vi.fn(async () => {}) }, storage: { session } };
-    const orch = new RunOrchestrator({});
-    const run = createRun('streamed-run');
-    orch.activeRuns.set(run.id, run);
-    orch._emitEvent(run.id, { type: 'tool_start', toolCall: { function: { name: 'probe' } } });
-    await vi.waitFor(() => expect(journalReadCount(session)).toBe(1));
-    for (let index = 0; index < 250; index += 1) {
-      orch._emitEvent(run.id, { type: index % 2 ? 'content' : 'reasoning', data: 'x' });
-    }
+    const { storageData, session, orch, run } = setupJournal('streamed-run', store);
+    orch._emitEvent(run.id, probe());
+    await vi.waitFor(() => eq(journalReadCount(session), 1));
+    streamBurst(orch, run);
     orch._terminateRun(run.id, { type: 'complete', content: 'Finished.' });
     firstGet.resolve();
     await orch.runJournal.writePromise;
-    expect(journalReadCount(session)).toBeLessThanOrEqual(2);
-    expect(journalWriteCount(session)).toBeLessThanOrEqual(2);
+    expect(journalBounded(session)).toBe(true);
     const journal = storageData[RUN_JOURNAL_STORAGE_KEY][run.id];
-    expect(journal).toMatchObject({ status: 'complete', terminal: true });
-    expect(journal.eventSequence).toBe(run.eventSequence);
-    expect(journal.events.at(-1)).toMatchObject({ type: 'complete' });
+    match(journal, { status: 'complete', terminal: true });
+    eq(journal.eventSequence, run.eventSequence);
+    match(journal.events.at(-1), { type: 'complete' });
   });
   it('coalesces events that arrive while storage is writing', async () => {
     const firstSet = deferred();
-    const { storageData, session } = createStorageMock();
-    session.set.mockImplementationOnce(async (value) => {
+    const store = createStorageMock();
+    store.session.set.mockImplementationOnce(async (value) => {
       await firstSet.promise;
-      Object.assign(storageData, structuredClone(value));
+      Object.assign(store.storageData, structuredClone(value));
     });
-    globalThis.chrome = { runtime: { sendMessage: vi.fn(async () => {}) }, storage: { session } };
-    const orch = new RunOrchestrator({});
-    const run = createRun('set-burst-run');
-    orch.activeRuns.set(run.id, run);
-    orch._emitEvent(run.id, { type: 'tool_start', toolCall: { function: { name: 'probe' } } });
-    await vi.waitFor(() => expect(journalWriteCount(session)).toBe(1));
-    for (let index = 0; index < 250; index += 1) {
-      orch._emitEvent(run.id, { type: index % 2 ? 'content' : 'reasoning', data: 'x' });
-    }
+    const { storageData, session, orch, run } = setupJournal('set-burst-run', store);
+    orch._emitEvent(run.id, probe());
+    await vi.waitFor(() => eq(journalWriteCount(session), 1));
+    streamBurst(orch, run);
     orch._terminateRun(run.id, { type: 'complete', content: 'Finished.' });
     firstSet.resolve();
     await orch.runJournal.writePromise;
-    expect(journalReadCount(session)).toBeLessThanOrEqual(2);
-    expect(journalWriteCount(session)).toBeLessThanOrEqual(2);
-    expect(storageData[RUN_JOURNAL_STORAGE_KEY][run.id]).toMatchObject({
+    expect(journalBounded(session)).toBe(true);
+    match(storageData[RUN_JOURNAL_STORAGE_KEY][run.id], {
       status: 'complete',
       terminal: true,
       eventSequence: run.eventSequence,
@@ -123,17 +130,14 @@ describe('run journal persistence', () => {
   });
   it('flushes a snapshot emitted in the microtask after a write completes', async () => {
     const firstSet = deferred();
-    const { storageData, session } = createStorageMock();
-    session.set.mockImplementationOnce(async (value) => {
+    const store = createStorageMock();
+    store.session.set.mockImplementationOnce(async (value) => {
       await firstSet.promise;
-      Object.assign(storageData, structuredClone(value));
+      Object.assign(store.storageData, structuredClone(value));
     });
-    globalThis.chrome = { runtime: { sendMessage: vi.fn(async () => {}) }, storage: { session } };
-    const orch = new RunOrchestrator({});
-    const run = createRun('microtask-run');
-    orch.activeRuns.set(run.id, run);
-    orch._emitEvent(run.id, { type: 'tool_start', toolCall: { function: { name: 'probe' } } });
-    await vi.waitFor(() => expect(journalWriteCount(session)).toBe(1));
+    const { storageData, session, orch, run } = setupJournal('microtask-run', store);
+    orch._emitEvent(run.id, probe());
+    await vi.waitFor(() => eq(journalWriteCount(session), 1));
     firstSet.resolve();
     await new Promise((resolve) => {
       queueMicrotask(() => {
@@ -142,16 +146,15 @@ describe('run journal persistence', () => {
       });
     });
     await orch.runJournal.writePromise;
-    expect(storageData[RUN_JOURNAL_STORAGE_KEY][run.id].eventSequence).toBe(run.eventSequence);
-    expect(journalReadCount(session)).toBe(2);
+    eq(storageData[RUN_JOURNAL_STORAGE_KEY][run.id].eventSequence, run.eventSequence);
+    eq(journalReadCount(session), 2);
   });
   it('preserves existing and concurrent run journals in a storage batch', async () => {
-    const { storageData, session } = createStorageMock();
-    storageData[RUN_JOURNAL_STORAGE_KEY] = {
+    const store = createStorageMock();
+    store.storageData[RUN_JOURNAL_STORAGE_KEY] = {
       existing: { runId: 'existing', status: 'complete', updatedAt: Date.now() },
     };
-    globalThis.chrome = { runtime: { sendMessage: vi.fn(async () => {}) }, storage: { session } };
-    const orch = new RunOrchestrator({});
+    const { storageData, orch } = setupRuntime(store);
     const first = createRun('first-run');
     const second = createRun('second-run');
     orch.activeRuns.set(first.id, first);
@@ -162,21 +165,20 @@ describe('run journal persistence', () => {
     orch._terminateRun(second.id, { type: 'complete', content: 'Second answer.' });
     await orch.runJournal.writePromise;
     const journals = storageData[RUN_JOURNAL_STORAGE_KEY];
-    expect(journals.existing.runId).toBe('existing');
-    expect(journals[first.id]).toMatchObject({ status: 'complete', terminal: true });
-    expect(journals[second.id]).toMatchObject({ status: 'complete', terminal: true });
+    eq(journals.existing.runId, 'existing');
+    match(journals[first.id], { status: 'complete', terminal: true });
+    match(journals[second.id], { status: 'complete', terminal: true });
     expect(JSON.stringify(journals)).not.toContain('private first text');
     expect(JSON.stringify(journals)).not.toContain('private second text');
   });
   it('bounds pending snapshots during a sustained storage failure', async () => {
-    const { session } = createStorageMock();
-    session.get.mockRejectedValue(new Error('storage unavailable'));
-    globalThis.chrome = { runtime: { sendMessage: vi.fn(async () => {}) }, storage: { session } };
-    const orch = new RunOrchestrator({});
+    const store = createStorageMock();
+    store.session.get.mockRejectedValue(new Error('storage unavailable'));
+    const { orch } = setupRuntime(store);
     for (let index = 0; index < 30; index += 1) {
       const run = createRun(`pending-run-${index}`);
       orch.activeRuns.set(run.id, run);
-      orch._emitEvent(run.id, { type: 'tool_start', toolCall: { function: { name: 'probe' } } });
+      orch._emitEvent(run.id, probe());
     }
     await orch.runJournal.writePromise;
     expect(orch.runJournal.pendingSnapshots.size).toBeLessThanOrEqual(RUN_JOURNAL_CAPS.maxRuns);
@@ -192,26 +194,20 @@ describe('run journal persistence', () => {
     'preserves events arriving during a failed %s and retries on a later event',
     async (method) => {
       const blockedOperation = deferred();
-      const { storageData, session } = createStorageMock();
-      session[method].mockImplementationOnce(async () => {
+      const store = createStorageMock();
+      store.session[method].mockImplementationOnce(async () => {
         await blockedOperation.promise;
         throw new Error('storage unavailable');
       });
-      globalThis.chrome = { runtime: { sendMessage: vi.fn(async () => {}) }, storage: { session } };
-      const orch = new RunOrchestrator({});
-      const run = createRun(`${method}-failure-run`);
-      orch.activeRuns.set(run.id, run);
-      orch._emitEvent(run.id, { type: 'tool_start', toolCall: { function: { name: 'probe' } } });
+      const { storageData, session, orch, run } = setupJournal(`${method}-failure-run`, store);
+      orch._emitEvent(run.id, probe());
       await vi.waitFor(() => {
-        expect(method === 'get' ? journalReadCount(session) : journalWriteCount(session)).toBe(1);
+        eq(method === 'get' ? journalReadCount(session) : journalWriteCount(session), 1);
       });
       orch._terminateRun(run.id, { type: 'complete', content: 'Recovered.' });
       blockedOperation.reject(new Error('storage unavailable'));
       await orch.runJournal.writePromise;
-      expect(storageData[RUN_JOURNAL_STORAGE_KEY][run.id]).toMatchObject({
-        status: 'complete',
-        terminal: true,
-      });
+      match(storageData[RUN_JOURNAL_STORAGE_KEY][run.id], { status: 'complete', terminal: true });
       expect(
         method === 'get' ? journalReadCount(session) : journalWriteCount(session)
       ).toBeLessThanOrEqual(2);
@@ -220,24 +216,18 @@ describe('run journal persistence', () => {
   it.each(['get', 'set'])(
     'does not loop on an unchanged %s failure and recovers on a later event',
     async (method) => {
-      const { storageData, session } = createStorageMock();
-      session[method].mockRejectedValueOnce(new Error('storage unavailable'));
-      globalThis.chrome = { runtime: { sendMessage: vi.fn(async () => {}) }, storage: { session } };
-      const orch = new RunOrchestrator({});
-      const run = createRun(`${method}-later-retry-run`);
-      orch.activeRuns.set(run.id, run);
-      orch._emitEvent(run.id, { type: 'tool_start', toolCall: { function: { name: 'probe' } } });
+      const store = createStorageMock();
+      store.session[method].mockRejectedValueOnce(new Error('storage unavailable'));
+      const { storageData, session, orch, run } = setupJournal(`${method}-later-retry-run`, store);
+      orch._emitEvent(run.id, probe());
       await orch.runJournal.writePromise;
-      expect(method === 'get' ? journalReadCount(session) : journalWriteCount(session)).toBe(1);
+      eq(method === 'get' ? journalReadCount(session) : journalWriteCount(session), 1);
       orch._terminateRun(run.id, { type: 'complete', content: 'Recovered later.' });
       await orch.runJournal.writePromise;
       expect(
         method === 'get' ? journalReadCount(session) : journalWriteCount(session)
       ).toBeLessThanOrEqual(2);
-      expect(storageData[RUN_JOURNAL_STORAGE_KEY][run.id]).toMatchObject({
-        status: 'complete',
-        terminal: true,
-      });
+      match(storageData[RUN_JOURNAL_STORAGE_KEY][run.id], { status: 'complete', terminal: true });
     }
   );
   it('does not require browser storage and keeps the event and answer caps', async () => {
@@ -246,9 +236,7 @@ describe('run journal persistence', () => {
     const run = createRun('bounded-run');
     orch.activeRuns.set(run.id, run);
     expect(() => orch._persistRunJournal(run)).not.toThrow();
-    const { storageData, session } = createStorageMock();
-    globalThis.chrome = { runtime: { sendMessage: vi.fn(async () => {}) }, storage: { session } };
-    const boundedOrch = new RunOrchestrator({});
+    const { storageData, orch: boundedOrch } = setupRuntime();
     const boundedRun = createRun('bounded-run-with-storage');
     boundedOrch.activeRuns.set(boundedRun.id, boundedRun);
     for (let index = 0; index < 140; index += 1) {
@@ -260,9 +248,8 @@ describe('run journal persistence', () => {
     boundedOrch._terminateRun(boundedRun.id, { type: 'complete', content: 'x'.repeat(10_000) });
     await boundedOrch.runJournal.writePromise;
     const journal = storageData[RUN_JOURNAL_STORAGE_KEY][boundedRun.id];
-    expect(journal.events).toHaveLength(1);
-    expect(journal.events.at(-1).type).toBe('complete');
-    expect(journal.events.at(-1).content).toHaveLength(8_000);
+    expect([journal.events.length, journal.events.at(-1).type]).toEqual([1, 'complete']);
+    eq(journal.events.at(-1).content.length, 8_000);
     expect(JSON.stringify(journal)).not.toContain('private stream value');
   });
 });
@@ -288,15 +275,14 @@ describe('stream event coalescing', () => {
           data: `${index},`,
         });
       }
-      expect(sent).toHaveLength(0);
+      eq(sent.length, 0);
       await vi.advanceTimersByTimeAsync(100);
-      expect(sent).toHaveLength(1);
-      expect(sent[0].type).toBe('stream_batch');
-      expect(sent[0].events.map((event) => event.data).join('')).toBe(
+      expect([sent.length, sent[0].type]).toEqual([1, 'stream_batch']);
+      eq(
+        sent[0].events.map((event) => event.data).join(''),
         Array.from({ length: 1_000 }, (_, index) => `${index},`).join('')
       );
-      expect(sent[0].sequence).toBe(1);
-      expect(run.eventJournal).toEqual([]);
+      same([sent[0].sequence, run.eventJournal], [1, []]);
       expect(session.set).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
@@ -316,18 +302,27 @@ describe('stream event coalescing', () => {
       orch._emitEvent(run.id, { type: 'content', data: 'answer' });
       orch._emitEvent(run.id, { type: 'tool_start', toolCall: { function: { name: 'next' } } });
       orch._terminateRun(run.id, { type: 'complete', content: 'answer' });
-      expect(sent.map((event) => event.type)).toEqual(['stream_batch', 'tool_start', 'complete']);
-      expect(sent.map((event) => event.sequence)).toEqual([1, 2, 3]);
-      expect(run.eventJournal.map((event) => event.type)).toEqual(['tool_start', 'complete']);
-      expect(orch.streamEventBuffers.size).toBe(0);
+      same(
+        sent.map((event) => event.type),
+        ['stream_batch', 'tool_start', 'complete']
+      );
+      same(
+        sent.map((event) => event.sequence),
+        [1, 2, 3]
+      );
+      same(
+        run.eventJournal.map((event) => event.type),
+        ['tool_start', 'complete']
+      );
+      eq(orch.streamEventBuffers.size, 0);
       const dropped = createStreamRun('dropped-run');
       orch.activeRuns.set(dropped.id, dropped);
       orch._emitEvent(dropped.id, { type: 'content', data: 'x'.repeat(8_000) });
-      expect(sent.at(-1).type).toBe('stream_batch');
+      eq(sent.at(-1).type, 'stream_batch');
       orch._emitEvent(dropped.id, { type: 'content', data: 'later' });
       orch.activeRuns.delete(dropped.id);
       await vi.advanceTimersByTimeAsync(100);
-      expect(orch.streamEventBuffers.size).toBe(0);
+      eq(orch.streamEventBuffers.size, 0);
     } finally {
       vi.useRealTimers();
     }

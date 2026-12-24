@@ -1,11 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 const SRC_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const APP_AREAS = new Set(['chat', 'options', 'orchestrator', 'background']);
-// The only sanctioned boundary crossing: the evaluation-only adapter may
-// import the Act capability's public interface.
 const ALLOWED_EXCEPTIONS = new Set(['utils/evalTrace.eval.js>act/index.js']);
 function listSourceFiles(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -51,20 +49,18 @@ function violationKind(fromRel, toRel) {
   }
   return null;
 }
-describe('structural import boundaries under src/', () => {
-  it('keeps application, capability, and shared layers separate', () => {
-    const violations = [];
-    for (const file of listSourceFiles(SRC_ROOT)) {
-      const fromRel = srcRelative(file);
-      for (const specifier of importSpecifiers(readFileSync(file, 'utf8'))) {
-        const target = resolve(dirname(file), specifier);
-        const toRel = srcRelative(target);
-        if (toRel.startsWith('..')) continue;
-        if (ALLOWED_EXCEPTIONS.has(`${fromRel}>${toRel}`)) continue;
-        const kind = violationKind(fromRel, toRel);
-        if (kind) violations.push(`${fromRel} -> ${toRel}: ${kind}`);
-      }
+it('keeps application, capability, and shared layers separate', () => {
+  const violations = [];
+  for (const file of listSourceFiles(SRC_ROOT)) {
+    const fromRel = srcRelative(file);
+    for (const specifier of importSpecifiers(readFileSync(file, 'utf8'))) {
+      const target = resolve(dirname(file), specifier);
+      const toRel = srcRelative(target);
+      if (toRel.startsWith('..')) continue;
+      if (ALLOWED_EXCEPTIONS.has(`${fromRel}>${toRel}`)) continue;
+      const kind = violationKind(fromRel, toRel);
+      if (kind) violations.push(`${fromRel} -> ${toRel}: ${kind}`);
     }
-    expect(violations).toEqual([]);
-  });
+  }
+  expect(violations).toEqual([]);
 });

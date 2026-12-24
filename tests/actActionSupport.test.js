@@ -5,25 +5,19 @@ import {
 } from '../src/act/ActActionSupport.js';
 import { hasObservedPageScrollMovement } from '../src/act/ActScrollState.js';
 import { pageActionReceipt } from './helpers/runOrchestrator.js';
-describe('buildPageActionReceipt', () => {
-  it('overrides an executor supplied verified receipt on unexpected navigation', () => {
-    const receipt = buildPageActionReceipt(
-      'page_click',
-      {
-        actionReceipt: pageActionReceipt('delivered_verified', { kind: 'navigation_observed' }),
-      },
-      null,
-      null,
-      true,
-      true
-    );
-    expect(receipt).toEqual(
-      pageActionReceipt('delivered_unverified', {
-        kind: 'page_changed_during_action',
-        changed: true,
-      })
-    );
-  });
+import { eq } from './helpers/assertions.js';
+it('overrides an executor supplied verified receipt on unexpected navigation', () => {
+  const receipt = buildPageActionReceipt(
+    'page_click',
+    { actionReceipt: pageActionReceipt('delivered_verified', { kind: 'navigation_observed' }) },
+    null,
+    null,
+    true,
+    true
+  );
+  expect(receipt).toEqual(
+    pageActionReceipt('delivered_unverified', { kind: 'page_changed_during_action', changed: true })
+  );
 });
 describe('already satisfied page actions', () => {
   const target = (overrides = {}) => ({
@@ -51,17 +45,11 @@ describe('already satisfied page actions', () => {
     ).toBe(true);
   });
   it('never treats an empty input or value as an already-satisfied no-op', () => {
-    expect(isAlreadySatisfiedPageAction('page_input', { text: '' }, target({ value: '' }))).toBe(
-      false
-    );
-    expect(
-      isAlreadySatisfiedPageAction('page_set_value', { value: '' }, target({ value: '' }))
-    ).toBe(false);
+    eq(isAlreadySatisfiedPageAction('page_input', { text: '' }, target({ value: '' })), false);
+    eq(isAlreadySatisfiedPageAction('page_set_value', { value: '' }, target({ value: '' })), false);
   });
   it('never skips submit, append, sensitive, changed, or oversized values', () => {
-    expect(
-      isAlreadySatisfiedPageAction('page_input', { text: 'Ada', submit: true }, target())
-    ).toBe(false);
+    eq(isAlreadySatisfiedPageAction('page_input', { text: 'Ada', submit: true }, target()), false);
     expect(isAlreadySatisfiedPageAction('page_input', { text: ' Ada' }, target())).toBe(false);
     expect(
       isAlreadySatisfiedPageAction('page_input', { text: 'Ada', mode: 'append' }, target())
@@ -81,23 +69,21 @@ describe('already satisfied page actions', () => {
     expect(isAlreadySatisfiedPageAction('page_input', { text: 'Ada' }, null)).toBe(false);
   });
 });
-describe('keyed scroll container movement', () => {
-  it('compares containers by stable key when indices reorder', () => {
-    const before = { scrollContainers: [{ index: 0, key: 'a', top: 0, left: 0 }] };
-    const after = {
+it('compares containers by stable key when indices reorder', () => {
+  const before = { scrollContainers: [{ index: 0, key: 'a', top: 0, left: 0 }] };
+  const after = {
+    scrollContainers: [
+      { index: 0, key: 'b', top: 0, left: 0 },
+      { index: 1, key: 'a', top: 120, left: 0 },
+    ],
+  };
+  expect(hasObservedPageScrollMovement(before, after)).toBe(true);
+  expect(
+    hasObservedPageScrollMovement(before, {
       scrollContainers: [
         { index: 0, key: 'b', top: 0, left: 0 },
-        { index: 1, key: 'a', top: 120, left: 0 },
+        { index: 1, key: 'a', top: 0, left: 0 },
       ],
-    };
-    expect(hasObservedPageScrollMovement(before, after)).toBe(true);
-    expect(
-      hasObservedPageScrollMovement(before, {
-        scrollContainers: [
-          { index: 0, key: 'b', top: 0, left: 0 },
-          { index: 1, key: 'a', top: 0, left: 0 },
-        ],
-      })
-    ).toBe(false);
-  });
+    })
+  ).toBe(false);
 });

@@ -62,8 +62,7 @@ describe('PageTabController', () => {
       url: 'https://other.example/path',
       background: true,
     });
-    expect(opened.openedTabId).toBe(2);
-    expect(opened.targetTabId).toBe(1);
+    expect([opened.openedTabId, opened.targetTabId]).toEqual([2, 1]);
     await controller.execute('run-1', 'page_switch_tab', { tabId: 1 });
     await expect(controller.execute('run-1', 'page_close_tab', { tabId: 1 })).rejects.toMatchObject(
       { code: 'PAGE_TAB_SOURCE_CLOSE_BLOCKED' }
@@ -87,7 +86,6 @@ describe('PageTabController', () => {
     ).rejects.toMatchObject({ code: 'PAGE_TAB_LIMIT' });
   });
   it('keeps one work tab per site and never hijacks the source tab', async () => {
-    // Same origin as the source tab: a work tab is created once, then reused.
     const first = await controller.execute('run-1', 'page_open_tab', {
       url: 'https://example.com/search',
       background: true,
@@ -100,9 +98,7 @@ describe('PageTabController', () => {
     expect(chrome.tabs.create).toHaveBeenCalledTimes(1);
     expect(second.openedTabId).toBe(2);
     expect(chrome.tabs.update).toHaveBeenCalledWith(2, { url: 'https://example.com/item/9' });
-    // The source tab URL is untouched.
     expect((await chrome.tabs.get(1)).url).toBe('https://example.com/start?secret=1');
-    // A different origin still opens a new tab.
     const third = await controller.execute('run-1', 'page_open_tab', {
       url: 'https://mail.example/inbox',
       background: true,
@@ -211,17 +207,14 @@ describe('PageTabController', () => {
     expect(chrome.tabs.update).not.toHaveBeenCalled();
     expect((await chrome.tabs.get(1)).url).toBe('https://example.com/start?secret=1');
     expect((await chrome.tabs.get(1)).active).toBe(true);
-    // Tabs opened by the errand model also stay in the background.
     await controller.execute('errand-1', 'page_open_tab', { url: 'https://other.example/path' });
     expect(chrome.tabs.create).toHaveBeenLastCalledWith({
       url: 'https://other.example/path',
       active: false,
     });
     expect(chrome.tabs.update).not.toHaveBeenCalled();
-    // Disposing the run leaves the errand tab open for review.
     controller.disposeRun('errand-1');
-    expect(tabs.has(2)).toBe(true);
-    expect(tabs.has(3)).toBe(true);
+    expect([tabs.has(2), tabs.has(3)]).toEqual([true, true]);
     expect(chrome.tabs.remove).not.toHaveBeenCalled();
   });
   it('closes an unready errand tab and returns a bounded failure without owning the source', async () => {

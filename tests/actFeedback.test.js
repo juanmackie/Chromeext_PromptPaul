@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 const feedbackSource = fs.readFileSync(
   new URL('../content_script_act_feedback.js', import.meta.url),
   'utf8'
 );
+const eq = (actual, expected) => expect(actual).toBe(expected);
+const same = (actual, expected) => expect(actual).toEqual(expected);
 function createGlowElement() {
   const attributes = new Map();
   const element = {
@@ -73,78 +75,69 @@ function attachShell(feedback) {
 afterEach(() => {
   vi.useRealTimers();
 });
-describe('Act activity feedback', () => {
-  it('installs once and keeps one glow host for repeated activity messages', () => {
-    const feedback = createFeedbackSandbox();
-    expect(feedback.listenerCount()).toBe(1);
-    // Dynamic registration and on-demand injection can both evaluate the script.
-    vm.runInNewContext(feedbackSource, feedback.sandbox);
-    expect(feedback.listenerCount()).toBe(1);
-    expect(feedback.send({ action: 'notchActRunState', active: true, runId: 'run-a' })).toEqual({
-      received: true,
-    });
-    expect(feedback.connectedGlowCount()).toBe(1);
-    feedback.send({ action: 'notchActRunState', active: true, runId: 'run-a' });
-    feedback.send({ action: 'notchActRunState', active: true, runId: 'run-b' });
-    // One host is reused across runs and repeated messages.
-    expect(feedback.glowHosts).toHaveLength(1);
-    expect(feedback.connectedGlowCount()).toBe(1);
-    // Unrelated messages are not answered by this listener.
-    expect(feedback.send({ action: 'unrelated' })).toBeUndefined();
+it('installs once and keeps one glow host for repeated activity messages', () => {
+  const feedback = createFeedbackSandbox();
+  eq(feedback.listenerCount(), 1);
+  vm.runInNewContext(feedbackSource, feedback.sandbox);
+  eq(feedback.listenerCount(), 1);
+  same(feedback.send({ action: 'notchActRunState', active: true, runId: 'run-a' }), {
+    received: true,
   });
-  it('ignores a stale clear, updates the notch shell, and requires a run id', () => {
-    const feedback = createFeedbackSandbox();
-    const shell = attachShell(feedback);
-    expect(shell.getAttribute('data-act-running')).toBe('false');
-    feedback.send({ action: 'notchActRunState', active: true, runId: 'run-a' });
-    expect(shell.getAttribute('data-act-running')).toBe('true');
-    feedback.send({ action: 'notchActRunState', active: true, runId: 'run-b' });
-    // The older run finishing must not clear the newer run's glow.
-    feedback.send({ action: 'notchActRunState', active: false, runId: 'run-a' });
-    expect(feedback.connectedGlowCount()).toBe(1);
-    expect(shell.getAttribute('data-act-running')).toBe('true');
-    feedback.send({ action: 'notchActRunState', active: false, runId: 'run-b' });
-    expect(feedback.connectedGlowCount()).toBe(0);
-    expect(shell.getAttribute('data-act-running')).toBe('false');
-    // Activity without a run id is not attributable, so it shows nothing.
-    feedback.send({ action: 'notchActRunState', active: true });
-    expect(feedback.connectedGlowCount()).toBe(0);
-    // A shell mounted during an active run inherits the current state.
-    feedback.send({ action: 'notchActRunState', active: true, runId: 'run-c' });
-    expect(attachShell(feedback).getAttribute('data-act-running')).toBe('true');
-  });
-  it('keeps the glow while the background still owns the run', () => {
-    vi.useFakeTimers();
-    const feedback = createFeedbackSandbox();
-    const shell = attachShell(feedback);
-    feedback.sendMessage.mockImplementation((_message, reply) => reply({ active: true }));
-    feedback.send({ action: 'notchActRunState', active: true, runId: 'run-a' });
-    expect(feedback.connectedGlowCount()).toBe(1);
-    // Each lease expiry re-checks with the background instead of clearing.
-    vi.advanceTimersByTime(90_000);
-    expect(feedback.sendMessage).toHaveBeenCalledWith(
-      { action: 'notchActRunStateQuery', runId: 'run-a' },
-      expect.any(Function)
-    );
-    expect(feedback.connectedGlowCount()).toBe(1);
-    vi.advanceTimersByTime(90_000);
-    expect(feedback.connectedGlowCount()).toBe(1);
-    expect(shell.getAttribute('data-act-running')).toBe('true');
-    feedback.sendMessage.mockImplementation((_message, reply) => reply({ active: false }));
-    vi.advanceTimersByTime(90_000);
-    expect(feedback.connectedGlowCount()).toBe(0);
-    expect(shell.getAttribute('data-act-running')).toBe('false');
-  });
-  it('stays bounded when the background never answers the lease check', () => {
-    vi.useFakeTimers();
-    const feedback = createFeedbackSandbox();
-    const shell = attachShell(feedback);
-    feedback.send({ action: 'notchActRunState', active: true, runId: 'run-a' });
-    expect(feedback.connectedGlowCount()).toBe(1);
-    vi.advanceTimersByTime(90_000);
-    expect(feedback.connectedGlowCount()).toBe(1);
-    vi.advanceTimersByTime(5_000);
-    expect(feedback.connectedGlowCount()).toBe(0);
-    expect(shell.getAttribute('data-act-running')).toBe('false');
-  });
+  eq(feedback.connectedGlowCount(), 1);
+  feedback.send({ action: 'notchActRunState', active: true, runId: 'run-a' });
+  feedback.send({ action: 'notchActRunState', active: true, runId: 'run-b' });
+  expect([feedback.glowHosts.length, feedback.connectedGlowCount()]).toEqual([1, 1]);
+  eq(feedback.send({ action: 'unrelated' }), undefined);
+});
+it('ignores a stale clear, updates the notch shell, and requires a run id', () => {
+  const feedback = createFeedbackSandbox();
+  const shell = attachShell(feedback);
+  const running = () => shell.getAttribute('data-act-running');
+  eq(running(), 'false');
+  feedback.send({ action: 'notchActRunState', active: true, runId: 'run-a' });
+  eq(running(), 'true');
+  feedback.send({ action: 'notchActRunState', active: true, runId: 'run-b' });
+  feedback.send({ action: 'notchActRunState', active: false, runId: 'run-a' });
+  expect([feedback.connectedGlowCount(), running()]).toEqual([1, 'true']);
+  feedback.send({ action: 'notchActRunState', active: false, runId: 'run-b' });
+  expect([feedback.connectedGlowCount(), running()]).toEqual([0, 'false']);
+  feedback.send({ action: 'notchActRunState', active: true });
+  eq(feedback.connectedGlowCount(), 0);
+  feedback.send({ action: 'notchActRunState', active: true, runId: 'run-c' });
+  eq(attachShell(feedback).getAttribute('data-act-running'), 'true');
+});
+it('keeps the glow while the background still owns the run', () => {
+  vi.useFakeTimers();
+  const feedback = createFeedbackSandbox();
+  const shell = attachShell(feedback);
+  feedback.sendMessage.mockImplementation((_message, reply) => reply({ active: true }));
+  feedback.send({ action: 'notchActRunState', active: true, runId: 'run-a' });
+  eq(feedback.connectedGlowCount(), 1);
+  vi.advanceTimersByTime(90_000);
+  expect(feedback.sendMessage).toHaveBeenCalledWith(
+    { action: 'notchActRunStateQuery', runId: 'run-a' },
+    expect.any(Function)
+  );
+  eq(feedback.connectedGlowCount(), 1);
+  vi.advanceTimersByTime(90_000);
+  expect([feedback.connectedGlowCount(), shell.getAttribute('data-act-running')]).toEqual([
+    1,
+    'true',
+  ]);
+  feedback.sendMessage.mockImplementation((_message, reply) => reply({ active: false }));
+  vi.advanceTimersByTime(90_000);
+  eq(feedback.connectedGlowCount(), 0);
+  eq(shell.getAttribute('data-act-running'), 'false');
+});
+it('stays bounded when the background never answers the lease check', () => {
+  vi.useFakeTimers();
+  const feedback = createFeedbackSandbox();
+  const shell = attachShell(feedback);
+  feedback.send({ action: 'notchActRunState', active: true, runId: 'run-a' });
+  eq(feedback.connectedGlowCount(), 1);
+  vi.advanceTimersByTime(90_000);
+  eq(feedback.connectedGlowCount(), 1);
+  vi.advanceTimersByTime(5_000);
+  eq(feedback.connectedGlowCount(), 0);
+  eq(shell.getAttribute('data-act-running'), 'false');
 });
