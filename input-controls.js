@@ -64,7 +64,10 @@ document.addEventListener('DOMContentLoaded', function () {
   const templates = {
     general:
       'You are a helpful, knowledgeable, and friendly AI assistant. Provide clear, accurate, and concise responses while being respectful and professional.',
-    code: 'You are an expert code reviewer and programming assistant. Analyze code for best practices, potential bugs, security issues, and suggest improvements. Provide clear explanations and examples.',
+    code:
+      'You are an expert code reviewer and programming assistant. Analyze code for best ' +
+      'practices, potential bugs, security issues, and suggest improvements. Provide clear ' +
+      'explanations and examples.',
     summarizer:
       'You are a professional summarizer. Extract key information and present it in a clear, structured format. Focus on the most important points while maintaining accuracy.',
     analyst:

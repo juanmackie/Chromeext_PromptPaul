@@ -8,33 +8,33 @@
     } catch (_) {} // eslint-disable-line no-empty
   };
   // --- 6. ON-DEMAND PAGE ACTION CONTROLLER ---
-  const PA_MAX_ELEMENTS = 200;
-  const PA_MAX_HEADER_CHARS = 1_080;
-  const PA_MAX_OPTIONS_PER_SELECT = 40;
-  const PA_MAX_SNAPSHOT_CHARS = 32000;
-  const PA_MAX_OUTLINE_CHARS = Math.min(24000, PA_MAX_SNAPSHOT_CHARS);
-  const PA_MAX_VALUE_CHARS = 160;
-  const PA_MAX_TOTAL_VALUE_CHARS = 8000;
-  const PA_MAX_TEXT_CHARS = 320;
-  const PA_MAX_ATTRIBUTE_CHARS = 120;
-  const PA_MAX_INPUT_CHARS = 2000;
-  const PA_MAX_FIND_QUERY_CHARS = 160;
-  const PA_MAX_FIND_RESULTS = 8;
-  const PA_MAX_FIND_SNIPPET_CHARS = 280;
-  const PA_MAX_MATCH_COUNT = 999;
-  const PA_MAX_INDEXED_LABELS = 32;
-  const PA_MAX_SEARCH_SOURCE_CHARS = 120_000;
-  const PA_MAX_WAIT_MS = 10_000;
-  const PA_MAX_BATCH_ACTIONS = 6;
-  const PA_REGION_SIZE = 32;
-  const PA_MAX_REGIONS = 12;
-  const PA_MAX_ACTIONS = 416;
-  const PA_MAX_PAYLOAD_BYTES = 128 * 1024;
-  const PA_MAX_URL_CHARS = 2048;
-  const PA_VIEWPORT_MARGIN = 400;
-  const PA_SETTLE_QUIET_MS = 100;
-  const PA_SETTLE_MAX_MS = 1_000;
-  const PA_SETTLE_BUSY_MAX_MS = 3_000;
+  const PAGE_ACTION_MAX_ELEMENTS = 200;
+  const PAGE_ACTION_MAX_HEADER_CHARS = 1_080;
+  const PAGE_ACTION_MAX_OPTIONS_PER_SELECT = 40;
+  const PAGE_ACTION_MAX_SNAPSHOT_CHARS = 32000;
+  const PAGE_ACTION_MAX_OUTLINE_CHARS = Math.min(24000, PAGE_ACTION_MAX_SNAPSHOT_CHARS);
+  const PAGE_ACTION_MAX_VALUE_CHARS = 160;
+  const PAGE_ACTION_MAX_TOTAL_VALUE_CHARS = 8000;
+  const PAGE_ACTION_MAX_TEXT_CHARS = 320;
+  const PAGE_ACTION_MAX_ATTRIBUTE_CHARS = 120;
+  const PAGE_ACTION_MAX_INPUT_CHARS = 2000;
+  const PAGE_ACTION_MAX_FIND_QUERY_CHARS = 160;
+  const PAGE_ACTION_MAX_FIND_RESULTS = 8;
+  const PAGE_ACTION_MAX_FIND_SNIPPET_CHARS = 280;
+  const PAGE_ACTION_MAX_MATCH_COUNT = 999;
+  const PAGE_ACTION_MAX_INDEXED_LABELS = 32;
+  const PAGE_ACTION_MAX_SEARCH_SOURCE_CHARS = 120_000;
+  const PAGE_ACTION_MAX_WAIT_MS = 10_000;
+  const PAGE_ACTION_MAX_BATCH_ACTIONS = 6;
+  const PAGE_ACTION_REGION_SIZE = 32;
+  const PAGE_ACTION_MAX_REGIONS = 12;
+  const PAGE_ACTION_MAX_ACTIONS = 416;
+  const PAGE_ACTION_MAX_PAYLOAD_BYTES = 128 * 1024;
+  const PAGE_ACTION_MAX_URL_CHARS = 2048;
+  const PAGE_ACTION_VIEWPORT_MARGIN = 400;
+  const PAGE_ACTION_SETTLE_QUIET_MS = 100;
+  const PAGE_ACTION_SETTLE_MAX_MS = 1_000;
+  const PAGE_ACTION_SETTLE_BUSY_MAX_MS = 3_000;
   const sessions = new Map();
   let snapshotCounter = 0;
   function sanitizePageActionUrl(value) {
@@ -43,13 +43,13 @@
       const parsed = new URL(rawValue);
       parsed.search = '';
       parsed.hash = '';
-      const availablePathChars = Math.max(0, PA_MAX_URL_CHARS - parsed.origin.length);
+      const availablePathChars = Math.max(0, PAGE_ACTION_MAX_URL_CHARS - parsed.origin.length);
       return `${parsed.origin}${parsed.pathname.slice(0, availablePathChars)}`.slice(
         0,
-        PA_MAX_URL_CHARS
+        PAGE_ACTION_MAX_URL_CHARS
       );
     } catch (_) {
-      return rawValue.split(/[?#]/, 1)[0].slice(0, PA_MAX_URL_CHARS);
+      return rawValue.split(/[?#]/, 1)[0].slice(0, PAGE_ACTION_MAX_URL_CHARS);
     }
   }
   function utf8ByteLengthOf(text) {
@@ -64,33 +64,49 @@
     }
     return (hash >>> 0).toString(16).padStart(8, '0');
   }
-  function capPageActionText(value, maxLength = PA_MAX_TEXT_CHARS) {
+  function capPageActionText(value, maxLength = PAGE_ACTION_MAX_TEXT_CHARS) {
     return String(value || '')
       .replace(/\u0000/gu, '') // eslint-disable-line no-control-regex
       .replace(/\s+/gu, ' ')
       .trim()
       .slice(0, maxLength);
   }
-  function getAttr(element, name, max = PA_MAX_ATTRIBUTE_CHARS) {
+  function getAttributeValue(element, name, max = PAGE_ACTION_MAX_ATTRIBUTE_CHARS) {
     return capPageActionText(element.getAttribute(name) || '', max);
   }
-  function paError(message, code, extra = {}) {
+  function pageActionError(message, code, extra = {}) {
     const error = new Error(message);
     if (code) error.code = code;
     if (extra.preDispatch) error.preDispatch = true;
     if (extra.occluder) error.occluder = extra.occluder;
     return error;
   }
-  const staleError = (message) => paError(message, 'PAGE_STATE_STALE', { preDispatch: true });
-  const invalidError = (message) => paError(message, 'PA_INVALID');
-  const PA_ARIA_STATE_ATTRS = ['aria-expanded', 'aria-selected', 'aria-pressed', 'aria-checked'];
-  function hasPageActionAncestor(element, selector) {
-    let ancestor = element;
-    while (ancestor) {
-      if (ancestor.nodeType === Node.ELEMENT_NODE && ancestor.matches(selector)) return true;
-      ancestor = ancestor.parentElement || ancestor.getRootNode?.()?.host;
+  const staleError = (message) =>
+    pageActionError(message, 'PAGE_STATE_STALE', { preDispatch: true });
+  const invalidError = (message) => pageActionError(message, 'PAGE_ACTION_INVALID');
+  const PAGE_ACTION_ARIA_STATE_ATTRS = [
+    'aria-expanded',
+    'aria-selected',
+    'aria-pressed',
+    'aria-checked',
+  ];
+  function findPageActionAncestor(element, predicate) {
+    for (
+      let ancestor = element;
+      ancestor;
+      ancestor = ancestor.parentElement || ancestor.getRootNode?.()?.host
+    ) {
+      if (predicate(ancestor)) return ancestor;
     }
-    return false;
+    return null;
+  }
+  function hasPageActionAncestor(element, selector) {
+    return Boolean(
+      findPageActionAncestor(
+        element,
+        (ancestor) => ancestor.nodeType === Node.ELEMENT_NODE && ancestor.matches(selector)
+      )
+    );
   }
   function isIgnored(element) {
     if (!element || element.nodeType !== Node.ELEMENT_NODE) return true;
@@ -114,43 +130,100 @@
     const rect = element.getBoundingClientRect();
     return rect.width > 0 || rect.height > 0 || element.tagName === 'OPTION';
   }
-  const PA_DIALOG_SELECTOR = 'dialog[open], [role="dialog"], [aria-modal="true"]';
-  const PA_POPUP_SELECTOR = 'dialog[open], [role="dialog"], [role="menu"]';
-  const PA_RESULT_CONTAINER_SELECTOR =
+  const PAGE_ACTION_DIALOG_SELECTOR = 'dialog[open], [role="dialog"], [aria-modal="true"]';
+  const PAGE_ACTION_POPUP_SELECTOR = 'dialog[open], [role="dialog"], [role="menu"]';
+  const PAGE_ACTION_RESULT_CONTAINER_SELECTOR =
     'li, article, [role="listitem"], .arxiv-result, .search-result, .result-item';
-  const PA_CONTROL_SELECTOR =
-    'a, button, input, select, textarea, option, summary, [contenteditable="true"], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="textbox"], [role="searchbox"], [role="spinbutton"], [role="slider"], [role="combobox"], [role="listbox"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="tab"], [role="switch"], [role="treeitem"], [tabindex]:not([tabindex="-1"])';
-  const PA_OWN_UI_SELECTOR = '[data-prompt-paul-act-glow],[data-prompt-paul-notch-host]';
-  const PA_NON_TEXT_INPUT_TYPES =
-    'checkbox radio button submit reset image file hidden password'.split(' ');
+  const PAGE_ACTION_INTERACTIVE_ROLES = [
+    'button',
+    'link',
+    'checkbox',
+    'radio',
+    'textbox',
+    'searchbox',
+    'spinbutton',
+    'slider',
+    'combobox',
+    'listbox',
+    'menuitem',
+    'menuitemradio',
+    'menuitemcheckbox',
+    'option',
+    'tab',
+    'switch',
+    'treeitem',
+  ];
+  const PAGE_ACTION_CONTROL_SELECTOR = [
+    'a',
+    'button',
+    'input',
+    'select',
+    'textarea',
+    'option',
+    'summary',
+    '[contenteditable="true"]',
+    ...PAGE_ACTION_INTERACTIVE_ROLES.map((role) => `[role="${role}"]`),
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(', ');
+  const PAGE_ACTION_OWN_UI_SELECTOR = '[data-prompt-paul-act-glow],[data-prompt-paul-notch-host]';
+  const PAGE_ACTION_NON_TEXT_INPUT_TYPES = [
+    'checkbox',
+    'radio',
+    'button',
+    'submit',
+    'reset',
+    'image',
+    'file',
+    'hidden',
+    'password',
+  ];
+  const PAGE_ACTION_OUTLINE_CONTEXT_SELECTOR = [
+    'main',
+    'header',
+    'footer',
+    'nav',
+    'aside',
+    'form',
+    'ul',
+    'ol',
+    'tr',
+    'dialog',
+    '[role="dialog"]',
+    '[aria-modal="true"]',
+    '[role="list"]',
+    '[role="row"]',
+    '[role="region"]',
+    '[role="banner"]',
+    '[role="navigation"]',
+  ].join(', ');
   function getOwningDialog(element) {
-    for (
-      let current = element;
-      current;
-      current = current.parentElement || current.getRootNode()?.host
-    ) {
-      if (current.nodeType === Node.ELEMENT_NODE && current.matches(PA_DIALOG_SELECTOR))
-        return current;
-    }
-    return null;
+    return findPageActionAncestor(
+      element,
+      (ancestor) =>
+        ancestor.nodeType === Node.ELEMENT_NODE && ancestor.matches(PAGE_ACTION_DIALOG_SELECTOR)
+    );
   }
   function isControl(element) {
     if (!element || (!isVisible(element) && !getLabelProxy(element))) return false;
-    return element.matches(PA_CONTROL_SELECTOR);
+    return element.matches(PAGE_ACTION_CONTROL_SELECTOR);
   }
   function findModal() {
     return [...walkPageActionNodes()].find(
       (node) =>
-        node.nodeType === Node.ELEMENT_NODE && node.matches(PA_DIALOG_SELECTOR) && isVisible(node)
+        node.nodeType === Node.ELEMENT_NODE &&
+        node.matches(PAGE_ACTION_DIALOG_SELECTOR) &&
+        isVisible(node)
     );
   }
   function isPopup(node) {
     return (
-      node.nodeType === Node.ELEMENT_NODE && node.matches(PA_POPUP_SELECTOR) && isVisible(node)
+      node.nodeType === Node.ELEMENT_NODE &&
+      node.matches(PAGE_ACTION_POPUP_SELECTOR) &&
+      isVisible(node)
     );
   }
   function getResultContainer(element) {
-    return element?.closest?.(PA_RESULT_CONTAINER_SELECTOR) || null;
+    return element?.closest?.(PAGE_ACTION_RESULT_CONTAINER_SELECTOR) || null;
   }
   function omitPageActionRecordKeys(record, keys) {
     const omitted = keys instanceof Set ? keys : new Set(keys);
@@ -160,7 +233,7 @@
     const computeAccessibleName = globalThis.PromptPaulDomAccessibility?.computeAccessibleName;
     if (typeof computeAccessibleName !== 'function') return '';
     try {
-      return capPageActionText(computeAccessibleName(element), PA_MAX_ATTRIBUTE_CHARS);
+      return capPageActionText(computeAccessibleName(element), PAGE_ACTION_MAX_ATTRIBUTE_CHARS);
     } catch (_) {
       return '';
     }
@@ -168,7 +241,7 @@
   function isInInspectionBand(element) {
     if (!element || element.tagName.toLowerCase() === 'option') return true;
     const rect = (getLabelProxy(element) || element).getBoundingClientRect();
-    const margin = PA_VIEWPORT_MARGIN;
+    const margin = PAGE_ACTION_VIEWPORT_MARGIN;
     const viewportHeight = Math.max(window.innerHeight || 1, 1);
     const viewportWidth = Math.max(window.innerWidth || 1, 1);
     if (
@@ -183,12 +256,12 @@
   }
   function getLabel(element) {
     const aria = element.getAttribute('aria-label');
-    if (aria) return capPageActionText(aria, PA_MAX_ATTRIBUTE_CHARS);
+    if (aria) return capPageActionText(aria, PAGE_ACTION_MAX_ATTRIBUTE_CHARS);
     if (element.labels?.length > 0) {
       const label = Array.from(element.labels)
         .map((entry) => entry.textContent || '')
         .join(' ');
-      if (label.trim()) return capPageActionText(label, PA_MAX_ATTRIBUTE_CHARS);
+      if (label.trim()) return capPageActionText(label, PAGE_ACTION_MAX_ATTRIBUTE_CHARS);
     }
     const accessibleName = getAccessibleName(element);
     if (accessibleName) return accessibleName;
@@ -196,9 +269,9 @@
     if (labelledBy) {
       const label = labelledBy
         .split(/\s+/u)
-        .map((id) => element.getRootNode().getElementById?.(id)?.textContent || '')
+        .map((labelId) => element.getRootNode().getElementById?.(labelId)?.textContent || '')
         .join(' ');
-      if (label.trim()) return capPageActionText(label, PA_MAX_ATTRIBUTE_CHARS);
+      if (label.trim()) return capPageActionText(label, PAGE_ACTION_MAX_ATTRIBUTE_CHARS);
     }
     const fallback =
       element.getAttribute('placeholder') ||
@@ -207,7 +280,7 @@
       (element.isContentEditable ? '' : element.textContent) ||
       element.getAttribute('alt') ||
       element.tagName;
-    return capPageActionText(fallback, PA_MAX_ATTRIBUTE_CHARS);
+    return capPageActionText(fallback, PAGE_ACTION_MAX_ATTRIBUTE_CHARS);
   }
   function matchesOption(entry, option) {
     if (entry.textContent.trim().toLowerCase() === option) return true;
@@ -253,7 +326,7 @@
       for (let index = children.length - 1; index >= 0; index -= 1) pending.push(children[index]);
     }
   }
-  const PA_BUSY_SELECTOR = '[aria-busy="true"], [role="progressbar"]';
+  const PAGE_ACTION_BUSY_SELECTOR = '[aria-busy="true"], [role="progressbar"]';
   function collectRoots(root = document) {
     const roots = [root];
     const seen = new Set(roots);
@@ -278,7 +351,7 @@
     const found = [];
     for (const root of roots) {
       if (typeof root.querySelectorAll !== 'function') continue;
-      for (const element of root.querySelectorAll(PA_BUSY_SELECTOR)) {
+      for (const element of root.querySelectorAll(PAGE_ACTION_BUSY_SELECTOR)) {
         found.push(element);
         if (found.length >= 200) return found;
       }
@@ -286,13 +359,13 @@
     return found;
   }
   function getElementId(session, element) {
-    let id = session.elementIds.get(element);
-    if (id === undefined) {
-      id = session.nextElementId++;
-      if (!Number.isSafeInteger(id)) throw new Error('Document element ID space exhausted.');
-      session.elementIds.set(element, id);
+    let elementId = session.elementIds.get(element);
+    if (elementId === undefined) {
+      elementId = session.nextElementId++;
+      if (!Number.isSafeInteger(elementId)) throw new Error('Document element ID space exhausted.');
+      session.elementIds.set(element, elementId);
     }
-    return id;
+    return elementId;
   }
   function getFocusedElement() {
     let element = document.activeElement;
@@ -313,7 +386,7 @@
       : redactText(value)
           // eslint-disable-next-line no-control-regex
           .replace(/\u0000/gu, '')
-          .slice(0, PA_MAX_VALUE_CHARS);
+          .slice(0, PAGE_ACTION_MAX_VALUE_CHARS);
   }
   function buildTextFromRoot(root, maxChars) {
     if (!root || maxChars <= 0) return '';
@@ -336,41 +409,41 @@
   }
   function buildSearchText() {
     if (!document.body) return '';
-    let text = buildTextFromRoot(document.body, PA_MAX_SEARCH_SOURCE_CHARS);
-    if (text.length < PA_MAX_SEARCH_SOURCE_CHARS) {
+    let text = buildTextFromRoot(document.body, PAGE_ACTION_MAX_SEARCH_SOURCE_CHARS);
+    if (text.length < PAGE_ACTION_MAX_SEARCH_SOURCE_CHARS) {
       for (const element of walkPageActionNodes()) {
-        if (text.length >= PA_MAX_SEARCH_SOURCE_CHARS) break;
+        if (text.length >= PAGE_ACTION_MAX_SEARCH_SOURCE_CHARS) break;
         if (element.nodeType !== Node.ELEMENT_NODE || element.tagName !== 'INPUT') continue;
         const type = String(element.getAttribute('type') || '').toLowerCase();
-        if (PA_NON_TEXT_INPUT_TYPES.includes(type)) continue;
+        if (PAGE_ACTION_NON_TEXT_INPUT_TYPES.includes(type)) continue;
         if (!isVisible(element) || isIgnored(element)) continue;
         const label = getLabel(element);
         if (isSensitive(element, label, element.value)) continue;
-        const value = capPageActionText(element.value, PA_MAX_VALUE_CHARS);
+        const value = capPageActionText(element.value, PAGE_ACTION_MAX_VALUE_CHARS);
         if (!value || !value.trim()) continue;
         text += ' ' + redactText(value);
       }
     }
-    return text.trim().slice(0, PA_MAX_SEARCH_SOURCE_CHARS);
+    return text.trim().slice(0, PAGE_ACTION_MAX_SEARCH_SOURCE_CHARS);
   }
   function buildOutline(records) {
     const byElement = new Map(records.map((record) => [record.ref, record]));
     const modal = findModal();
     const lines = [];
     let chars = 0;
-    const add = (text, depth) => {
-      if (!text || chars >= PA_MAX_OUTLINE_CHARS) return;
+    const appendOutlineLine = (text, depth) => {
+      if (!text || chars >= PAGE_ACTION_MAX_OUTLINE_CHARS) return;
       const line = '  '.repeat(Math.min(8, depth)) + text;
-      lines.push(line.slice(0, PA_MAX_OUTLINE_CHARS - chars));
+      lines.push(line.slice(0, PAGE_ACTION_MAX_OUTLINE_CHARS - chars));
       chars += line.length + 1;
     };
     const visible = (node) => isVisible(node) && isInInspectionBand(node);
     const visit = (node, depth, background) => {
-      if (chars >= PA_MAX_OUTLINE_CHARS || (background && node === modal)) return;
+      if (chars >= PAGE_ACTION_MAX_OUTLINE_CHARS || (background && node === modal)) return;
       if (node.nodeType === Node.TEXT_NODE) {
         const parent = node.parentElement;
         if (parent && visible(parent))
-          add(capPageActionText(redactText(node.textContent), 640), depth);
+          appendOutlineLine(capPageActionText(redactText(node.textContent), 640), depth);
         return;
       }
       if (
@@ -383,11 +456,11 @@
         return;
       const record = byElement.get(node);
       if (record) {
-        add(formatRecord(record), depth);
+        appendOutlineLine(formatRecord(record), depth);
         for (const descendant of walkPageActionNodes(node)) {
           if (descendant === node) continue;
           const nested = byElement.get(descendant);
-          if (nested) add(formatRecord(nested), depth + 1);
+          if (nested) appendOutlineLine(formatRecord(nested), depth + 1);
         }
         return;
       }
@@ -395,20 +468,18 @@
       const tag = node.tagName.toLowerCase();
       if (/^h[1-6]$/.test(tag) || node.getAttribute('role') === 'heading') {
         if (visible(node))
-          add(
+          appendOutlineLine(
             `heading ${node.getAttribute('aria-level') || tag.slice(1)}: ${capPageActionText(redactText(node.textContent))}`,
             depth
           );
         return;
       }
-      const contextSelector =
-        'main, header, footer, nav, aside, form, ul, ol, tr, dialog, [role="dialog"], [aria-modal="true"], [role="list"], [role="row"], [role="region"], [role="banner"], [role="navigation"]';
-      if (node.matches(contextSelector) && visible(node)) {
+      if (node.matches(PAGE_ACTION_OUTLINE_CONTEXT_SELECTOR) && visible(node)) {
         const label = capPageActionText(
           node.getAttribute('aria-label') || node.getAttribute('name') || '',
           120
         );
-        add(
+        appendOutlineLine(
           (node.getAttribute('role') || tag) +
             (label ? ` ${JSON.stringify(redactText(label))}` : ''),
           depth
@@ -422,10 +493,10 @@
     };
     if (modal) {
       visit(modal, 0, false);
-      add('background', 0);
+      appendOutlineLine('background', 0);
     }
     if (document.body) visit(document.body, modal ? 1 : 0, true);
-    return lines.join('\n').slice(0, PA_MAX_OUTLINE_CHARS);
+    return lines.join('\n').slice(0, PAGE_ACTION_MAX_OUTLINE_CHARS);
   }
   function getFingerprint(element) {
     const tag = element.tagName.toLowerCase();
@@ -474,7 +545,7 @@
   function countRemainingMatches(lowerSource, normalizedQuery, fromOffset) {
     let count = 0;
     let cursor = fromOffset;
-    while (count < PA_MAX_MATCH_COUNT) {
+    while (count < PAGE_ACTION_MAX_MATCH_COUNT) {
       const matchIndex = lowerSource.indexOf(normalizedQuery, cursor);
       if (matchIndex < 0) break;
       count += 1;
@@ -500,7 +571,7 @@
         .replace(/[\s:;,.)]+\$/u, '')
         .trim();
       byNumber.set(number, capPageActionText(raw || `${normalizedQuery} ${number}`, 40));
-      if (byNumber.size >= PA_MAX_INDEXED_LABELS) break;
+      if (byNumber.size >= PAGE_ACTION_MAX_INDEXED_LABELS) break;
     }
     return [...byNumber.entries()]
       .sort((left, right) => left[0] - right[0])
@@ -508,22 +579,26 @@
   }
   function findText(session, query, options = {}) {
     const regionIndex = requirePageActionRegion(options.regionId, 'search the full page');
-    const boundedQuery = capPageActionText(query, PA_MAX_FIND_QUERY_CHARS);
+    const boundedQuery = capPageActionText(query, PAGE_ACTION_MAX_FIND_QUERY_CHARS);
     const normalizedQuery = boundedQuery.toLocaleLowerCase();
     const normalizedMatchQuery = normalizeMatchText(boundedQuery);
-    if (!normalizedQuery) throw paError('Search text cannot be empty.', 'PA_INVALID');
+    if (!normalizedQuery)
+      throw pageActionError('Search text cannot be empty.', 'PAGE_ACTION_INVALID');
     const source = buildSearchText();
     const lowerSource = source.toLocaleLowerCase();
     const matches = [];
     let offset = 0;
     let matchCount = 0;
-    while (matches.length < PA_MAX_FIND_RESULTS) {
+    while (matches.length < PAGE_ACTION_MAX_FIND_RESULTS) {
       const matchIndex = lowerSource.indexOf(normalizedQuery, offset);
       if (matchIndex < 0) break;
       matchCount += 1;
       const start = Math.max(0, matchIndex - 100);
       const end = Math.min(source.length, matchIndex + normalizedQuery.length + 140);
-      const snippet = capPageActionText(source.slice(start, end), PA_MAX_FIND_SNIPPET_CHARS);
+      const snippet = capPageActionText(
+        source.slice(start, end),
+        PAGE_ACTION_MAX_FIND_SNIPPET_CHARS
+      );
       if (snippet && !matches.includes(snippet)) matches.push(snippet);
       offset = matchIndex + Math.max(1, normalizedQuery.length);
     }
@@ -559,14 +634,14 @@
       if (contextText === undefined) {
         contextText = buildTextFromRoot(
           container,
-          PA_MAX_FIND_SNIPPET_CHARS * 4
+          PAGE_ACTION_MAX_FIND_SNIPPET_CHARS * 4
         ).toLocaleLowerCase();
         containerSearchText.set(container, contextText);
       }
       if (normalizeMatchText(contextText).includes(normalizedMatchQuery)) addIndex(record);
-      if (elementIndices.length >= PA_MAX_FIND_RESULTS) break;
+      if (elementIndices.length >= PAGE_ACTION_MAX_FIND_RESULTS) break;
     }
-    elementIndices.length = Math.min(elementIndices.length, PA_MAX_FIND_RESULTS);
+    elementIndices.length = Math.min(elementIndices.length, PAGE_ACTION_MAX_FIND_RESULTS);
     const found = matches.length > 0;
     const resultLinks = [];
     if (found && normalizedMatchQuery && !options.regionId) {
@@ -576,7 +651,7 @@
       let inspectedLinks = 0;
       for (const node of walkPageActionNodes()) {
         if (node.nodeType !== Node.ELEMENT_NODE || node.tagName !== 'A') continue;
-        if (++inspectedLinks > PA_MAX_ELEMENTS * 4) break;
+        if (++inspectedLinks > PAGE_ACTION_MAX_ELEMENTS * 4) break;
         const container = getResultContainer(node);
         if (!container || resultContainers.has(container) || !isVisible(container)) continue;
         let context = resultContexts.get(container);
@@ -600,19 +675,29 @@
     let message = 'No matching page text was found in the bounded page content.';
     if (found) {
       if (elementIndices.length) {
-        message = `Found ${totalMatches} page-text match(es) (${matches.length} shown). Matching control indices: ${elementIndices.join(', ')}. Use a listed index only after confirming its label and destination.`;
+        message = [
+          `Found ${totalMatches} page-text match(es) (${matches.length} shown).`,
+          `Matching control indices: ${elementIndices.join(', ')}.`,
+          'Use a listed index only after confirming its label and destination.',
+        ].join(' ');
       } else if (resultLinks.length) {
-        message = `Found ${totalMatches} page-text match(es) (${matches.length} shown) and ${resultLinks.length} observed result link(s). Open only a listed resultLinks URL whose resultContext matches the requested item.`;
+        message = [
+          `Found ${totalMatches} page-text match(es) (${matches.length} shown) and ${resultLinks.length} observed result link(s).`,
+          'Open only a listed resultLinks URL whose resultContext matches the requested item.',
+        ].join(' ');
       } else {
         const labels = indexedLabels.length
           ? ` Numbered labels present in the page text: ${indexedLabels.join(', ')}.`
           : '';
-        message = `Found ${totalMatches} page-text match(es) (${matches.length} shown), but no matching control in the current snapshot.${labels} Read the shown match context, or scroll the matching text into view and call page_get_state before acting.`;
+        message = [
+          `Found ${totalMatches} page-text match(es) (${matches.length} shown), but no matching control in the current snapshot.${labels}`,
+          'Read the shown match context, or scroll the matching text into view and call page_get_state before acting.',
+        ].join(' ');
       }
     }
     return {
       success: true,
-      query: capPageActionText(query, PA_MAX_FIND_QUERY_CHARS),
+      query: capPageActionText(query, PAGE_ACTION_MAX_FIND_QUERY_CHARS),
       found,
       matches,
       matchCount: totalMatches,
@@ -730,16 +815,16 @@
       : '';
   }
   function getFieldError(element, sensitive) {
-    const ids =
+    const errorIds =
       `${element.getAttribute('aria-errormessage') || ''} ${element.getAttribute('aria-describedby') || ''}`
         .split(/\s+/u)
-        .map((id) => id.trim())
+        .map((errorId) => errorId.trim())
         .filter(Boolean)
         .slice(0, 4);
     const root = element.getRootNode();
     const parts = [];
-    for (const id of ids) {
-      const target = root.getElementById?.(id);
+    for (const errorId of errorIds) {
+      const target = root.getElementById?.(errorId);
       if (!target || target === element) continue;
       const text = capPageActionText(redactText(target.textContent || ''), 160);
       if (text) parts.push(text);
@@ -760,8 +845,8 @@
     const tag = element.tagName.toLowerCase();
     const label = getLabel(element);
     const text = element.isContentEditable ? '' : capPageActionText(element.textContent || '');
-    const type = getAttr(element, 'type', 32).toLowerCase();
-    const title = getAttr(element, 'title');
+    const type = getAttributeValue(element, 'type', 32).toLowerCase();
+    const title = getAttributeValue(element, 'title');
     const sensitive = isSensitive(element, label, text, title);
     const link = getLinkMetadata(element);
     const invalid = isInvalid(element);
@@ -770,17 +855,41 @@
     const formMethod = String(
       formSubmitter?.getAttribute('formmethod') || element.form?.method || ''
     ).toLowerCase();
-    // prettier-ignore
     const record = {
-      index, tag, role: getAttr(element, 'role'), name: getAttr(element, 'name'), domId: capPageActionText(element.id || '', PA_MAX_ATTRIBUTE_CHARS), label,
-      title: sensitive ? '' : title, placeholder: sensitive ? '' : getAttr(element, 'placeholder'), type, text: sensitive ? '' : text,
-      disabled: Boolean(element.disabled || element.getAttribute('aria-disabled') === 'true'), editable: Boolean(element.isContentEditable), focused: element === getFocusedElement(),
-      inForm: Boolean(element.form), formMethod: formMethod || undefined, formActionOrigin: getFormActionOrigin(element), sensitive,
-      invalid: invalid || undefined, error: invalid && !sensitive ? getFieldError(element, sensitive) || undefined : undefined,
-      value: getValue(element), fingerprint: getFingerprint(element), newlyVisible: false, ref: element, linkHref: link?.href || '', linkHasQueryOrFragment: link?.hasQueryOrFragment === true || undefined,
+      index,
+      tag,
+      role: getAttributeValue(element, 'role'),
+      name: getAttributeValue(element, 'name'),
+      domId: capPageActionText(element.id || '', PAGE_ACTION_MAX_ATTRIBUTE_CHARS),
+      label,
+      title: sensitive ? '' : title,
+      placeholder: sensitive ? '' : getAttributeValue(element, 'placeholder'),
+      type,
+      text: sensitive ? '' : text,
+      disabled: Boolean(element.disabled || element.getAttribute('aria-disabled') === 'true'),
+      editable: Boolean(element.isContentEditable),
+      focused: element === getFocusedElement(),
+      inForm: Boolean(element.form),
+      formMethod: formMethod || undefined,
+      formActionOrigin: getFormActionOrigin(element),
+      sensitive,
+      invalid: invalid || undefined,
+      error: invalid && !sensitive ? getFieldError(element, sensitive) || undefined : undefined,
+      value: getValue(element),
+      fingerprint: getFingerprint(element),
+      newlyVisible: false,
+      ref: element,
+      linkHref: link?.href || '',
+      linkHasQueryOrFragment: link?.hasQueryOrFragment === true || undefined,
     };
-    // prettier-ignore
-    if (submit) record.submitControl = omitPageActionRecordKeys(getElementRecord(submit, 0, false), ['ref', 'fingerprint', 'linkHref', 'linkHasQueryOrFragment', 'value']);
+    if (submit)
+      record.submitControl = omitPageActionRecordKeys(getElementRecord(submit, 0, false), [
+        'ref',
+        'fingerprint',
+        'linkHref',
+        'linkHasQueryOrFragment',
+        'value',
+      ]);
     if (link?.safeHref) record.href = link.safeHref;
     if (link?.target) record.target = link.target;
     if (link?.download) record.download = true;
@@ -841,7 +950,18 @@
     const overlay = document.createElement('div');
     overlay.dataset.pageAgentIgnore = 'true';
     overlay.setAttribute('aria-hidden', 'true');
-    overlay.style.cssText = `position: fixed; left: ${Math.max(0, rect.left - 3)}px; top: ${Math.max(0, rect.top - 3)}px; width: ${Math.max(6, rect.width + 6)}px; height: ${Math.max(6, rect.height + 6)}px; border: 2px solid #2249e9; border-radius: 4px; box-sizing: border-box; pointer-events: none; z-index: 2147483646;`;
+    overlay.style.cssText = [
+      'position: fixed',
+      `left: ${Math.max(0, rect.left - 3)}px`,
+      `top: ${Math.max(0, rect.top - 3)}px`,
+      `width: ${Math.max(6, rect.width + 6)}px`,
+      `height: ${Math.max(6, rect.height + 6)}px`,
+      'border: 2px solid #2249e9',
+      'border-radius: 4px',
+      'box-sizing: border-box',
+      'pointer-events: none',
+      'z-index: 2147483646',
+    ].join(';');
     document.documentElement.appendChild(overlay);
     session.highlighted = {
       element,
@@ -859,9 +979,10 @@
     const optionsPerSelect = new Map();
     let overflow = 0;
     for (const element of walkPageActionNodes()) {
-      if (element.nodeType !== Node.ELEMENT_NODE || !element.matches(PA_CONTROL_SELECTOR)) continue;
+      if (element.nodeType !== Node.ELEMENT_NODE || !element.matches(PAGE_ACTION_CONTROL_SELECTOR))
+        continue;
       if (seen.has(element)) continue;
-      if (records.length >= PA_MAX_ELEMENTS) {
+      if (records.length >= PAGE_ACTION_MAX_ELEMENTS) {
         overflow += 1;
         continue;
       }
@@ -870,7 +991,7 @@
       if (element.tagName === 'OPTION') {
         const owner = element.closest('select');
         const offered = optionsPerSelect.get(owner) || 0;
-        if (offered >= PA_MAX_OPTIONS_PER_SELECT) continue;
+        if (offered >= PAGE_ACTION_MAX_OPTIONS_PER_SELECT) continue;
         optionsPerSelect.set(owner, offered + 1);
       }
       records.push(getElementRecord(element, getElementId(session, element)));
@@ -882,7 +1003,7 @@
     const match = /^region-(\d+)$/.exec(String(regionId || '').trim());
     if (!match) return -1;
     const regionIndex = Number(match[1]);
-    if (!Number.isInteger(regionIndex) || regionIndex < 0 || regionIndex >= PA_MAX_REGIONS)
+    if (!Number.isInteger(regionIndex) || regionIndex < 0 || regionIndex >= PAGE_ACTION_MAX_REGIONS)
       return -1;
     return regionIndex;
   }
@@ -897,12 +1018,16 @@
   }
   function buildRegions(records) {
     const regions = [];
-    const total = Math.min(records.length, PA_MAX_REGIONS * PA_REGION_SIZE);
-    for (let regionIndex = 0; regionIndex < PA_MAX_REGIONS; regionIndex += 1) {
-      const start = regionIndex * PA_REGION_SIZE;
+    const total = Math.min(records.length, PAGE_ACTION_MAX_REGIONS * PAGE_ACTION_REGION_SIZE);
+    for (let regionIndex = 0; regionIndex < PAGE_ACTION_MAX_REGIONS; regionIndex += 1) {
+      const start = regionIndex * PAGE_ACTION_REGION_SIZE;
       if (start >= total) break;
       const indices = [];
-      for (let index = start; index < Math.min(start + PA_REGION_SIZE, total); index += 1) {
+      for (
+        let index = start;
+        index < Math.min(start + PAGE_ACTION_REGION_SIZE, total);
+        index += 1
+      ) {
         indices.push(records[index]?.index ?? index);
       }
       if (indices.length > 0) {
@@ -914,8 +1039,8 @@
   function filterRecordsByRegion(records, regionId) {
     const regionIndex = parseRegionId(regionId);
     if (regionIndex < 0) return records;
-    const start = regionIndex * PA_REGION_SIZE;
-    return records.slice(start, start + PA_REGION_SIZE);
+    const start = regionIndex * PAGE_ACTION_REGION_SIZE;
+    return records.slice(start, start + PAGE_ACTION_REGION_SIZE);
   }
   function collectScrollContainers(session = null) {
     const isScrollable = (element) =>
@@ -975,7 +1100,7 @@
     const startedAt = performance.now();
     const webMcpAvailable = Boolean(getModelContext());
     const records = collectElements(session);
-    let valueBudget = PA_MAX_TOTAL_VALUE_CHARS;
+    let valueBudget = PAGE_ACTION_MAX_TOTAL_VALUE_CHARS;
     for (const record of records) {
       if (typeof record.value !== 'string') continue;
       record.value = record.value.slice(0, valueBudget);
@@ -1064,15 +1189,31 @@
     let content;
     let elements;
     let payloadHeader;
-    // prettier-ignore
     const buildPayload = (topFields) => ({
-      ...topFields, observationFormat: 'outline', footer, readableContent: '', elements, fingerprint, routeId, routeChanged, regions,
-      regionId: regionId || undefined, webMcpAvailable, scroll, scrollContainers, formNotices, metrics: { buildMs: Math.round(performance.now() - startedAt) },
+      ...topFields,
+      observationFormat: 'outline',
+      footer,
+      readableContent: '',
+      elements,
+      fingerprint,
+      routeId,
+      routeChanged,
+      regions,
+      regionId: regionId || undefined,
+      webMcpAvailable,
+      scroll,
+      scrollContainers,
+      formNotices,
+      metrics: { buildMs: Math.round(performance.now() - startedAt) },
     });
-    // prettier-ignore
-    const formNoticeLines = formNotices.map((notice) => `${notice.kind}: ${notice.text}`).join('\n').slice(0, 2_000);
-    // prettier-ignore
-    const outlineBudget = Math.max(0, PA_MAX_OUTLINE_CHARS - (formNoticeLines ? formNoticeLines.length + 1 : 0));
+    const formNoticeLines = formNotices
+      .map((notice) => `${notice.kind}: ${notice.text}`)
+      .join('\n')
+      .slice(0, 2_000);
+    const outlineBudget = Math.max(
+      0,
+      PAGE_ACTION_MAX_OUTLINE_CHARS - (formNoticeLines ? formNoticeLines.length + 1 : 0)
+    );
     const omittedElementKeys = new Set(['ref', 'fingerprint', 'linkHref', 'resultContext']);
     for (;;) {
       const outline = buildOutline(boundedRecords).slice(0, outlineBudget);
@@ -1085,11 +1226,11 @@
       payloadHeader = omitted
         ? capPageActionText(
             `${header} At least ${omitted} further control(s) were not listed.`,
-            PA_MAX_HEADER_CHARS
+            PAGE_ACTION_MAX_HEADER_CHARS
           )
         : header;
       const payload = buildPayload({ snapshotId, url, title, header: payloadHeader, content });
-      if (utf8ByteLengthOf(JSON.stringify(payload)) <= PA_MAX_PAYLOAD_BYTES) break;
+      if (utf8ByteLengthOf(JSON.stringify(payload)) <= PAGE_ACTION_MAX_PAYLOAD_BYTES) break;
       boundedRecords = boundedRecords.slice(0, boundedRecords.length - 1);
     }
     session.snapshotId = snapshotId;
@@ -1104,18 +1245,24 @@
     session.fingerprint = fingerprint;
     session.routeId = routeId;
     session.createdAt = Date.now();
-    // prettier-ignore
     return buildPayload({
-      snapshotId, url, title, header: payloadHeader, focusedElement: session.focusedRecord ? omitPageActionRecordKeys(session.focusedRecord, ['ref', 'fingerprint', 'linkHref']) : undefined, content,
+      snapshotId,
+      url,
+      title,
+      header: payloadHeader,
+      focusedElement: session.focusedRecord
+        ? omitPageActionRecordKeys(session.focusedRecord, ['ref', 'fingerprint', 'linkHref'])
+        : undefined,
+      content,
     });
   }
   function getSession(runId) {
-    const key = String(runId || '');
-    if (!key) throw new Error('A runId is required for page actions.');
-    let session = sessions.get(key);
+    const sessionKey = String(runId || '');
+    if (!sessionKey) throw new Error('A runId is required for page actions.');
+    let session = sessions.get(sessionKey);
     if (!session) {
       session = {
-        runId: key,
+        runId: sessionKey,
         records: [],
         elementIds: new WeakMap(),
         nextElementId: 0,
@@ -1125,7 +1272,7 @@
         fingerprints: new Set(),
         fingerprint: '',
       };
-      sessions.set(key, session);
+      sessions.set(sessionKey, session);
     }
     return session;
   }
@@ -1187,11 +1334,11 @@
   }
   function assertMutable(element, message = 'The target is disabled or read-only.', code) {
     if (element.disabled || element.readOnly || element.getAttribute('aria-disabled') === 'true')
-      throw paError(message, code);
+      throw pageActionError(message, code);
   }
   function dispatchInput(element, text, mode = 'replace') {
     const tag = element.tagName.toLowerCase();
-    assertMutable(element, undefined, 'PA_TARGET_DISABLED');
+    assertMutable(element, undefined, 'PAGE_ACTION_TARGET_DISABLED');
     if (['password', 'file', 'hidden'].includes(String(element.type || '').toLowerCase())) {
       throw new Error('Credential and file controls are not supported.');
     }
@@ -1202,7 +1349,7 @@
         String(
           element.isContentEditable ? (element.innerText ?? element.textContent) : element.value
         ) + text;
-      if (text.length > PA_MAX_INPUT_CHARS) {
+      if (text.length > PAGE_ACTION_MAX_INPUT_CHARS) {
         throw new Error('The appended value is too long.');
       }
     }
@@ -1232,12 +1379,12 @@
     const ariaWidget = ['slider', 'spinbutton'].includes(element.getAttribute('role'));
     if (ariaWidget) {
       const numeric = Number(value);
-      const min = element.getAttribute('aria-valuemin');
-      const max = element.getAttribute('aria-valuemax');
+      const minValue = element.getAttribute('aria-valuemin');
+      const maxValue = element.getAttribute('aria-valuemax');
       if (
         !Number.isFinite(numeric) ||
-        (min != null && numeric < Number(min)) ||
-        (max != null && numeric > Number(max))
+        (minValue != null && numeric < Number(minValue)) ||
+        (maxValue != null && numeric > Number(maxValue))
       ) {
         throw new Error('The widget value is outside its declared range.');
       }
@@ -1285,12 +1432,25 @@
       null
     );
   }
-  const PA_KEYS =
-    'Enter Escape Tab Shift+Tab ArrowUp ArrowDown ArrowLeft ArrowRight Backspace Delete Space Home End PageUp PageDown'.split(
-      ' '
-    );
+  const PAGE_ACTION_KEYS = [
+    'Enter',
+    'Escape',
+    'Tab',
+    'Shift+Tab',
+    'ArrowUp',
+    'ArrowDown',
+    'ArrowLeft',
+    'ArrowRight',
+    'Backspace',
+    'Delete',
+    'Space',
+    'Home',
+    'End',
+    'PageUp',
+    'PageDown',
+  ];
   function dispatchKey(element, key, { focusOnly = false, expectedDestination = null } = {}) {
-    if (!PA_KEYS.includes(key)) throw new Error('Unsupported page key.');
+    if (!PAGE_ACTION_KEYS.includes(key)) throw new Error('Unsupported page key.');
     element.focus({ preventScroll: true });
     if (focusOnly) return;
     const eventKey = key === 'Space' ? ' ' : key === 'Shift+Tab' ? 'Tab' : key;
@@ -1338,10 +1498,10 @@
     ) {
       const start = element.selectionStart;
       const end = element.selectionEnd;
-      const from = start === end && key === 'Backspace' ? Math.max(0, start - 1) : start;
-      const to = start === end && key === 'Delete' ? end + 1 : end;
-      dispatchInput(element, element.value.slice(0, from) + element.value.slice(to));
-      element.setSelectionRange(from, from);
+      const removeFrom = start === end && key === 'Backspace' ? Math.max(0, start - 1) : start;
+      const removeTo = start === end && key === 'Delete' ? end + 1 : end;
+      dispatchInput(element, element.value.slice(0, removeFrom) + element.value.slice(removeTo));
+      element.setSelectionRange(removeFrom, removeFrom);
     }
     element.dispatchEvent(new KeyboardEvent('keyup', options));
   }
@@ -1401,7 +1561,10 @@
         resources?.disconnect();
         document.removeEventListener('visibilitychange', onVisibilityChange);
         resolve({
-          waitedMs: Math.min(PA_SETTLE_BUSY_MAX_MS, Math.round(performance.now() - startedAt)),
+          waitedMs: Math.min(
+            PAGE_ACTION_SETTLE_BUSY_MAX_MS,
+            Math.round(performance.now() - startedAt)
+          ),
           reason: deadline ? `${reason}_deadline` : reason,
         });
       };
@@ -1413,7 +1576,7 @@
         clearTimeout(deadlineTimer);
         deadlineTimer = setTimeout(
           () => complete(true),
-          Math.max(0, PA_SETTLE_BUSY_MAX_MS - (performance.now() - startedAt))
+          Math.max(0, PAGE_ACTION_SETTLE_BUSY_MAX_MS - (performance.now() - startedAt))
         );
       };
       const isNewlyBusy = () =>
@@ -1429,7 +1592,7 @@
         if (settling || finished) return;
         if (isNewlyBusy()) {
           extend('busy');
-          quietTimer = setTimeout(finish, PA_SETTLE_QUIET_MS);
+          quietTimer = setTimeout(finish, PAGE_ACTION_SETTLE_QUIET_MS);
           return;
         }
         settling = true;
@@ -1445,11 +1608,14 @@
         }
       };
       const isOwnUiNode = (node) =>
-        Boolean(node?.matches?.(PA_OWN_UI_SELECTOR) || node?.querySelector?.(PA_OWN_UI_SELECTOR));
+        Boolean(
+          node?.matches?.(PAGE_ACTION_OWN_UI_SELECTOR) ||
+          node?.querySelector?.(PAGE_ACTION_OWN_UI_SELECTOR)
+        );
       const isOwnUiMutationBatch = (mutations) =>
         mutations.every(
           (mutation) =>
-            Boolean(mutation?.target?.closest?.(PA_OWN_UI_SELECTOR)) ||
+            Boolean(mutation?.target?.closest?.(PAGE_ACTION_OWN_UI_SELECTOR)) ||
             [...(mutation?.addedNodes || []), ...(mutation?.removedNodes || [])].some(isOwnUiNode)
         );
       const schedule = (mutations) => {
@@ -1459,7 +1625,7 @@
           return;
         if (isNewlyBusy()) extend('busy');
         clearTimeout(quietTimer);
-        quietTimer = setTimeout(finish, PA_SETTLE_QUIET_MS);
+        quietTimer = setTimeout(finish, PAGE_ACTION_SETTLE_QUIET_MS);
       };
       observer = new MutationObserver(schedule);
       attachRoot(document);
@@ -1467,7 +1633,7 @@
       document.addEventListener('visibilitychange', onVisibilityChange);
       deadlineTimer = setTimeout(
         () => complete(true),
-        Math.max(0, PA_SETTLE_MAX_MS - (performance.now() - startedAt))
+        Math.max(0, PAGE_ACTION_SETTLE_MAX_MS - (performance.now() - startedAt))
       );
       if (typeof PerformanceObserver === 'function') {
         try {
@@ -1491,7 +1657,7 @@
   }
   function waitCondition(session, args = {}) {
     const condition = String(args.condition || '').toLowerCase();
-    const text = capPageActionText(args.text, PA_MAX_FIND_QUERY_CHARS).toLocaleLowerCase();
+    const text = capPageActionText(args.text, PAGE_ACTION_MAX_FIND_QUERY_CHARS).toLocaleLowerCase();
     const regionIndex = requirePageActionRegion(args.regionId, 'wait on the full page');
     if (!['text', 'text_gone', 'url_changed'].includes(condition))
       throw invalidError('Wait condition must be text, text_gone, or url_changed.');
@@ -1499,12 +1665,12 @@
       throw invalidError('Wait text cannot be empty for this condition.');
     const requestedTimeout = Number(args.timeoutMs ?? 5_000);
     const timeoutMs = Math.min(
-      PA_MAX_WAIT_MS,
+      PAGE_ACTION_MAX_WAIT_MS,
       Math.max(0, Number.isFinite(requestedTimeout) ? Math.floor(requestedTimeout) : 5_000)
     );
     const initialUrl = sanitizePageActionUrl(window.location.href);
-    const regionStart = regionIndex * PA_REGION_SIZE;
-    const regionEnd = (regionIndex + 1) * PA_REGION_SIZE;
+    const regionStart = regionIndex * PAGE_ACTION_REGION_SIZE;
+    const regionEnd = (regionIndex + 1) * PAGE_ACTION_REGION_SIZE;
     const matches = () => {
       if (condition === 'url_changed')
         return sanitizePageActionUrl(window.location.href) !== initialUrl;
@@ -1517,7 +1683,7 @@
               })
               .map((record) => `${record.label || ''} ${record.text || ''}`)
               .join(' ')
-          : buildTextFromRoot(document.body, PA_MAX_SEARCH_SOURCE_CHARS);
+          : buildTextFromRoot(document.body, PAGE_ACTION_MAX_SEARCH_SOURCE_CHARS);
       const present = source.toLocaleLowerCase().includes(text);
       return condition === 'text_gone' ? !present : present;
     };
@@ -1567,20 +1733,22 @@
       clientX: Math.round(rect.left + Math.max(1, Math.min(rect.width / 2, rect.width - 1))),
       clientY: Math.round(rect.top + Math.max(1, Math.min(rect.height / 2, rect.height - 1))),
     };
-    let top = document.elementFromPoint(point.clientX, point.clientY);
-    while (top?.shadowRoot?.elementFromPoint) {
-      const inner = top.shadowRoot.elementFromPoint(point.clientX, point.clientY);
-      if (!inner || inner === top) break;
-      top = inner;
+    let hitElement = document.elementFromPoint(point.clientX, point.clientY);
+    while (hitElement?.shadowRoot?.elementFromPoint) {
+      const inner = hitElement.shadowRoot.elementFromPoint(point.clientX, point.clientY);
+      if (!inner || inner === hitElement) break;
+      hitElement = inner;
     }
     const ownLabel = [...(element.labels || []), element.closest('label')].some(
-      (label) => label && (label === top || label.contains(top))
+      (label) => label && (label === hitElement || label.contains(hitElement))
     );
     return {
       point,
       deliveryElement,
-      covered: Boolean(top && top !== element && !element.contains(top) && !ownLabel),
-      top,
+      covered: Boolean(
+        hitElement && hitElement !== element && !element.contains(hitElement) && !ownLabel
+      ),
+      top: hitElement,
     };
   }
   function describePageActionOccluder(element, session) {
@@ -1620,9 +1788,9 @@
     }
     return { disposition, evidence };
   }
-  const PA_BATCH_READ_ONLY_ACTIONS =
+  const PAGE_ACTION_BATCH_READ_ONLY_ACTIONS =
     'page_get_state page_scroll page_find_text page_wait page_hover'.split(' ');
-  const PA_DIRECT_HANDLERS = new Map([
+  const PAGE_ACTION_DIRECT_HANDLERS = new Map([
     [
       'page_get_state',
       (session, request) => ({
@@ -1643,18 +1811,24 @@
     const entries = Array.isArray(request.args?.actions) ? request.args.actions : [];
     if (
       entries.length < 2 ||
-      entries.length > PA_MAX_BATCH_ACTIONS ||
+      entries.length > PAGE_ACTION_MAX_BATCH_ACTIONS ||
       entries.some(
         (entry) =>
           !entry ||
           typeof entry !== 'object' ||
-          !PA_BATCH_READ_ONLY_ACTIONS.includes(String(entry.name || ''))
+          !PAGE_ACTION_BATCH_READ_ONLY_ACTIONS.includes(String(entry.name || ''))
       )
     ) {
-      throw paError('A page batch must contain 2 to 6 read-only actions.', 'PA_INVALID');
+      throw pageActionError(
+        'A page batch must contain 2 to 6 read-only actions.',
+        'PAGE_ACTION_INVALID'
+      );
     }
-    if (session.actions + entries.length > PA_MAX_ACTIONS) {
-      throw paError(`Page action limit reached (${PA_MAX_ACTIONS}).`, 'PA_LIMIT');
+    if (session.actions + entries.length > PAGE_ACTION_MAX_ACTIONS) {
+      throw pageActionError(
+        `Page action limit reached (${PAGE_ACTION_MAX_ACTIONS}).`,
+        'PAGE_ACTION_LIMIT'
+      );
     }
     session.actions += entries.length;
     const results = [];
@@ -1681,7 +1855,7 @@
           ...(latestSnapshot ? { snapshot: latestSnapshot } : {}),
           failedAt: index,
           error: error.message,
-          code: error.code || 'PA_FAILED',
+          code: error.code || 'PAGE_ACTION_FAILED',
         };
       }
     }
@@ -1734,7 +1908,11 @@
       success: true,
       message: changed
         ? `Scrolled ${directionName} ${pages} page(s).`
-        : 'The page did not move. Omit containerIndex to scroll the window, or pick an observed scrollContainers index whose vertical value is true and whose top is less than its height; do not repeat the same scroll target.',
+        : [
+            'The page did not move. Omit containerIndex to scroll the window, or pick an',
+            'observed scrollContainers index whose vertical value is true and whose top is',
+            'less than its height; do not repeat the same scroll target.',
+          ].join(' '),
       settle,
       snapshot,
       actionReceipt: buildReceipt(
@@ -1748,10 +1926,13 @@
     const { element, record, session, settleContext } = context;
     const link = getLinkMetadata(element);
     if (!link?.href) {
-      throw paError('This link has no safe HTTP(S) destination.', 'PAGE_NAVIGATION_BLOCKED');
+      throw pageActionError(
+        'This link has no safe HTTP(S) destination.',
+        'PAGE_NAVIGATION_BLOCKED'
+      );
     }
     if (link.download) {
-      throw paError(
+      throw pageActionError(
         'Downloads are not supported by page actions.',
         'PAGE_NAVIGATION_DOWNLOAD_BLOCKED'
       );
@@ -1770,19 +1951,22 @@
     const { element, tag, record, args, session } = context;
     if (args.newTab === true || record.target === '_blank') return resolveLink(context);
     if (record.download) {
-      throw paError(
+      throw pageActionError(
         'Downloads are not supported by page actions.',
         'PAGE_NAVIGATION_DOWNLOAD_BLOCKED'
       );
     }
     if ((tag === 'a' || element.getAttribute('role') === 'link') && !record.href) {
-      throw paError('This link has no safe HTTP(S) destination.', 'PAGE_NAVIGATION_BLOCKED');
+      throw pageActionError(
+        'This link has no safe HTTP(S) destination.',
+        'PAGE_NAVIGATION_BLOCKED'
+      );
     }
     const clickTarget = resolvePageActionClickTarget(element);
     if (clickTarget.covered) {
-      throw paError(
+      throw pageActionError(
         'The target is covered by another element, so the click was not delivered.',
-        'PA_TARGET_OCCLUDED',
+        'PAGE_ACTION_TARGET_OCCLUDED',
         { preDispatch: true, occluder: describePageActionOccluder(clickTarget.top, session) }
       );
     }
@@ -1805,7 +1989,7 @@
     const { element, session } = context;
     const hoverTarget = resolvePageActionClickTarget(element);
     if (hoverTarget.covered) {
-      throw paError('The hover target is covered.', 'PA_TARGET_OCCLUDED', {
+      throw pageActionError('The hover target is covered.', 'PAGE_ACTION_TARGET_OCCLUDED', {
         preDispatch: true,
         occluder: describePageActionOccluder(hoverTarget.top, session),
       });
@@ -1825,7 +2009,7 @@
   function handleInput(context) {
     const { element, args, record } = context;
     const text = String(args.text || '');
-    if (!text || text.length > PA_MAX_INPUT_CHARS) {
+    if (!text || text.length > PAGE_ACTION_MAX_INPUT_CHARS) {
       throw new Error('Input text is empty or too long.');
     }
     const expectedValue =
@@ -1856,7 +2040,7 @@
   }
   function handleSetValue(context) {
     const value = String(context.args.value ?? '');
-    if (!value || value.length > PA_MAX_VALUE_CHARS) {
+    if (!value || value.length > PAGE_ACTION_MAX_VALUE_CHARS) {
       throw new Error('Set value is empty or too long.');
     }
     dispatchValue(context.element, value);
@@ -1874,17 +2058,21 @@
       }
       const openingTarget = resolvePageActionClickTarget(element);
       if (openingTarget.covered) {
-        throw paError('The custom dropdown is covered.', 'PA_TARGET_OCCLUDED', {
+        throw pageActionError('The custom dropdown is covered.', 'PAGE_ACTION_TARGET_OCCLUDED', {
           preDispatch: true,
         });
       }
       dispatchClick(openingTarget.deliveryElement, openingTarget.point);
       await waitSettled(settleContext);
-      const ids = (element.getAttribute('aria-controls') || element.getAttribute('aria-owns') || '')
+      const controlledIds = (
+        element.getAttribute('aria-controls') ||
+        element.getAttribute('aria-owns') ||
+        ''
+      )
         .split(/\s+/)
         .filter(Boolean);
-      const controlled = ids
-        .map((id) => element.getRootNode().getElementById?.(id))
+      const controlled = controlledIds
+        .map((controlId) => element.getRootNode().getElementById?.(controlId))
         .filter(Boolean);
       const lists = [...walkPageActionNodes()].filter(
         (node) =>
@@ -1937,7 +2125,7 @@
       { matched, scope: 'control', pageEffectObserved: false }
     );
   }
-  const PA_TARGET_HANDLERS = new Map([
+  const PAGE_ACTION_TARGET_HANDLERS = new Map([
     ['page_open_link', resolveLink],
     ['page_click', handleClick],
     ['page_hover', handleHover],
@@ -1988,7 +2176,7 @@
       receipt = buildReceipt('delivered_verified', 'navigation_observed');
     }
     if (action === 'page_click' && receipt.disposition !== 'delivered_verified') {
-      const ariaChanged = PA_ARIA_STATE_ATTRS.some(
+      const ariaChanged = PAGE_ACTION_ARIA_STATE_ATTRS.some(
         (name, index) => element.getAttribute(name) !== beforeAria[index]
       );
       const popupAppeared = [...walkPageActionNodes()].some(
@@ -2028,30 +2216,47 @@
     const args = request.args || {};
     const record = getTarget(session, args);
     if (record.disabled) {
-      throw paError('The target is disabled or not yet available.', 'PA_TARGET_DISABLED');
+      throw pageActionError(
+        'The target is disabled or not yet available.',
+        'PAGE_ACTION_TARGET_DISABLED'
+      );
     }
     if (record.sensitive) throw new Error('Sensitive controls are blocked.');
     if (request.skipIfSatisfied === true) {
       if (!checkPageActionAlreadySatisfied(action, args, record.ref)) {
         throw staleError('The target changed since the snapshot. Call page_get_state again.');
       }
-      // prettier-ignore
-      return { success: true, alreadySatisfied: true, pageChanged: false, message: 'The live control already has the requested value. Nothing was dispatched.', actionReceipt: buildReceipt('not_delivered', 'already_satisfied') };
+      return {
+        success: true,
+        alreadySatisfied: true,
+        pageChanged: false,
+        message: 'The live control already has the requested value. Nothing was dispatched.',
+        actionReceipt: buildReceipt('not_delivered', 'already_satisfied'),
+      };
     }
     const beforeUrl = sanitizePageActionUrl(window.location.href);
     const beforeChecked =
       typeof record.checked === 'boolean' || record.checked === 'mixed' ? record.checked : null;
     const beforeFocus = getFocusedElement();
-    const beforeAria = PA_ARIA_STATE_ATTRS.map((name) => record.ref.getAttribute(name));
+    const beforeAria = PAGE_ACTION_ARIA_STATE_ATTRS.map((name) => record.ref.getAttribute(name));
     const beforePopups = new Set([...walkPageActionNodes()].filter(isPopup));
     const owningDialog = action === 'page_click' ? getOwningDialog(record.ref) : null;
     const owningDialogWasVisible = Boolean(owningDialog && isVisible(owningDialog));
     const element = record.ref;
-    // prettier-ignore
-    const context = { session, request, action, args, record, element, tag: element.tagName.toLowerCase(), settleContext, actionReceipt: buildReceipt('delivered_unverified', 'action_dispatched') };
+    const context = {
+      session,
+      request,
+      action,
+      args,
+      record,
+      element,
+      tag: element.tagName.toLowerCase(),
+      settleContext,
+      actionReceipt: buildReceipt('delivered_unverified', 'action_dispatched'),
+    };
     try {
       highlightPageActionTarget(session, record);
-      const handler = PA_TARGET_HANDLERS.get(action);
+      const handler = PAGE_ACTION_TARGET_HANDLERS.get(action);
       if (!handler) throw new Error('Unsupported page action.');
       const earlyResult = handler(context);
       if (earlyResult) return await earlyResult;
@@ -2069,23 +2274,40 @@
         );
       }
       const snapshot = createSnapshot(session);
-      // prettier-ignore
-      const actionReceipt = finalizeReceipt(context, { beforeChecked, beforeUrl, beforeFocus, beforeAria, beforePopups, owningDialog, owningDialogWasVisible }, snapshot);
-      // prettier-ignore
-      return { success: true, message: `${action} completed for ${record.label || record.tag}.`, settle, snapshot, actionReceipt };
+      const actionReceipt = finalizeReceipt(
+        context,
+        {
+          beforeChecked,
+          beforeUrl,
+          beforeFocus,
+          beforeAria,
+          beforePopups,
+          owningDialog,
+          owningDialogWasVisible,
+        },
+        snapshot
+      );
+      return {
+        success: true,
+        message: `${action} completed for ${record.label || record.tag}.`,
+        settle,
+        snapshot,
+        actionReceipt,
+      };
     } finally {
       clearHighlight(session);
     }
   }
   // --- WEBMCP PAGE TOOLS (OPTIONAL) ---
-  // The only declared exception where Act calls page JavaScript; every call is named, listed, time-bounded, and approval-gated. Tool output is untrusted page data.
-  const PA_WEBMCP_MAX_TOOLS = 24;
-  const PA_WEBMCP_MAX_DESCRIPTION_CHARS = 200;
-  const PA_WEBMCP_MAX_SCHEMA_CHARS = 2_000;
-  const PA_WEBMCP_MAX_INPUT_CHARS = 1_500;
-  const PA_WEBMCP_MAX_RESULT_CHARS = 4_000;
-  const PA_WEBMCP_TIMEOUT_MS = 8_000;
-  const PA_WEBMCP_TOOL_NAME = /^[A-Za-z0-9_.:-]{1,64}$/;
+  // The only declared exception where Act calls page JavaScript; every call is named,
+  // listed, time-bounded, and approval-gated. Tool output is untrusted page data.
+  const PAGE_ACTION_WEBMCP_MAX_TOOLS = 24;
+  const PAGE_ACTION_WEBMCP_MAX_DESCRIPTION_CHARS = 200;
+  const PAGE_ACTION_WEBMCP_MAX_SCHEMA_CHARS = 2_000;
+  const PAGE_ACTION_WEBMCP_MAX_INPUT_CHARS = 1_500;
+  const PAGE_ACTION_WEBMCP_MAX_RESULT_CHARS = 4_000;
+  const PAGE_ACTION_WEBMCP_TIMEOUT_MS = 8_000;
+  const PAGE_ACTION_WEBMCP_TOOL_NAME = /^[A-Za-z0-9_.:-]{1,64}$/;
   let webMcpTools = null;
   let webMcpWatching = false;
   const webMcpError = (available, error, message) => ({ success: true, available, error, message });
@@ -2122,11 +2344,11 @@
   function normalizeWebMcpTool(raw) {
     if (!raw || typeof raw !== 'object') return null;
     const name = String(raw.name || '').trim();
-    if (!PA_WEBMCP_TOOL_NAME.test(name)) return null;
+    if (!PAGE_ACTION_WEBMCP_TOOL_NAME.test(name)) return null;
     let inputSchema = null;
     if (raw.inputSchema && typeof raw.inputSchema === 'object' && !Array.isArray(raw.inputSchema)) {
       try {
-        if (JSON.stringify(raw.inputSchema).length <= PA_WEBMCP_MAX_SCHEMA_CHARS)
+        if (JSON.stringify(raw.inputSchema).length <= PAGE_ACTION_WEBMCP_MAX_SCHEMA_CHARS)
           inputSchema = raw.inputSchema;
       } catch (_) {
         inputSchema = null;
@@ -2134,7 +2356,7 @@
     }
     return {
       name,
-      description: capPageActionText(raw.description, PA_WEBMCP_MAX_DESCRIPTION_CHARS),
+      description: capPageActionText(raw.description, PAGE_ACTION_WEBMCP_MAX_DESCRIPTION_CHARS),
       inputSchema,
       annotations: normalizeWebMcpAnnotations(raw.annotations),
     };
@@ -2160,7 +2382,7 @@
       if (!tool || seen.has(tool.name)) continue;
       seen.add(tool.name);
       tools.push(tool);
-      if (tools.length >= PA_WEBMCP_MAX_TOOLS) break;
+      if (tools.length >= PAGE_ACTION_WEBMCP_MAX_TOOLS) break;
     }
     webMcpTools = tools;
     return { success: true, available: true, tools };
@@ -2175,7 +2397,7 @@
         text = '';
       }
     }
-    const bounded = String(text || '').slice(0, PA_WEBMCP_MAX_RESULT_CHARS);
+    const bounded = String(text || '').slice(0, PAGE_ACTION_WEBMCP_MAX_RESULT_CHARS);
     return { text: bounded, truncated: bounded.length < String(text || '').length };
   }
   async function callPageActionWebMcpTool(rawArgs = {}) {
@@ -2183,7 +2405,7 @@
     if (!modelContext)
       return webMcpError(false, 'WEBMCP_UNAVAILABLE', 'This page does not expose WebMCP tools.');
     const name = String(rawArgs.name || '').trim();
-    if (!PA_WEBMCP_TOOL_NAME.test(name))
+    if (!PAGE_ACTION_WEBMCP_TOOL_NAME.test(name))
       return webMcpError(true, 'WEBMCP_TOOL_INVALID', 'A valid tool name is required.');
     watchModelContext(modelContext);
     let listed;
@@ -2219,16 +2441,16 @@
       } catch (_) {
         serialized = '';
       }
-      if (!serialized || serialized.length > PA_WEBMCP_MAX_INPUT_CHARS)
+      if (!serialized || serialized.length > PAGE_ACTION_WEBMCP_MAX_INPUT_CHARS)
         return webMcpError(
           true,
           'WEBMCP_ARGUMENTS_INVALID',
-          `Tool arguments must serialize to at most ${PA_WEBMCP_MAX_INPUT_CHARS} characters.`
+          `Tool arguments must serialize to at most ${PAGE_ACTION_WEBMCP_MAX_INPUT_CHARS} characters.`
         );
       input = args;
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PA_WEBMCP_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), PAGE_ACTION_WEBMCP_TIMEOUT_MS);
     let output = null;
     let failure = '';
     try {
@@ -2239,19 +2461,36 @@
       clearTimeout(timer);
     }
     if (failure) {
-      // prettier-ignore
-      return { success: true, available: true, ok: false, name, error: failure, message: failure === 'WEBMCP_TIMEOUT' ? `The page tool did not answer within ${PA_WEBMCP_TIMEOUT_MS} milliseconds.` : 'The page tool reported an error.' };
+      return {
+        success: true,
+        available: true,
+        ok: false,
+        name,
+        error: failure,
+        message:
+          failure === 'WEBMCP_TIMEOUT'
+            ? `The page tool did not answer within ${PAGE_ACTION_WEBMCP_TIMEOUT_MS} milliseconds.`
+            : 'The page tool reported an error.',
+      };
     }
     const bounded = boundWebMcpResult(output);
-    // prettier-ignore
-    return { success: true, available: true, ok: true, name, annotations, text: bounded.text, truncated: bounded.truncated, navigated: output === null };
+    return {
+      success: true,
+      available: true,
+      ok: true,
+      name,
+      annotations,
+      text: bounded.text,
+      truncated: bounded.truncated,
+      navigated: output === null,
+    };
   }
   async function executePageAction(request, countAction = true) {
     const blockedOrigins = request.blockedOrigins;
     if (Array.isArray(blockedOrigins) && blockedOrigins.slice(0, 200).includes(location.origin)) {
-      throw paError(
+      throw pageActionError(
         'Act is blocked on this site. Review site policies in Options.',
-        'PA_SITE_BLOCKED',
+        'PAGE_ACTION_SITE_BLOCKED',
         { preDispatch: true }
       );
     }
@@ -2259,12 +2498,15 @@
     const action = String(request.pageAction || '');
     if (action === 'page_batch') return runBatch(session, request);
     if (countAction) {
-      if (session.actions >= PA_MAX_ACTIONS) {
-        throw paError(`Page action limit reached (${PA_MAX_ACTIONS}).`, 'PA_LIMIT');
+      if (session.actions >= PAGE_ACTION_MAX_ACTIONS) {
+        throw pageActionError(
+          `Page action limit reached (${PAGE_ACTION_MAX_ACTIONS}).`,
+          'PAGE_ACTION_LIMIT'
+        );
       }
       session.actions += 1;
     }
-    const directHandler = PA_DIRECT_HANDLERS.get(action);
+    const directHandler = PAGE_ACTION_DIRECT_HANDLERS.get(action);
     if (directHandler) return directHandler(session, request);
     const settleContext = {
       busyBefore: new Set(collectBusyElements()),
@@ -2310,7 +2552,7 @@
           sendResponse({
             success: false,
             error: error.message,
-            code: error.code || 'PA_FAILED',
+            code: error.code || 'PAGE_ACTION_FAILED',
             ...(error.preDispatch === true ? { preDispatch: true } : {}),
             ...(error.occluder ? { occluder: error.occluder } : {}),
           });

@@ -1,4 +1,8 @@
-/** @fileoverview Consolidated content extraction script. Includes Readability, Turndown, YouTube transcript extraction, and message listening. @module contentScriptUnified */
+/**
+ * @fileoverview Consolidated content extraction script. Includes Readability,
+ *   Turndown, YouTube transcript extraction, and message listening.
+ * @module contentScriptUnified
+ */
 (function () {
   const devTrace = (event, data = {}) => {
     try {
@@ -40,19 +44,22 @@
     }
   }
   function isYouTubePage(url) {
-    const info = youtubeHostAndPath(url);
+    const youtubeLocation = youtubeHostAndPath(url);
     return Boolean(
-      info &&
-      ['/watch', '/live', '/shorts', '/embed'].some((prefix) => info.path.startsWith(prefix))
+      youtubeLocation &&
+      ['/watch', '/live', '/shorts', '/embed'].some((prefix) =>
+        youtubeLocation.path.startsWith(prefix)
+      )
     );
   }
   function getYouTubeVideoId(url = window.location.href) {
-    const info = youtubeHostAndPath(url);
-    if (!info) return null;
-    const v = info.parsed.searchParams.get('v');
-    if (v) return v;
-    const parts = info.path.split('/').filter(Boolean);
-    if (parts.length >= 2 && ['live', 'shorts', 'embed'].includes(parts[0])) return parts[1];
+    const youtubeLocation = youtubeHostAndPath(url);
+    if (!youtubeLocation) return null;
+    const videoId = youtubeLocation.parsed.searchParams.get('v');
+    if (videoId) return videoId;
+    const pathSegments = youtubeLocation.path.split('/').filter(Boolean);
+    if (pathSegments.length >= 2 && ['live', 'shorts', 'embed'].includes(pathSegments[0]))
+      return pathSegments[1];
     return null;
   }
   // --- 3. STRATEGY: VIDEO (UNIFIED) ---
@@ -63,13 +70,13 @@
     return extractVideoMetadata();
   }
   // --- 3a. YOUTUBE CONFIG HELPERS ---
-  function getYtcfg(key) {
+  function getYouTubeConfig(key) {
     if (typeof window.ytcfg === 'function') return window.ytcfg(key);
     if (window.ytcfg?.data_?.[key] !== undefined) return window.ytcfg.data_[key];
     if (window.ytcfg?.get) return window.ytcfg.get(key);
     return null;
   }
-  function extractYtcfgFromScripts() {
+  function extractYouTubeConfigFromScripts() {
     let apiKey = null;
     let contextStr = null;
     for (const script of document.querySelectorAll('script:not([src])')) {
@@ -92,15 +99,15 @@
     return apiKey && contextStr ? { apiKey, context: contextStr } : null;
   }
   async function fetchPlayerFromInnerTube(videoId) {
-    let apiKey = getYtcfg('INNERTUBE_API_KEY');
-    let context = getYtcfg('INNERTUBE_CONTEXT');
+    let apiKey = getYouTubeConfig('INNERTUBE_API_KEY');
+    let context = getYouTubeConfig('INNERTUBE_CONTEXT');
     if (!apiKey || !context) {
-      const fallback = extractYtcfgFromScripts();
+      const fallback = extractYouTubeConfigFromScripts();
       if (!fallback) return null;
       apiKey = fallback.apiKey;
       context = fallback.context;
     }
-    const resp = await fetch(
+    const response = await fetch(
       `https://www.youtube.com/youtubei/v1/player?key=${encodeURIComponent(apiKey)}`,
       {
         method: 'POST',
@@ -108,7 +115,7 @@
         body: JSON.stringify({ context, videoId }),
       }
     );
-    return resp.ok ? await resp.json() : null;
+    return response.ok ? await response.json() : null;
   }
   async function getYouTubePlayerResponse() {
     if (window.ytInitialPlayerResponse) return window.ytInitialPlayerResponse;
@@ -116,14 +123,14 @@
     if (scriptResult) return scriptResult;
     const polled = await pollForPlayerResponse();
     if (polled) return polled;
-    const result = getYouTubeVideoId() ? await fetchPlayerFromInnerTube(getYouTubeVideoId()) : null;
-    return result || null;
+    const videoId = getYouTubeVideoId();
+    return videoId ? await fetchPlayerFromInnerTube(videoId) : null;
   }
   async function pollForPlayerResponse() {
-    for (let i = 0; i < 20; i++) {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       if (window.ytInitialPlayerResponse) return window.ytInitialPlayerResponse;
-      if (i === 5) {
+      if (attempt === 5) {
         const scriptResult = findPlayerResponseInScripts();
         if (scriptResult) return scriptResult;
       }
@@ -153,24 +160,28 @@
         playerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks ||
         playerResponse?.captions?.captionsRenderer?.captionTracks;
       if (!captions || captions.length === 0) return createYouTubeFallback(metadata);
-      captions.sort((a, b) => (a.languageCode === 'en' ? -1 : b.languageCode === 'en' ? 1 : 0));
+      captions.sort((left, right) =>
+        left.languageCode === 'en' ? -1 : right.languageCode === 'en' ? 1 : 0
+      );
       const response = await fetch(captions[0].baseUrl);
-      const xmlDoc = new DOMParser().parseFromString(await response.text(), 'text/xml');
-      const transcriptLines = Array.from(xmlDoc.getElementsByTagName('text')).map((node) => {
+      const xmlDocument = new DOMParser().parseFromString(await response.text(), 'text/xml');
+      const transcriptLines = Array.from(xmlDocument.getElementsByTagName('text')).map((node) => {
         const text = node.textContent
           .replace(/&#39;/g, "'")
           .replace(/&quot;/g, '"')
           .trim();
         const startSec = parseFloat(node.getAttribute('start') || '0');
-        return `[${String(Math.floor(startSec / 60)).padStart(2, '0')}:${String(Math.floor(startSec % 60)).padStart(2, '0')}] ${text}`;
+        const minutes = Math.floor(startSec / 60);
+        const seconds = Math.floor(startSec % 60);
+        return `[${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}] ${text}`;
       });
       let formattedContent = `## Video: ${metadata.title}\n**Channel:** ${metadata.byline}  \n`;
       if (metadata.uploadDate) formattedContent += `**Published:** ${metadata.uploadDate}  \n`;
       if (metadata.viewCount) formattedContent += `**Views:** ${metadata.viewCount}  \n\n`;
       formattedContent += `### Transcript\n\n${transcriptLines.join('\n')}`;
       return { ...metadata, type: 'youtube-transcript', data: formattedContent };
-    } catch (e) {
-      console.error('PromptPaul: YouTube extraction error:', e);
+    } catch (error) {
+      console.error('PromptPaul: YouTube extraction error:', error);
       return createYouTubeFallback(null);
     }
   }
@@ -202,25 +213,39 @@
     const metadata = metadataInput || getYouTubeMetadata(null);
     return {
       ...metadata,
-      data: `## Video: ${metadata.title}\n\n**Note: No transcript available (captions are disabled or not found).**\n\n**Description:**\n${metadata.description || 'No description available.'}`,
+      data: [
+        `## Video: ${metadata.title}`,
+        '',
+        '**Note: No transcript available (captions are disabled or not found).**',
+        '',
+        '**Description:**',
+        `${metadata.description || 'No description available.'}`,
+      ].join('\n'),
     };
   }
   function extractVideoMetadata() {
-    const videoTag = document.querySelector('video');
-    if (!videoTag) return null;
+    const videoElement = document.querySelector('video');
+    if (!videoElement) return null;
     console.log('PromptPaul: Video tag detected, extracting metadata...');
-    const ogTitle = metaContent('meta[property="og:title"]');
-    const ogSiteName = metaContent('meta[property="og:site_name"]');
-    const ogDescription = metaContent('meta[property="og:description"]');
+    const openGraphTitle = metaContent('meta[property="og:title"]');
+    const openGraphSiteName = metaContent('meta[property="og:site_name"]');
+    const openGraphDescription = metaContent('meta[property="og:description"]');
     const author = metaContent('meta[name="author"]') || queryText('[itemprop="author"]');
-    const siteName = ogSiteName || window.location.hostname.replace('www.', '');
+    const siteName = openGraphSiteName || window.location.hostname.replace('www.', '');
     return {
       type: 'universal-video',
-      title: ogTitle || document.title,
+      title: openGraphTitle || document.title,
       siteName,
       byline: author || '',
-      excerpt: ogDescription || '',
-      data: `## Video found on ${siteName}\n\n**Title:** ${ogTitle || document.title}\n**Description:** ${ogDescription || 'No description available.'}\n\n*Note: Transcript extraction is only supported for YouTube.*`,
+      excerpt: openGraphDescription || '',
+      data: [
+        `## Video found on ${siteName}`,
+        '',
+        `**Title:** ${openGraphTitle || document.title}`,
+        `**Description:** ${openGraphDescription || 'No description available.'}`,
+        '',
+        '*Note: Transcript extraction is only supported for YouTube.*',
+      ].join('\n'),
     };
   }
   // --- 4. STRATEGY: READABILITY ---
@@ -246,8 +271,8 @@
       }
       if (article.textContent.length > 50)
         return { ...result, type: 'readability-text', data: article.textContent.trim() };
-    } catch (e) {
-      console.warn('PromptPaul: Readability failed', e);
+    } catch (error) {
+      console.warn('PromptPaul: Readability failed', error);
     }
     return null;
   }
@@ -257,9 +282,25 @@
     if (!converter) return null;
     try {
       const clone = document.body.cloneNode(true);
-      const NOISE =
-        'script, style, noscript, nav, header, footer, aside, .sidebar, .side, .ads, .advertisement, .social, .share, #header, #footer, #sidebar';
-      clone.querySelectorAll(NOISE).forEach((el) => el.remove());
+      const noiseSelectors = [
+        'script',
+        'style',
+        'noscript',
+        'nav',
+        'header',
+        'footer',
+        'aside',
+        '.sidebar',
+        '.side',
+        '.ads',
+        '.advertisement',
+        '.social',
+        '.share',
+        '#header',
+        '#footer',
+        '#sidebar',
+      ];
+      clone.querySelectorAll(noiseSelectors.join(', ')).forEach((element) => element.remove());
       const markdown = converter.turndown(clone.innerHTML);
       if (markdown.length > 100) {
         return {
@@ -270,8 +311,8 @@
           data: markdown,
         };
       }
-    } catch (e) {
-      console.warn('PromptPaul: Fallback extraction failed', e);
+    } catch (error) {
+      console.warn('PromptPaul: Fallback extraction failed', error);
     }
     return null;
   }
@@ -361,7 +402,7 @@
     return Array.from(
       document.querySelectorAll('ytd-macro-markers-list-item-renderer h4, ytd-chapter-renderer h4')
     )
-      .map((el) => (el.textContent || '').trim())
+      .map((element) => (element.textContent || '').trim())
       .filter(Boolean)
       .slice(0, 12);
   }
@@ -518,7 +559,7 @@
       adapterCandidate && scoreExtractionCandidate(adapterCandidate, 'adapter', signals),
     ]
       .filter(Boolean)
-      .sort((a, b) => b.score - a.score || b.contentLength - a.contentLength);
+      .sort((left, right) => right.score - left.score || right.contentLength - left.contentLength);
     return scored[0] || null;
   }
   // --- 4b-2. SITE ADAPTERS (shared formatters) ---
@@ -537,41 +578,40 @@
     return Boolean(root && /^(rss|feed)$/i.test(root.nodeName || ''));
   }
   function collectRedditThread(platformInfo) {
-    const postEl = document.querySelector('shreddit-post');
-    if (!postEl) return null;
-    const selectText = (selector) => document.querySelector(selector)?.textContent?.trim() || '';
-    const scoreRaw = parseInt(postEl.getAttribute('score'), 10);
+    const postElement = document.querySelector('shreddit-post');
+    if (!postElement) return null;
+    const scoreRaw = parseInt(postElement.getAttribute('score'), 10);
     const thread = {
       post: {
         title: clampInlineText(
-          postEl.getAttribute('post-title') || selectText('h1') || '',
+          postElement.getAttribute('post-title') || queryText('h1') || '',
           ADAPTER_CAPS.itemText
         ),
-        author: clampInlineText(postEl.getAttribute('author'), 100),
+        author: clampInlineText(postElement.getAttribute('author'), 100),
         subreddit:
           platformInfo?.subreddit ||
-          clampInlineText(postEl.getAttribute('subreddit-prefixed-name'), 100),
+          clampInlineText(postElement.getAttribute('subreddit-prefixed-name'), 100),
         score: Number.isFinite(scoreRaw) ? scoreRaw : undefined,
         body: clampExtractorText(
-          postEl.querySelector('[slot="text-body"]')?.innerText || '',
+          postElement.querySelector('[slot="text-body"]')?.innerText || '',
           ADAPTER_CAPS.itemText
         ),
       },
       comments: [],
     };
     const seenBodies = new Set();
-    for (const el of document.querySelectorAll('shreddit-comment')) {
+    for (const commentElement of document.querySelectorAll('shreddit-comment')) {
       if (thread.comments.length >= ADAPTER_CAPS.redditComments) break;
       const text = clampExtractorText(
-        el.querySelector('[slot="comment"]')?.innerText || '',
+        commentElement.querySelector('[slot="comment"]')?.innerText || '',
         ADAPTER_CAPS.itemText
       ).replace(/\s*\n+\s*/g, ' ');
       if (!text || seenBodies.has(text)) continue;
       seenBodies.add(text);
-      const depthRaw = parseInt(el.getAttribute('depth'), 10);
-      const scoreValue = parseInt(el.getAttribute('score'), 10);
+      const depthRaw = parseInt(commentElement.getAttribute('depth'), 10);
+      const scoreValue = parseInt(commentElement.getAttribute('score'), 10);
       thread.comments.push({
-        author: clampInlineText(el.getAttribute('author'), 100),
+        author: clampInlineText(commentElement.getAttribute('author'), 100),
         score: Number.isFinite(scoreValue) ? scoreValue : undefined,
         depth: Number.isFinite(depthRaw) ? depthRaw : 0,
         body: text,
@@ -590,11 +630,10 @@
   function collectGitHubMetadataFields(platformInfo) {
     const fields = [];
     const kind = platformInfo?.githubKind || null;
-    const selectText = (selector) => document.querySelector(selector)?.textContent?.trim() || '';
-    const listText = (selector, limit) =>
+    const queryTextList = (selector, limit) =>
       Array.from(document.querySelectorAll(selector))
         .slice(0, limit)
-        .map((el) => (el.textContent || '').trim())
+        .map((element) => (element.textContent || '').trim())
         .filter(Boolean);
     const pushField = (label, value, cap = ADAPTER_CAPS.itemText) => {
       const text = clampInlineText(value, cap);
@@ -607,23 +646,23 @@
           `#${platformInfo.githubNumber || '?'} in ${platformInfo.githubOwner}/${platformInfo.githubRepo}`,
         ]);
       }
-      pushField('Title', selectText('bdi.js-issue-title, .js-issue-title, h1 .markdown-title'));
-      pushField('State', selectText('.State, span.State'), 40);
-      pushField('Author', selectText('a.author'), 100);
-      const labels = listText('.IssueLabel', 8);
+      pushField('Title', queryText('bdi.js-issue-title, .js-issue-title, h1 .markdown-title'));
+      pushField('State', queryText('.State, span.State'), 40);
+      pushField('Author', queryText('a.author'), 100);
+      const labels = queryTextList('.IssueLabel', 8);
       if (labels.length) fields.push(['Labels', labels.join(', ')]);
       return { kind, fields };
     }
     if (platformInfo.githubOwner && platformInfo.githubRepo) {
       fields.push(['Repository', `${platformInfo.githubOwner}/${platformInfo.githubRepo}`]);
     }
-    pushField('Description', selectText('[itemprop="about"], .repo-description p, p.f4.my-3'));
+    pushField('Description', queryText('[itemprop="about"], .repo-description p, p.f4.my-3'));
     const visibility =
-      listText('span.Label').find((label) => /^(public|private)$/i.test(label)) || '';
+      queryTextList('span.Label').find((label) => /^(public|private)$/i.test(label)) || '';
     pushField('Visibility', visibility, 20);
-    pushField('Language', selectText('[itemprop="programmingLanguage"]'), 60);
-    pushField('Stars', selectText('#repo-stars-counter-star, #repo-stars-counter'), 20);
-    const topics = listText('a.topic-tag', 6);
+    pushField('Language', queryText('[itemprop="programmingLanguage"]'), 60);
+    pushField('Stars', queryText('#repo-stars-counter-star, #repo-stars-counter'), 20);
+    const topics = queryTextList('a.topic-tag', 6);
     if (topics.length) fields.push(['Topics', topics.join(', ')]);
     return { kind: 'repo', fields };
   }
@@ -643,8 +682,8 @@
           : null;
       }
       if (platformInfo?.platform === 'reddit') return collectRedditThread(platformInfo);
-    } catch (e) {
-      console.warn('PromptPaul: Platform adapter failed, falling back', e);
+    } catch (error) {
+      console.warn('PromptPaul: Platform adapter failed, falling back', error);
     }
     return null;
   }
@@ -739,18 +778,18 @@
       canvas.width = video.videoWidth;
       canvas.height = video.videoHeight;
       canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-      const MAX_WIDTH = 1280;
-      if (canvas.width <= MAX_WIDTH) return canvas.toDataURL('image/jpeg', 0.8);
-      const scale = MAX_WIDTH / canvas.width;
+      const maxFrameWidth = 1280;
+      if (canvas.width <= maxFrameWidth) return canvas.toDataURL('image/jpeg', 0.8);
+      const scale = maxFrameWidth / canvas.width;
       const lowResCanvas = document.createElement('canvas');
-      lowResCanvas.width = MAX_WIDTH;
+      lowResCanvas.width = maxFrameWidth;
       lowResCanvas.height = canvas.height * scale;
       lowResCanvas
         .getContext('2d')
         .drawImage(canvas, 0, 0, lowResCanvas.width, lowResCanvas.height);
       return lowResCanvas.toDataURL('image/jpeg', 0.7);
-    } catch (e) {
-      console.warn('PromptPaul: Failed to capture video frame', e);
+    } catch (error) {
+      console.warn('PromptPaul: Failed to capture video frame', error);
       return null;
     }
   }
@@ -769,7 +808,7 @@
       }
       captureVideoFrame()
         .then((frame) => sendResponse({ success: true, frame }))
-        .catch((e) => sendResponse({ success: false, error: e.toString() }));
+        .catch((error) => sendResponse({ success: false, error: error.toString() }));
       return true;
     }
     if (request.action === 'getTabContent' || request.action === 'getLoadContent') {
@@ -807,10 +846,10 @@
           console.log('PromptPaul Content Script: Sending response:', response.success);
           sendResponse(response);
         })
-        .catch((e) => {
+        .catch((error) => {
           _pendingTabContentRequest = false;
-          console.error('PromptPaul Content Script: Error in handler:', e);
-          sendResponse({ success: false, error: e.toString() });
+          console.error('PromptPaul Content Script: Error in handler:', error);
+          sendResponse({ success: false, error: error.toString() });
         });
       return true;
     }
