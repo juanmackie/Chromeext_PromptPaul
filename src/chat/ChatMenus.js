@@ -4,15 +4,47 @@ import { loadingManager } from '../../loadingManager.js';
 import { buildExplainPrompt } from '../prompts.js';
 import { PRESET_MODES } from './ChatSelectionController.js';
 import { getChatSkills } from './ChatLazy.js';
-import { el, queryBackground } from './ChatDom.js';
-// prettier-ignore
+import { btn, chromeStorageGet, el, queryBackground, spanEl } from './ChatDom.js';
+function createFloatingMenu({ id, position, populate }) {
+  let menu = null;
+  let visible = false;
+  const ensure = () => {
+    if (!menu) {
+      menu = el('div', { id });
+      document.body.appendChild(menu);
+    }
+    return menu;
+  };
+  const reveal = (node) => {
+    position(node);
+    node.style.display = 'block';
+    visible = true;
+  };
+  return {
+    get visible() {
+      return visible;
+    },
+    contains: (target) => Boolean(menu?.contains(target)),
+    show: () => {
+      const node = ensure();
+      const result = populate?.(node);
+      if (result && typeof result.then === 'function')
+        return Promise.resolve(result).then(() => reveal(node));
+      reveal(node);
+      return Promise.resolve();
+    },
+    hide: () => {
+      if (menu) menu.style.display = 'none';
+      visible = false;
+    },
+    reposition: () => {
+      if (visible && menu) position(menu);
+    },
+  };
+}
 export function createMenusController(chat) {
   const { refs } = chat;
   const userInput = refs.userInput;
-  let presetMenuVisible = false;
-  let presetMenu = null;
-  let customPromptsMenuVisible = false;
-  let customPromptsMenu = null;
   let slashMenuVisible = false;
   let slashMenu = null;
   let slashCandidates = [];
@@ -20,110 +52,87 @@ export function createMenusController(chat) {
   let cachedSkills = [];
   let cachedSlashCommands = [];
   let slashLoaded = false;
-  function createPresetMenu() {
-    if (presetMenu) return presetMenu;
-    presetMenu = el('div', { id: 'preset-menu' });
-    for (const preset of Object.values(PRESET_MODES))
-      presetMenu.appendChild(
-        el('button', {
-          className: 'preset-menu-item',
-          dataset: { mode: preset.key },
-          text: preset.label,
-          on: {
-            click: () => {
-              hidePresetMenu();
-              chat.executeSelectedTextMode(preset.key);
-            },
-          },
-        })
-      );
-    document.body.appendChild(presetMenu);
-    return presetMenu;
-  }
-  function positionMenu(menu, anchor) {
+  const positionBelow = (anchor) => (menu) => {
+    if (!anchor) return;
     const rect = anchor.getBoundingClientRect();
     menu.style.left = `${rect.left}px`;
     menu.style.top = `${rect.bottom + 4}px`;
-  }
-  function hidePresetMenu() {
-    if (presetMenu) presetMenu.style.display = 'none';
-    presetMenuVisible = false;
-  }
-  function showPresetMenu() {
-    const menu = createPresetMenu();
-    positionMenu(menu, refs.analyzeDropdown);
-    menu.style.display = 'block';
-    presetMenuVisible = true;
-  }
-  function createCustomPromptsMenu() {
-    if (customPromptsMenu) return customPromptsMenu;
-    customPromptsMenu = el('div', { id: 'custom-prompts-menu' });
-    document.body.appendChild(customPromptsMenu);
-    return customPromptsMenu;
-  }
-  async function populateCustomPromptsMenu() {
-    const menu = createCustomPromptsMenu();
-    menu.innerHTML = '';
-    const { instructions, pinnedQuickActions } = await new Promise((resolve) => {
-      chrome.storage.local.get(['instructions', 'pinnedQuickActions'], resolve);
-    });
-    const allInstructions = instructions || [];
-    const pinnedIds = new Set(pinnedQuickActions || []);
-    if (allInstructions.length === 0) {
-      menu.innerHTML = '<div class="custom-prompt-item" style="color:var(--ext-muted-foreground);font-style:italic;cursor:default;">No custom prompts</div>';
-      return;
-    }
-    const sorted = [...allInstructions].sort((a, b) => {
-      const aPinned = pinnedIds.has(a.id);
-      const bPinned = pinnedIds.has(b.id);
-      if (aPinned && !bPinned) return -1;
-      if (!aPinned && bPinned) return 1;
-      return (a.name || '').localeCompare(b.name || '');
-    });
-    for (const instruction of sorted) {
-      const isPinned = pinnedIds.has(instruction.id);
-      const iconLetter = instruction.name ? instruction.name[0].toUpperCase() : '?';
-      const item = el(
-        'button',
-        {
-          className: 'custom-prompt-item' + (isPinned ? ' pinned' : ''),
-          on: {
-            click: () => {
-              hideCustomPromptsMenu();
-              chat.executeSelectedTextInstruction(instruction);
+  };
+  const presetMenu = createFloatingMenu({
+    id: 'preset-menu',
+    position: positionBelow(refs.analyzeDropdown),
+    populate: (menu) => {
+      if (menu.children.length > 0) return;
+      for (const preset of Object.values(PRESET_MODES))
+        menu.appendChild(
+          btn(
+            preset.label,
+            'preset-menu-item',
+            () => {
+              presetMenu.hide();
+              chat.executeSelectedTextMode(preset.key);
             },
-          },
-        },
-        el('span', { className: 'custom-prompt-icon', text: iconLetter }),
-        instruction.name || 'Untitled prompt'
+            { dataset: { mode: preset.key } }
+          )
+        );
+    },
+  });
+  const customPromptsMenu = createFloatingMenu({
+    id: 'custom-prompts-menu',
+    position: positionBelow(refs.customPromptsDropdown),
+    populate: async (menu) => {
+      menu.innerHTML = '';
+      const { instructions, pinnedQuickActions } = await chromeStorageGet('local', [
+        'instructions',
+        'pinnedQuickActions',
+      ]);
+      const allInstructions = instructions || [];
+      const pinnedIds = new Set(pinnedQuickActions || []);
+      if (allInstructions.length === 0) {
+        menu.innerHTML =
+          '<div class="custom-prompt-item" style="color:var(--ext-muted-foreground);font-style:italic;cursor:default;">No custom prompts</div>';
+        return;
+      }
+      const sorted = [...allInstructions].sort(
+        (a, b) =>
+          Number(pinnedIds.has(b.id)) - Number(pinnedIds.has(a.id)) ||
+          (a.name || '').localeCompare(b.name || '')
       );
-      menu.appendChild(item);
-    }
-  }
-  function hideCustomPromptsMenu() {
-    if (customPromptsMenu) customPromptsMenu.style.display = 'none';
-    customPromptsMenuVisible = false;
-  }
-  async function showCustomPromptsMenu() {
-    await populateCustomPromptsMenu();
-    positionMenu(customPromptsMenu, refs.customPromptsDropdown);
-    customPromptsMenu.style.display = 'block';
-    customPromptsMenuVisible = true;
-  }
+      for (const instruction of sorted) {
+        const isPinned = pinnedIds.has(instruction.id);
+        const iconLetter = instruction.name ? instruction.name[0].toUpperCase() : '?';
+        menu.appendChild(
+          el(
+            'button',
+            {
+              className: 'custom-prompt-item' + (isPinned ? ' pinned' : ''),
+              on: {
+                click: () => {
+                  customPromptsMenu.hide();
+                  chat.executeSelectedTextInstruction(instruction);
+                },
+              },
+            },
+            spanEl(iconLetter, 'custom-prompt-icon'),
+            instruction.name || 'Untitled prompt'
+          )
+        );
+      }
+    },
+  });
   async function refreshSlashCandidates() {
-    try {
-      const resp = await queryBackground({ action: 'getSkills' }, { skills: [], slashCommands: [] });
-      cachedSkills = resp?.skills || [];
-      cachedSlashCommands = resp?.slashCommands || [];
-    } catch {
-      cachedSkills = [];
-      cachedSlashCommands = [];
-    }
+    const resp = await queryBackground(
+      { action: 'getSkills' },
+      { skills: [], slashCommands: [] }
+    ).catch(() => ({}));
+    cachedSkills = resp?.skills || [];
+    cachedSlashCommands = resp?.slashCommands || [];
   }
   function createSlashMenu() {
-    if (slashMenu) return slashMenu;
-    slashMenu = el('div', { id: 'slash-command-menu' });
-    document.body.appendChild(slashMenu);
+    if (!slashMenu) {
+      slashMenu = el('div', { id: 'slash-command-menu' });
+      document.body.appendChild(slashMenu);
+    }
     return slashMenu;
   }
   function positionSlashMenu() {
@@ -147,7 +156,8 @@ export function createMenusController(chat) {
     if (!input) return;
     const val = input.value;
     const slashIdx = val.indexOf('/');
-    input.value = slashIdx !== -1 ? val.slice(0, slashIdx) + candidate.label + ' ' : candidate.label + ' ';
+    const prefix = slashIdx !== -1 ? val.slice(0, slashIdx) : '';
+    input.value = `${prefix}${candidate.label} `;
     hideSlashMenu();
     input.focus();
   }
@@ -162,7 +172,8 @@ export function createMenusController(chat) {
   }
   async function updateSlashMenu(query) {
     const menu = createSlashMenu();
-    const { buildSlashCandidates: build, filterSlashCandidates: filter } = (await getChatSkills()) || {};
+    const { buildSlashCandidates: build, filterSlashCandidates: filter } =
+      (await getChatSkills()) || {};
     if (!build || !filter) return;
     const filtered = filter(query, build(cachedSkills, cachedSlashCommands));
     menu.innerHTML = '';
@@ -173,17 +184,18 @@ export function createMenusController(chat) {
       return;
     }
     filtered.forEach((candidate, idx) => {
-      const item = el(
-        'button',
-        {
-          className: 'slash-menu-item' + (idx === 0 ? ' active' : ''),
-          dataset: { index: idx },
-          on: { click: () => acceptSlash(candidate) },
-        },
-        el('span', { className: 'slash-menu-name', text: candidate.label }),
-        candidate.description ? el('span', { className: 'slash-menu-desc', text: candidate.description }) : null
+      menu.appendChild(
+        el(
+          'button',
+          {
+            className: 'slash-menu-item' + (idx === 0 ? ' active' : ''),
+            dataset: { index: idx },
+            on: { click: () => acceptSlash(candidate) },
+          },
+          spanEl(candidate.label, 'slash-menu-name'),
+          candidate.description ? spanEl(candidate.description, 'slash-menu-desc') : null
+        )
       );
-      menu.appendChild(item);
     });
     slashCandidates = filtered;
     positionSlashMenu();
@@ -193,64 +205,63 @@ export function createMenusController(chat) {
   function init() {
     refs.analyzeDropdown?.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (presetMenuVisible) hidePresetMenu();
-      else showPresetMenu();
+      if (presetMenu.visible) presetMenu.hide();
+      else void presetMenu.show();
     });
     refs.customPromptsDropdown?.addEventListener('click', (e) => {
       e.stopPropagation();
-      customPromptsMenuVisible ? hideCustomPromptsMenu() : showCustomPromptsMenu();
+      if (customPromptsMenu.visible) customPromptsMenu.hide();
+      else void customPromptsMenu.show();
     });
     document.addEventListener('click', (e) => {
-      if (presetMenuVisible && !presetMenu?.contains(e.target)) hidePresetMenu();
-      if (customPromptsMenuVisible && !customPromptsMenu?.contains(e.target) && !refs.customPromptsDropdown?.contains(e.target)) hideCustomPromptsMenu();
+      if (presetMenu.visible && !presetMenu.contains(e.target)) presetMenu.hide();
+      if (
+        customPromptsMenu.visible &&
+        !customPromptsMenu.contains(e.target) &&
+        !refs.customPromptsDropdown?.contains(e.target)
+      )
+        customPromptsMenu.hide();
+      if (slashMenuVisible && slashMenu && !slashMenu.contains(e.target) && e.target !== userInput)
+        hideSlashMenu();
     });
-    window.addEventListener(
-      'scroll',
-      () => {
-        if (presetMenuVisible && presetMenu && refs.analyzeDropdown) positionMenu(presetMenu, refs.analyzeDropdown);
-        if (customPromptsMenuVisible && customPromptsMenu && refs.customPromptsDropdown) positionMenu(customPromptsMenu, refs.customPromptsDropdown);
-      },
-      true
-    );
-    window.addEventListener('resize', () => {
-      if (presetMenuVisible && presetMenu && refs.analyzeDropdown) positionMenu(presetMenu, refs.analyzeDropdown);
-      if (customPromptsMenuVisible && customPromptsMenu && refs.customPromptsDropdown) positionMenu(customPromptsMenu, refs.customPromptsDropdown);
-    });
-    refs.analyzeButton?.addEventListener('click', () => {
-      chat.executeLastSelectedMode();
-    });
-    refs.proofreadButton?.addEventListener('click', () => {
-      chat.executeSelectedTextMode('proofread');
-    });
-    refs.explainButton?.addEventListener('click', async () => {
-      await chat.runSelectedTextPrompt(buildExplainPrompt('selected text'), 'auto', 'run Explain');
-    });
-    refs.selectedTextRemoveButton?.addEventListener('click', () => {
-      chat.clearSelectedTextState();
-      loadingManager.showToast('Selected text detached: actions now continue the conversation', 'info');
-    });
+    const repositionMenus = () => {
+      presetMenu.reposition();
+      customPromptsMenu.reposition();
+    };
+    window.addEventListener('scroll', repositionMenus, true);
+    window.addEventListener('resize', repositionMenus);
+    for (const [button, handler] of [
+      [refs.analyzeButton, () => chat.executeLastSelectedMode()],
+      [refs.proofreadButton, () => chat.executeSelectedTextMode('proofread')],
+      [
+        refs.explainButton,
+        () =>
+          chat.runSelectedTextPrompt(buildExplainPrompt('selected text'), 'auto', 'run Explain'),
+      ],
+      [
+        refs.selectedTextRemoveButton,
+        () => {
+          chat.clearSelectedTextState();
+          loadingManager.showToast(
+            'Selected text detached: actions now continue the conversation',
+            'info'
+          );
+        },
+      ],
+    ])
+      button?.addEventListener('click', handler);
+    const slashKeyActions = {
+      ArrowDown: () => moveSlashActive(1),
+      ArrowUp: () => moveSlashActive(-1),
+      Enter: () => acceptSlash(slashCandidates[slashActiveIndex]),
+      Tab: () => acceptSlash(slashCandidates[slashActiveIndex]),
+      Escape: hideSlashMenu,
+    };
     userInput?.addEventListener('keydown', (event) => {
-      if (slashMenuVisible) {
-        if (event.key === 'ArrowDown') {
-          event.preventDefault();
-          moveSlashActive(1);
-          return;
-        }
-        if (event.key === 'ArrowUp') {
-          event.preventDefault();
-          moveSlashActive(-1);
-          return;
-        }
-        if (event.key === 'Enter' || event.key === 'Tab') {
-          event.preventDefault();
-          acceptSlash(slashCandidates[slashActiveIndex]);
-          return;
-        }
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          hideSlashMenu();
-          return;
-        }
+      if (slashMenuVisible && slashKeyActions[event.key]) {
+        event.preventDefault();
+        slashKeyActions[event.key]();
+        return;
       }
       if (event.key === 'Enter' && !event.shiftKey && !userInput.disabled) {
         event.preventDefault();
@@ -258,8 +269,7 @@ export function createMenusController(chat) {
       }
     });
     userInput?.addEventListener('input', async () => {
-      const val = userInput.value;
-      const match = val.match(/^\/(\S*)$/);
+      const match = userInput.value.match(/^\/(\S*)$/);
       if (!match) {
         hideSlashMenu();
         return;
@@ -270,9 +280,6 @@ export function createMenusController(chat) {
         slashLoaded = true;
       }
       await updateSlashMenu(match[1]);
-    });
-    document.addEventListener('click', (e) => {
-      if (slashMenuVisible && slashMenu && !slashMenu.contains(e.target) && e.target !== userInput) hideSlashMenu();
     });
   }
   return { init };

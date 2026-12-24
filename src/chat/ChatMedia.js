@@ -77,7 +77,6 @@ export function readFileAsDocumentText(file) {
     reader.readAsText(file);
   });
 }
-// prettier-ignore
 export async function prepareDroppedFile(file) {
   const validation = validateDroppedFile(file);
   if (!validation.valid) return { kind: 'invalid', error: validation.error };
@@ -99,7 +98,11 @@ export async function prepareDroppedFile(file) {
     };
   }
   const fileData = await readBlobAsBase64(file, file.name);
-  const mediaType = file.type.startsWith('video/') ? MediaType.VIDEO : file.type.startsWith('audio/') ? MediaType.AUDIO : MediaType.IMAGE;
+  const mediaType = file.type.startsWith('video/')
+    ? MediaType.VIDEO
+    : file.type.startsWith('audio/')
+      ? MediaType.AUDIO
+      : MediaType.IMAGE;
   const instruction = `Analyze this ${mediaType === MediaType.VIDEO ? 'Video' : mediaType === MediaType.AUDIO ? 'Audio' : 'Image'}.`;
   return {
     kind: 'media',

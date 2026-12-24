@@ -18,7 +18,6 @@ export function buildSmartPromptRequest(presetKey, content, metadata, presetMode
   const preset = presetModes[presetKey] || presetModes.summary;
   return buildCardPromptRequest(preset.prompt, content, metadata);
 }
-// prettier-ignore
 export async function buildSiteActions({ url, platform = null, platformInfo = null, onRun }) {
   const siteKey = extractSiteKey(url);
   const suggestions = siteKey ? await getSuggestionsForSite(siteKey) : [];
@@ -31,12 +30,24 @@ export async function buildSiteActions({ url, platform = null, platformInfo = nu
     primary,
     run: () => onRun?.(prompt),
   });
-  return [...actionCards.map((card) => action(card.title, card.prompt, true)), ...suggestions.map((entry) => action(entry.command, entry.prompt))];
+  return [
+    ...actionCards.map((card) => action(card.title, card.prompt, true)),
+    ...suggestions.map((entry) => action(entry.command, entry.prompt)),
+  ];
 }
-// prettier-ignore
 export async function executePresetAnalysis(input) {
-  const { presetKey, loadingText, successText, presetModes, chatMainArea, oneoffInstructionArea, makeApiCall, loadingManager, chatUI, showSiteSuggestions } =
-    input;
+  const {
+    presetKey,
+    loadingText,
+    successText,
+    presetModes,
+    chatMainArea,
+    oneoffInstructionArea,
+    makeApiCall,
+    loadingManager,
+    chatUI,
+    showSiteSuggestions,
+  } = input;
   try {
     loadingManager.showToast(loadingText, 'info');
     const response = await requestBackground({ action: 'getTabContent' });
@@ -49,7 +60,12 @@ export async function executePresetAnalysis(input) {
       return;
     }
     const metadata = pageMetadata(response);
-    const promptRequest = buildSmartPromptRequest(presetKey, response.content, metadata, presetModes);
+    const promptRequest = buildSmartPromptRequest(
+      presetKey,
+      response.content,
+      metadata,
+      presetModes
+    );
     chatMainArea.style.display = 'block';
     oneoffInstructionArea.style.display = 'none';
     makeApiCall(promptRequest);

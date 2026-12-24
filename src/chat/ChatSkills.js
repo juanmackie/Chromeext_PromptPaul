@@ -1,7 +1,6 @@
 /** @fileoverview Skill detection and command parsing for chat: slash commands, */
 /** @module ChatSkills */
 import { normalizeSkillName } from '../utils/skillParser.js';
-// prettier-ignore
 function levenshtein(a, b) {
   const an = a.length;
   const bn = b.length;
@@ -10,7 +9,10 @@ function levenshtein(a, b) {
   for (let j = 0; j <= an; j++) matrix[0][j] = j;
   for (let i = 1; i <= bn; i++) {
     for (let j = 1; j <= an; j++)
-      matrix[i][j] = a[j - 1] === b[i - 1] ? matrix[i - 1][j - 1] : 1 + Math.min(matrix[i - 1][j], matrix[i][j - 1], matrix[i - 1][j - 1]);
+      matrix[i][j] =
+        a[j - 1] === b[i - 1]
+          ? matrix[i - 1][j - 1]
+          : 1 + Math.min(matrix[i - 1][j], matrix[i][j - 1], matrix[i - 1][j - 1]);
   }
   return matrix[bn][an];
 }
@@ -72,10 +74,12 @@ const trimSkillBody = (body) =>
     .replace(/^[,:;-]+\s*/, '')
     .replace(/^(?:and|to|for|on|then|in)\b[\s,:;-]*/i, '')
     .trim();
-// prettier-ignore
 export function detectSkillIntent(message, availableSkills) {
   if (!availableSkills || availableSkills.length === 0) return null;
-  const skillPatterns = [/(?:use|apply|with|invoke|using|applying)\s+\/?(\w[\w-]*)\s+skill/i, /(?:use|apply|with|invoke|using|applying)\s+\/(\w[\w-]*)/i];
+  const skillPatterns = [
+    /(?:use|apply|with|invoke|using|applying)\s+\/?(\w[\w-]*)\s+skill/i,
+    /(?:use|apply|with|invoke|using|applying)\s+\/(\w[\w-]*)/i,
+  ];
   for (const pattern of skillPatterns) {
     const match = message.match(pattern);
     if (!match) continue;
@@ -86,19 +90,29 @@ export function detectSkillIntent(message, availableSkills) {
         body: trimSkillBody(message.slice((match.index || 0) + match[0].length)),
       };
   }
-  const loose = message.match(/(?:use|apply|with|invoke)\s+(?:the\s+)?(\w[\w-]*)\s+(?:to|for|on|and|then|in)\s+(.*)$/i);
+  const loose = message.match(
+    /(?:use|apply|with|invoke)\s+(?:the\s+)?(\w[\w-]*)\s+(?:to|for|on|and|then|in)\s+(.*)$/i
+  );
   if (loose) {
     const q = normalizeSkillName(loose[1].toLowerCase());
     const qFlat = q.replace(/-/g, '');
-    const matches = availableSkills.filter((s) => normalizeSkillName(s.name) === q || normalizeSkillName(s.name).replace(/-/g, '') === qFlat);
-    if (matches.length === 1) return { skillName: matches[0].name, body: trimSkillBody(loose[2] || '') };
+    const matches = availableSkills.filter(
+      (s) =>
+        normalizeSkillName(s.name) === q || normalizeSkillName(s.name).replace(/-/g, '') === qFlat
+    );
+    if (matches.length === 1)
+      return { skillName: matches[0].name, body: trimSkillBody(loose[2] || '') };
   }
   return null;
 }
-// prettier-ignore
 export function buildSlashCandidates(availableSkills, slashCommands) {
-  const candidates = [{ name: 'skills', label: '/skills', description: 'List available skills', kind: 'builtin' }];
-  const cmds = slashCommands && slashCommands.length > 0 ? slashCommands : (availableSkills || []).filter((s) => s.userInvocable !== false);
+  const candidates = [
+    { name: 'skills', label: '/skills', description: 'List available skills', kind: 'builtin' },
+  ];
+  const cmds =
+    slashCommands && slashCommands.length > 0
+      ? slashCommands
+      : (availableSkills || []).filter((s) => s.userInvocable !== false);
   for (const cmd of cmds) {
     if (cmd.name === 'skills') continue;
     candidates.push({
@@ -122,14 +136,15 @@ export function filterSlashCandidates(query, candidates) {
   }
   return [...prefixMatches, ...substringMatches];
 }
-// prettier-ignore
 export function formatSkillsList(availableSkills, slashCommands = []) {
   const eligibleSkills = availableSkills.filter((s) => !s.disableModelInvocation);
   if (eligibleSkills.length === 0) return 'No skills installed.';
   const list = eligibleSkills.map((s) => `- **${s.name}**: ${s.description}`).join('\n');
   let cmdList = '';
   if (slashCommands.length > 0) {
-    cmdList = '\n\n**Commands:**\n' + slashCommands.map((c) => `- \`/${c.name}\`: ${c.description}`).join('\n');
+    cmdList =
+      '\n\n**Commands:**\n' +
+      slashCommands.map((c) => `- \`/${c.name}\`: ${c.description}`).join('\n');
     cmdList += '\n- `/skill <name> [input]`: invoke any skill by name';
   }
   return `📚 Available skills:\n${list}${cmdList}`;

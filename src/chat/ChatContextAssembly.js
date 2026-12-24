@@ -31,9 +31,10 @@ const SOURCE_PRIORITY = Object.freeze({
   media: 1,
   previous_response: 0,
 });
-// prettier-ignore
 const STOP_WORDS = new Set(
-  ('the and for with that this from into about please using your what when where ' + 'which have will only make find show').split(' ')
+  'the and for with that this from into about please using your what when where which have will only make find show'.split(
+    ' '
+  )
 );
 const priorityOf = (kind) => SOURCE_PRIORITY[kind] ?? 1;
 function hashText(value) {
@@ -76,19 +77,21 @@ export function sanitizeContextMetadata(metadata) {
   if (url) out.url = url;
   return Object.keys(out).length > 0 ? out : null;
 }
-// prettier-ignore
 export function contextSourceKey(context = {}) {
   const type = String(context.type || context.sourceKind || 'context').slice(0, 32);
   const metadata = context.metadata && typeof context.metadata === 'object' ? context.metadata : {};
   const url = sanitizeContextUrl(metadata.url);
-  if ((type === 'page_content' || type === 'selected_text') && url) return `${type}:${hashText(url)}`;
-  if (type === 'document') return `document:${hashText(`${metadata.name || ''}|${String(context.text || '').length}`)}`;
+  if ((type === 'page_content' || type === 'selected_text') && url)
+    return `${type}:${hashText(url)}`;
+  if (type === 'document')
+    return `document:${hashText(`${metadata.name || ''}|${String(context.text || '').length}`)}`;
   return `${type}:${hashText(String(context.text || '').slice(0, 2048))}`;
 }
-// prettier-ignore
 const defaultLabel = (type, metadata, explicitLabel) =>
-  cleanText(explicitLabel, MAX_LABEL_CHARS) || cleanText(metadata?.title || metadata?.name, MAX_LABEL_CHARS) || CONTEXT_LABELS[type] || 'Context';
-// prettier-ignore
+  cleanText(explicitLabel, MAX_LABEL_CHARS) ||
+  cleanText(metadata?.title || metadata?.name, MAX_LABEL_CHARS) ||
+  CONTEXT_LABELS[type] ||
+  'Context';
 function normalizeEntry(raw, options = {}) {
   if (!raw || typeof raw !== 'object') return null;
   const type = Object.keys(CONTEXT_LABELS).includes(raw.type) ? raw.type : 'page_content';
@@ -104,7 +107,9 @@ function normalizeEntry(raw, options = {}) {
     metadata,
     truncated: raw.truncated === true || options.truncated === true,
     omitted: raw.omitted === true,
-    originalTokens: Number.isFinite(original) ? Math.max(0, Math.floor(original)) : estimateTextTokens(text),
+    originalTokens: Number.isFinite(original)
+      ? Math.max(0, Math.floor(original))
+      : estimateTextTokens(text),
     includedTokens: null,
     sourceKey: cleanText(raw.sourceKey, 120) || contextSourceKey({ type, text, metadata }),
   };
@@ -129,12 +134,14 @@ function relevanceFor(entry, terms) {
 }
 const weightFor = (entry, relevance) => Math.max(1, 1 + priorityOf(entry.sourceKind) + relevance);
 const listLabels = (entries, describe) => entries.slice(0, 6).map(describe).join(', ');
-// prettier-ignore
 function formatStatus(entries) {
   const omitted = entries.filter((entry) => entry.omitted);
   const truncated = entries.filter((entry) => entry.truncated && !entry.omitted);
   const parts = [];
-  if (omitted.length > 0) parts.push(`Omitted for budget: ${listLabels(omitted, (entry) => `${entry.label} (${entry.sourceKind})`)}.`);
+  if (omitted.length > 0)
+    parts.push(
+      `Omitted for budget: ${listLabels(omitted, (entry) => `${entry.label} (${entry.sourceKind})`)}.`
+    );
   if (truncated.length > 0)
     parts.push(
       `Truncated to fit the budget: ${listLabels(truncated, (entry) => `${entry.label} (${entry.includedTokens}/${entry.originalTokens} est. tokens)`)}.`
@@ -152,13 +159,22 @@ export function buildContextSources(entries) {
     omitted: entry.omitted === true,
   }));
 }
-// prettier-ignore
-export function allocateContextMaterial({ entries = [], instruction = '', hasMedia = false, modelId = null, totalTokens = null } = {}) {
-  const normalized = (Array.isArray(entries) ? entries : []).map((entry) => normalizeEntry(entry)).filter((entry) => entry && entry.text.trim().length > 0);
-  if (normalized.length === 0) return { entries: [], status: '', omittedCount: 0, truncatedCount: 0, totalTokens: 0 };
+export function allocateContextMaterial({
+  entries = [],
+  instruction = '',
+  hasMedia = false,
+  modelId = null,
+  totalTokens = null,
+} = {}) {
+  const normalized = (Array.isArray(entries) ? entries : [])
+    .map((entry) => normalizeEntry(entry))
+    .filter((entry) => entry && entry.text.trim().length > 0);
+  if (normalized.length === 0)
+    return { entries: [], status: '', omittedCount: 0, truncatedCount: 0, totalTokens: 0 };
   const terms = extractTerms(instruction);
   normalized.forEach((entry, index) => {
-    if (!Number.isFinite(entry.originalTokens) || entry.originalTokens <= 0) entry.originalTokens = estimateTextTokens(entry.text);
+    if (!Number.isFinite(entry.originalTokens) || entry.originalTokens <= 0)
+      entry.originalTokens = estimateTextTokens(entry.text);
     entry.relevance = relevanceFor(entry, terms);
     entry.order = index;
   });
@@ -168,10 +184,10 @@ export function allocateContextMaterial({ entries = [], instruction = '', hasMed
       priorityOf(right.sourceKind) - priorityOf(left.sourceKind) ||
       left.order - right.order
   );
-  const explicit = Number(totalTokens);
+  const explicitBudget = Math.floor(Number(totalTokens));
   const available =
-    Number.isFinite(explicit) && explicit > 0
-      ? Math.floor(explicit)
+    Number.isFinite(explicitBudget) && explicitBudget > 0
+      ? explicitBudget
       : resolveDomContextBudget({
           modelId,
           userMessage: instruction,
@@ -192,7 +208,10 @@ export function allocateContextMaterial({ entries = [], instruction = '', hasMed
       const current = allocations.get(entry) || 0;
       const need = entry.originalTokens - current;
       if (need <= 0) continue;
-      const share = remaining <= unresolved.length ? 1 : Math.max(1, Math.floor((remaining * weight) / Math.max(1, weightSum)));
+      const share =
+        remaining <= unresolved.length
+          ? 1
+          : Math.max(1, Math.floor((remaining * weight) / Math.max(1, weightSum)));
       const add = Math.min(need, share, remaining - distributed);
       if (add <= 0) continue;
       allocations.set(entry, current + add);
@@ -207,10 +226,16 @@ export function allocateContextMaterial({ entries = [], instruction = '', hasMed
     const allocatedTokens = allocations.get(entry) || 0;
     const trimmed = entry.text.trim();
     const exceedsCharLimit = trimmed.length > MAX_PROMPT_CONTEXT_CHARS;
-    const fitted = fitTextToTokenBudget(trimmed.slice(0, MAX_PROMPT_CONTEXT_CHARS), allocatedTokens);
-    const omitted = entry.text.trim().length > 0 && fitted.includedTokens === 0 && entry.originalTokens > 0;
-    const rawExceedsAllocation = !omitted && estimateTextTokens(entry.text) > Math.max(0, allocatedTokens);
-    const truncated = Boolean(fitted.truncated || entry.truncated || rawExceedsAllocation || exceedsCharLimit) && !omitted;
+    const fitted = fitTextToTokenBudget(
+      trimmed.slice(0, MAX_PROMPT_CONTEXT_CHARS),
+      allocatedTokens
+    );
+    const omitted = trimmed.length > 0 && fitted.includedTokens === 0 && entry.originalTokens > 0;
+    const rawExceedsAllocation =
+      !omitted && estimateTextTokens(entry.text) > Math.max(0, allocatedTokens);
+    const truncated =
+      Boolean(fitted.truncated || entry.truncated || rawExceedsAllocation || exceedsCharLimit) &&
+      !omitted;
     return {
       ...entry,
       text: fitted.text,
@@ -242,21 +267,35 @@ function requestBaseContexts(promptRequest) {
     return [promptRequest.context];
   return [];
 }
-// prettier-ignore
 function baseSourceKind(context) {
   if (!context || typeof context !== 'object') return 'context';
-  return Object.prototype.hasOwnProperty.call(CONTEXT_LABELS, context.type) ? context.type : 'context';
+  return Object.prototype.hasOwnProperty.call(CONTEXT_LABELS, context.type)
+    ? context.type
+    : 'context';
 }
-// prettier-ignore
-export function buildEffectivePromptRequest({ promptRequest, activeContexts = [], pinnedContexts = [], hasMedia = false, modelId = null, totalTokens = null }) {
-  const request = typeof promptRequest === 'string' ? { instruction: promptRequest } : { ...(promptRequest || {}) };
-  if (typeof request.instruction !== 'string') request.instruction = String(request.instruction || '');
+export function buildEffectivePromptRequest({
+  promptRequest,
+  activeContexts = [],
+  pinnedContexts = [],
+  hasMedia = false,
+  modelId = null,
+  totalTokens = null,
+}) {
+  const request =
+    typeof promptRequest === 'string'
+      ? { instruction: promptRequest }
+      : { ...(promptRequest || {}) };
+  if (typeof request.instruction !== 'string')
+    request.instruction = String(request.instruction || '');
+  const unchanged = () => (typeof promptRequest === 'string' ? promptRequest : { ...request });
   const instruction = request.instruction;
   const normalizedBase = requestBaseContexts(promptRequest)
     .map((context) => normalizeEntry(context, { sourceKind: baseSourceKind(context) }))
     .filter(Boolean);
   const markerContexts = normalizedBase.filter((entry) => MARKER_TYPES.has(entry.type));
-  const materialBase = normalizedBase.filter((entry) => !MARKER_TYPES.has(entry.type) && entry.text.trim().length > 0);
+  const materialBase = normalizedBase.filter(
+    (entry) => !MARKER_TYPES.has(entry.type) && entry.text.trim().length > 0
+  );
   const seenKeys = new Set(materialBase.map((entry) => entry.sourceKey));
   const material = [...materialBase];
   const addMaterial = (candidate, sourceKind) => {
@@ -265,36 +304,33 @@ export function buildEffectivePromptRequest({ promptRequest, activeContexts = []
     if (seenKeys.has(entry.sourceKey)) {
       const existing = material.find((item) => item.sourceKey === entry.sourceKey);
       if (existing && entry.truncated) existing.truncated = true;
-      if (existing && entry.originalTokens > existing.originalTokens) existing.originalTokens = entry.originalTokens;
+      if (existing && entry.originalTokens > existing.originalTokens)
+        existing.originalTokens = entry.originalTokens;
       return;
     }
     seenKeys.add(entry.sourceKey);
     material.push(entry);
   };
-  for (const active of Array.isArray(activeContexts) ? activeContexts : []) addMaterial(active, active?.sourceKind || active?.type || 'context');
-  for (const pin of Array.isArray(pinnedContexts) ? pinnedContexts : [])
-    addMaterial(
-      {
-        ...pin,
-        type: pin?.type,
-        text: pin?.text,
-        metadata: pin?.metadata,
-        truncated: pin?.truncated,
-      },
-      'pinned'
-    );
-  const unusableBase = normalizedBase.filter((entry) => !MARKER_TYPES.has(entry.type) && entry.text.length > 0 && !entry.text.trim());
+  for (const active of Array.isArray(activeContexts) ? activeContexts : [])
+    addMaterial(active, active?.sourceKind || active?.type || 'context');
+  for (const pin of Array.isArray(pinnedContexts) ? pinnedContexts : []) addMaterial(pin, 'pinned');
+  const unusableBase = normalizedBase.filter(
+    (entry) => !MARKER_TYPES.has(entry.type) && entry.text.length > 0 && !entry.text.trim()
+  );
   if (material.length === 0) {
-    if (unusableBase.length === 0) return typeof promptRequest === 'string' ? promptRequest : { ...request };
-    const omittedStatus = `Omitted for budget: ${listLabels(unusableBase, (entry) => `${entry.label} (${entry.sourceKind})`)}.`.slice(
-      0,
-      MAX_CONTEXT_STATUS_CHARS
-    );
+    if (unusableBase.length === 0) return unchanged();
+    const omittedStatus =
+      `Omitted for budget: ${listLabels(unusableBase, (entry) => `${entry.label} (${entry.sourceKind})`)}.`.slice(
+        0,
+        MAX_CONTEXT_STATUS_CHARS
+      );
     const effective = {
       ...request,
       contexts: markerContexts.map((entry) => ({ type: entry.type })),
       contextStatus: omittedStatus,
-      contextSources: buildContextSources(unusableBase.map((entry) => ({ ...entry, includedTokens: 0, omitted: true }))),
+      contextSources: buildContextSources(
+        unusableBase.map((entry) => ({ ...entry, includedTokens: 0, omitted: true }))
+      ),
     };
     delete effective.context;
     if (effective.contexts.length === 0) delete effective.contexts;
@@ -307,13 +343,21 @@ export function buildEffectivePromptRequest({ promptRequest, activeContexts = []
     modelId,
     totalTokens,
   });
-  const extraSources = material.length > materialBase.length || normalizedBase.length > 1 || material.some((entry) => entry.sourceKind === 'pinned');
+  const extraSources =
+    material.length > materialBase.length ||
+    normalizedBase.length > 1 ||
+    material.some((entry) => entry.sourceKind === 'pinned');
   const hasStatus = Boolean(allocation.status);
   const single = allocation.entries.length === 1 ? allocation.entries[0] : null;
-  const rawFitsAllocation = Boolean(single) && single.rawExceedsAllocation !== true;
+  const singleFits =
+    Boolean(single) && !single.truncated && !single.omitted && single.rawExceedsAllocation !== true;
   const stayedSingle =
-    !extraSources && !hasStatus && materialBase.length === 1 && allocation.entries.length === 1 && !single.truncated && !single.omitted && rawFitsAllocation;
-  if (stayedSingle) return typeof promptRequest === 'string' ? promptRequest : { ...request };
+    !extraSources &&
+    !hasStatus &&
+    materialBase.length === 1 &&
+    allocation.entries.length === 1 &&
+    singleFits;
+  if (stayedSingle) return unchanged();
   const allocatedContexts = allocation.entries.map((entry) => ({
     type: entry.type,
     text: entry.text,
@@ -323,13 +367,11 @@ export function buildEffectivePromptRequest({ promptRequest, activeContexts = []
   }));
   const contexts = [...markerContexts.map((entry) => ({ type: entry.type })), ...allocatedContexts];
   const primary = allocatedContexts.find((context) => !context.omitted);
-  const effective = {
+  return {
     ...request,
     contexts,
-    ...(primary ? { context: primary } : {}),
     ...(hasStatus ? { contextStatus: allocation.status } : {}),
     contextSources: buildContextSources(allocation.entries),
+    ...(primary ? { context: primary } : {}),
   };
-  if (!primary) delete effective.context;
-  return effective;
 }

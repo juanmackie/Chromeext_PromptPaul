@@ -1,6 +1,6 @@
 /** @fileoverview Hermes approval card rendering for the side panel. */
 /** @module ChatHermes */
-import { el } from './ChatDom.js';
+import { actionBtn, btn, el, pEl, panelEl, spanEl, strongEl } from './ChatDom.js';
 const DECISION_LABELS = {
   once: 'Allowed once',
   session: 'Allowed for this session',
@@ -17,25 +17,21 @@ const CHOICE_BUTTONS = [
   ['always', 'Always allow', 'btn btn-outline-warning btn-sm'],
   ['deny', 'Deny', 'btn btn-outline-secondary btn-sm'],
 ];
-// prettier-ignore
 function findHermesApproval(chatArea, approvalId) {
   if (!chatArea || !approvalId) return null;
-  return Array.from(chatArea.querySelectorAll('[data-hermes-approval]')).find((entry) => entry.dataset.hermesApproval === approvalId);
+  return Array.from(chatArea.querySelectorAll('[data-hermes-approval]')).find(
+    (entry) => entry.dataset.hermesApproval === approvalId
+  );
 }
 function settleCard(card, state) {
   if (!card) return null;
   card.dataset.decision = state;
   card.dataset.state = 'settled';
   card.setAttribute('aria-label', `Hermes approval: ${DECISION_LABELS[state] || state}`);
-  card.querySelectorAll('button').forEach((button) => {
-    button.disabled = true;
-  });
+  card.querySelectorAll('button').forEach((button) => (button.disabled = true));
   let status = card.querySelector('[data-hermes-approval-status]');
   if (!status) {
-    status = el('span', {
-      dataset: { hermesApprovalStatus: 'true' },
-      className: 'text-muted',
-    });
+    status = spanEl('', 'text-muted', { dataset: { hermesApprovalStatus: 'true' } });
     card.appendChild(status);
   }
   status.textContent = DECISION_LABELS[state] || 'Hermes approval settled.';
@@ -55,7 +51,6 @@ export function settleHermesApprovals(chatArea, state) {
   });
   return count;
 }
-// prettier-ignore
 export function renderHermesApproval(chatArea, event, onDecision, onStop) {
   if (!chatArea || !event?.approvalId) return null;
   const existing = findHermesApproval(chatArea, event.approvalId);
@@ -63,49 +58,32 @@ export function renderHermesApproval(chatArea, event, onDecision, onStop) {
   const buttons = [];
   const disableChoices = () => buttons.forEach((entry) => (entry.disabled = true));
   const controls = el('div', { className: 'page-action-confirmation-controls' });
-  const choices = CHOICE_BUTTONS.filter(([choice]) => !Array.isArray(event.choices) || event.choices.length === 0 || event.choices.includes(choice));
+  const choices = CHOICE_BUTTONS.filter(
+    ([choice]) =>
+      !Array.isArray(event.choices) || event.choices.length === 0 || event.choices.includes(choice)
+  );
   for (const [choice, label, className] of choices) {
-    const button = el('button', {
-      type: 'button',
-      className,
-      text: label,
-      on: {
-        click: () => {
-          disableChoices();
-          card.dataset.decision = choice;
-          onDecision?.(choice);
-        },
-      },
+    const button = btn(label, className, () => {
+      disableChoices();
+      card.dataset.decision = choice;
+      onDecision?.(choice);
     });
     buttons.push(button);
     controls.appendChild(button);
   }
-  const stopButton = el('button', {
-    type: 'button',
-    className: 'btn btn-outline-danger btn-sm',
-    text: 'Stop',
-    on: {
-      click: () => {
-        disableChoices();
-        stopButton.disabled = true;
-        card.dataset.decision = 'stopped';
-        onStop?.();
-      },
-    },
+  const stopButton = actionBtn('Stop', 'bs-outline-danger', () => {
+    disableChoices();
+    stopButton.disabled = true;
+    card.dataset.decision = 'stopped';
+    onStop?.();
   });
   controls.appendChild(stopButton);
-  const card = el(
-    'div',
-    {
-      className: 'message system-message page-action-confirmation',
-      dataset: { hermesApproval: event.approvalId },
-      role: 'alertdialog',
-      'aria-live': 'assertive',
-    },
-    el('strong', { text: 'Hermes approval needed' }),
-    el('p', {
-      text: String(event.summary || 'Hermes wants to run an approved operation.').slice(0, 800),
-    }),
+  const card = panelEl(
+    'message system-message page-action-confirmation',
+    { hermesApproval: event.approvalId },
+    { role: 'alertdialog', 'aria-live': 'assertive' },
+    strongEl('Hermes approval needed'),
+    pEl(String(event.summary || 'Hermes wants to run an approved operation.').slice(0, 800)),
     controls
   );
   chatArea.appendChild(card);

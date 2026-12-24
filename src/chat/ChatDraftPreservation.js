@@ -4,8 +4,12 @@ export function shouldClearSubmittedInput(currentValue, submittedValue) {
   const submitted = typeof submittedValue === 'string' ? submittedValue : '';
   return Boolean(submitted.trim()) && String(currentValue || '') === submitted;
 }
-// prettier-ignore
-export function planDraftRestoration({ draft = null, currentInputValue = '', currentMedia = null, currentDocument = null } = {}) {
+export function planDraftRestoration({
+  draft = null,
+  currentInputValue = '',
+  currentMedia = null,
+  currentDocument = null,
+} = {}) {
   const text = typeof draft?.text === 'string' ? draft.text : '';
   return {
     restoreInput: Boolean(text.trim()) && String(currentInputValue || '').trim() === '',

@@ -1,14 +1,18 @@
 /** @fileoverview Copy-to-clipboard and rendered-markdown post-processing helpers */
 /** @module ChatClipboard */
 import { loadingManager } from '../../loadingManager.js';
-import { el } from './ChatDom.js';
+import { divEl, el, spanEl } from './ChatDom.js';
 function replaceWithClone(node) {
   const clone = node.cloneNode(true);
   if (node.parentNode) node.parentNode.replaceChild(clone, node);
   return clone;
 }
-// prettier-ignore
-export function attachCopyListeners(rawMessage, contentElement, copyIconElement, copyFormattedIconElement) {
+export function attachCopyListeners(
+  rawMessage,
+  contentElement,
+  copyIconElement,
+  copyFormattedIconElement
+) {
   const rawIcon = replaceWithClone(copyIconElement);
   const formattedIcon = replaceWithClone(copyFormattedIconElement);
   const flash = (button, message, stateClass) => {
@@ -71,10 +75,10 @@ export function postProcessRenderedContent(container) {
     }
     const pre = codeBlock.parentElement;
     if (pre.parentElement.classList.contains('code-block-wrapper')) return;
-    const wrapper = el('div', { className: 'code-block-wrapper' });
+    const wrapper = divEl('code-block-wrapper');
     pre.parentNode.insertBefore(wrapper, pre);
     wrapper.appendChild(pre);
-    const label = el('span', { className: 'copy-code-label', text: 'Copy' });
+    const label = spanEl('Copy', 'copy-code-label');
     const copyBtn = el('button', { className: 'copy-code-btn' }, label);
     copyBtn.addEventListener('click', async (e) => {
       e.stopPropagation();

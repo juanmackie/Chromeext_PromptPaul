@@ -40,8 +40,11 @@ export function containsWorkflowSecret(text) {
   const value = String(text || '');
   return SECRET_PATTERNS.some((pattern) => pattern.test(value));
 }
-// prettier-ignore
-export const redactWorkflowSensitiveText = (text) => REDACTIONS.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), String(text || ''));
+export const redactWorkflowSensitiveText = (text) =>
+  REDACTIONS.reduce(
+    (out, [pattern, replacement]) => out.replace(pattern, replacement),
+    String(text || '')
+  );
 export function suggestWorkflowSkillName(instruction) {
   const slug = String(instruction || '')
     .toLowerCase()
@@ -85,10 +88,12 @@ export function buildWorkflowSkillDraft({ instruction, toolsUsed = [], name, des
     tools,
   };
 }
-// prettier-ignore
 export function formatPermissionPreview({ toolsUsed, procedure } = {}) {
   const tools = normalizeWorkflowTools(toolsUsed);
-  const toolsLine = tools.length > 0 ? `Tools this workflow used: ${tools.join(', ')}.` : 'This workflow used no page, search, or code tools.';
+  const toolsLine =
+    tools.length > 0
+      ? `Tools this workflow used: ${tools.join(', ')}.`
+      : 'This workflow used no page, search, or code tools.';
   const steps = procedure?.steps?.length || 0;
   const procedureLine = procedure
     ? `The verified fast path repeats ${steps} semantic step${steps === 1 ? '' : 's'} on ${procedure.origin}; it stores no page text or input values, and every step keeps its own policy checks.`
@@ -107,7 +112,9 @@ export function readWorkflowProcedure(instructions) {
   return parsed?.ok ? parsed.procedure : null;
 }
 export const summarizeWorkflowProcedure = (procedure) => buildReplayPreview(procedure);
-// prettier-ignore
+export const formatStepCount = (count) => `${count} step${count === 1 ? '' : 's'}`;
+export const formatProcedureStep = (step) =>
+  `${step.tool} - ${step.label} (${step.riskClass} risk)${step.valueSlot ? ` - uses "${step.valueSlot.label}"` : ''}`;
 export function validateWorkflowSkillDraft(draft) {
   const name = String(draft?.name || '').trim();
   const description = String(draft?.description || '').trim();
@@ -116,11 +123,13 @@ export function validateWorkflowSkillDraft(draft) {
   if (!name) return { valid: false, error: 'A skill name is required.' };
   if (!description) return { valid: false, error: 'A description is required.' };
   if (!instructions) return { valid: false, error: 'Instructions are required.' };
-  if (instructions.length > MAX_WORKFLOW_INSTRUCTION_CHARS) return { valid: false, error: 'Instructions are too long.' };
+  if (instructions.length > MAX_WORKFLOW_INSTRUCTION_CHARS)
+    return { valid: false, error: 'Instructions are too long.' };
   if (containsWorkflowSecret(`${name}\n${description}\n${instructions}`))
     return {
       valid: false,
-      error: 'Remove the credential or secret from the name, description, or instruction before saving.',
+      error:
+        'Remove the credential or secret from the name, description, or instruction before saving.',
     };
   return validateMetadata({
     name,

@@ -5,9 +5,9 @@ import { RUN_STATES } from '../utils/runState.js';
 import { composeUserPrompt, getPromptInstruction } from '../prompts.js';
 import { loadMemoryContextEntry } from '../memory/index.js';
 import {
+  abortRun,
   executeRun,
   getApiConfigCached,
-  getRunAuth,
   getTools,
   prepareRunMessages,
   selectOptimalProfile,
@@ -22,15 +22,62 @@ import { chatComposer } from './ChatComposer.js';
 import { summarizeWorkflowProcedure } from './ChatWorkflowSkills.js';
 import { openProcedurePreview } from './ChatProcedurePreview.js';
 import { getChatSkills } from './ChatLazy.js';
-import { formatUserMessageForDisplay, queryBackground, showChatArea } from './ChatDom.js';
-// prettier-ignore
+import {
+  chromeStorageGet,
+  formatUserMessageForDisplay,
+  queryBackground,
+  showChatArea,
+} from './ChatDom.js';
+async function sourceTabWarning(tabId) {
+  if (!Number.isInteger(tabId) || tabId <= 0)
+    return 'The original answer source is unavailable. Attach its context again.';
+  try {
+    await chrome.tabs.get(tabId);
+    return '';
+  } catch (_) {
+    return 'The original source tab is no longer available. Attach its context again to continue.';
+  }
+}
+async function resolveSkillInput(message) {
+  const skillsResp = await queryBackground({ action: 'getSkills' }, { skills: [] });
+  const availableSkills = skillsResp?.skills || [];
+  const skillsModule = await getChatSkills();
+  const cmd = skillsModule.parseCommand(message, availableSkills);
+  if (cmd.type === 'skills')
+    return {
+      type: 'skills',
+      skillsModule,
+      availableSkills,
+      slashCommands: skillsResp.slashCommands || [],
+      skillName: null,
+      body: message,
+    };
+  if (cmd.type === 'skill')
+    return { type: 'skill', skillName: cmd.skillName, body: cmd.body || message };
+  const detected = skillsModule.detectSkillIntent(message, availableSkills);
+  if (detected)
+    return { type: 'detected', skillName: detected.skillName, body: detected.body || message };
+  return { type: 'none', skillName: null, body: message };
+}
 export function createMessagingController(chat) {
   const { refs, state, streamState, chatUI } = chat;
   let submissionInFlight = false;
   const buildMediaPromptRequest = (instruction, document) =>
-    document ? chatComposer.buildDocumentPromptRequest(instruction, document) : { instruction, context: { type: 'media' } };
+    document
+      ? chatComposer.buildDocumentPromptRequest(instruction, document)
+      : { instruction, context: { type: 'media' } };
   async function runOrchestratedCall(input) {
-    const { mediaMode, promptRequest, mediaData: mediaArg, tool_choice, requestedSkill, sourceTabIdOverride, submittedDraft, procedureValues, errand } = input;
+    const {
+      mediaMode,
+      promptRequest,
+      mediaData: mediaArg,
+      tool_choice,
+      requestedSkill,
+      sourceTabIdOverride,
+      submittedDraft,
+      procedureValues,
+      errand,
+    } = input;
     const outcome = await chat.runWithResponseGuard(async () => {
       const draft =
         submittedDraft ||
@@ -39,7 +86,6 @@ export function createMessagingController(chat) {
           document: chat.composer?.getPendingDocument?.() || null,
         });
       let acceptedRunId = null,
-        ownerToken = '',
         addedUserDiv = null,
         addedUserHistory = null,
         addedBubble = null,
@@ -47,14 +93,9 @@ export function createMessagingController(chat) {
       try {
         if (chat.composer?.getActCorrection?.()) chat.composer.clearActCorrection();
         if (!mediaMode && sourceTabIdOverride !== undefined) {
-          if (!Number.isInteger(sourceTabIdOverride) || sourceTabIdOverride <= 0) {
-            loadingManager.showToast('The original answer source is unavailable. Attach its context again.', 'warning');
-            return false;
-          }
-          try {
-            await chrome.tabs.get(sourceTabIdOverride);
-          } catch (_) {
-            loadingManager.showToast('The original source tab is no longer available. Attach its context again to continue.', 'warning');
+          const warning = await sourceTabWarning(sourceTabIdOverride);
+          if (warning) {
+            loadingManager.showToast(warning, 'warning');
             return false;
           }
         }
@@ -63,26 +104,38 @@ export function createMessagingController(chat) {
         const mediaData = mediaMode ? mediaArg : streamState.getMediaData();
         let effectiveConfig = config;
         let routingNote = '';
-        if (!mediaMode && mediaData && (mediaData.type === 'image' || mediaData.type === 'video')) {
+        if (!mediaMode && mediaData && ['image', 'video'].includes(mediaData.type)) {
           try {
-            const { profiles } = await new Promise((resolve) => {
-              chrome.storage.local.get(['profiles', 'lastSelectedProfileId'], resolve);
-            });
-            const routing = await selectOptimalProfile(profiles || [], config.id || 'default', mediaData);
+            const { profiles } = await chromeStorageGet('local', [
+              'profiles',
+              'lastSelectedProfileId',
+            ]);
+            const routing = await selectOptimalProfile(
+              profiles || [],
+              config.id || 'default',
+              mediaData
+            );
             if (routing.rerouted && routing.config) {
               effectiveConfig = routing.config;
               setEffectiveProfile(routing.config);
               console.log(`[Chat] Rerouted to vision-capable model: ${routing.config.modelName}`);
               routingNote = `Auto-switched to **${routing.config.modelName}** for image analysis.`;
             }
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         }
-        const effectiveToolChoice = tool_choice === undefined || tool_choice === null || tool_choice === '' ? 'auto' : tool_choice;
+        const effectiveToolChoice =
+          tool_choice === undefined || tool_choice === null || tool_choice === ''
+            ? 'auto'
+            : tool_choice;
         const webSearchEnabled = await isWebSearchEnabled();
         const pageActionsEnabled = await isPageActionsEnabled();
         const procedureRequested = !mediaMode && procedureValues != null;
         const errandRequested = !mediaMode && errand === true;
-        const effectivePageActions = mediaMode ? pageActionsEnabled : pageActionsEnabled || procedureRequested || errandRequested;
+        const effectivePageActions = mediaMode
+          ? pageActionsEnabled
+          : pageActionsEnabled || procedureRequested || errandRequested;
         const memoryContext = await loadMemoryContextEntry({
           instruction: getPromptInstruction(promptRequest),
         });
@@ -112,34 +165,36 @@ export function createMessagingController(chat) {
           pageActionsMultiTab: effectivePageActions,
           ...(mediaMode ? { mediaData } : {}),
           ...(errandRequested ? { errand: true } : {}),
-          ...(procedureRequested ? { actProcedure: true, actProcedureValues: procedureValues } : {}),
+          ...(procedureRequested
+            ? { actProcedure: true, actProcedureValues: procedureValues }
+            : {}),
           requestedSkill,
           userInstruction: getPromptInstruction(effectiveRequest),
           conversationId: streamState.getConversationId(),
-          sourceTabId: mediaMode || sourceTabIdOverride === undefined ? chat.getRunSourceTabId() : sourceTabIdOverride,
+          sourceTabId:
+            mediaMode || sourceTabIdOverride === undefined
+              ? chat.getRunSourceTabId()
+              : sourceTabIdOverride,
         };
-        let userHistoryMessage = null;
-        if (userMessage) {
-          if (mediaData && mediaData.type === 'image')
-            userHistoryMessage = {
-              role: 'user',
-              content: [
-                { type: 'text', text: userMessage },
-                {
-                  type: 'image_url',
-                  image_url: { url: `data:${mediaData.mimeType};base64,${mediaData.base64}` },
-                },
-              ],
-            };
-          else
-            userHistoryMessage = {
-              role: 'user',
-              content: mediaMode ? [{ type: 'text', text: userMessage }] : userMessage,
-            };
-        }
+        const userHistoryMessage = userMessage
+          ? mediaData?.type === 'image'
+            ? {
+                role: 'user',
+                content: [
+                  { type: 'text', text: userMessage },
+                  {
+                    type: 'image_url',
+                    image_url: { url: `data:${mediaData.mimeType};base64,${mediaData.base64}` },
+                  },
+                ],
+              }
+            : {
+                role: 'user',
+                content: mediaMode ? [{ type: 'text', text: userMessage }] : userMessage,
+              }
+          : null;
         const runId = await startRun(runConfig);
         acceptedRunId = runId;
-        ownerToken = getRunAuth(runId).ownerToken;
         if (routingNote) chatUI.addMessage('System', routingNote);
         if (userMessage) {
           addedUserDiv = chatUI.addMessage(
@@ -162,7 +217,10 @@ export function createMessagingController(chat) {
         streamState.setSourceTabId(runConfig.sourceTabId);
         if (effectivePageActions) setPageActionsRunActive(true);
         chat.commitSubmittedDraft(runId, draft);
-        await executeRun(runId, prepareRunMessages(runConfig, streamState.getConversationHistory()));
+        await executeRun(
+          runId,
+          prepareRunMessages(runConfig, streamState.getConversationHistory())
+        );
         return true;
       } catch (error) {
         if (acceptedRunId) {
@@ -172,29 +230,14 @@ export function createMessagingController(chat) {
             const history = streamState.getConversationHistory();
             if (history[history.length - 1] === addedUserHistory) history.pop();
           }
-          streamState.clearStreamingElements();
-          streamState.clearStreamedText();
-          streamState.setActiveToolCall(null);
-          streamState.setRunId(null);
-          streamState.setSourceTabId(null);
+          streamState.resetRun();
           if (runUiStarted) setPageActionsRunActive(false);
-          if (ownerToken) {
-            if (mediaMode) void chrome.runtime.sendMessage({ action: 'abortRun', runId: acceptedRunId, ownerToken }).catch(() => {});
-            else {
-              try {
-                void Promise.resolve(
-                  chrome.runtime.sendMessage({
-                    action: 'abortRun',
-                    runId: acceptedRunId,
-                    ownerToken,
-                  })
-                ).catch(() => {});
-              } catch (_) { /* ignore */ }
-            }
-          }
+          void abortRun(acceptedRunId);
         }
         if (/Configuration is incomplete|Failed to read configuration/i.test(error?.message || ''))
-          chat.setupGuide?.reveal('Connect a provider to send. Your draft and attachments are preserved.');
+          chat.setupGuide?.reveal(
+            'Connect a provider to send. Your draft and attachments are preserved.'
+          );
         chat.handleRunFailure(error, mediaMode ? 'makeApiCallWithMedia' : 'makeApiCall');
         if (acceptedRunId) chat.finalizeSubmittedDraft(acceptedRunId, 'error');
         return false;
@@ -202,7 +245,13 @@ export function createMessagingController(chat) {
     });
     return outcome.started ? outcome.value === true : false;
   }
-  function makeApiCallWithMedia(promptRequest, mediaData, tool_choice = 'auto', requestedSkill = null, submittedDraft = null) {
+  function makeApiCallWithMedia(
+    promptRequest,
+    mediaData,
+    tool_choice = 'auto',
+    requestedSkill = null,
+    submittedDraft = null
+  ) {
     return runOrchestratedCall({
       mediaMode: true,
       promptRequest,
@@ -249,7 +298,11 @@ export function createMessagingController(chat) {
     const errandArmedForSend = chat.isErrandArmed();
     if (errandArmedForSend) chat.setErrandArmed(false);
     const errandForSend = errandArmedForSend && hasText && !hasMedia && !hasDocument;
-    if (errandArmedForSend && !errandForSend) loadingManager.showToast('Errands accept typed text only; this attached task runs as a normal request.', 'info');
+    if (errandArmedForSend && !errandForSend)
+      loadingManager.showToast(
+        'Errands accept typed text only; this attached task runs as a normal request.',
+        'info'
+      );
     const actCorrection = chat.composer.getActCorrection();
     if (actCorrection && hasText && !hasMedia && !hasDocument) {
       const actEnabled = await isPageActionsEnabled();
@@ -264,40 +317,50 @@ export function createMessagingController(chat) {
       }
     }
     let requestedSkill = null;
-    let effectiveMessage = hasText ? message : hasMedia ? `Analyze this ${mediaData?.type || 'image'}` : '';
+    let effectiveMessage = hasText
+      ? message
+      : hasMedia
+        ? `Analyze this ${mediaData?.type || 'image'}`
+        : '';
     if (hasText) {
-      const skillsResp = await queryBackground({ action: 'getSkills' }, { skills: [] });
-      const availableSkills = skillsResp && skillsResp.skills ? skillsResp.skills : [];
-      const skillsModule = await getChatSkills();
-      const cmd = skillsModule.parseCommand(message, availableSkills);
-      if (cmd.type === 'skills') {
+      const skill = await resolveSkillInput(message);
+      if (skill.type === 'skills') {
         chatUI.addMessage('User', formatUserMessageForDisplay(message));
-        const slashCommands = skillsResp.slashCommands || [];
-        chatUI.addMessage('System', skillsModule.formatSkillsList(availableSkills, slashCommands));
+        chatUI.addMessage(
+          'System',
+          skill.skillsModule.formatSkillsList(skill.availableSkills, skill.slashCommands)
+        );
         refs.userInput.value = '';
         return;
       }
-      if (cmd.type === 'skill') {
-        requestedSkill = cmd.skillName;
-        effectiveMessage = cmd.body || message;
+      requestedSkill = skill.skillName;
+      effectiveMessage = skill.body;
+      if (skill.type === 'skill')
         chatUI.addMessage('System', `Loading skill: **${requestedSkill}**`);
-      } else {
-        const detectedSkill = skillsModule.detectSkillIntent(message, availableSkills);
-        if (detectedSkill) {
-          requestedSkill = detectedSkill.skillName;
-          effectiveMessage = detectedSkill.body || message;
-          chatUI.addMessage('System', `Skill detected: **${requestedSkill}**. Loading skill instructions...`);
-        }
-      }
+      else if (skill.type === 'detected')
+        chatUI.addMessage(
+          'System',
+          `Skill detected: **${requestedSkill}**. Loading skill instructions...`
+        );
     }
     if (requestedSkill && !hasMedia && !hasDocument) {
       const savedProcedure = await chat.getSavedSkillProcedure(requestedSkill);
       if (savedProcedure) {
+        const preview = summarizeWorkflowProcedure(savedProcedure);
+        const sendRequest = (values) =>
+          makeApiCall(
+            chat.buildPageScopedRequest(effectiveMessage),
+            'auto',
+            requestedSkill,
+            undefined,
+            submissionDraft,
+            values
+          );
         openProcedurePreview({
           host: refs.inputArea,
-          preview: summarizeWorkflowProcedure(savedProcedure),
-          onRun: (values) => makeApiCall(chat.buildPageScopedRequest(effectiveMessage), 'auto', requestedSkill, undefined, submissionDraft, values),
-          onRunWithModel: () => makeApiCall(chat.buildPageScopedRequest(effectiveMessage), 'auto', requestedSkill, undefined, submissionDraft),
+          preview,
+          onRun: sendRequest,
+          onRunWithModel: () => sendRequest(),
         });
         return;
       }
@@ -311,8 +374,23 @@ export function createMessagingController(chat) {
         submissionDraft
       );
     else if (hasDocument)
-      await makeApiCall(chatComposer.buildDocumentPromptRequest(effectiveMessage, pendingDocument), 'auto', requestedSkill, undefined, submissionDraft);
-    else await makeApiCall(chat.buildPageScopedRequest(effectiveMessage), 'auto', requestedSkill, undefined, submissionDraft, null, errandForSend);
+      await makeApiCall(
+        chatComposer.buildDocumentPromptRequest(effectiveMessage, pendingDocument),
+        'auto',
+        requestedSkill,
+        undefined,
+        submissionDraft
+      );
+    else
+      await makeApiCall(
+        chat.buildPageScopedRequest(effectiveMessage),
+        'auto',
+        requestedSkill,
+        undefined,
+        submissionDraft,
+        null,
+        errandForSend
+      );
   }
   async function sendMessage() {
     if (submissionInFlight) {
@@ -339,54 +417,50 @@ export function createMessagingController(chat) {
     }
     refs.submitBtn.disabled = true;
     try {
-      const skillsResp = await queryBackground({ action: 'getSkills' }, { skills: [] });
-      const availableSkills = skillsResp && skillsResp.skills ? skillsResp.skills : [];
-      const skillsModule = await getChatSkills();
-      const cmd = skillsModule.parseCommand(instruction, availableSkills);
-      let requestedSkill = null;
-      let effectiveInstruction = instruction;
-      if (cmd.type === 'skill') {
-        requestedSkill = cmd.skillName;
-        effectiveInstruction = cmd.body || instruction;
-      } else {
-        const detectedSkill = skillsModule.detectSkillIntent(instruction, availableSkills);
-        if (detectedSkill) {
-          requestedSkill = detectedSkill.skillName;
-          effectiveInstruction = detectedSkill.body || instruction;
-        }
-      }
-      if (streamState.getMediaData() && streamState.getMediaData().base64) {
-        const mediaInfo = `[${streamState.getMediaData().type.toUpperCase()} loaded]`;
+      const skill = await resolveSkillInput(instruction);
+      const requestedSkill = skill.skillName;
+      const effectiveInstruction = skill.body || instruction;
+      const announceSkill = () => {
+        if (requestedSkill)
+          chatUI.addMessage(
+            'System',
+            `🎯 Skill detected: **${requestedSkill}**. Loading skill instructions...`
+          );
+      };
+      const mediaData = streamState.getMediaData();
+      const deliver = async (
+        promptRequest,
+        { media = null, label = effectiveInstruction } = {}
+      ) => {
         showChatArea(refs.chatMainArea, refs.oneoffInstructionArea);
-        chatUI.addMessage('User', `${effectiveInstruction}\n\n[${mediaInfo}]`);
-        if (requestedSkill) chatUI.addMessage('System', `🎯 Skill detected: **${requestedSkill}**. Loading skill instructions...`);
-        await makeApiCallWithMedia({ instruction: effectiveInstruction, context: { type: 'media' } }, streamState.getMediaData(), 'auto', requestedSkill);
+        chatUI.addMessage('User', label);
+        announceSkill();
+        if (media) await makeApiCallWithMedia(promptRequest, media, 'auto', requestedSkill);
+        else await makeApiCall(promptRequest, 'auto', requestedSkill);
         refs.instructionInput.value = '';
+      };
+      if (mediaData && mediaData.base64) {
+        const mediaInfo = `[${mediaData.type.toUpperCase()} loaded]`;
+        await deliver(
+          { instruction: effectiveInstruction, context: { type: 'media' } },
+          { media: mediaData, label: `${effectiveInstruction}\n\n[${mediaInfo}]` }
+        );
         refs.selectedTextDiv.textContent = '';
         state.selectedText = null;
         chat.clearCurrentMediaData();
       } else if (state.selectedText && state.selectedText.trim()) {
-        const promptRequest = {
-          instruction: effectiveInstruction,
-          context: { type: 'selected_text', text: state.selectedText },
-        };
-        showChatArea(refs.chatMainArea, refs.oneoffInstructionArea);
-        chatUI.addMessage(
-          'User',
-          `${effectiveInstruction}\n\n[Selected text: ${state.selectedText.substring(0, 50)}${state.selectedText.length > 50 ? '...' : ''}]`
+        const selected = state.selectedText;
+        await deliver(
+          { instruction: effectiveInstruction, context: { type: 'selected_text', text: selected } },
+          {
+            label: `${effectiveInstruction}\n\n[Selected text: ${selected.substring(0, 50)}${selected.length > 50 ? '...' : ''}]`,
+          }
         );
-        if (requestedSkill) chatUI.addMessage('System', `🎯 Skill detected: **${requestedSkill}**. Loading skill instructions...`);
-        await makeApiCall(promptRequest, 'auto', requestedSkill);
-        refs.instructionInput.value = '';
       } else if (state.lastLoadedPageRequest || chat.hasConversation()) {
         const promptRequest = state.lastLoadedPageRequest
           ? chat.buildPageScopedRequest(effectiveInstruction)
           : { instruction: effectiveInstruction, context: { type: 'previous_response' } };
-        showChatArea(refs.chatMainArea, refs.oneoffInstructionArea);
-        chatUI.addMessage('User', effectiveInstruction);
-        if (requestedSkill) chatUI.addMessage('System', `🎯 Skill detected: **${requestedSkill}**. Loading skill instructions...`);
-        await makeApiCall(promptRequest, 'auto', requestedSkill);
-        refs.instructionInput.value = '';
+        await deliver(promptRequest);
       } else loadingManager.showToast('Please select text or load media first', 'warning');
     } catch (error) {
       if (error.name === 'AbortError') chatUI.addMessage('System', 'Response stopped');

@@ -9,14 +9,22 @@ import {
 import { normalizeToolDefinition } from '../utils/validation.js';
 import { buildHermesTurn } from '../utils/hermesContext.js';
 import { setActiveRun } from './ChatRunRecovery.js';
-// prettier-ignore
+import { chromeStorageGet } from './ChatDom.js';
+const sendRuntime = (message) => chrome.runtime.sendMessage(message);
 export async function selectOptimalProfile(profiles, selectedProfileId, mediaData) {
   const needsVision = mediaData && (mediaData.type === 'image' || mediaData.type === 'video');
-  const currentProfile = profiles.find((p) => p.id === selectedProfileId) || profiles.find((p) => p.id === 'default');
-  if (!needsVision || currentProfile?.provider === 'hermes' || (currentProfile && modelSupportsVision(currentProfile.modelName, currentProfile)))
+  const currentProfile =
+    profiles.find((p) => p.id === selectedProfileId) || profiles.find((p) => p.id === 'default');
+  if (
+    !needsVision ||
+    currentProfile?.provider === 'hermes' ||
+    (currentProfile && modelSupportsVision(currentProfile.modelName, currentProfile))
+  )
     return { config: currentProfile, rerouted: false };
   if (!profiles.length || !currentProfile) return { config: currentProfile, rerouted: false };
-  const visionProfile = profiles.find((p) => isProfileUsable(p) && modelSupportsVision(p.modelName, p));
+  const visionProfile = profiles.find(
+    (p) => isProfileUsable(p) && modelSupportsVision(p.modelName, p)
+  );
   if (visionProfile) return { config: visionProfile, rerouted: true };
   return { config: currentProfile, rerouted: false };
 }
@@ -41,51 +49,51 @@ export async function getApiConfigCached() {
   configCacheTimestamp = now;
   return config;
 }
-// prettier-ignore
 export async function getApiConfig() {
   return new Promise((resolve, reject) => {
     chrome.storage.local.get(['profiles', 'lastSelectedProfileId'], (result) => {
       if (chrome.runtime.lastError) {
-        const error = new Error(`Failed to read configuration: ${chrome.runtime.lastError.message}`);
+        const error = new Error(
+          `Failed to read configuration: ${chrome.runtime.lastError.message}`
+        );
         console.error('Chat: Storage read error:', chrome.runtime.lastError.message);
         loadingManager.showToast('Error reading configuration', 'error');
         reject(error);
         return;
       }
       const profiles = result.profiles || [];
-      const selectedProfile = profiles.find((p) => p.id === (result.lastSelectedProfileId || 'default'));
+      const selectedProfile = profiles.find(
+        (p) => p.id === (result.lastSelectedProfileId || 'default')
+      );
       const defaultProfile = profiles.find((p) => p.id === 'default');
       const usableProfile = resolvePreferredProfile({ selectedProfile, defaultProfile });
       if (!usableProfile) {
         console.error('Chat: Configuration is incomplete or missing.');
         loadingManager.showToast('Please configure API settings in options', 'error');
-        reject(new Error('Configuration is incomplete. Please configure a usable provider in the options page.'));
+        reject(
+          new Error(
+            'Configuration is incomplete. Please configure a usable provider in the options page.'
+          )
+        );
       } else resolve({ ...usableProfile, profileId: usableProfile.id });
     });
   });
 }
 export async function getTools() {
-  const { promptPaulTools: definedTools = [] } = await new Promise((resolve) => {
-    chrome.storage.local.get(['promptPaulTools'], resolve);
+  const { promptPaulTools: definedTools = [] } = await chromeStorageGet('local', [
+    'promptPaulTools',
+  ]);
+  return definedTools.flatMap((tool) => {
+    const entry = normalizeToolDefinition(tool);
+    if (entry.valid) return [entry.value];
+    console.warn(`Chat: Skipping invalid user-defined tool: ${entry.error}`);
+    return [];
   });
-  return definedTools
-    .map((tool) => normalizeToolDefinition(tool))
-    .filter((entry) => {
-      if (!entry.valid) {
-        console.warn(`Chat: Skipping invalid user-defined tool: ${entry.error}`);
-        return false;
-      }
-      return true;
-    })
-    .map((entry) => entry.value);
 }
 export async function startRun(runConfig) {
   const safeRunConfig = { ...runConfig };
   delete safeRunConfig.apiKey;
-  const response = await chrome.runtime.sendMessage({
-    action: 'startRun',
-    config: safeRunConfig,
-  });
+  const response = await sendRuntime({ action: 'startRun', config: safeRunConfig });
   if (response.error) throw new Error(response.error);
   if (!response.runId || typeof response.ownerToken !== 'string' || !response.ownerToken)
     throw new Error('Run authorization was not established. Reload Prompt Paul and try again.');
@@ -98,7 +106,7 @@ export async function resumeActRun(checkpoint, options = {}) {
   const checkpointRunId = String(checkpoint?.runId || '').trim();
   if (!checkpointRunId) throw new Error('The Act checkpoint is invalid.');
   const confirmedSourceTabId = Number(options?.confirmedSourceTabId) || null;
-  const response = await chrome.runtime.sendMessage({
+  const response = await sendRuntime({
     action: 'resumeActRun',
     checkpointRunId,
     ...(confirmedSourceTabId != null ? { confirmedSourceTabId } : {}),
@@ -114,18 +122,19 @@ export async function resumeActRun(checkpoint, options = {}) {
   await setActiveRun(response.runId, response.sourceTabId ?? checkpoint.sourceTabId ?? null);
   return { runId: response.runId, sourceTabId: response.sourceTabId ?? null };
 }
-// prettier-ignore
 export async function resumeActCorrection({ checkpointRunId, instruction } = {}) {
   const normalizedCheckpointRunId = String(checkpointRunId || '').trim();
   const normalizedInstruction = typeof instruction === 'string' ? instruction.trim() : '';
   if (!normalizedCheckpointRunId) throw new Error('The Act checkpoint is invalid.');
-  if (!normalizedInstruction) throw new Error('Enter the changed instruction to continue the Act task.');
-  const response = await chrome.runtime.sendMessage({
+  if (!normalizedInstruction)
+    throw new Error('Enter the changed instruction to continue the Act task.');
+  const response = await sendRuntime({
     action: 'resumeActCorrection',
     checkpointRunId: normalizedCheckpointRunId,
     instruction: normalizedInstruction,
   });
-  if (!response?.success || !response.runId || !response.ownerToken) throw new Error(response?.error || 'The corrected Act task could not be started.');
+  if (!response?.success || !response.runId || !response.ownerToken)
+    throw new Error(response?.error || 'The corrected Act task could not be started.');
   runOwnerTokens.set(response.runId, response.ownerToken);
   await setActiveRun(response.runId, response.sourceTabId ?? null);
   return { runId: response.runId, sourceTabId: response.sourceTabId ?? null };
@@ -136,13 +145,16 @@ export function setRunOwnerToken(runId, ownerToken) {
   runOwnerTokens.set(String(runId), ownerToken);
   return true;
 }
-// prettier-ignore
 export async function refreshRunOwnerToken(runId) {
   if (!runId) return false;
   if (getRunOwnerToken(runId)) return true;
   try {
-    const response = await chrome.runtime.sendMessage({ action: 'getRunJournal', runId });
-    return response?.active === true && typeof response.ownerToken === 'string' && setRunOwnerToken(runId, response.ownerToken);
+    const response = await sendRuntime({ action: 'getRunJournal', runId });
+    return (
+      response?.active === true &&
+      typeof response.ownerToken === 'string' &&
+      setRunOwnerToken(runId, response.ownerToken)
+    );
   } catch (_) {
     return false;
   }
@@ -153,13 +165,35 @@ export function clearRunOwnerToken(runId) {
 export function getRunAuth(runId, sourceTabId = null) {
   return { ownerToken: getRunOwnerToken(runId), sourceTabId };
 }
+export async function requestRunAction(
+  runId,
+  action,
+  payload = {},
+  sourceTabId = null,
+  fallbackError = 'The run request was not accepted.'
+) {
+  if (!(await refreshRunOwnerToken(runId)))
+    throw new Error('Run reconnect authorization was not established. Reload Prompt Paul.');
+  const response = await sendRuntime({
+    action,
+    runId,
+    ...payload,
+    ...getRunAuth(runId, sourceTabId),
+  });
+  if (!response?.success) {
+    const error = new Error(response?.error || fallbackError);
+    error.expired = response?.expired === true;
+    throw error;
+  }
+  return response;
+}
 export async function executeRun(runId, messages) {
   try {
-    const response = await chrome.runtime.sendMessage({
+    const response = await sendRuntime({
       action: 'executeRun',
-      runId: runId,
+      runId,
       ownerToken: getRunOwnerToken(runId),
-      requestConfig: { messages: messages },
+      requestConfig: { messages },
     });
     if (response?.error) throw new Error(response.error);
     if (response?.success === false)
@@ -170,20 +204,21 @@ export async function executeRun(runId, messages) {
     throw error;
   }
 }
-// prettier-ignore
 export function prepareRunMessages(config, messages) {
   if (config?.provider !== 'hermes') return messages;
   const turn = buildHermesTurn(messages, {
     modelId: config.modelName,
     instructions: config.systemPrompt,
   });
-  const currentMessages = Array.isArray(turn.input) ? turn.input : [{ role: 'user', content: turn.input }];
+  const currentMessages = Array.isArray(turn.input)
+    ? turn.input
+    : [{ role: 'user', content: turn.input }];
   return [...turn.conversationHistory, ...currentMessages];
 }
 export async function abortRun(runId) {
   if (!runId) return false;
   try {
-    const response = await chrome.runtime.sendMessage({
+    const response = await sendRuntime({
       action: 'abortRun',
       runId,
       ownerToken: getRunOwnerToken(runId),
@@ -199,7 +234,7 @@ export async function abortRun(runId) {
 export async function pauseActRunForChange(runId) {
   if (!runId) return { success: false, error: 'A run id is required.' };
   try {
-    const response = await chrome.runtime.sendMessage({
+    const response = await sendRuntime({
       action: 'pauseActRunForChange',
       runId,
       ownerToken: getRunOwnerToken(runId),

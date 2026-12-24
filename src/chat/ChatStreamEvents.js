@@ -3,7 +3,13 @@
 import { loadingManager } from '../../loadingManager.js';
 import { RUN_STATES } from '../utils/runState.js';
 import { PAGE_ACTION_NAMES, PAGE_TAB_ACTION_NAMES } from '../utils/pageActionPolicy.js';
-import { abortRun, clearRunOwnerToken, getRunAuth, refreshRunOwnerToken } from './ChatAPI.js';
+import {
+  abortRun,
+  clearRunOwnerToken,
+  getRunAuth,
+  refreshRunOwnerToken,
+  requestRunAction,
+} from './ChatAPI.js';
 import {
   buildFinalResponseBody,
   classifyToolExecutionResult,
@@ -42,19 +48,46 @@ function tryParseToolPayload(value) {
     throw error;
   }
 }
-// prettier-ignore
+async function runApprovalAction(runId, action, payload, sourceTabId, unavailable, warn, toast) {
+  try {
+    return await requestRunAction(runId, action, payload, sourceTabId, unavailable);
+  } catch (error) {
+    console.warn(warn, error.message);
+    loadingManager.showToast(error.message || toast, 'error');
+    throw error;
+  }
+}
 export function createStreamEventsController(chat) {
   const { refs, state, streamState, chatUI } = chat;
+  function resetRunState(runId) {
+    streamState.resetRun();
+    clearRunOwnerToken(runId);
+  }
+  function finalizeReasoningIfOpen() {
+    if (!streamState.getReasoningContentElement()) return;
+    streamState.finalizeReasoning();
+    chatUI.finalizeReasoningPanel(
+      streamState.getCurrentStreamingMessageDiv(),
+      streamState.getReasoningElapsedMs()
+    );
+    streamState.setReasoningContentElement(null);
+  }
   function finalizeStreamingBubbleForTerminal(event) {
     const messageDiv = streamState.getCurrentStreamingMessageDiv();
     const contentElement = streamState.getCurrentStreamingContentElement();
     if (!messageDiv || !contentElement) return false;
     if (event.type === 'complete') {
-      const body = buildFinalResponseBody(event.content, streamState.getStreamedText(), event.grounding?.sources || [], event.completion);
+      const body = buildFinalResponseBody(
+        event.content,
+        streamState.getStreamedText(),
+        event.grounding?.sources || [],
+        event.completion
+      );
       renderMarkdownInto(contentElement, body);
       const answer = resolveAssistantHistoryContent(event, streamState.getStreamedText());
       if (answer.trim()) streamState.addMessageToHistory({ role: 'assistant', content: answer });
-    } else if (event.type === 'error') renderMarkdownInto(contentElement, '❌ Error: ' + (event.error || 'unknown error'));
+    } else if (event.type === 'error')
+      renderMarkdownInto(contentElement, '❌ Error: ' + (event.error || 'unknown error'));
     else if (event.type === 'aborted') renderMarkdownInto(contentElement, 'Response stopped');
     else return false;
     chatUI.moveMessageToEnd(messageDiv);
@@ -64,20 +97,36 @@ export function createStreamEventsController(chat) {
     const messageDiv = streamState.getCurrentStreamingMessageDiv();
     const contentElement = streamState.getCurrentStreamingContentElement();
     if (!messageDiv || !contentElement) return false;
-    if (streamState.getReasoningContentElement()) {
-      streamState.finalizeReasoning();
-      chatUI.finalizeReasoningPanel(messageDiv, streamState.getReasoningElapsedMs());
-      streamState.setReasoningContentElement(null);
-    }
+    finalizeReasoningIfOpen();
     renderMarkdownInto(contentElement, content);
     postProcessRenderedContent(contentElement);
     return chatUI.moveMessageToEnd(messageDiv);
+  }
+  function finishWithTerminalEvent(runId, event, runState, message, draftOutcome, focusInput) {
+    hermesChat.settleHermesApprovals(
+      refs.chatArea,
+      runState === RUN_STATES.STOPPED ? 'aborted' : 'error'
+    );
+    chat.voiceLoopManager?.onRunFinished('');
+    cancelPageActionConfirmations(refs.chatArea);
+    if (!settleStreamingBubble(message)) chatUI.addMessage('System', message);
+    chatUI.appendRunTiming(
+      streamState.getCurrentStreamingMessageDiv(),
+      event.timing,
+      event.completion
+    );
+    chat.resetRunUi(runState);
+    chat.finalizeSubmittedDraft(runId, draftOutcome);
+    if (focusInput) refs.userInput.focus();
+    resetRunState(runId);
   }
   const eventHandlers = {
     reasoning: (event) => {
       if (streamState.getCurrentStreamingMessageDiv() && event.data) {
         if (!streamState.getReasoningContentElement()) {
-          const reasoningEl = chatUI.ensureReasoningPanel(streamState.getCurrentStreamingMessageDiv());
+          const reasoningEl = chatUI.ensureReasoningPanel(
+            streamState.getCurrentStreamingMessageDiv()
+          );
           streamState.setReasoningContentElement(reasoningEl);
         }
         streamState.markReasoningStart();
@@ -86,11 +135,7 @@ export function createStreamEventsController(chat) {
     },
     content: (event) => {
       if (streamState.getCurrentStreamingContentElement() && event.data) {
-        if (streamState.getReasoningContentElement()) {
-          streamState.finalizeReasoning();
-          chatUI.finalizeReasoningPanel(streamState.getCurrentStreamingMessageDiv(), streamState.getReasoningElapsedMs());
-          streamState.setReasoningContentElement(null);
-        }
+        finalizeReasoningIfOpen();
         streamState.queueRenderChunk(event.data);
       }
     },
@@ -98,30 +143,16 @@ export function createStreamEventsController(chat) {
       renderPageActionConfirmation(
         refs.chatArea,
         event,
-        async (confirmationId, approved, approveAll, allowSite = false) => {
-          try {
-            if (!(await refreshRunOwnerToken(runId))) throw new Error('Run reconnect authorization was not established. Reload Prompt Paul.');
-            const response = await chrome.runtime.sendMessage({
-              action: 'pageActionDecision',
-              runId,
-              confirmationId,
-              approved,
-              approveAll,
-              allowSite,
-              ...getRunAuth(runId, sourceTabId ?? streamState.getSourceTabId()),
-            });
-            if (!response?.success) {
-              const error = new Error(response?.error || 'This page-action approval is no longer active.');
-              error.expired = response?.expired === true;
-              throw error;
-            }
-            return response;
-          } catch (error) {
-            console.warn('Chat: page-action decision failed:', error.message);
-            loadingManager.showToast(error.message || 'Could not send the page-action decision.', 'error');
-            throw error;
-          }
-        },
+        (confirmationId, approved, approveAll, allowSite = false) =>
+          runApprovalAction(
+            runId,
+            'pageActionDecision',
+            { confirmationId, approved, approveAll, allowSite },
+            sourceTabId ?? streamState.getSourceTabId(),
+            'This page-action approval is no longer active.',
+            'Chat: page-action decision failed:',
+            'Could not send the page-action decision.'
+          ),
         () => abortRun(runId)
       );
     },
@@ -129,23 +160,16 @@ export function createStreamEventsController(chat) {
       hermesChat.renderHermesApproval(
         refs.chatArea,
         event,
-        async (choice) => {
-          try {
-            const response = await chrome.runtime.sendMessage({
-              action: 'hermesApprovalDecision',
-              runId,
-              approvalId: event.approvalId,
-              choice,
-              ...getRunAuth(runId, streamState.getSourceTabId()),
-            });
-            if (!response?.success) throw new Error(response?.error || 'This Hermes approval is no longer active.');
-            return response;
-          } catch (error) {
-            console.warn('Chat: Hermes approval failed:', error.message);
-            loadingManager.showToast(error.message || 'Could not send the Hermes approval.', 'error');
-            throw error;
-          }
-        },
+        (choice) =>
+          runApprovalAction(
+            runId,
+            'hermesApprovalDecision',
+            { approvalId: event.approvalId, choice },
+            streamState.getSourceTabId(),
+            'This Hermes approval is no longer active.',
+            'Chat: Hermes approval failed:',
+            'Could not send the Hermes approval.'
+          ),
         () => abortRun(runId)
       );
     },
@@ -167,7 +191,8 @@ export function createStreamEventsController(chat) {
         onStop: chat.handlePageTaskStop,
         onChangeTask: chat.handlePageTaskChange,
       });
-      if (event.outcome && typeof event.outcome === 'object') chat.recordActOutcome(runId, event.outcome);
+      if (event.outcome && typeof event.outcome === 'object')
+        chat.recordActOutcome(runId, event.outcome);
     },
     page_action_state: (event, runId) => {
       updatePageActionActivity(refs.chatArea, {
@@ -182,25 +207,29 @@ export function createStreamEventsController(chat) {
     page_action_notice: (event, runId) => {
       updatePageActionActivity(refs.chatArea, { ...event, runId, state: 'notice' });
     },
-    page_user_input_request: (event, runId, sourceTabId) => handleUserInput(event, runId, sourceTabId),
-    page_manual_intervention_request: (event, runId, sourceTabId) => handleUserInput(event, runId, sourceTabId),
+    page_user_input_request: (event, runId, sourceTabId) =>
+      handleUserInput(event, runId, sourceTabId),
+    page_manual_intervention_request: (event, runId, sourceTabId) =>
+      handleUserInput(event, runId, sourceTabId),
     continuation_start: () => {
       streamState.startNewTurn();
-      if (streamState.getCurrentStreamingContentElement()) streamState.getCurrentStreamingContentElement().innerHTML = '';
+      if (streamState.getCurrentStreamingContentElement())
+        streamState.getCurrentStreamingContentElement().innerHTML = '';
     },
     tool_start: (event, runId) => {
-      if (streamState.getReasoningContentElement()) {
-        streamState.finalizeReasoning();
-        chatUI.finalizeReasoningPanel(streamState.getCurrentStreamingMessageDiv(), streamState.getReasoningElapsedMs());
-      }
+      finalizeReasoningIfOpen();
       streamState.startNewTurn();
       streamState.setActiveToolCall(event.toolCall);
-      if (!isSkillLoaderTool(event.toolCall?.function?.name)) chat.recordToolUsed(runId, event.toolCall?.function?.name);
+      if (!isSkillLoaderTool(event.toolCall?.function?.name))
+        chat.recordToolUsed(runId, event.toolCall?.function?.name);
       if (streamState.getCurrentStreamingContentElement()) {
-        const skillTool = event.capability === 'skill' || isSkillLoaderTool(event.toolCall.function.name);
+        const skillTool =
+          event.capability === 'skill' || isSkillLoaderTool(event.toolCall.function.name);
         renderMarkdownInto(
           streamState.getCurrentStreamingContentElement(),
-          skillTool ? `Loading skill: **${event.toolCall.function.name}**` : `⚙️ Using tool: **${event.toolCall.function.name}**`
+          skillTool
+            ? `Loading skill: **${event.toolCall.function.name}**`
+            : `⚙️ Using tool: **${event.toolCall.function.name}**`
         );
       }
     },
@@ -219,37 +248,55 @@ export function createStreamEventsController(chat) {
           if (skillResult && skillResult.success) {
             chatUI.addMessage('System', `Loaded skill: **${args.name || 'unknown'}**`);
             const skillContent = JSON.stringify(skillResult);
-            const contentPreview = skillContent.substring(0, 200) + (skillContent.length > 200 ? '...' : '');
-            chatUI.addMessage('System', `Skill instructions preview:\n\`\`\`\n${contentPreview}\n\`\`\``);
+            const contentPreview =
+              skillContent.substring(0, 200) + (skillContent.length > 200 ? '...' : '');
+            chatUI.addMessage(
+              'System',
+              `Skill instructions preview:\n\`\`\`\n${contentPreview}\n\`\`\``
+            );
           } else chatUI.addMessage('System', `⚠️ Skill **${args.name || 'unknown'}** not found.`);
         } catch {
-          console.warn(`Could not parse ${event.toolCall.function.name} arguments for traceability`);
+          console.warn(
+            `Could not parse ${event.toolCall.function.name} arguments for traceability`
+          );
         }
         return;
       }
       const outcome = classifyToolExecutionResult(tryParseToolPayload(event.result));
-      if (outcome.payload?.skill) chatUI.addMessage('System', `📚 Loaded skill: **${outcome.payload.skill.name || event.toolCall.function.name}**`);
+      if (outcome.payload?.skill)
+        chatUI.addMessage(
+          'System',
+          `📚 Loaded skill: **${outcome.payload.skill.name || event.toolCall.function.name}**`
+        );
       else if (outcome.status !== 'success')
-        chatUI.addMessage('System', `⚠️ Tool ${event.toolCall.function.name}: ${outcome.message || outcome.error || 'error'}`);
+        chatUI.addMessage(
+          'System',
+          `⚠️ Tool ${event.toolCall.function.name}: ${outcome.message || outcome.error || 'error'}`
+        );
       else chatUI.addMessage('System', `✅ Tool ${event.toolCall.function.name} executed.`);
     },
     tool_error: (event) => {
-      chatUI.addMessage('System', `❌ Error executing tool ${event.toolCall.function.name}: ${event.error}`);
+      chatUI.addMessage(
+        'System',
+        `❌ Error executing tool ${event.toolCall.function.name}: ${event.error}`
+      );
       streamState.setActiveToolCall(null);
     },
     complete: (event, runId) => {
       if (event.actProcedure) {
         chat.proceduresByRunId.set(runId, event.actProcedure);
-        if (chat.proceduresByRunId.size > 8) chat.proceduresByRunId.delete(chat.proceduresByRunId.keys().next().value);
+        if (chat.proceduresByRunId.size > 8)
+          chat.proceduresByRunId.delete(chat.proceduresByRunId.keys().next().value);
       }
       const wasNearBottom = chatUI.isNearBottom();
       hermesChat.settleHermesApprovals(refs.chatArea, 'complete');
-      if (streamState.getReasoningContentElement()) {
-        streamState.finalizeReasoning();
-        chatUI.finalizeReasoningPanel(streamState.getCurrentStreamingMessageDiv(), streamState.getReasoningElapsedMs());
-        streamState.setReasoningContentElement(null);
-      }
-      const body = buildFinalResponseBody(event.content, streamState.getStreamedText(), event.grounding?.sources || [], event.completion);
+      finalizeReasoningIfOpen();
+      const body = buildFinalResponseBody(
+        event.content,
+        streamState.getStreamedText(),
+        event.grounding?.sources || [],
+        event.completion
+      );
       const answer = resolveAssistantHistoryContent(event, streamState.getStreamedText());
       chat.voiceLoopManager?.onRunFinished(answer);
       const completedMessageDiv = streamState.getCurrentStreamingMessageDiv();
@@ -260,7 +307,13 @@ export function createStreamEventsController(chat) {
         if (completedMessageDiv && uid) {
           const rawIcon = document.getElementById(`copy-icon-${uid}`);
           const formattedIcon = document.getElementById(`copy-formatted-icon-${uid}`);
-          if (rawIcon && formattedIcon) attachCopyListeners(body, streamState.getCurrentStreamingContentElement(), rawIcon, formattedIcon);
+          if (rawIcon && formattedIcon)
+            attachCopyListeners(
+              body,
+              streamState.getCurrentStreamingContentElement(),
+              rawIcon,
+              formattedIcon
+            );
         }
       } else chatUI.addMessage('LLM', body);
       if (completedMessageDiv) {
@@ -270,52 +323,42 @@ export function createStreamEventsController(chat) {
       if (answer.trim()) streamState.addMessageToHistory({ role: 'assistant', content: answer });
       chat.resetRunUi(RUN_STATES.COMPLETE);
       chat.finalizeSubmittedDraft(runId, 'complete');
-      streamState.clearStreamingElements();
-      streamState.clearStreamedText();
-      streamState.setActiveToolCall(null);
-      clearRunOwnerToken(runId);
-      streamState.setRunId(null);
-      streamState.setSourceTabId(null);
+      resetRunState(runId);
       chat.refreshSelectedTextActionState();
     },
     aborted: (event, runId) => {
-      hermesChat.settleHermesApprovals(refs.chatArea, 'aborted');
-      chat.voiceLoopManager?.onRunFinished('');
-      cancelPageActionConfirmations(refs.chatArea);
-      if (!settleStreamingBubble('Response stopped')) chatUI.addMessage('System', 'Response stopped');
-      chatUI.appendRunTiming(streamState.getCurrentStreamingMessageDiv(), event.timing, event.completion);
-      chat.resetRunUi(RUN_STATES.STOPPED);
-      chat.finalizeSubmittedDraft(runId, 'aborted');
-      streamState.clearStreamingElements();
-      streamState.clearStreamedText();
-      streamState.setActiveToolCall(null);
-      clearRunOwnerToken(runId);
-      streamState.setRunId(null);
-      streamState.setSourceTabId(null);
+      finishWithTerminalEvent(
+        runId,
+        event,
+        RUN_STATES.STOPPED,
+        'Response stopped',
+        'aborted',
+        false
+      );
     },
     error: (event, runId) => {
-      hermesChat.settleHermesApprovals(refs.chatArea, 'error');
-      chat.voiceLoopManager?.onRunFinished('');
-      cancelPageActionConfirmations(refs.chatArea);
-      if (!settleStreamingBubble(`❌ Error: ${event.error}`)) chatUI.addMessage('System', `❌ Error: ${event.error}`);
-      chatUI.appendRunTiming(streamState.getCurrentStreamingMessageDiv(), event.timing, event.completion);
-      chat.resetRunUi(RUN_STATES.ERROR);
-      chat.finalizeSubmittedDraft(runId, 'error');
-      refs.userInput.focus();
-      streamState.clearStreamingElements();
-      streamState.clearStreamedText();
-      streamState.setActiveToolCall(null);
-      clearRunOwnerToken(runId);
-      streamState.setRunId(null);
-      streamState.setSourceTabId(null);
+      finishWithTerminalEvent(
+        runId,
+        event,
+        RUN_STATES.ERROR,
+        `❌ Error: ${event.error}`,
+        'error',
+        true
+      );
     },
   };
   function handleUserInput(event, runId, sourceTabId) {
     event.ownerToken = getRunAuth(runId).ownerToken;
-    handlePageUserInputRequest(refs.chatArea, event, runId, sourceTabId ?? streamState.getSourceTabId(), async () => {
-      await refreshRunOwnerToken(runId);
-      return getRunAuth(runId, sourceTabId ?? streamState.getSourceTabId());
-    });
+    handlePageUserInputRequest(
+      refs.chatArea,
+      event,
+      runId,
+      sourceTabId ?? streamState.getSourceTabId(),
+      async () => {
+        await refreshRunOwnerToken(runId);
+        return getRunAuth(runId, sourceTabId ?? streamState.getSourceTabId());
+      }
+    );
   }
   const panelActionHandlers = {
     setSelectedText: (request) => chat.applySetSelectedTextAction(request),
@@ -331,19 +374,20 @@ export function createStreamEventsController(chat) {
     let event = request.event;
     const currentRunId = streamState.getRunId();
     const currentSourceTabId = streamState.getSourceTabId();
-    const sourceTabsMatch = sourceTabId == null || currentSourceTabId == null || sourceTabId === currentSourceTabId;
+    const sourceTabsMatch =
+      sourceTabId == null || currentSourceTabId == null || sourceTabId === currentSourceTabId;
     const isOwnedEvent = currentRunId && runId === currentRunId && sourceTabsMatch;
     if (!isOwnedEvent) {
       const terminalTypes = ['complete', 'error', 'aborted'];
-      const terminalTargetsPanelRun = (!currentRunId && !chat.isResponseInFlight()) || runId === currentRunId;
-      if (terminalTypes.includes(event.type) && terminalTargetsPanelRun && finalizeStreamingBubbleForTerminal(event)) {
+      const terminalTargetsPanelRun =
+        (!currentRunId && !chat.isResponseInFlight()) || runId === currentRunId;
+      if (
+        terminalTypes.includes(event.type) &&
+        terminalTargetsPanelRun &&
+        finalizeStreamingBubbleForTerminal(event)
+      ) {
         chat.resetRunUi(RUN_STATES.IDLE);
-        streamState.clearStreamingElements();
-        streamState.clearStreamedText();
-        streamState.setActiveToolCall(null);
-        clearRunOwnerToken(runId);
-        streamState.setRunId(null);
-        streamState.setSourceTabId(null);
+        resetRunState(runId);
         chat.endResponseRun();
         if (sendResponse) sendResponse({ success: true });
         return true;
@@ -360,17 +404,21 @@ export function createStreamEventsController(chat) {
   }
   function init() {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-      if (sender.tab?.id && state.panelTabId === null) {
-        state.panelTabId = sender.tab.id;
-        console.log('Chat: Panel registered with tabId:', state.panelTabId);
-      }
-      const isPanelAction = request.tabId != null && state.panelTabId != null && request.tabId !== state.panelTabId;
+      if (sender.tab?.id && state.panelTabId === null) state.panelTabId = sender.tab.id;
+      const isPanelAction =
+        request.tabId != null && state.panelTabId != null && request.tabId !== state.panelTabId;
       const handler = panelActionHandlers[request.action];
       if (handler) {
         if (isPanelAction) {
-          if (request.action === 'setSelectedText') console.log('Chat: Ignoring setSelectedText for other panel', request.tabId, 'vs', state.panelTabId);
-          else if (request.action === 'setMediaForAnalysis')
-            console.log('Chat: Ignoring setMediaForAnalysis for other panel', request.tabId, 'vs', state.panelTabId);
+          if (['setSelectedText', 'setMediaForAnalysis'].includes(request.action))
+            console.log(
+              'Chat: Ignoring',
+              request.action,
+              'for other panel',
+              request.tabId,
+              'vs',
+              state.panelTabId
+            );
           if (sendResponse) sendResponse({ success: true, ignored: true });
           return true;
         }
@@ -378,7 +426,8 @@ export function createStreamEventsController(chat) {
         if (sendResponse) sendResponse({ success: true, ignored: !consumed });
         return true;
       }
-      if (request.action === 'orchestratorEvent') return handleOrchestratorEvent(request, sendResponse);
+      if (request.action === 'orchestratorEvent')
+        return handleOrchestratorEvent(request, sendResponse);
       return undefined;
     });
   }

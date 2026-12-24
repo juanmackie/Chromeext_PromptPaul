@@ -2,7 +2,6 @@
 /** @module PageContext */
 import { composeUserPrompt } from '../prompts.js';
 import { resolveDomContextBudget, fitTextToTokenBudget } from '../utils/contextBudget.js';
-// prettier-ignore
 export function prepareLoadedPageContext(response = {}, options = {}) {
   let sourceInfo = response.title;
   if (response.siteName) sourceInfo = `${response.title} (${response.siteName})`;
@@ -23,12 +22,18 @@ export function prepareLoadedPageContext(response = {}, options = {}) {
   });
   const fitted = fitTextToTokenBudget(response.content, budget.perContextDomTokens);
   const contextNotes = [];
-  if (pageContext.readStrategy !== 'auto') contextNotes.push(`Read strategy: ${pageContext.readStrategy}.`);
+  if (pageContext.readStrategy !== 'auto')
+    contextNotes.push(`Read strategy: ${pageContext.readStrategy}.`);
   if (pageContext.extractionSource !== 'auto') {
     const extractionNote = `Extraction source: ${pageContext.extractionSource}.`;
-    contextNotes.push(pageContext.extractionReason ? `${extractionNote} ${pageContext.extractionReason}` : extractionNote);
+    contextNotes.push(
+      pageContext.extractionReason
+        ? `${extractionNote} ${pageContext.extractionReason}`
+        : extractionNote
+    );
   }
-  if (pageContext.hasMediaContext) contextNotes.push('Additional media attachment context is active.');
+  if (pageContext.hasMediaContext)
+    contextNotes.push('Additional media attachment context is active.');
   const loadedContextInstruction = [
     `I have loaded the content from the page "${response.title}" (${response.url}).`,
     `Source: ${response.siteName || 'Unknown'}`,

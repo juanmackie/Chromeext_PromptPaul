@@ -1,7 +1,7 @@
 /** @fileoverview Side-panel guided provider setup: API/Codex/Hermes connection */
 /** @module ChatSetupGuide */
 import { isProfileUsable, resolvePreferredProfile } from '../utils/profileRouting.js';
-import { el } from './ChatDom.js';
+import { actionBtn, btn, cardEl, divEl, pEl, strongEl } from './ChatDom.js';
 export const SETUP_PATHS = Object.freeze([
   {
     provider: 'api',
@@ -59,48 +59,53 @@ function pageNoun(host, title = '') {
   if (/\b(pull request|issue|repository)\b/.test(lowerTitle)) return 'repository';
   return 'page';
 }
+const suggestion = (id, label, title) => ({ id, label, title });
 export function buildPageSuggestions(tabSummary) {
   if (!tabSummary?.url) return [];
   const host = String(tabSummary.host || '').toLowerCase();
   const noun = pageNoun(host, tabSummary.title || '');
   return [
-    {
-      id: 'page-summarize',
-      label: `Summarize this ${noun}`,
-      title: 'Load this page and run its Summary action',
-    },
-    {
-      id: 'ask-page',
-      label: `Ask about this ${noun}`,
-      title: 'Attach this page to the composer so you can ask about it',
-    },
-    {
-      id: 'act-page',
-      label: 'Act on this page',
-      title: 'Enable bounded page actions for this browser session',
-    },
+    suggestion(
+      'page-summarize',
+      `Summarize this ${noun}`,
+      'Load this page and run its Summary action'
+    ),
+    suggestion(
+      'ask-page',
+      `Ask about this ${noun}`,
+      'Attach this page to the composer so you can ask about it'
+    ),
+    suggestion(
+      'act-page',
+      'Act on this page',
+      'Enable bounded page actions for this browser session'
+    ),
   ];
 }
-// prettier-ignore
 export function describeConnection(profile) {
   if (!profile || typeof profile !== 'object') return null;
   const provider = ['api', 'codex', 'hermes'].includes(profile.provider) ? profile.provider : 'api';
-  const endpoint = provider === 'hermes' ? String(profile.hermesEndpoint || profile.llmEndpoint || '').trim() : String(profile.llmEndpoint || '').trim();
-  let host;
-  try {
-    host = new URL(endpoint).hostname.slice(0, 120);
-  } catch (_) {
-    host = '';
-  }
+  const endpoint =
+    provider === 'hermes'
+      ? String(profile.hermesEndpoint || profile.llmEndpoint || '').trim()
+      : String(profile.llmEndpoint || '').trim();
+  const host = (() => {
+    try {
+      return new URL(endpoint).hostname.slice(0, 120);
+    } catch (_) {
+      return '';
+    }
+  })();
   const modelName = String(profile.modelName || '')
     .trim()
     .slice(0, 120);
   const usable = isProfileUsable(profile);
   const label = providerLabel(provider);
-  const summary = usable ? `${label}${modelName ? ` · ${modelName}` : ''}${host ? ` via ${host}` : ''}` : `${label} profile is incomplete`;
+  const summary = usable
+    ? `${label}${modelName ? ` · ${modelName}` : ''}${host ? ` via ${host}` : ''}`
+    : `${label} profile is incomplete`;
   return { provider, providerLabel: label, modelName, host, usable, summary };
 }
-// prettier-ignore
 export function formatVerificationResult(response = {}) {
   if (response?.success === true && response?.result?.connected === true) {
     const result = response.result;
@@ -108,29 +113,37 @@ export function formatVerificationResult(response = {}) {
     const modelName = String(result.modelName || '').slice(0, 120);
     const host = String(result.endpointHost || '').slice(0, 120);
     let message = `Verified ${provider}${modelName ? ` · ${modelName}` : ''}${host ? ` via ${host}` : ''}. Ready to chat.`;
-    if (result.healthWarning) message += ` Gateway note: ${String(result.healthWarning).slice(0, 160)}`;
-    if (result.provider === 'hermes' && result.clientToolsAvailable === false) message += ' Act client tools are not advertised by this gateway.';
+    if (result.healthWarning)
+      message += ` Gateway note: ${String(result.healthWarning).slice(0, 160)}`;
+    if (result.provider === 'hermes' && result.clientToolsAvailable === false)
+      message += ' Act client tools are not advertised by this gateway.';
     return { ok: true, message };
   }
   const error = String(response?.error || 'The provider did not respond.').slice(0, 200);
   return { ok: false, message: `Connection check failed: ${error}` };
 }
-const readProfiles = (storage) =>
-  new Promise((resolve) => {
-    const fallback = { profiles: [], lastSelectedProfileId: 'default' };
-    if (!storage?.get) {
-      resolve(fallback);
-      return;
-    }
+function chromeCall(call, fallback) {
+  return new Promise((resolve) => {
+    if (typeof call !== 'function') return resolve(fallback);
     try {
-      storage.get(['profiles', 'lastSelectedProfileId'], (result) => {
-        const error = typeof chrome !== 'undefined' ? chrome.runtime?.lastError : null;
-        resolve(error ? fallback : result || {});
+      call((value) => {
+        try {
+          const error = typeof chrome !== 'undefined' ? chrome.runtime?.lastError : null;
+          resolve(error ? fallback : (value ?? fallback));
+        } catch (_) {
+          resolve(fallback);
+        }
       });
     } catch (_) {
       resolve(fallback);
     }
   });
+}
+const readProfiles = (storage) =>
+  chromeCall(
+    storage?.get ? (done) => storage.get(['profiles', 'lastSelectedProfileId'], done) : null,
+    { profiles: [], lastSelectedProfileId: 'default' }
+  );
 function profileConnectionKey(profile) {
   if (!profile || typeof profile !== 'object') return '';
   const fields = [
@@ -155,43 +168,28 @@ function profileConnectionKey(profile) {
   }
   return `${String(profile.id || '')}:${(hash >>> 0).toString(16)}`;
 }
-const queryActiveTab = (tabs) =>
-  new Promise((resolve) => {
-    if (!tabs?.query) {
-      resolve(null);
-      return;
-    }
-    try {
-      tabs.query({ active: true, currentWindow: true }, (results) => {
-        const error = typeof chrome !== 'undefined' ? chrome.runtime?.lastError : null;
-        resolve(error ? null : Array.isArray(results) ? results[0] || null : null);
-      });
-    } catch (_) {
-      resolve(null);
-    }
-  });
+const queryActiveTab = async (tabs) => {
+  const results = await chromeCall(
+    tabs?.query ? (done) => tabs.query({ active: true, currentWindow: true }, done) : null,
+    null
+  );
+  return Array.isArray(results) ? results[0] || null : null;
+};
 const runtimeMessage = (payload) =>
   new Promise((resolve) => {
-    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
-      resolve({ success: false, error: 'The extension runtime is unavailable.' });
-      return;
-    }
+    const fail = (error) => ({ success: false, error });
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage)
+      return resolve(fail('The extension runtime is unavailable.'));
     try {
       chrome.runtime.sendMessage(payload, (response) => {
-        if (chrome.runtime.lastError) {
-          resolve({
-            success: false,
-            error: chrome.runtime.lastError.message || 'The background worker did not answer.',
-          });
-          return;
-        }
-        resolve(response || { success: false, error: 'The background worker returned no answer.' });
+        const error = chrome.runtime.lastError;
+        if (error) return resolve(fail(error.message || 'The background worker did not answer.'));
+        resolve(response || fail('The background worker returned no answer.'));
       });
     } catch (error) {
-      resolve({ success: false, error: error?.message || 'The runtime message failed.' });
+      resolve(fail(error?.message || 'The runtime message failed.'));
     }
   });
-// prettier-ignore
 export function initChatSetupGuide({
   container = document.getElementById('setup-guide'),
   onSuggestion = null,
@@ -216,27 +214,31 @@ export function initChatSetupGuide({
   let requestedNote = '';
   let refreshSequence = 0;
   function renderPaths() {
-    const paths = el('div', { className: 'setup-paths' });
+    const paths = divEl('setup-paths');
     for (const path of SETUP_PATHS) {
-      const button = el('button', {
-        type: 'button',
-        className: 'ext-btn ext-btn--sm ext-btn--outline setup-path-button',
-        dataset: { setupProvider: path.provider },
-        text: path.actionLabel,
-        title: `Open the existing ${path.label} connection flow in Options`,
-        on: {
-          click: async () => {
-            const response = await sendMessage({ action: 'openOptionsPage', setup: path.provider });
-            if (!response?.success && typeof chrome !== 'undefined' && chrome.runtime?.openOptionsPage) chrome.runtime.openOptionsPage();
-          },
+      const button = btn(
+        path.actionLabel,
+        'ext-btn ext-btn--sm ext-btn--outline setup-path-button',
+        async () => {
+          const response = await sendMessage({ action: 'openOptionsPage', setup: path.provider });
+          if (
+            !response?.success &&
+            typeof chrome !== 'undefined' &&
+            chrome.runtime?.openOptionsPage
+          )
+            chrome.runtime.openOptionsPage();
         },
-      });
+        {
+          dataset: { setupProvider: path.provider },
+          title: `Open the existing ${path.label} connection flow in Options`,
+        }
+      );
       paths.appendChild(
-        el(
-          'div',
-          { className: 'setup-path', dataset: { setupProvider: path.provider } },
-          el('strong', { text: path.title }),
-          el('p', { text: path.description }),
+        cardEl(
+          'setup-path',
+          { setupProvider: path.provider },
+          strongEl(path.title),
+          pEl(path.description),
           button
         )
       );
@@ -244,35 +246,33 @@ export function initChatSetupGuide({
     return paths;
   }
   function renderSuggestions() {
-    const suggestions = el('div', { className: 'setup-suggestions' });
+    const suggestions = divEl('setup-suggestions');
     if (!tabSummary) {
       suggestions.appendChild(
-        el('p', {
-          className: 'setup-page-context',
-          text: 'Open a web page for page-aware suggestions.',
-        })
+        pEl('Open a web page for page-aware suggestions.', 'setup-page-context')
       );
       return suggestions;
     }
     suggestions.appendChild(
-      el('p', {
-        className: 'setup-page-context',
-        text: `On this page: ${tabSummary.title || tabSummary.host}${tabSummary.title ? ` · ${tabSummary.host}` : ''}`,
-      })
+      pEl(
+        `On this page: ${tabSummary.title || tabSummary.host}${tabSummary.title ? ` · ${tabSummary.host}` : ''}`,
+        'setup-page-context'
+      )
     );
     for (const suggestion of buildPageSuggestions(tabSummary)) {
-      const button = el('button', {
-        type: 'button',
-        className: 'ext-chip setup-suggestion',
-        dataset: { suggestion: suggestion.id },
-        text: suggestion.label,
-        title: usableProfile ? suggestion.title : 'Connect a provider first, then try this suggestion',
-        on: {
-          click: () => {
-            if (typeof onSuggestion === 'function') void onSuggestion(suggestion);
-          },
+      const button = btn(
+        suggestion.label,
+        'ext-chip setup-suggestion',
+        () => {
+          if (typeof onSuggestion === 'function') void onSuggestion(suggestion);
         },
-      });
+        {
+          dataset: { suggestion: suggestion.id },
+          title: usableProfile
+            ? suggestion.title
+            : 'Connect a provider first, then try this suggestion',
+        }
+      );
       button.disabled = !usableProfile || typeof onSuggestion !== 'function';
       suggestions.appendChild(button);
     }
@@ -282,39 +282,39 @@ export function initChatSetupGuide({
     container.hidden = !guideOpen;
     container.replaceChildren();
     container.appendChild(
-      el('strong', {
+      strongEl(usableProfile ? 'Connection' : 'Connect Prompt Paul', {
         className: 'setup-guide-heading',
-        text: usableProfile ? 'Connection' : 'Connect Prompt Paul',
       })
     );
     container.appendChild(
-      el('p', {
-        className: 'setup-guide-intro',
-        text: usableProfile
+      pEl(
+        usableProfile
           ? `Current profile: ${describeConnection(usableProfile)?.summary || 'configured'}.`
           : 'Choose how to connect. Your draft stays in the composer while you set up.',
-      })
+        'setup-guide-intro'
+      )
     );
-    if (requestedNote) container.appendChild(el('p', { className: 'setup-guide-note', role: 'status', text: requestedNote }));
+    if (requestedNote)
+      container.appendChild(pEl(requestedNote, 'setup-guide-note', { role: 'status' }));
     if (usableProfile) {
-      const verifyButton = el('button', {
-        type: 'button',
-        id: 'setup-verify-button',
-        className: 'ext-btn ext-btn--sm ext-btn--primary',
-        text: verification.state === 'checking' ? 'Checking…' : 'Verify connection',
-        title: 'Run one safe connection check using the saved profile (no chat message is sent)',
-        on: { click: () => void verify() },
-      });
+      const verifyButton = actionBtn(
+        verification.state === 'checking' ? 'Checking…' : 'Verify connection',
+        'primary',
+        () => void verify(),
+        {
+          id: 'setup-verify-button',
+          title: 'Run one safe connection check using the saved profile (no chat message is sent)',
+        }
+      );
       verifyButton.disabled = verification.state === 'checking';
-      container.appendChild(el('div', { className: 'setup-guide-actions' }, verifyButton));
+      container.appendChild(divEl('setup-guide-actions', verifyButton));
       if (verification.message) {
-        const stateClass = verification.state === 'ok' ? 'is-ok' : verification.state === 'error' ? 'is-error' : '';
+        const stateClass =
+          verification.state === 'ok' ? 'is-ok' : verification.state === 'error' ? 'is-error' : '';
         container.appendChild(
-          el('p', {
+          pEl(verification.message, `setup-verification ${stateClass}`.trim(), {
             id: 'setup-verification',
-            className: `setup-verification ${stateClass}`.trim(),
             role: 'status',
-            text: verification.message,
           })
         );
       }

@@ -25,7 +25,6 @@ function formatCount(value) {
   return `${thousands >= 100 ? Math.round(thousands) : thousands.toFixed(1).replace(/\.0$/, '')}k`;
 }
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
-// prettier-ignore
 export function formatRunTiming(timing, completion = null, cost = null) {
   if (!timing || typeof timing !== 'object') return '';
   const parts = [];
@@ -50,7 +49,10 @@ export function formatRunTiming(timing, completion = null, cost = null) {
   if (tokens.length > 0) usage.push(`${tokens.join(' / ')} tokens`);
   const amount = firstUsageAmount(cost?.amount, completion?.usage?.cost);
   if (amount !== null) {
-    const currency = normalizeUsageCurrency(cost?.currency) || normalizeUsageCurrency(completion?.usage?.currency) || 'USD';
+    const currency =
+      normalizeUsageCurrency(cost?.currency) ||
+      normalizeUsageCurrency(completion?.usage?.currency) ||
+      'USD';
     usage.push(`${currency} ${amount.toFixed(amount < 1 ? 4 : 2)}`);
   }
   if (usage.length > 0) {

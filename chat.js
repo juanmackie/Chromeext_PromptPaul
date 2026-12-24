@@ -31,48 +31,36 @@ import {
 } from './src/utils/devDiagnostics.js';
 void initializeDevDiagnostics('chat');
 installDevErrorHandlers('chat');
-// prettier-ignore
-const PANEL_OPENED_AT = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
-// prettier-ignore
+const PANEL_OPENED_AT =
+  typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
 document.addEventListener('DOMContentLoaded', () => {
   recordDevDiagnostic('chat_loaded', {
     href: window.location.href,
     userAgent: navigator.userAgent,
   });
-  const refs = {
-    chatArea: byId('chat-area'),
-    userInput: byId('user-input'),
-    sendButton: byId('send-button'),
-    selectedTextDiv: byId('selectedText'),
-    selectedTextStrip: byId('selected-text-strip'),
-    selectedTextSnippet: byId('selected-text-snippet'),
-    selectedTextRemoveButton: byId('selected-text-remove-button'),
-    instructionInput: byId('instructionInput'),
-    submitBtn: byId('submitBtn'),
-    chatMainArea: byId('chat-main-area'),
-    oneoffInstructionArea: byId('oneoff-instruction-area'),
-    addPageButton: byId('add-page-button'),
-    analyzeButton: byId('analyze-button'),
-    analyzeDropdown: byId('analyze-dropdown'),
-    proofreadButton: byId('proofread-button'),
-    explainButton: byId('explain-button'),
-    pinnedActionsContainer: byId('pinned-actions-container'),
-    inputArea: byId('input-area'),
-    contextTray: byId('context-tray'),
-    quickActionsRow: byId('quick-actions-row'),
-    clearButton: byId('clear-button'),
-    customPromptsDropdown: byId('custom-prompts-dropdown'),
-    quickActionsSidebar: byId('quick-actions-sidebar'),
-    quickActionsMenu: byId('quick-actions-menu'),
-    pageActionsToggle: byId('page-actions-toggle'),
-    webSearchToggle: byId('web-search-toggle'),
-    darkThemeToggle: byId('darkThemeToggle'),
-    setupGuideContainer: byId('setup-guide'),
-    modelStatusElement: byId('sidebar-model-status'),
-    modelModeElement: byId('sidebar-mode-value'),
-    modelElement: byId('sidebar-model-value'),
-    reasoningElement: byId('sidebar-reasoning-value'),
+  const REF_IDS = {
+    selectedTextDiv: 'selectedText',
+    instructionInput: 'instructionInput',
+    submitBtn: 'submitBtn',
+    darkThemeToggle: 'darkThemeToggle',
+    setupGuideContainer: 'setup-guide',
+    modelStatusElement: 'sidebar-model-status',
+    modelModeElement: 'sidebar-mode-value',
+    modelElement: 'sidebar-model-value',
+    reasoningElement: 'sidebar-reasoning-value',
   };
+  const REF_KEYS =
+    'chatArea userInput sendButton selectedTextDiv selectedTextStrip selectedTextSnippet selectedTextRemoveButton instructionInput submitBtn chatMainArea oneoffInstructionArea addPageButton analyzeButton analyzeDropdown proofreadButton explainButton pinnedActionsContainer inputArea contextTray quickActionsRow clearButton customPromptsDropdown quickActionsSidebar quickActionsMenu pageActionsToggle webSearchToggle darkThemeToggle setupGuideContainer modelStatusElement modelModeElement modelElement reasoningElement'.split(
+      ' '
+    );
+  const refs = Object.fromEntries(
+    REF_KEYS.map((key) => [
+      key,
+      byId(REF_IDS[key] || key.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`)),
+    ])
+  );
   chatUI.initialize();
   initQuickActionsMenu(refs.quickActionsSidebar);
   const streamState = new StreamStateManager();
@@ -130,11 +118,12 @@ document.addEventListener('DOMContentLoaded', () => {
       onAskPage: () => void chat.runStarterAskPage(),
       onActPage: () => void chat.toggleActStarter(),
       onEdit: (instruction, request) => {
-        if (request && request.context && request.context.type === 'selected_text') chat.applySelectedTextContext(request.context.text);
-        if (request && request.context && request.context.type === 'document' && !chat.composer.getPendingDocument())
+        const context = request?.context;
+        if (context?.type === 'selected_text') chat.applySelectedTextContext(context.text);
+        if (context?.type === 'document' && !chat.composer.getPendingDocument())
           chat.composer.setPendingDocument({
-            name: request.context.metadata?.name || 'document',
-            text: String(request.context.text || ''),
+            name: context.metadata?.name || 'document',
+            text: String(context.text || ''),
             truncated: false,
           });
         refs.userInput.value = instruction || '';
@@ -145,7 +134,8 @@ document.addEventListener('DOMContentLoaded', () => {
       onPinContext: () => chat.pinAttachedContext(),
       onSaveSkill: (instruction, request, runId) => {
         const sourceRequest = request?.promptRequest || request;
-        const fullInstruction = typeof sourceRequest?.instruction === 'string' ? sourceRequest.instruction : instruction;
+        const fullInstruction =
+          typeof sourceRequest?.instruction === 'string' ? sourceRequest.instruction : instruction;
         chat.openSaveWorkflowSkillDialog({ instruction: fullInstruction, runId });
       },
     },
@@ -163,7 +153,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (area === 'local' && changes.pageActionsEnabled) {
       const enabled = Boolean(changes.pageActionsEnabled.newValue);
       chat.composer.setActEnabled(enabled);
-      if (!enabled && chat.composer.getActCorrection()) chat.composer.clearActCorrection({ clearInput: false });
+      if (!enabled && chat.composer.getActCorrection())
+        chat.composer.clearActCorrection({ clearInput: false });
     }
   });
   initPageActionsToggle(refs.pageActionsToggle, loadingManager);
@@ -185,7 +176,8 @@ document.addEventListener('DOMContentLoaded', () => {
         action: 'endHermesConversation',
         profileId,
       });
-      if (!response?.success) throw new Error(response?.error || 'Hermes could not start a new chat.');
+      if (!response?.success)
+        throw new Error(response?.error || 'Hermes could not start a new chat.');
     },
     clearLocal: () => {
       chat.clearSubmittedDrafts();
@@ -197,18 +189,29 @@ document.addEventListener('DOMContentLoaded', () => {
       if (state.lastLoadedPageContext) chat.detachPageContext(true);
       chat.clearSelectedTextState();
     },
-    onError: (error) => loadingManager.showToast(`Could not start a new chat: ${error.message}`, 'error'),
+    onError: (error) =>
+      loadingManager.showToast(`Could not start a new chat: ${error.message}`, 'error'),
   });
   refs.clearButton?.addEventListener('click', chat.conversationControls.handleClick);
   void chat.conversationControls.refresh();
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && (changes.profiles || changes.lastSelectedProfileId)) void chat.conversationControls?.refresh();
+    if (area === 'local' && (changes.profiles || changes.lastSelectedProfileId))
+      void chat.conversationControls?.refresh();
   });
   chat.consumePendingPanelActionOnLoad();
   createPinnedActionsController(chat);
   Object.assign(chat, createVoiceUiController(chat));
-  void restoreRunJournal(refs.chatArea, chat.resumeActCheckpoint, chat.watchActiveRun, chat.restoreTerminalRun);
+  void restoreRunJournal(
+    refs.chatArea,
+    chat.resumeActCheckpoint,
+    chat.watchActiveRun,
+    chat.restoreTerminalRun
+  );
   recordDevDiagnostic('panel_ready', {
-    openMs: Math.round((typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()) - PANEL_OPENED_AT),
+    openMs: Math.round(
+      (typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now()) - PANEL_OPENED_AT
+    ),
   });
 });

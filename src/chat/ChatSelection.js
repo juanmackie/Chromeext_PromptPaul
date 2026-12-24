@@ -1,9 +1,10 @@
 /** @fileoverview Reads the live browser-page selection for explicit chat actions. */
 /** @module ChatSelection */
-// prettier-ignore
 const queryActiveTabId = () =>
   new Promise((resolve) => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => resolve(tabs?.[0]?.id || null));
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) =>
+      resolve(tabs?.[0]?.id || null)
+    );
   });
 export async function readCurrentPageSelection(sourceTabId = null) {
   const tabId = sourceTabId || (await queryActiveTabId());

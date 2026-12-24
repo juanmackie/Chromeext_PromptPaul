@@ -1,37 +1,31 @@
 /** @fileoverview Web search toggle state/provider status, source-safe formatting */
 /** @module ChatGrounding */
+import { chromeStorageGet, chromeStorageSet, queryBackground } from './ChatDom.js';
 const WEB_SEARCH_ENABLED_KEY = 'webSearchEnabled';
 export async function isWebSearchEnabled() {
-  const preferenceEnabled = await new Promise((resolve) => {
-    chrome.storage.local.get([WEB_SEARCH_ENABLED_KEY], (result) => {
-      resolve(Boolean(result[WEB_SEARCH_ENABLED_KEY]));
-    });
-  });
-  if (!preferenceEnabled) return false;
+  const result = await chromeStorageGet('local', [WEB_SEARCH_ENABLED_KEY]);
+  if (!result?.[WEB_SEARCH_ENABLED_KEY]) return false;
   const status = await getSearchStatus();
   return status.configured;
 }
 const setWebSearchEnabled = (enabled) =>
-  new Promise((resolve) => {
-    chrome.storage.local.set({ [WEB_SEARCH_ENABLED_KEY]: enabled }, resolve);
-  });
-function getSearchStatus() {
-  return new Promise((resolve) => {
-    chrome.runtime.sendMessage({ action: 'getWebSearchStatus' }, (response) => {
-      if (chrome.runtime.lastError || !response) resolve({ configured: false });
-      else resolve({ configured: Boolean(response.configured), provider: response.provider });
-    });
-  });
-}
-// prettier-ignore
+  chromeStorageSet('local', { [WEB_SEARCH_ENABLED_KEY]: enabled });
+const getSearchStatus = async () => {
+  const response = await queryBackground({ action: 'getWebSearchStatus' }, null);
+  if (!response) return { configured: false };
+  return { configured: Boolean(response.configured), provider: response.provider };
+};
 function openWebSearchOptions() {
-  chrome.runtime.openOptionsPage ? chrome.runtime.openOptionsPage() : chrome.tabs.create({ url: chrome.runtime.getURL('options.html') });
+  chrome.runtime.openOptionsPage
+    ? chrome.runtime.openOptionsPage()
+    : chrome.tabs.create({ url: chrome.runtime.getURL('options.html') });
 }
-// prettier-ignore
 function applyToggleState(toggle, enabled) {
   if (!toggle) return;
   toggle.setAttribute('aria-pressed', String(enabled));
-  toggle.title = enabled ? 'Web search is on. Click to disable grounding.' : 'Web search is off. Click to enable grounding.';
+  toggle.title = enabled
+    ? 'Web search is on. Click to disable grounding.'
+    : 'Web search is off. Click to enable grounding.';
 }
 export function initWebSearchToggle(toggleEl, loadingManagerRef) {
   if (!toggleEl) return;
@@ -101,7 +95,6 @@ export function buildBodyWithSources(content, sources) {
     : formatSourcesBlock(normalized, 'Retrieved sources (not cited in the answer)');
   return sourcesMd ? text + '\n\n' + sourcesMd : text;
 }
-// prettier-ignore
 export function buildFinalResponseBody(eventContent, streamedText, sources, completion = null) {
   const content = eventContent || streamedText || '';
   let displayContent = content;
@@ -110,21 +103,27 @@ export function buildFinalResponseBody(eventContent, streamedText, sources, comp
       displayContent = completion?.exhausted
         ? '⚠️ No final answer. The model used its token budget thinking.'
         : '⚠️ The model returned reasoning but no final answer. Try again or choose a different model.';
-    else if (completion?.reason) displayContent = '⚠️ The model returned no final answer. Try again or choose a different model.';
+    else if (completion?.reason)
+      displayContent =
+        '⚠️ The model returned no final answer. Try again or choose a different model.';
   }
   return buildBodyWithSources(displayContent, sources);
 }
 export function resolveAssistantHistoryContent(event, streamedText = '') {
   return String(event?.content || streamedText || '');
 }
-// prettier-ignore
 export function buildRecoveredBody(event, streamedText = '') {
   const content = String(event?.content || streamedText || '');
   const display =
     event?.contentTruncated === true
       ? `⚠️ **Response truncated** — the recovered run journal kept only part of the full response, so this answer is partial.\n\n${content}`
       : content;
-  return buildFinalResponseBody(display, '', event?.grounding?.sources || [], event?.completion || null);
+  return buildFinalResponseBody(
+    display,
+    '',
+    event?.grounding?.sources || [],
+    event?.completion || null
+  );
 }
 export { classifyToolExecutionResult } from '../utils/toolResultOutcome.js';
 export function normalizeSources(rawSources) {

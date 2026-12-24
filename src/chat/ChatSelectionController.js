@@ -21,37 +21,28 @@ import {
 import { openWorkflowSkillDialog } from './ChatWorkflowSkillDialog.js';
 import { openProcedurePreview } from './ChatProcedurePreview.js';
 import { queryBackground, requestBackground, showChatArea } from './ChatDom.js';
+const preset = (key, label, icon, prompt) => ({ key, label, icon, prompt });
 export const PRESET_MODES = {
-  summary: {
-    key: 'summary',
-    label: 'Summary',
-    icon: 'auto_awesome',
-    prompt: buildSummarizePrompt('content'),
-  },
-  tldr: {
-    key: 'tldr',
-    label: 'TL;DR',
-    icon: 'short_text',
-    prompt: 'Provide a very brief TL;DR (3-4 sentences) of this content.',
-  },
-  technical: {
-    key: 'technical',
-    label: 'Technical',
-    icon: 'code',
-    prompt: 'Provide a technical deep dive of this content.',
-  },
-  proofread: {
-    key: 'proofread',
-    label: 'Proofread',
-    icon: 'spellcheck',
-    prompt: PROOFREAD_PROMPT,
-  },
-  executive: {
-    key: 'executive',
-    label: 'Executive',
-    icon: 'assignment',
-    prompt: 'Provide an executive summary of this content.',
-  },
+  summary: preset('summary', 'Summary', 'auto_awesome', buildSummarizePrompt('content')),
+  tldr: preset(
+    'tldr',
+    'TL;DR',
+    'short_text',
+    'Provide a very brief TL;DR (3-4 sentences) of this content.'
+  ),
+  technical: preset(
+    'technical',
+    'Technical',
+    'code',
+    'Provide a technical deep dive of this content.'
+  ),
+  proofread: preset('proofread', 'Proofread', 'spellcheck', PROOFREAD_PROMPT),
+  executive: preset(
+    'executive',
+    'Executive',
+    'assignment',
+    'Provide an executive summary of this content.'
+  ),
 };
 async function saveSkillMessage(skillMd) {
   try {
@@ -65,7 +56,6 @@ async function saveSkillMessage(skillMd) {
     return { success: false, error: error.message };
   }
 }
-// prettier-ignore
 export function createSelectionController(chat) {
   const { refs, state, streamState, chatUI } = chat;
   let lastUsedPreset = 'summary';
@@ -77,7 +67,13 @@ export function createSelectionController(chat) {
     updateSelectedTextChip();
   }
   function updateSelectedTextActionButtons() {
-    for (const button of [refs.analyzeButton, refs.proofreadButton, refs.explainButton, refs.analyzeDropdown, refs.customPromptsDropdown]) {
+    for (const button of [
+      refs.analyzeButton,
+      refs.proofreadButton,
+      refs.explainButton,
+      refs.analyzeDropdown,
+      refs.customPromptsDropdown,
+    ]) {
       if (!button) continue;
       button.disabled = false;
       button.title = button.dataset.enabledTitle || button.title;
@@ -91,7 +87,8 @@ export function createSelectionController(chat) {
       if (refs.selectedTextSnippet) refs.selectedTextSnippet.textContent = '';
       return;
     }
-    if (refs.selectedTextSnippet) refs.selectedTextSnippet.textContent = text.length > 140 ? `${text.slice(0, 140)}…` : text;
+    if (refs.selectedTextSnippet)
+      refs.selectedTextSnippet.textContent = text.length > 140 ? `${text.slice(0, 140)}…` : text;
     refs.selectedTextStrip.hidden = false;
   }
   function getSelectedText() {
@@ -140,7 +137,11 @@ export function createSelectionController(chat) {
   }
   function buildPageScopedRequest(instruction) {
     if (!state.lastLoadedPageRequest) return instruction;
-    return buildCardPromptRequest(instruction, state.lastLoadedPageRequest.text, state.lastLoadedPageRequest.metadata);
+    return buildCardPromptRequest(
+      instruction,
+      state.lastLoadedPageRequest.text,
+      state.lastLoadedPageRequest.metadata
+    );
   }
   async function composeActionPrompt(basePrompt, actionLabel) {
     if (!getSelectedText()) {
@@ -150,7 +151,8 @@ export function createSelectionController(chat) {
     const text = getSelectedText();
     if (text) return { instruction: basePrompt, context: { type: 'selected_text', text } };
     if (state.lastLoadedPageRequest) return buildPageScopedRequest(basePrompt);
-    if (hasPreviousAssistantResponse()) return { instruction: basePrompt, context: { type: 'previous_response' } };
+    if (hasPreviousAssistantResponse())
+      return { instruction: basePrompt, context: { type: 'previous_response' } };
     getSelectedTextForAction(actionLabel);
     return null;
   }
@@ -224,29 +226,50 @@ export function createSelectionController(chat) {
   }
   function pinAttachedContext() {
     const entries = [];
+    const entry = (type, text, label, metadata = null, truncated = false) => ({
+      type,
+      text,
+      metadata,
+      label,
+      truncated: truncated === true,
+    });
     const selected = getSelectedText();
-    if (selected) entries.push({ type: 'selected_text', text: selected, label: 'Selected text' });
+    if (selected) entries.push(entry('selected_text', selected, 'Selected text'));
     const pendingDocument = chat.composer?.getPendingDocument?.();
     if (pendingDocument)
-      entries.push({
-        type: 'document',
-        text: pendingDocument.text,
-        metadata: { name: pendingDocument.name },
-        label: pendingDocument.name,
-        truncated: pendingDocument.truncated === true,
-      });
-    if (state.lastLoadedPageRequest)
-      entries.push({
-        type: 'page_content',
-        text: state.lastLoadedPageRequest.text,
-        metadata: state.lastLoadedPageRequest.metadata,
-        label: state.lastLoadedPageRequest.metadata?.title || 'Page content',
-        truncated: state.lastLoadedPageRequest.truncated === true,
-      });
+      entries.push(
+        entry(
+          'document',
+          pendingDocument.text,
+          pendingDocument.name,
+          { name: pendingDocument.name },
+          pendingDocument.truncated
+        )
+      );
+    const page = state.lastLoadedPageRequest;
+    if (page)
+      entries.push(
+        entry(
+          'page_content',
+          page.text,
+          page.metadata?.title || 'Page content',
+          page.metadata,
+          page.truncated
+        )
+      );
     const added = chat.composer?.pinContexts?.(entries) || 0;
-    if (added > 0) loadingManager.showToast(`${added} source${added === 1 ? '' : 's'} pinned for this session. Unpin from the context tray.`, 'info');
-    else if (entries.length === 0) loadingManager.showToast('Attach a page, selection, or document before pinning.', 'warning');
-    else loadingManager.showToast('Those sources are already pinned or the pin limit is reached.', 'info');
+    if (added > 0)
+      loadingManager.showToast(
+        `${added} source${added === 1 ? '' : 's'} pinned for this session. Unpin from the context tray.`,
+        'info'
+      );
+    else if (entries.length === 0)
+      loadingManager.showToast('Attach a page, selection, or document before pinning.', 'warning');
+    else
+      loadingManager.showToast(
+        'Those sources are already pinned or the pin limit is reached.',
+        'info'
+      );
   }
   async function getSavedSkillProcedure(name) {
     if (!name) return null;
@@ -270,33 +293,43 @@ export function createSelectionController(chat) {
         if (!built.valid) return { success: false, error: built.error };
         const response = await saveSkillMessage(built.skillMd);
         if (response?.success)
-          loadingManager.showToast(`Saved skill "${response.name}"${response.updated ? ' (updated)' : ''}. Edit it in Options.`, 'success');
+          loadingManager.showToast(
+            `Saved skill "${response.name}"${response.updated ? ' (updated)' : ''}. Edit it in Options.`,
+            'success'
+          );
         return response;
       },
       onRun: async (current, saved, runInput) => {
-        const perRunInput = String(runInput || '').trim();
-        const effectiveInstruction = perRunInput || 'Apply the saved skill to this conversation.';
+        const effectiveInstruction =
+          String(runInput || '').trim() || 'Apply the saved skill to this conversation.';
+        const runSaved = (values) =>
+          chat.makeApiCall(
+            { instruction: effectiveInstruction },
+            'auto',
+            saved.name,
+            undefined,
+            null,
+            values
+          );
         if (current.includeProcedure && procedurePreview) {
-          if (procedurePreview.slots.length === 0) {
-            await chat.makeApiCall({ instruction: effectiveInstruction }, 'auto', saved.name, undefined, null, {});
-            return;
-          }
+          if (procedurePreview.slots.length === 0) return void (await runSaved({}));
           openProcedurePreview({
             host: refs.inputArea,
             preview: procedurePreview,
-            onRun: (values) => chat.makeApiCall({ instruction: effectiveInstruction }, 'auto', saved.name, undefined, null, values),
-            onRunWithModel: () => chat.makeApiCall({ instruction: effectiveInstruction }, 'auto', saved.name),
+            onRun: runSaved,
+            onRunWithModel: () => runSaved(),
           });
           return;
         }
-        await chat.makeApiCall({ instruction: effectiveInstruction }, 'auto', saved.name);
+        await runSaved();
       },
     });
   }
   async function sendComposerPrompt(instruction, actionLabel) {
     if (instruction && typeof instruction === 'object' && instruction.request) {
       const replay = instruction.request;
-      if (replay && replay.promptRequest && replay.mediaData) await chat.makeApiCallWithMedia(replay.promptRequest, replay.mediaData, 'auto');
+      if (replay && replay.promptRequest && replay.mediaData)
+        await chat.makeApiCallWithMedia(replay.promptRequest, replay.mediaData, 'auto');
       else await chat.makeApiCall(replay, 'auto');
       return;
     }

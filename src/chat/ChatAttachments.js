@@ -9,7 +9,7 @@ import {
 import { chatComposer } from './ChatComposer.js';
 import { MediaType } from './ChatMedia.js';
 import { getChatMedia } from './ChatLazy.js';
-// prettier-ignore
+import { callSafely } from './ChatDom.js';
 export function createAttachmentsController(chat) {
   const { refs, streamState, chatUI } = chat;
   let currentAttachmentPreviewUrl = null;
@@ -22,7 +22,8 @@ export function createAttachmentsController(chat) {
     document.documentElement.style.setProperty('--chat-input-area-height', `${height}px`);
   }
   function revokeAttachmentPreviewUrl() {
-    if (currentAttachmentPreviewUrl && currentAttachmentPreviewUrl.startsWith('blob:')) URL.revokeObjectURL(currentAttachmentPreviewUrl);
+    if (currentAttachmentPreviewUrl && currentAttachmentPreviewUrl.startsWith('blob:'))
+      URL.revokeObjectURL(currentAttachmentPreviewUrl);
     currentAttachmentPreviewUrl = null;
   }
   function clearCurrentMediaData() {
@@ -35,9 +36,7 @@ export function createAttachmentsController(chat) {
     const previewUrl = draft?.mediaData?.previewUrl;
     if (!previewUrl || !String(previewUrl).startsWith('blob:')) return;
     if (currentAttachmentPreviewUrl === previewUrl) currentAttachmentPreviewUrl = null;
-    try {
-      URL.revokeObjectURL(previewUrl);
-    } catch (_) { /* ignore */ }
+    callSafely(URL.revokeObjectURL, previewUrl);
   }
   function restoreDraftRecord(draft) {
     if (!draft) return null;
@@ -68,10 +67,12 @@ export function createAttachmentsController(chat) {
       chatUI.clearAttachmentPreview();
       syncChatAreaHeight();
     }
-    if (draft.document && chat.composer?.getPendingDocument?.() === draft.document) chat.composer.beginDocumentSend();
+    if (draft.document && chat.composer?.getPendingDocument?.() === draft.document)
+      chat.composer.beginDocumentSend();
     if (runId) {
       chat.submittedDrafts.set(runId, entry);
-      while (chat.submittedDrafts.size > 8) chat.submittedDrafts.delete(chat.submittedDrafts.keys().next().value);
+      while (chat.submittedDrafts.size > 8)
+        chat.submittedDrafts.delete(chat.submittedDrafts.keys().next().value);
     }
   }
   function finalizeSubmittedDraft(runId, outcome) {
@@ -94,10 +95,12 @@ export function createAttachmentsController(chat) {
     loadingManager.showToast('Pasted image attachment removed', 'info');
   }
   function setCurrentMediaData(data) {
-    if (!data?.previewUrl || data.previewUrl !== currentAttachmentPreviewUrl) revokeAttachmentPreviewUrl();
+    if (!data?.previewUrl || data.previewUrl !== currentAttachmentPreviewUrl)
+      revokeAttachmentPreviewUrl();
     streamState.setMediaData(data);
     currentAttachmentPreviewUrl = data?.previewUrl || null;
-    if (data && data.source === 'clipboard') chatUI.setAttachmentPreview(data, handleAttachmentRemove);
+    if (data && data.source === 'clipboard')
+      chatUI.setAttachmentPreview(data, handleAttachmentRemove);
     else chatUI.clearAttachmentPreview();
     syncChatAreaHeight();
   }
@@ -106,13 +109,15 @@ export function createAttachmentsController(chat) {
     if (!clipboardData || refs.userInput.disabled) return;
     const items = Array.from(clipboardData.items || []);
     const imageItem = items.find((item) => item.kind === 'file' && item.type.startsWith('image/'));
-    const imageFile = imageItem?.getAsFile?.() || Array.from(clipboardData.files || []).find((file) => file.type.startsWith('image/'));
+    const imageFile =
+      imageItem?.getAsFile?.() ||
+      Array.from(clipboardData.files || []).find((file) => file.type.startsWith('image/'));
     if (!imageFile) return;
     event.preventDefault();
     try {
       const mediaModule = await getChatMedia();
       const fileData = await mediaModule.readBlobAsBase64(imageFile, 'pasted-image');
-      const fileName = imageFile.name && imageFile.name.trim() ? imageFile.name.trim() : 'Pasted image';
+      const fileName = imageFile.name?.trim() || 'Pasted image';
       const previewUrl = URL.createObjectURL(imageFile);
       setCurrentMediaData({
         type: MediaType.IMAGE,
@@ -131,7 +136,8 @@ export function createAttachmentsController(chat) {
   }
   syncChatAreaHeight();
   window.addEventListener('resize', syncChatAreaHeight);
-  if (typeof ResizeObserver === 'function' && refs.inputArea) new ResizeObserver(() => syncChatAreaHeight()).observe(refs.inputArea);
+  if (typeof ResizeObserver === 'function' && refs.inputArea)
+    new ResizeObserver(() => syncChatAreaHeight()).observe(refs.inputArea);
   const inputExpandToggle = document.getElementById('input-expand-toggle');
   const inputExpandIcon = inputExpandToggle?.querySelector('.material-symbols-outlined');
   if (inputExpandToggle && refs.inputArea && refs.userInput) {
@@ -141,7 +147,8 @@ export function createAttachmentsController(chat) {
       const label = expanded ? 'Collapse prompt input' : 'Expand prompt input';
       inputExpandToggle.title = label;
       inputExpandToggle.setAttribute('aria-label', label);
-      if (inputExpandIcon) inputExpandIcon.textContent = expanded ? 'close_fullscreen' : 'open_in_full';
+      if (inputExpandIcon)
+        inputExpandIcon.textContent = expanded ? 'close_fullscreen' : 'open_in_full';
       syncChatAreaHeight();
     };
     inputExpandToggle.addEventListener('click', () => {
@@ -158,9 +165,7 @@ export function createAttachmentsController(chat) {
     e.preventDefault();
     showDropOverlay();
   });
-  document.addEventListener('dragover', (e) => {
-    e.preventDefault();
-  });
+  document.addEventListener('dragover', (e) => e.preventDefault());
   document.addEventListener('dragleave', (e) => {
     if (!e.relatedTarget || e.relatedTarget === document.documentElement) hideDropOverlay();
   });
@@ -197,7 +202,13 @@ export function createAttachmentsController(chat) {
           mediaData: streamState.getMediaData(),
           document: pendingDoc,
         });
-        void chat.makeApiCallWithMedia(chat.buildMediaPromptRequest(plan.instruction, pendingDoc), plan.mediaData, 'auto', null, draft);
+        void chat.makeApiCallWithMedia(
+          chat.buildMediaPromptRequest(plan.instruction, pendingDoc),
+          plan.mediaData,
+          'auto',
+          null,
+          draft
+        );
       }
     } catch (err) {
       console.error('Drop handler error:', err);

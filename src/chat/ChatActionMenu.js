@@ -7,7 +7,6 @@ function getFocusableElements(container) {
     (element) => !element.hidden && element.getAttribute('aria-hidden') !== 'true'
   );
 }
-// prettier-ignore
 export function initQuickActionsMenu(sidebar) {
   const trigger = sidebar?.querySelector('#quick-actions-more');
   const menu = sidebar?.querySelector('#quick-actions-menu');
@@ -17,7 +16,9 @@ export function initQuickActionsMenu(sidebar) {
   if (!trigger || !menu) return null;
   let isOpen = false;
   function syncIndicator() {
-    const isActive = Boolean(menu.querySelector('[aria-pressed="true"]')) || Boolean(pinnedContainer?.querySelector('button'));
+    const isActive =
+      Boolean(menu.querySelector('[aria-pressed="true"]')) ||
+      Boolean(pinnedContainer?.querySelector('button'));
     if (indicator) indicator.hidden = !isActive;
     trigger.dataset.active = String(isActive);
   }
@@ -69,7 +70,11 @@ export function initQuickActionsMenu(sidebar) {
   function handleMenuAction(event) {
     const target = event.target;
     if (!(target instanceof Element)) return;
-    if (target.closest('[data-close-quick-actions]') || target.closest('#pinned-actions-container button')) setTimeout(() => close(), 0);
+    if (
+      target.closest('[data-close-quick-actions]') ||
+      target.closest('#pinned-actions-container button')
+    )
+      setTimeout(() => close(), 0);
   }
   trigger.addEventListener('click', () => (isOpen ? close() : open()));
   trigger.addEventListener('keydown', handleTriggerKeydown);

@@ -2,12 +2,12 @@
 /** @module ChatStream */
 import { renderMarkdown } from '../utils/domSanitizer.js';
 import { randomId } from '../utils/ids.js';
+import { isNearBottom, scrollToBottom } from './ChatDom.js';
 import {
   createStreamingMarkdownState,
   renderStreamingMarkdownDelta,
 } from '../utils/streamMarkdown.js';
 const MAX_HISTORY_MESSAGES = 150;
-// prettier-ignore
 export class StreamStateManager {
   constructor() {
     this.currentStreamingMessageDiv = null;
@@ -42,15 +42,10 @@ export class StreamStateManager {
     this._chatAreaRef = element;
   };
   _isNearBottom() {
-    const element = this._chatAreaRef;
-    if (!element) return false;
-    return element.scrollHeight - element.scrollTop - element.clientHeight <= 40;
+    return isNearBottom(this._chatAreaRef);
   }
   _scrollToBottom() {
-    if (!this._chatAreaRef) return;
-    const top = this._chatAreaRef.scrollHeight;
-    if (typeof this._chatAreaRef.scrollTo === 'function') this._chatAreaRef.scrollTo({ top, behavior: 'instant' });
-    else this._chatAreaRef.scrollTop = top;
+    scrollToBottom(this._chatAreaRef);
   }
   queueRenderChunk(delta) {
     this._renderBuffer += delta;
@@ -122,7 +117,12 @@ export class StreamStateManager {
     this._reasoningBuffer = '';
     this.accumulatedReasoningText += delta;
     const stick = this._isNearBottom();
-    this._renderMarkdownDelta(element, delta, this._reasoningMarkdownState, this.accumulatedReasoningText);
+    this._renderMarkdownDelta(
+      element,
+      delta,
+      this._reasoningMarkdownState,
+      this.accumulatedReasoningText
+    );
     this._lastReasoningRenderAt = Date.now();
     if (stick) this._scrollToBottom();
   }
@@ -146,10 +146,8 @@ export class StreamStateManager {
     this.setStreamingElements(messageDiv, contentElement, uniqueId);
     this.resetOrchestratorEventOrdering();
     this.clearStreamedText();
-    this.appendStreamedText('');
   }
-  clearStreamingElements() {
-    this.setStreamingElements(null, null, null);
+  _resetReasoningState() {
     this.currentReasoningContentElement = null;
     this._reasoningFinalized = false;
     this.accumulatedReasoningText = '';
@@ -160,6 +158,10 @@ export class StreamStateManager {
     this._lastReasoningRenderAt = 0;
     this._reasoningMarkdownState = createStreamingMarkdownState();
     this._reasoningStartTime = null;
+  }
+  clearStreamingElements() {
+    this.setStreamingElements(null, null, null);
+    this._resetReasoningState();
   }
   resetOrchestratorEventOrdering() {
     this.nextOrchestratorEventSequence = 1;
@@ -188,7 +190,11 @@ export class StreamStateManager {
       );
     const sequence = Number(event?.sequence);
     if (!Number.isInteger(sequence) || sequence <= 0) return expand([event]);
-    if (sequence < this.nextOrchestratorEventSequence || this.pendingOrchestratorEvents.has(sequence)) return [];
+    if (
+      sequence < this.nextOrchestratorEventSequence ||
+      this.pendingOrchestratorEvents.has(sequence)
+    )
+      return [];
     this.pendingOrchestratorEvents.set(sequence, event);
     const ordered = [];
     while (this.pendingOrchestratorEvents.has(this.nextOrchestratorEventSequence)) {
@@ -197,7 +203,9 @@ export class StreamStateManager {
       this.nextOrchestratorEventSequence += 1;
     }
     if (ordered.length === 0 && ['complete', 'error', 'aborted'].includes(event.type)) {
-      const remaining = Array.from(this.pendingOrchestratorEvents.entries()).sort(([left], [right]) => left - right);
+      const remaining = Array.from(this.pendingOrchestratorEvents.entries()).sort(
+        ([left], [right]) => left - right
+      );
       this.pendingOrchestratorEvents.clear();
       for (const [remainingSequence, remainingEvent] of remaining) {
         if (remainingSequence < this.nextOrchestratorEventSequence) continue;
@@ -227,16 +235,14 @@ export class StreamStateManager {
     this.finalizeReasoning();
     this.clearStreamedText();
     this.activeStreamingToolCall = null;
-    this.currentReasoningContentElement = null;
-    this._reasoningFinalized = false;
-    this.accumulatedReasoningText = '';
-    this._reasoningBuffer = '';
-    clearTimeout(this._reasoningTimer);
-    this._reasoningTimer = null;
-    this._reasoningQueued = false;
-    this._lastReasoningRenderAt = 0;
-    this._reasoningMarkdownState = createStreamingMarkdownState();
-    this._reasoningStartTime = null;
+    this._resetReasoningState();
+  }
+  resetRun() {
+    this.clearStreamingElements();
+    this.clearStreamedText();
+    this.activeStreamingToolCall = null;
+    this.currentRunId = null;
+    this.currentSourceTabId = null;
   }
   setActiveToolCall = (toolCall) => {
     this.activeStreamingToolCall = toolCall;
@@ -258,7 +264,8 @@ export class StreamStateManager {
   };
   addMessageToHistory(message) {
     this.conversationHistory.push(message);
-    if (this.conversationHistory.length > MAX_HISTORY_MESSAGES) this.conversationHistory.splice(0, this.conversationHistory.length - MAX_HISTORY_MESSAGES);
+    if (this.conversationHistory.length > MAX_HISTORY_MESSAGES)
+      this.conversationHistory.splice(0, this.conversationHistory.length - MAX_HISTORY_MESSAGES);
   }
   getConversationHistory = () => this.conversationHistory;
   startNewConversation() {

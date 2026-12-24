@@ -4,43 +4,72 @@ import { loadingManager } from '../../loadingManager.js';
 import { renderMarkdown } from '../utils/domSanitizer.js';
 import { attachCopyListeners } from './ChatClipboard.js';
 import { formatRunTiming } from './RunTimingSummary.js';
-import { el } from './ChatDom.js';
-// prettier-ignore
+import {
+  btn,
+  detailsEl,
+  divEl,
+  el,
+  isNearBottom,
+  liEl,
+  panelEl,
+  scrollToBottom,
+  setText,
+  strongEl,
+} from './ChatDom.js';
+const UI_REFS = [
+  'chatArea',
+  'attachmentStrip',
+  'attachmentThumbnail',
+  'attachmentTitle',
+  'attachmentDetails',
+  'attachmentRemoveButton',
+  'userInput',
+  'sendButton',
+  'clearButton',
+];
+const ATTACHMENT_REFS = UI_REFS.slice(1, 6);
+const refId = (key) => key.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`);
+const MEDIA_PREVIEWS = {
+  image: {
+    title: 'Image Analysis',
+    detail: 'Right-clicked image ready for analysis',
+    alt: 'Image for analysis',
+    style: 'max-width: 200px; max-height: 150px; border-radius: var(--ext-radius-sm);',
+  },
+  video: {
+    title: 'Video Analysis',
+    detail: 'Right-clicked video ready for analysis',
+    alt: 'Video for analysis',
+    controls: true,
+    style: 'max-width: 200px; max-height: 150px; border-radius: var(--ext-radius-sm);',
+  },
+  audio: {
+    title: 'Audio Analysis',
+    detail: 'Right-clicked audio ready for analysis',
+    controls: true,
+    style: 'width: 200px;',
+  },
+};
+function copyButton(id, label) {
+  return btn(label, 'copy-action-button', null, { id, title: label, 'aria-label': label });
+}
 class ChatUI {
-  constructor() {
-    this.chatArea = null;
-    this.attachmentStrip = null;
-    this.attachmentThumbnail = null;
-    this.attachmentTitle = null;
-    this.attachmentDetails = null;
-    this.attachmentRemoveButton = null;
-    this.userInput = null;
-    this.sendButton = null;
-    this.clearButton = null;
-    this.currentStreamingMessageDiv = null;
-    this.currentStreamingContentElement = null;
-    this.currentStreamingUniqueId = null;
-  }
   initialize() {
-    this.chatArea = document.getElementById('chat-area');
-    this.attachmentStrip = document.getElementById('attachment-strip');
-    this.attachmentThumbnail = document.getElementById('attachment-thumbnail');
-    this.attachmentTitle = document.getElementById('attachment-title');
-    this.attachmentDetails = document.getElementById('attachment-details');
-    this.attachmentRemoveButton = document.getElementById('attachment-remove-button');
-    this.userInput = document.getElementById('user-input');
-    this.sendButton = document.getElementById('send-button');
-    this.clearButton = document.getElementById('clear-button');
+    for (const key of UI_REFS) this[key] = document.getElementById(refId(key));
+  }
+  initializeAttachmentRefs() {
+    for (const key of ATTACHMENT_REFS) this[key] = document.getElementById(refId(key));
+  }
+  ensureChatArea() {
+    if (!this.chatArea) this.chatArea = document.getElementById('chat-area');
+    return this.chatArea;
   }
   appendRunTiming(messageDiv, timing, completion = null) {
     if (!messageDiv || typeof document === 'undefined') return false;
     const text = formatRunTiming(timing, completion);
     if (!text) return false;
-    if (typeof messageDiv.querySelector === 'function') {
-      const existing = messageDiv.querySelector('[data-run-timing]');
-      if (existing) existing.remove();
-    }
-    messageDiv.appendChild(el('div', { className: 'run-timing-summary', dataset: { runTiming: 'true' }, text }));
+    messageDiv.querySelector?.('[data-run-timing]')?.remove();
+    messageDiv.appendChild(panelEl('run-timing-summary', { runTiming: 'true' }, { text }));
     return true;
   }
   renderContextSources(messageDiv, requestIdentity) {
@@ -63,16 +92,17 @@ class ChatUI {
           ? `truncated to ${source.includedTokens} of ${source.originalTokens} est. tokens`
           : `${source.includedTokens} est. tokens`;
       list.appendChild(
-        el('li', {
-          text: `${source.label} (${source.sourceKind}) - ${status}${source.url ? ` - ${source.url}` : ''}`,
-        })
+        liEl(
+          `${source.label} (${source.sourceKind}) - ${status}${source.url ? ` - ${source.url}` : ''}`
+        )
       );
     }
-    messageDiv.appendChild(el('details', { className: 'user-context-sources' }, el('summary', { text: `Context sent: ${notes.join(' \u00b7 ')}` }), list));
+    messageDiv.appendChild(
+      detailsEl(`Context sent: ${notes.join(' \u00b7 ')}`, 'user-context-sources', null, list)
+    );
   }
   addMessage(sender, message, requestIdentity) {
-    if (!this.chatArea) this.chatArea = document.getElementById('chat-area');
-    if (!this.chatArea) {
+    if (!this.ensureChatArea()) {
       console.error('ChatUI: chat-area element not found');
       return { messageDiv: null, contentElement: null, uniqueIdString: '' };
     }
@@ -90,48 +120,28 @@ class ChatUI {
       messageDiv.textContent = 'System: ' + message;
     } else if (sender === 'LLM') {
       messageDiv.className = 'message llm-message';
-      contentElement = el('div', {
-        className: 'llm-content-area',
-        html: renderMarkdown(message || ''),
-      });
+      contentElement = panelEl('llm-content-area', {}, { html: renderMarkdown(message || '') });
       messageDiv.appendChild(contentElement);
       uniqueIdString = Date.now() + '_' + Math.random().toString(36).substring(2, 9);
-      const copyIcon = el('button', {
-        id: `copy-icon-${uniqueIdString}`,
-        type: 'button',
-        className: 'copy-action-button',
-        title: 'Copy As Raw text',
-        'aria-label': 'Copy As Raw text',
-        text: 'Copy As Raw text',
-      });
-      const copyFormattedIcon = el('button', {
-        id: `copy-formatted-icon-${uniqueIdString}`,
-        type: 'button',
-        className: 'copy-action-button',
-        title: 'Copy As Formatted Text',
-        'aria-label': 'Copy As Formatted Text',
-        text: 'Copy As Formatted Text',
-      });
-      messageDiv.appendChild(copyIcon);
-      messageDiv.appendChild(copyFormattedIcon);
-      if (message) attachCopyListeners(message, contentElement, copyIcon, copyFormattedIcon);
+      const rawIcon = copyButton(`copy-icon-${uniqueIdString}`, 'Copy As Raw text');
+      const formattedIcon = copyButton(
+        `copy-formatted-icon-${uniqueIdString}`,
+        'Copy As Formatted Text'
+      );
+      messageDiv.appendChild(rawIcon);
+      messageDiv.appendChild(formattedIcon);
+      if (message) attachCopyListeners(message, contentElement, rawIcon, formattedIcon);
     } else messageDiv.textContent = message;
     this.chatArea.appendChild(messageDiv);
     this.trimExcessMessages();
-    setTimeout(() => {
-      this.scrollToBottom();
-    }, 10);
+    setTimeout(() => this.scrollToBottom(), 10);
     return { messageDiv, contentElement, uniqueIdString };
   }
   isNearBottom() {
-    if (!this.chatArea) return false;
-    return this.chatArea.scrollHeight - this.chatArea.scrollTop - this.chatArea.clientHeight <= 40;
+    return isNearBottom(this.chatArea);
   }
   scrollToBottom() {
-    if (!this.chatArea) return;
-    const top = this.chatArea.scrollHeight;
-    if (typeof this.chatArea.scrollTo === 'function') this.chatArea.scrollTo({ top, behavior: 'instant' });
-    else this.chatArea.scrollTop = top;
+    scrollToBottom(this.chatArea);
   }
   moveMessageToEnd(messageDiv, { preserveViewport = false, wasNearBottom = null } = {}) {
     if (!this.chatArea || !messageDiv) return false;
@@ -147,20 +157,16 @@ class ChatUI {
     this.chatArea.appendChild(messageDiv);
     if (!preserveViewport || nearBottom) this.scrollToBottom();
     else this.chatArea.scrollTop = previousScrollTop;
-    if (hadFocusedDescendant && document.activeElement !== activeElement) activeElement.focus?.({ preventScroll: true });
+    if (hadFocusedDescendant && document.activeElement !== activeElement)
+      activeElement.focus?.({ preventScroll: true });
     return true;
   }
   ensureReasoningPanel(messageDiv) {
     if (!messageDiv) return null;
     const existing = messageDiv.querySelector('.reasoning-content');
     if (existing) return existing;
-    const content = el('div', { className: 'reasoning-content' });
-    const details = el(
-      'details',
-      { className: 'reasoning-section', open: true },
-      el('summary', { className: 'reasoning-summary', text: 'Thinking…' }),
-      content
-    );
+    const content = divEl('reasoning-content');
+    const details = detailsEl('Thinking…', 'reasoning-section', { open: true }, content);
     messageDiv.insertBefore(details, messageDiv.firstChild);
     return content;
   }
@@ -170,132 +176,96 @@ class ChatUI {
     if (!details || details.dataset.finalized === 'true') return;
     const summary = details.querySelector('.reasoning-summary');
     if (summary) {
-      if (typeof elapsedMs === 'number' && elapsedMs >= 0) {
-        const seconds = Math.max(1, Math.round(elapsedMs / 1000));
-        summary.textContent = `Thought for ${seconds}s`;
-      } else summary.textContent = 'Thought process';
+      if (typeof elapsedMs === 'number' && elapsedMs >= 0)
+        summary.textContent = `Thought for ${Math.max(1, Math.round(elapsedMs / 1000))}s`;
+      else summary.textContent = 'Thought process';
     }
     details.open = false;
     details.dataset.finalized = 'true';
   }
   addLoadedContentMessage(sourceInfo, fullContent) {
-    if (!this.chatArea) this.chatArea = document.getElementById('chat-area');
-    if (!this.chatArea) return null;
-    const bodyDiv = el('div', { className: 'loaded-content-body', text: fullContent });
-    const actions = el('div', { className: 'loaded-content-actions' });
-    const header = el(
-      'div',
-      { className: 'loaded-content-header' },
-      el('div', { className: 'loaded-content-info' }, el('strong', { text: 'Content loaded from: ' }), sourceInfo),
+    if (!this.ensureChatArea()) return null;
+    const bodyDiv = panelEl('loaded-content-body', {}, { text: fullContent });
+    const actions = divEl('loaded-content-actions');
+    const header = divEl(
+      'loaded-content-header',
+      divEl('loaded-content-info', strongEl('Content loaded from: '), sourceInfo),
       actions
     );
-    const container = el('div', { className: 'message system-message loaded-content-container' }, header, bodyDiv);
-    const copyBtn = el('button', {
-      type: 'button',
-      className: 'copy-content-btn',
-      title: 'Copy full content',
-      text: 'Copy',
-    });
-    const expandBtn = el('button', {
-      type: 'button',
-      className: 'expand-toggle-btn',
-      text: 'Expand',
-    });
+    const container = divEl('message system-message loaded-content-container', header, bodyDiv);
+    const copyBtn = btn('Copy', 'copy-content-btn', null, { title: 'Copy full content' });
+    const expandBtn = btn('Expand', 'expand-toggle-btn');
     actions.appendChild(copyBtn);
     actions.appendChild(expandBtn);
     let isExpanded = false;
     expandBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       isExpanded = !isExpanded;
-      if (isExpanded) {
-        bodyDiv.classList.add('expanded');
-        expandBtn.textContent = 'Collapse';
-      } else {
-        bodyDiv.classList.remove('expanded');
-        expandBtn.textContent = 'Expand';
-      }
-      setTimeout(() => {
-        this.scrollToBottom();
-      }, 10);
+      bodyDiv.classList.toggle('expanded', isExpanded);
+      expandBtn.textContent = isExpanded ? 'Collapse' : 'Expand';
+      setTimeout(() => this.scrollToBottom(), 10);
     });
+    const resetCopyBtn = (label, className = null) => {
+      copyBtn.textContent = label;
+      if (className) copyBtn.classList.add(className);
+      setTimeout(() => {
+        copyBtn.classList.remove('copied');
+        copyBtn.textContent = 'Copy';
+      }, 2000);
+    };
     copyBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       navigator.clipboard
         .writeText(fullContent)
-        .then(() => {
-          copyBtn.classList.add('copied');
-          copyBtn.textContent = 'Copied!';
-          setTimeout(() => {
-            copyBtn.classList.remove('copied');
-            copyBtn.textContent = 'Copy';
-          }, 2000);
-        })
+        .then(() => resetCopyBtn('Copied!', 'copied'))
         .catch((err) => {
           console.error('Failed to copy:', err);
-          copyBtn.textContent = 'Error';
-          setTimeout(() => {
-            copyBtn.textContent = 'Copy';
-          }, 2000);
+          resetCopyBtn('Error');
         });
     });
-    header.addEventListener('click', () => {
-      expandBtn.click();
-    });
+    header.addEventListener('click', () => expandBtn.click());
     this.chatArea.appendChild(container);
     this.trimExcessMessages();
-    setTimeout(() => {
-      this.scrollToBottom();
-    }, 10);
+    setTimeout(() => this.scrollToBottom(), 10);
     return container;
   }
-  addMediaPreview(mediaData) {
-    if (!this.chatArea) this.chatArea = document.getElementById('chat-area');
-    if (!this.chatArea) return;
-    const previewDiv = el('div', {
-      className: 'message system-message',
-      style: 'background: var(--ext-muted); border-left: 4px solid var(--ext-primary); margin-bottom: 10px; color: var(--ext-muted-foreground);',
+  renderMediaPreviewRows(mediaData) {
+    const preview = MEDIA_PREVIEWS[mediaData.type];
+    if (!preview) return null;
+    return el(mediaData.type, {
+      src: `data:${mediaData.mimeType};base64,${mediaData.base64}`,
+      ...(preview.alt ? { alt: preview.alt } : {}),
+      ...(preview.controls ? { controls: true } : {}),
+      style: preview.style,
     });
+  }
+  addMediaPreview(mediaData) {
+    if (!this.ensureChatArea()) return;
+    const previewDiv = panelEl(
+      'message system-message',
+      {},
+      {
+        style:
+          'background: var(--ext-muted); border-left: 4px solid var(--ext-primary); margin-bottom: 10px; color: var(--ext-muted-foreground);',
+      }
+    );
     const row = el('div', { style: 'display: flex; align-items: center; gap: 10px;' });
     const title = el('strong');
     const detail = el('small');
-    const mediaStyle = 'max-width: 200px; max-height: 150px; border-radius: var(--ext-radius-sm);';
-    if (mediaData.type === 'image') {
-      row.appendChild(
-        el('img', {
-          src: `data:${mediaData.mimeType};base64,${mediaData.base64}`,
-          alt: 'Image for analysis',
-          style: mediaStyle,
-        })
-      );
-      title.textContent = 'Image Analysis';
-      detail.textContent = 'Right-clicked image ready for analysis';
-    } else if (mediaData.type === 'video') {
-      row.appendChild(
-        el('video', {
-          src: `data:${mediaData.mimeType};base64,${mediaData.base64}`,
-          alt: 'Video for analysis',
-          controls: true,
-          style: mediaStyle,
-        })
-      );
-      title.textContent = 'Video Analysis';
-      detail.textContent = 'Right-clicked video ready for analysis';
-    } else if (mediaData.type === 'audio') {
-      row.appendChild(
-        el('audio', {
-          src: `data:${mediaData.mimeType};base64,${mediaData.base64}`,
-          controls: true,
-          style: 'width: 200px;',
-        })
-      );
-      title.textContent = 'Audio Analysis';
-      detail.textContent = 'Right-clicked audio ready for analysis';
-    } else if (mediaData.type === 'text') {
+    const mediaRow = this.renderMediaPreviewRows(mediaData);
+    if (mediaData.type === 'text') {
       title.textContent = `Document attached: ${mediaData.name || 'document'}`;
       const detailParts = [];
-      if (Number.isFinite(mediaData.lineCount)) detailParts.push(`${mediaData.lineCount} line${mediaData.lineCount === 1 ? '' : 's'}`);
+      if (Number.isFinite(mediaData.lineCount))
+        detailParts.push(`${mediaData.lineCount} line${mediaData.lineCount === 1 ? '' : 's'}`);
       if (mediaData.truncated) detailParts.push('truncated to fit the context budget');
-      detail.textContent = detailParts.length ? `${detailParts.join(', ')}: ready for analysis` : 'Ready for analysis';
+      detail.textContent = detailParts.length
+        ? `${detailParts.join(', ')}: ready for analysis`
+        : 'Ready for analysis';
+    } else if (mediaRow) {
+      row.appendChild(mediaRow);
+      title.textContent = MEDIA_PREVIEWS[mediaData.type].title;
+      detail.textContent = MEDIA_PREVIEWS[mediaData.type].detail;
     }
     row.appendChild(el('div', null, title, el('br'), detail));
     previewDiv.appendChild(row);
@@ -307,34 +277,27 @@ class ChatUI {
     if (!this.attachmentStrip) this.initializeAttachmentRefs();
     if (!this.attachmentStrip) return;
     const label = mediaData?.name || 'Pasted image';
-    const details = 'Add any prompt or question, then press Send';
-    const previewUrl = mediaData?.previewUrl || (mediaData?.base64 && mediaData?.mimeType ? `data:${mediaData.mimeType};base64,${mediaData.base64}` : '');
-    if (this.attachmentThumbnail) {
-      this.attachmentThumbnail.src = previewUrl;
-      this.attachmentThumbnail.alt = label;
-    }
-    if (this.attachmentTitle) this.attachmentTitle.textContent = label;
-    if (this.attachmentDetails) this.attachmentDetails.textContent = details;
-    if (this.attachmentRemoveButton) this.attachmentRemoveButton.onclick = typeof onRemove === 'function' ? onRemove : null;
+    const previewUrl =
+      mediaData?.previewUrl ||
+      (mediaData?.base64 && mediaData?.mimeType
+        ? `data:${mediaData.mimeType};base64,${mediaData.base64}`
+        : '');
+    if (this.attachmentThumbnail)
+      Object.assign(this.attachmentThumbnail, { src: previewUrl, alt: label });
+    setText(this.attachmentTitle, label);
+    setText(this.attachmentDetails, 'Add any prompt or question, then press Send');
+    if (this.attachmentRemoveButton)
+      this.attachmentRemoveButton.onclick = typeof onRemove === 'function' ? onRemove : null;
     this.attachmentStrip.hidden = false;
-  }
-  initializeAttachmentRefs() {
-    this.attachmentStrip = document.getElementById('attachment-strip');
-    this.attachmentThumbnail = document.getElementById('attachment-thumbnail');
-    this.attachmentTitle = document.getElementById('attachment-title');
-    this.attachmentDetails = document.getElementById('attachment-details');
-    this.attachmentRemoveButton = document.getElementById('attachment-remove-button');
   }
   clearAttachmentPreview() {
     if (!this.attachmentStrip) this.initializeAttachmentRefs();
     if (!this.attachmentStrip) return;
     this.attachmentStrip.hidden = true;
-    if (this.attachmentThumbnail) {
-      this.attachmentThumbnail.src = '';
-      this.attachmentThumbnail.alt = 'Pasted image preview';
-    }
-    if (this.attachmentTitle) this.attachmentTitle.textContent = 'Image attached';
-    if (this.attachmentDetails) this.attachmentDetails.textContent = 'Ready to send';
+    if (this.attachmentThumbnail)
+      Object.assign(this.attachmentThumbnail, { src: '', alt: 'Pasted image preview' });
+    setText(this.attachmentTitle, 'Image attached');
+    setText(this.attachmentDetails, 'Ready to send');
     if (this.attachmentRemoveButton) this.attachmentRemoveButton.onclick = null;
   }
   static MAX_VISIBLE = 100;

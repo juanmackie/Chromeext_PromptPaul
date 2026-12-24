@@ -1,5 +1,6 @@
 /** @fileoverview Hands-free voice loop state machine: persists the toggle and */
 /** @module ChatVoiceLoop */
+import { callSafely, chromeStorageGet, chromeStorageSet } from './ChatDom.js';
 import { prepareTextForSpeech } from './ChatSpeech.js';
 export const HANDS_FREE_ENABLED_KEY = 'handsFreeVoiceEnabled';
 export const VOICE_LOOP_STATES = Object.freeze({
@@ -17,59 +18,18 @@ const STATUS_TEXT = {
   paused: 'Hands-free paused',
 };
 const MAX_SPEECH_ERRORS = 2;
-// prettier-ignore
-const ACTIVE_STATES = [VOICE_LOOP_STATES.LISTENING, VOICE_LOOP_STATES.THINKING, VOICE_LOOP_STATES.SPEAKING];
+const ACTIVE_STATES = [
+  VOICE_LOOP_STATES.LISTENING,
+  VOICE_LOOP_STATES.THINKING,
+  VOICE_LOOP_STATES.SPEAKING,
+];
 const isActiveState = (state) => ACTIVE_STATES.includes(state);
-function getStorageLocal() {
-  if (typeof chrome === 'undefined' || !chrome) return null;
-  if (!chrome.storage || !chrome.storage.local) return null;
-  return chrome.storage.local;
-}
-export const getHandsFreeEnabled = () =>
-  new Promise((resolve) => {
-    const local = getStorageLocal();
-    if (!local || typeof local.get !== 'function') {
-      resolve(false);
-      return;
-    }
-    try {
-      local.get([HANDS_FREE_ENABLED_KEY], (result) => {
-        try {
-          void chrome.runtime?.lastError;
-        } catch (_) {
-          resolve(false);
-          return;
-        }
-        resolve(Boolean(result?.[HANDS_FREE_ENABLED_KEY]));
-      });
-    } catch (_) {
-      resolve(false);
-    }
-  });
+export const getHandsFreeEnabled = async () => {
+  const result = await chromeStorageGet('local', [HANDS_FREE_ENABLED_KEY]);
+  return Boolean(result?.[HANDS_FREE_ENABLED_KEY]);
+};
 export const setHandsFreeEnabled = (enabled) =>
-  new Promise((resolve, reject) => {
-    const local = getStorageLocal();
-    if (!local || typeof local.set !== 'function') {
-      resolve();
-      return;
-    }
-    try {
-      local.set({ [HANDS_FREE_ENABLED_KEY]: Boolean(enabled) }, () => {
-        try {
-          const lastError = chrome.runtime?.lastError;
-          if (lastError) {
-            reject(new Error(lastError.message || 'Failed to save hands-free setting'));
-            return;
-          }
-          resolve();
-        } catch (error) {
-          reject(error);
-        }
-      });
-    } catch (error) {
-      reject(error);
-    }
-  });
+  chromeStorageSet('local', { [HANDS_FREE_ENABLED_KEY]: Boolean(enabled) });
 export function describeVoiceLoopState(snapshot = {}) {
   const enabled = Boolean(snapshot?.enabled);
   const state = snapshot?.state || VOICE_LOOP_STATES.IDLE;
@@ -90,8 +50,14 @@ function isUnavailableError(error) {
   const code = String(error?.code || error?.error || '').toLowerCase();
   return ['unavailable', 'unsupported', 'not-supported', 'not_supported'].includes(code);
 }
-// prettier-ignore
-export function createVoiceLoop({ listenOnce, speakText, stopSpeaking, sendInstruction, onStateChange, setListeningUI } = {}) {
+export function createVoiceLoop({
+  listenOnce,
+  speakText,
+  stopSpeaking,
+  sendInstruction,
+  onStateChange,
+  setListeningUI,
+} = {}) {
   let enabled = false;
   let state = VOICE_LOOP_STATES.IDLE;
   let error = null;
@@ -106,33 +72,18 @@ export function createVoiceLoop({ listenOnce, speakText, stopSpeaking, sendInstr
     return { state, enabled, status: error ? `${base}: ${error}` : base, error };
   }
   function emit() {
-    const snapshot = getSnapshot();
-    try {
-      if (typeof onStateChange === 'function') onStateChange(snapshot);
-    } catch (_) { /* ignore */ }
-    try {
-      if (typeof setListeningUI === 'function') setListeningUI(state === VOICE_LOOP_STATES.LISTENING);
-    } catch (_) { /* ignore */ }
-  }
-  function safeStopSpeaking() {
-    if (typeof stopSpeaking !== 'function') return;
-    try {
-      stopSpeaking();
-    } catch (_) { /* ignore */ }
+    callSafely(onStateChange, getSnapshot());
+    callSafely(setListeningUI, state === VOICE_LOOP_STATES.LISTENING);
   }
   function cancelActiveListen() {
     listenToken += 1;
     const cancel = listenCancel;
     listenCancel = null;
-    if (typeof cancel === 'function') {
-      try {
-        cancel();
-      } catch (_) { /* ignore */ }
-    }
+    callSafely(cancel);
   }
   function cancelActiveSpeech() {
     speechToken += 1;
-    safeStopSpeaking();
+    callSafely(stopSpeaking);
   }
   function persistEnabled(value) {
     persistQueue = persistQueue
@@ -180,11 +131,7 @@ export function createVoiceLoop({ listenOnce, speakText, stopSpeaking, sendInstr
       return;
     }
     if (token !== listenToken || state !== VOICE_LOOP_STATES.LISTENING || !enabled) {
-      if (typeof stop === 'function') {
-        try {
-          stop();
-        } catch (_) { /* ignore */ }
-      }
+      callSafely(stop);
       return;
     }
     listenCancel = typeof stop === 'function' ? stop : null;
@@ -196,9 +143,7 @@ export function createVoiceLoop({ listenOnce, speakText, stopSpeaking, sendInstr
     const cancelListen = listenCancel;
     listenCancel = null;
     listenToken += 1;
-    try {
-      if (typeof cancelListen === 'function') cancelListen();
-    } catch (_) { /* ignore */ }
+    callSafely(cancelListen);
     const thisRun = ++runToken;
     state = VOICE_LOOP_STATES.THINKING;
     error = null;
@@ -209,7 +154,8 @@ export function createVoiceLoop({ listenOnce, speakText, stopSpeaking, sendInstr
     }
     try {
       const result = sendInstruction(text);
-      if (result && typeof result.then === 'function') result.catch((failure) => handleSendError(thisRun, failure));
+      if (result && typeof result.then === 'function')
+        result.catch((failure) => handleSendError(thisRun, failure));
     } catch (failure) {
       handleSendError(thisRun, failure);
     }
@@ -229,11 +175,11 @@ export function createVoiceLoop({ listenOnce, speakText, stopSpeaking, sendInstr
   function onRunFinished(text) {
     if (!enabled || state !== VOICE_LOOP_STATES.THINKING) return;
     runToken += 1;
-    let cleaned;
+    let cleaned = '';
     try {
       cleaned = prepareTextForSpeech(text);
     } catch (_) {
-      cleaned = '';
+      /* ignore */
     }
     if (!cleaned || !cleaned.trim()) {
       state = VOICE_LOOP_STATES.IDLE;
@@ -249,7 +195,8 @@ export function createVoiceLoop({ listenOnce, speakText, stopSpeaking, sendInstr
     emit();
     const token = ++speechToken;
     let settled = false;
-    const isCurrent = () => !settled && token === speechToken && state === VOICE_LOOP_STATES.SPEAKING && enabled;
+    const isCurrent = () =>
+      !settled && token === speechToken && state === VOICE_LOOP_STATES.SPEAKING && enabled;
     const finishSpeech = () => {
       if (!isCurrent()) return;
       settled = true;

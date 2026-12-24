@@ -7,7 +7,18 @@ import {
   MAX_PINNED_CONTEXTS,
   MAX_PINNED_CONTEXT_CHARS,
 } from './ChatContextAssembly.js';
-import { el, setHidden, setInputValue, setText, qs } from './ChatDom.js';
+import {
+  actionBtn,
+  btn,
+  cardEl,
+  el,
+  panelEl,
+  qs,
+  setHidden,
+  setInputValue,
+  setText,
+  spanEl,
+} from './ChatDom.js';
 const TEXT_ACTIONS = [
   { id: 'analyze', label: 'Analyze', type: 'analyze' },
   { id: 'proofread', label: 'Proofread', type: 'mode', mode: 'proofread' },
@@ -56,7 +67,6 @@ export function getContextState(tray, container) {
     isActive: isActiveRunState(runState),
   };
 }
-// prettier-ignore
 export function getContextActions(state, siteActions = []) {
   const actions = [];
   const hasSelectedText = Boolean(state?.hasSelectedText);
@@ -66,8 +76,10 @@ export function getContextActions(state, siteActions = []) {
   if (hasSelectedText) actions.push(...TEXT_ACTIONS);
   if (hasPageContext) actions.push(...PAGE_ACTIONS);
   if (hasPageContext && Array.isArray(siteActions)) actions.push(...siteActions);
-  if (hasSelectedText || hasPageContext || hasDocument) actions.push({ id: 'pin-context', label: 'Pin context', type: 'pin-context' });
-  if (!hasSelectedText && !hasPageContext && !hasMedia && !hasDocument) actions.push(...STARTER_ACTIONS);
+  if (hasSelectedText || hasPageContext || hasDocument)
+    actions.push({ id: 'pin-context', label: 'Pin context', type: 'pin-context' });
+  if (!hasSelectedText && !hasPageContext && !hasMedia && !hasDocument)
+    actions.push(...STARTER_ACTIONS);
   return actions;
 }
 const isSummaryIntent = (action) =>
@@ -81,7 +93,7 @@ const isDuplicateSummaryCandidate = (action) => {
 };
 function selectVisibleIndices(all, limit) {
   const cap = Math.max(0, limit);
-  if (!all.some(isDistinctiveSitePrimary)) return all.map((_, index) => index).slice(0, cap);
+  if (!all.some(isDistinctiveSitePrimary)) return all.slice(0, cap).map((_, index) => index);
   const visible = [];
   const seen = new Set();
   const take = (index) => {
@@ -90,14 +102,11 @@ function selectVisibleIndices(all, limit) {
       visible.push(index);
     }
   };
-  all.forEach((action, index) => {
-    if (isDistinctiveSitePrimary(action)) take(index);
-  });
+  all.forEach((action, index) => isDistinctiveSitePrimary(action) && take(index));
   take(all.findIndex((action) => isSitePrimary(action) && isSummaryIntent(action)));
   let hasSummary = visible.some((index) => isDuplicateSummaryCandidate(all[index]));
   all.forEach((action, index) => {
-    if (seen.has(index)) return;
-    if (hasSummary && isDuplicateSummaryCandidate(action)) return;
+    if (seen.has(index) || (hasSummary && isDuplicateSummaryCandidate(action))) return;
     take(index);
     if (isDuplicateSummaryCandidate(action)) hasSummary = true;
   });
@@ -117,8 +126,15 @@ export function isTrayVisible(tray) {
   if (!tray || !tray.children) return false;
   return Array.from(tray.children).some((child) => !child.hidden);
 }
-// prettier-ignore
-export function createConversationController({ button, isBusy, getConfig, stop, resetHermes, clearLocal, onError }) {
+export function createConversationController({
+  button,
+  isBusy,
+  getConfig,
+  stop,
+  resetHermes,
+  clearLocal,
+  onError,
+}) {
   async function refresh() {
     if (!button) return;
     try {
@@ -173,62 +189,59 @@ export function ensureStopButton(bubble, onStop) {
   if (!bubble || typeof bubble.querySelector !== 'function') return;
   if (bubble.querySelector('[data-inline-stop]')) return;
   bubble.appendChild(
-    el('button', {
-      type: 'button',
-      dataset: { inlineStop: 'true' },
-      className: 'ext-btn ext-btn--sm ext-btn--destructive inline-stop-btn',
-      text: 'Stop',
-      title: 'Stop generating',
-      on: { click: () => typeof onStop === 'function' && onStop() },
-    })
+    btn(
+      'Stop',
+      'ext-btn ext-btn--sm ext-btn--destructive inline-stop-btn',
+      () => typeof onStop === 'function' && onStop(),
+      { dataset: { inlineStop: 'true' }, title: 'Stop generating' }
+    )
   );
 }
 export function ensureRecoveryRow(messageDiv, options, handlers, chatArea, actOutcome = null) {
-  if (typeof document === 'undefined') return;
-  if (!messageDiv || typeof messageDiv.querySelector !== 'function') return;
-  if (messageDiv.querySelector('[data-recovery-row]')) return;
-  const row = el('div', {
-    className: 'message-actions',
-    dataset: { recoveryRow: 'true' },
-    role: 'group',
-    'aria-label': 'Response actions',
-  });
+  if (
+    typeof document === 'undefined' ||
+    !messageDiv ||
+    typeof messageDiv.querySelector !== 'function' ||
+    messageDiv.querySelector('[data-recovery-row]')
+  )
+    return;
+  const row = panelEl(
+    'message-actions',
+    { recoveryRow: 'true' },
+    {
+      role: 'group',
+      'aria-label': 'Response actions',
+    }
+  );
   const addButton = (label, title, onClick) =>
-    row.appendChild(
-      el('button', {
-        type: 'button',
-        className: 'ext-btn ext-btn--sm ext-btn--ghost',
-        text: label,
-        title,
-        on: { click: onClick },
-      })
-    );
+    row.appendChild(actionBtn(label, 'ghost', onClick, { title }));
+  const invoke = (name, ...args) => {
+    if (typeof handlers[name] === 'function') handlers[name](...args);
+  };
   const instruction = getLastUserPrompt(chatArea);
   const request = getLastUserRequest(chatArea);
   if (options.retry !== false) {
     if (shouldGateActRetry(actOutcome))
-      addButton('Re-inspect first', 'Inspect the page before continuing', () => {
-        if (typeof handlers.onActFreshInspection === 'function')
-          handlers.onActFreshInspection(actOutcome);
-      });
+      addButton('Re-inspect first', 'Inspect the page before continuing', () =>
+        invoke('onActFreshInspection', actOutcome)
+      );
     else
-      addButton('Retry', 'Re-run the original request', () => {
-        if (typeof handlers.onPrompt !== 'function') return;
-        handlers.onPrompt(request ? { instruction, request } : instruction, 'retry');
-      });
+      addButton('Retry', 'Re-run the original request', () =>
+        invoke('onPrompt', request ? { instruction, request } : instruction, 'retry')
+      );
   }
   if (options.edit !== false)
-    addButton('Edit', 'Edit the original request and resend', () => {
-      if (typeof handlers.onEdit === 'function') handlers.onEdit(instruction, request);
-    });
+    addButton('Edit', 'Edit the original request and resend', () =>
+      invoke('onEdit', instruction, request)
+    );
   if (options.continue === true)
-    addButton('Continue', 'Continue from the last response', () => {
-      if (typeof handlers.onPrompt === 'function') handlers.onPrompt('Continue', 'continue');
-    });
+    addButton('Continue', 'Continue from the last response', () =>
+      invoke('onPrompt', 'Continue', 'continue')
+    );
   if (options.saveSkill === true && typeof handlers.onSaveSkill === 'function')
-    addButton('Save as skill', 'Save this workflow as a reusable skill', () => {
-      handlers.onSaveSkill(instruction, request, messageDiv?.dataset?.runId || null);
-    });
+    addButton('Save as skill', 'Save this workflow as a reusable skill', () =>
+      invoke('onSaveSkill', instruction, request, messageDiv?.dataset?.runId || null)
+    );
   messageDiv.appendChild(row);
 }
 function normalizePendingDocument(doc) {
@@ -244,9 +257,10 @@ function normalizePendingDocument(doc) {
     instruction: String(doc.instruction || DOCUMENT_DEFAULT_INSTRUCTION),
   };
 }
-// prettier-ignore
 export function resolveDocumentDrop(plans) {
-  const documents = (Array.isArray(plans) ? plans : []).filter((plan) => plan && plan.kind === 'document');
+  const documents = (Array.isArray(plans) ? plans : []).filter(
+    (plan) => plan && plan.kind === 'document'
+  );
   if (documents.length === 0) return { attach: null, limitMessage: null };
   const first = documents[0];
   const attach = normalizePendingDocument({
@@ -277,7 +291,6 @@ export function buildDocumentPromptRequest(instruction, doc) {
     context: { type: 'document', text: pending.text, metadata: { name: pending.name } },
   };
 }
-// prettier-ignore
 export function initComposer(options) {
   const { container, tray, row, chatArea, inputField, overflowMenu, handlers = {} } = options || {};
   let actEnabled = Boolean(options && options.actEnabled);
@@ -290,32 +303,45 @@ export function initComposer(options) {
   let actCorrectionStripAttached = false;
   let pinnedContexts = [];
   let pinnedContextStrip = null;
-  const callHandler = (name, ...args) => (typeof handlers[name] === 'function' ? handlers[name](...args) : undefined);
+  let lastRenderedQuickActionState = null;
+  let lastRenderedSiteActions = null;
+  let lastRenderedActEnabled = null;
+  const callHandler = (name, ...args) =>
+    typeof handlers[name] === 'function' ? handlers[name](...args) : undefined;
+  const findTrayChild = (id) =>
+    tray && tray.children
+      ? Array.from(tray.children).find((child) => child.id === id) || null
+      : null;
+  const findDocumentStrip = () => findTrayChild(DOCUMENT_STRIP_ID);
+  function syncTrayVisibility() {
+    if (!tray) return;
+    const shouldHide = !isTrayVisible(tray);
+    if (tray.hidden !== shouldHide) tray.hidden = shouldHide;
+  }
+  function refresh() {
+    syncTrayVisibility();
+    const state = getContextState(tray, container);
+    renderQuickActions(state);
+    syncRunState(state);
+  }
   function ensureActCorrectionStrip() {
     if (actCorrectionStrip || typeof document === 'undefined') return actCorrectionStrip;
-    const cancel = el('button', {
-      type: 'button',
-      className: 'act-correction-cancel',
-      dataset: { cancelActCorrection: 'true' },
-      text: 'Cancel',
-      'aria-label': 'Cancel changing the task',
-      on: {
-        click: () => {
-          if (typeof handlers.onCancelActCorrection === 'function') handlers.onCancelActCorrection();
-          else clearActCorrection();
-        },
+    const cancel = btn(
+      'Cancel',
+      'act-correction-cancel',
+      () => {
+        if (typeof handlers.onCancelActCorrection === 'function') handlers.onCancelActCorrection();
+        else clearActCorrection();
       },
-    });
-    actCorrectionStrip = el(
-      'div',
-      {
-        id: 'act-correction-context',
-        className: 'act-correction-context',
-        dataset: { actCorrectionContext: 'true' },
-      },
-      el('span', { text: 'Previous task stopped - edit the instruction and send, or Cancel.' }),
+      { dataset: { cancelActCorrection: 'true' }, 'aria-label': 'Cancel changing the task' }
+    );
+    actCorrectionStrip = cardEl(
+      'act-correction-context',
+      { actCorrectionContext: 'true' },
+      spanEl('Previous task stopped - edit the instruction and send, or Cancel.'),
       cancel
     );
+    actCorrectionStrip.id = 'act-correction-context';
     return actCorrectionStrip;
   }
   function prefillActCorrection({ instruction, runId } = {}) {
@@ -351,11 +377,8 @@ export function initComposer(options) {
   }
   function ensurePinnedContextStrip() {
     if (pinnedContextStrip || typeof document === 'undefined') return pinnedContextStrip;
-    pinnedContextStrip = el('div', {
-      id: PINNED_STRIP_ID,
-      className: 'pinned-context-strip',
-      dataset: { pinnedContextStrip: 'true' },
-    });
+    pinnedContextStrip = cardEl('pinned-context-strip', { pinnedContextStrip: 'true' });
+    pinnedContextStrip.id = PINNED_STRIP_ID;
     pinnedContextStrip.hidden = true;
     if (typeof tray?.appendChild === 'function') tray.appendChild(pinnedContextStrip);
     return pinnedContextStrip;
@@ -374,18 +397,14 @@ export function initComposer(options) {
     strip.textContent = '';
     for (const pinned of pinnedContexts)
       strip.appendChild(
-        el(
-          'div',
-          { className: 'pinned-context-chip', dataset: { pinnedContext: pinned.sourceKey } },
-          el('span', { className: 'pinned-context-label', text: pinned.label }),
-          el('button', {
-            type: 'button',
-            className: 'pinned-context-unpin',
+        cardEl(
+          'pinned-context-chip',
+          { pinnedContext: pinned.sourceKey },
+          spanEl(pinned.label, 'pinned-context-label'),
+          btn('\u00d7', 'pinned-context-unpin', () => unpinContext(pinned.sourceKey), {
             dataset: { unpinContext: pinned.sourceKey },
-            text: '\u00d7',
             'aria-label': `Unpin ${pinned.label}`,
             title: 'Stop including this source in later requests',
-            on: { click: () => unpinContext(pinned.sourceKey) },
           })
         )
       );
@@ -426,39 +445,26 @@ export function initComposer(options) {
       ...pinned,
       metadata: pinned.metadata ? { ...pinned.metadata } : null,
     }));
-  const useMutationObserver = typeof MutationObserver === 'function' && container && typeof container.isConnected === 'boolean';
-  let lastRenderedQuickActionState = null;
-  let lastRenderedSiteActions = null;
-  let lastRenderedActEnabled = null;
-  function refresh() {
-    syncTrayVisibility();
-    const state = getContextState(tray, container);
-    renderQuickActions(state);
-    syncRunState(state);
-  }
   const makeActionChip = (action) =>
-    el('button', {
-      type: 'button',
-      className: 'ext-chip',
-      text: action.label,
+    btn(action.label, 'ext-chip', () => dispatchAction(action), {
       title: action.title || action.label,
-      on: { click: () => dispatchAction(action) },
     });
   function makeActIndicator(state) {
     if (!actEnabled || !state || state.isActive) return null;
-    return el('button', {
-      type: 'button',
-      className: 'ext-chip ext-chip--act',
-      text: 'Act: on',
+    return btn('Act: on', 'ext-chip ext-chip--act', () => callHandler('onActPage'), {
       title: 'Page actions are on for this browser session. Click to disable.',
       'aria-pressed': 'true',
-      on: { click: () => callHandler('onActPage') },
     });
   }
   function renderQuickActions(state) {
     if (!row || typeof document === 'undefined') return;
     const stateKey = JSON.stringify(state || {});
-    if (stateKey === lastRenderedQuickActionState && currentSiteActions === lastRenderedSiteActions && actEnabled === lastRenderedActEnabled) return;
+    if (
+      stateKey === lastRenderedQuickActionState &&
+      currentSiteActions === lastRenderedSiteActions &&
+      actEnabled === lastRenderedActEnabled
+    )
+      return;
     lastRenderedQuickActionState = stateKey;
     lastRenderedSiteActions = currentSiteActions;
     lastRenderedActEnabled = actEnabled;
@@ -470,7 +476,7 @@ export function initComposer(options) {
     const visible = getQuickActions(state, currentSiteActions);
     const overflow = getOverflowActions(state, currentSiteActions);
     row.innerHTML = '';
-    if (visible.length > 0) row.appendChild(el('span', { className: 'quick-actions-label', text: 'Quick actions' }));
+    if (visible.length > 0) row.appendChild(spanEl('Quick actions', 'quick-actions-label'));
     for (const action of visible) row.appendChild(makeActionChip(action));
     const actIndicator = makeActIndicator(state);
     if (actIndicator) row.appendChild(actIndicator);
@@ -501,14 +507,15 @@ export function initComposer(options) {
     chipContainer.innerHTML = '';
     for (const action of overflow)
       chipContainer.appendChild(
-        el('button', {
-          type: 'button',
-          className: 'quick-action-button quick-action-menu-item',
-          text: action.label,
-          title: action.title || action.label,
-          dataset: { closeQuickActions: 'true' },
-          on: { click: () => dispatchAction(action) },
-        })
+        btn(
+          action.label,
+          'quick-action-button quick-action-menu-item',
+          () => dispatchAction(action),
+          {
+            title: action.title || action.label,
+            dataset: { closeQuickActions: 'true' },
+          }
+        )
       );
   }
   function dispatchAction(action) {
@@ -537,15 +544,9 @@ export function initComposer(options) {
     if (!recoveryOptions) return;
     const bubble = getLastAssistantBubble(chatArea);
     if (!bubble) return;
-    const actOutcome = typeof handlers.getRunActOutcome === 'function' ? handlers.getRunActOutcome(bubble?.dataset?.runId || null) : null;
+    const actOutcome = callHandler('getRunActOutcome', bubble?.dataset?.runId || null) ?? null;
     ensureRecoveryRow(bubble, recoveryOptions, handlers, chatArea, actOutcome);
   }
-  function syncTrayVisibility() {
-    if (!tray) return;
-    const shouldHide = !isTrayVisible(tray);
-    if (tray.hidden !== shouldHide) tray.hidden = shouldHide;
-  }
-  const findDocumentStrip = () => (tray && tray.children ? Array.from(tray.children).find((child) => child.id === DOCUMENT_STRIP_ID) || null : null);
   function renderPendingDocument() {
     const strip = findDocumentStrip();
     if (!strip) return;
@@ -555,15 +556,21 @@ export function initComposer(options) {
     const conflictActions = qs(strip, '#document-conflict-actions');
     if (pendingDocumentConflict && pendingDocument) {
       setText(titleEl, 'Replace attached document?');
-      setText(detailsEl, `"${pendingDocumentConflict.name}" will replace "${pendingDocument.name}".`);
+      setText(
+        detailsEl,
+        `"${pendingDocumentConflict.name}" will replace "${pendingDocument.name}".`
+      );
       setHidden(conflictActions, false);
       setHidden(removeButton, true);
     } else if (pendingDocument) {
-      const detailParts = [];
-      if (Number.isFinite(pendingDocument.lineCount)) detailParts.push(`${pendingDocument.lineCount} line${pendingDocument.lineCount === 1 ? '' : 's'}`);
-      if (pendingDocument.truncated) detailParts.push('truncated to fit the context budget');
+      const parts = [
+        Number.isFinite(pendingDocument.lineCount)
+          ? `${pendingDocument.lineCount} line${pendingDocument.lineCount === 1 ? '' : 's'}`
+          : '',
+        pendingDocument.truncated ? 'truncated to fit the context budget' : '',
+      ].filter(Boolean);
       setText(titleEl, pendingDocument.name);
-      setText(detailsEl, detailParts.length ? detailParts.join(', ') : 'Text document attached');
+      setText(detailsEl, parts.length ? parts.join(', ') : 'Text document attached');
       setHidden(conflictActions, true);
       setHidden(removeButton, false);
     }
@@ -577,13 +584,17 @@ export function initComposer(options) {
     documentSentInRun = false;
     renderPendingDocument();
   }
-  const observe = (target, key, options) => {
+  const observe = (target, key, opts) => {
     if (!target) return;
     if (target[key]) target[key].disconnect();
     target[key] = new MutationObserver(refresh);
-    target[key].observe(target, options);
+    target[key].observe(target, opts);
   };
-  if (useMutationObserver) {
+  if (
+    typeof MutationObserver === 'function' &&
+    container &&
+    typeof container.isConnected === 'boolean'
+  ) {
     observe(container, '__ppRunStateObserver', {
       attributes: true,
       attributeFilter: ['data-run-state'],
@@ -594,16 +605,19 @@ export function initComposer(options) {
       attributes: true,
       attributeFilter: ['hidden'],
     });
-  } else if (container && typeof container.addEventListener === 'function') container.addEventListener('data-run-state', refresh);
-  const pageContextStrip = tray && Array.from(tray.children || []).find((child) => child.id === 'page-context-strip');
+  } else if (container && typeof container.addEventListener === 'function')
+    container.addEventListener('data-run-state', refresh);
+  const pageContextStrip = findTrayChild('page-context-strip');
   const pageContextRemoveButton = qs(pageContextStrip, '#page-context-remove-button');
-  if (pageContextRemoveButton && typeof handlers?.onDetachPage === 'function') pageContextRemoveButton.addEventListener('click', () => handlers.onDetachPage());
+  if (pageContextRemoveButton && typeof handlers?.onDetachPage === 'function')
+    pageContextRemoveButton.addEventListener('click', () => handlers.onDetachPage());
   const documentStrip = findDocumentStrip();
   const wireDocumentButton = (selector, handler) => {
     const button = qs(documentStrip, selector);
-    if (button && typeof button.addEventListener === 'function') button.addEventListener('click', handler);
+    if (button && typeof button.addEventListener === 'function')
+      button.addEventListener('click', handler);
   };
-  wireDocumentButton('#document-remove-button', () => clearPendingDocument());
+  wireDocumentButton('#document-remove-button', clearPendingDocument);
   wireDocumentButton('#document-replace-button', () => {
     if (!pendingDocumentConflict) return;
     pendingDocument = pendingDocumentConflict;
@@ -619,7 +633,7 @@ export function initComposer(options) {
   return {
     refresh,
     setPageContext(page) {
-      const strip = tray && Array.from(tray.children || []).find((child) => child.id === 'page-context-strip');
+      const strip = findTrayChild('page-context-strip');
       if (!strip) return;
       const details = qs(strip, '#page-context-details');
       const titleEl = qs(strip, '.attachment-title');
@@ -627,14 +641,12 @@ export function initComposer(options) {
         setText(titleEl, page.title || 'Page content');
         const type = page.type || 'Page content';
         if (details) {
-          const trunc = page.truncated === true;
           const base = String(page.details || page.url || '')
             .replace(/\s*\(trimmed\)\s*/gi, '')
             .trim();
-          const parts = [];
-          if (type && type !== 'Page content') parts.push(type);
-          if (base) parts.push(base);
-          details.textContent = `${parts.join(' · ')}${trunc ? ' · trimmed to fit context budget' : ''}`.trim();
+          const parts = [type !== 'Page content' ? type : '', base].filter(Boolean);
+          details.textContent =
+            `${parts.join(' \u00b7 ')}${page.truncated === true ? ' \u00b7 trimmed to fit context budget' : ''}`.trim();
         }
         strip.hidden = false;
       } else {
@@ -677,19 +689,14 @@ export function initComposer(options) {
       if (pendingDocument) documentSentInRun = true;
     },
     finishDocumentSend() {
-      if (!documentSentInRun) return;
-      documentSentInRun = false;
-      if (pendingDocument || pendingDocumentConflict) {
-        pendingDocument = null;
-        pendingDocumentConflict = null;
-        renderPendingDocument();
-      }
+      if (documentSentInRun) clearPendingDocument();
     },
     cancelDocumentSend() {
       documentSentInRun = false;
     },
   };
 }
+
 export const chatComposer = {
   initComposer,
   getContextState,

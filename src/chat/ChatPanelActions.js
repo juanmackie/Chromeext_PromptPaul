@@ -10,9 +10,20 @@ import { trackInstructionUsage } from './ChatUsageAnalytics.js';
 import { PRESET_MODES } from './ChatSelectionController.js';
 import { showChatArea, showOneOffArea } from './ChatDom.js';
 const PENDING_PANEL_ACTION_KEY = 'pendingPanelAction';
-// prettier-ignore
 export function createPanelActionsController(chat) {
   const { refs, state, streamState, chatUI } = chat;
+  const showChat = () => showChatArea(refs.chatMainArea, refs.oneoffInstructionArea);
+  const pageContextRequest = (instruction, pageData) => ({
+    instruction,
+    context: {
+      type: 'page_content',
+      text: String(pageData.content).slice(0, 200_000),
+      metadata: pageMetadata(pageData),
+    },
+  });
+  const enableActIfRequested = async (request) => {
+    if (request.act === true) await setPageActionsEnabled(true, loadingManager);
+  };
   function applySetSelectedTextAction(request) {
     if (!chat.processedPanelActions.accept(request.actionId)) return false;
     state.selectedText = request.selectedText || '';
@@ -26,12 +37,15 @@ export function createPanelActionsController(chat) {
     }
     if (request.mediaData) {
       chat.setCurrentMediaData(request.mediaData);
-      showChatArea(refs.chatMainArea, refs.oneoffInstructionArea);
-      if (streamState.getMediaData().error)
-        chatUI.addMessage('System', `❌ Error loading ${streamState.getMediaData().type}: ${streamState.getMediaData().error}`);
-      else if (streamState.getMediaData().base64) chatUI.addMediaPreview(streamState.getMediaData());
+      showChat();
+      if (request.mediaData.error)
+        chatUI.addMessage(
+          'System',
+          `❌ Error loading ${request.mediaData.type}: ${request.mediaData.error}`
+        );
+      else if (request.mediaData.base64) chatUI.addMediaPreview(request.mediaData);
     } else if (request.fromStartChat) {
-      showChatArea(refs.chatMainArea, refs.oneoffInstructionArea);
+      showChat();
       streamState.startNewConversation();
       chat.clearCurrentMediaData();
     } else {
@@ -48,21 +62,31 @@ export function createPanelActionsController(chat) {
     const mediaData = request.mediaData || {};
     state.tabId = request.tabId;
     state.selectionOwnsTabId = false;
-    showChatArea(refs.chatMainArea, refs.oneoffInstructionArea);
+    showChat();
     if (mediaData.loading) chatUI.addMessage('System', `Loading ${mediaData.type} for analysis...`);
-    else if (mediaData.error) chatUI.addMessage('System', `Error loading ${mediaData.type}: ${mediaData.error}`);
+    else if (mediaData.error)
+      chatUI.addMessage('System', `Error loading ${mediaData.type}: ${mediaData.error}`);
     else if (mediaData.base64 || mediaData.textPrompt || mediaData.promptRequest) {
       if (mediaData.base64) {
         chat.setCurrentMediaData(mediaData);
-        chatUI.addMediaPreview(streamState.getMediaData());
+        chatUI.addMediaPreview(mediaData);
       }
-      let analysisPrompt;
+      const activeMedia = () => streamState.getMediaData();
+      const requestFor = (instruction) =>
+        mediaData.promptRequest || { instruction, context: { type: 'media' } };
+      const sendMedia = (promptRequest, toolChoice = 'auto') => {
+        const media = activeMedia();
+        if (media) chat.makeApiCallWithMedia(promptRequest, media, toolChoice);
+        else chat.makeApiCall(promptRequest, toolChoice);
+      };
       if (mediaData.actionType === 'custom' && mediaData.instructionId) {
         chrome.storage.local.get(['instructions'], (result) => {
-          const instructions = result.instructions || [];
-          const instruction = instructions.find((i) => i.id === mediaData.instructionId);
+          const instruction = (result.instructions || []).find(
+            (entry) => entry.id === mediaData.instructionId
+          );
           let instructionToolChoice = 'auto';
           let promptRequest = mediaData.promptRequest;
+          let analysisPrompt;
           if (instruction) {
             analysisPrompt = mediaData.textPrompt || instruction.content;
             instructionToolChoice = normalizeToolChoice(instruction.tool_choice);
@@ -71,33 +95,24 @@ export function createPanelActionsController(chat) {
               : { instruction: analysisPrompt, context: { type: 'media' } };
             chatUI.addMessage('System', `Using custom instruction: "${instruction.name}"`);
           } else {
-            analysisPrompt = mediaData.textPrompt || getMediaAnalysisPrompt('default', streamState.getMediaData());
-            promptRequest = promptRequest || {
-              instruction: analysisPrompt,
-              context: { type: 'media' },
-            };
+            analysisPrompt =
+              mediaData.textPrompt || getMediaAnalysisPrompt('default', activeMedia());
+            promptRequest = requestFor(analysisPrompt);
           }
-          if (streamState.getMediaData()) chat.makeApiCallWithMedia(promptRequest, streamState.getMediaData(), instructionToolChoice);
-          else chat.makeApiCall(promptRequest, instructionToolChoice);
+          sendMedia(promptRequest, instructionToolChoice);
         });
         return true;
       }
-      if (mediaData.actionType === 'summarize') {
-        analysisPrompt = mediaData.textPrompt || getMediaAnalysisPrompt('summarize', streamState.getMediaData());
-        chatUI.addMessage('System', `Summarizing...`);
-      } else if (mediaData.actionType === 'explain') {
-        analysisPrompt = mediaData.textPrompt || getMediaAnalysisPrompt('explain', streamState.getMediaData());
-        chatUI.addMessage('System', `Explaining...`);
-      } else {
-        analysisPrompt = mediaData.textPrompt || getMediaAnalysisPrompt('default', streamState.getMediaData());
-        chatUI.addMessage('System', `Analyzing...`);
-      }
-      const promptRequest = mediaData.promptRequest || {
-        instruction: analysisPrompt,
-        context: { type: 'media' },
-      };
-      if (streamState.getMediaData()) chat.makeApiCallWithMedia(promptRequest, streamState.getMediaData());
-      else chat.makeApiCall(promptRequest);
+      const [mode, status] =
+        mediaData.actionType === 'summarize'
+          ? ['summarize', 'Summarizing...']
+          : mediaData.actionType === 'explain'
+            ? ['explain', 'Explaining...']
+            : ['default', 'Analyzing...'];
+      const analysisPrompt = mediaData.textPrompt || getMediaAnalysisPrompt(mode, activeMedia());
+      chatUI.addMessage('System', status);
+      const promptRequest = requestFor(analysisPrompt);
+      sendMedia(promptRequest);
     }
     return true;
   }
@@ -105,7 +120,7 @@ export function createPanelActionsController(chat) {
     if (!chat.processedPanelActions.accept(request.actionId)) return false;
     state.tabId = request.tabId;
     state.selectionOwnsTabId = false;
-    showChatArea(refs.chatMainArea, refs.oneoffInstructionArea);
+    showChat();
     const actionMenu = document.getElementById('quick-actions-more');
     if (actionMenu && actionMenu.getAttribute('aria-expanded') !== 'true') actionMenu.click();
     return true;
@@ -128,7 +143,7 @@ export function createPanelActionsController(chat) {
     if (request.includePageContext === true) {
       if (pageData.isPdf && pageData.pdfUrl) {
         void (async () => {
-          if (request.act === true) await setPageActionsEnabled(true, loadingManager);
+          await enableActIfRequested(request);
           await chat.loadPdfContent(pageData, null, textPrompt);
         })();
         return true;
@@ -137,31 +152,23 @@ export function createPanelActionsController(chat) {
         loadingManager.showToast('No page content was available for dictation.', 'error');
         return false;
       }
-      const metadata = pageMetadata(pageData);
       void (async () => {
-        if (request.act === true) await setPageActionsEnabled(true, loadingManager);
-        await chat.makeApiCall(
-          {
-            instruction: textPrompt,
-            context: {
-              type: 'page_content',
-              text: String(pageData.content).slice(0, 200_000),
-              metadata,
-            },
-          },
-          'auto'
-        );
+        await enableActIfRequested(request);
+        await chat.makeApiCall(pageContextRequest(textPrompt, pageData), 'auto');
       })();
       return true;
     }
     if (selected && request.act !== true) {
-      showChatArea(refs.chatMainArea, refs.oneoffInstructionArea);
-      void chat.makeApiCall({ instruction: textPrompt, context: { type: 'selected_text', text: selected } }, 'auto');
+      showChat();
+      void chat.makeApiCall(
+        { instruction: textPrompt, context: { type: 'selected_text', text: selected } },
+        'auto'
+      );
       return true;
     }
-    showChatArea(refs.chatMainArea, refs.oneoffInstructionArea);
+    showChat();
     void (async () => {
-      if (request.act === true) await setPageActionsEnabled(true, loadingManager);
+      await enableActIfRequested(request);
       refs.userInput.value = textPrompt;
       refs.userInput.dispatchEvent(new Event('input'));
       await chat.sendMessage();
@@ -186,30 +193,24 @@ export function createPanelActionsController(chat) {
       chat.refreshSelectedTextActionState();
     }
     state.selectionOwnsTabId = Boolean(pinnedSelection);
-    showChatArea(refs.chatMainArea, refs.oneoffInstructionArea);
+    showChat();
     chrome.storage.local.get(['instructions'], (result) => {
       if (chrome.runtime.lastError) {
         loadingManager.showToast('Could not load the pinned prompt.', 'error');
         return;
       }
-      const instruction = (result.instructions || []).find((entry) => String(entry?.id || '') === instructionId);
+      const instruction = (result.instructions || []).find(
+        (entry) => String(entry?.id || '') === instructionId
+      );
       if (!instruction) {
         loadingManager.showToast('Pinned prompt is no longer available.', 'warning');
         return;
       }
       const pageData = request.pageData || {};
       if (!pinnedSelection && !chat.hasConversation() && pageData.success && pageData.content) {
-        const metadata = pageMetadata(pageData);
         trackInstructionUsage(instruction.id, 'notch');
         void chat.makeApiCall(
-          {
-            instruction: instruction.content,
-            context: {
-              type: 'page_content',
-              text: String(pageData.content).slice(0, 200_000),
-              metadata,
-            },
-          },
+          pageContextRequest(instruction.content, pageData),
           normalizeToolChoice(instruction.tool_choice)
         );
         return;
@@ -231,8 +232,12 @@ export function createPanelActionsController(chat) {
     state.tabId = request.tabId;
     state.selectionOwnsTabId = true;
     chat.refreshSelectedTextActionState();
-    showChatArea(refs.chatMainArea, refs.oneoffInstructionArea);
-    void chat.runSelectedTextPrompt(buildExplainPrompt('selected text'), 'auto', 'explain selected text');
+    showChat();
+    void chat.runSelectedTextPrompt(
+      buildExplainPrompt('selected text'),
+      'auto',
+      'explain selected text'
+    );
     return true;
   }
   function applyNotchPageAction(request) {
@@ -241,7 +246,7 @@ export function createPanelActionsController(chat) {
     if (response.isPdf) {
       state.tabId = request.tabId;
       state.selectionOwnsTabId = false;
-      showChatArea(refs.chatMainArea, refs.oneoffInstructionArea);
+      showChat();
       void chat.executePagePresetMode('summary');
       return true;
     }
@@ -250,10 +255,15 @@ export function createPanelActionsController(chat) {
       return false;
     }
     const metadata = pageMetadata(response);
-    const promptRequest = buildSmartPromptRequest('summary', String(response.content).slice(0, 200_000), metadata, PRESET_MODES);
+    const promptRequest = buildSmartPromptRequest(
+      'summary',
+      String(response.content).slice(0, 200_000),
+      metadata,
+      PRESET_MODES
+    );
     state.tabId = request.tabId;
     state.selectionOwnsTabId = false;
-    showChatArea(refs.chatMainArea, refs.oneoffInstructionArea);
+    showChat();
     chatUI.addMessage('System', 'Summarizing page…');
     void chat.makeApiCall(promptRequest, 'auto');
     return true;

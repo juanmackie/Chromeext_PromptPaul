@@ -1,15 +1,17 @@
 /** @fileoverview Voice input: Web Speech recognition setup, settings and */
 /** @module ChatVoice */
 import { loadingManager } from '../../loadingManager.js';
-import { callSafely } from './ChatDom.js';
+import { callSafely, chromeStorageGet, chromeStorageSet } from './ChatDom.js';
 const VOICE_INPUT_ENABLED_KEY = 'voiceInputEnabled';
 const VOICE_INPUT_PERMISSION_STATE_KEY = 'voiceInputPermissionState';
 const VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY = 'voiceInputPermissionLastChecked';
-// prettier-ignore
 const BLOCK_TOASTS = {
   unsupported: ['Voice input not supported in this browser', 'error'],
   disabled: ['Voice input is disabled in Settings', 'info'],
-  denied: ['Microphone permission denied. Re-enable voice input in Settings and test access again.', 'error'],
+  denied: [
+    'Microphone permission denied. Re-enable voice input in Settings and test access again.',
+    'error',
+  ],
 };
 const VOICE_TOGGLE_TITLES = {
   unsupported: 'Voice input not supported',
@@ -36,45 +38,40 @@ let continuousRecognitionUi = { voiceToggleButton: null, userInput: null };
 let isListening = false;
 let firstPermissionDenial = true;
 let voiceInputSettings = { voiceInputEnabled: true, voiceInputPermissionState: 'unknown' };
-// prettier-ignore
-export const getVoiceInputSettings = () =>
-  new Promise((resolve) => {
-    chrome.storage.local.get([VOICE_INPUT_ENABLED_KEY, VOICE_INPUT_PERMISSION_STATE_KEY, VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY], (result) => {
-      const hasEnabled = Object.prototype.hasOwnProperty.call(result || {}, VOICE_INPUT_ENABLED_KEY);
-      resolve({
-        voiceInputEnabled: hasEnabled ? Boolean(result[VOICE_INPUT_ENABLED_KEY]) : true,
-        voiceInputPermissionState: result?.[VOICE_INPUT_PERMISSION_STATE_KEY] || 'unknown',
-        voiceInputPermissionLastChecked: result?.[VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY] || null,
-      });
-    });
-  });
-export const setVoiceInputSettings = (updates) =>
-  new Promise((resolve, reject) => {
-    chrome.storage.local.set(updates, () => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-        return;
-      }
-      resolve();
-    });
-  });
+export async function getVoiceInputSettings() {
+  const result = await chromeStorageGet('local', [
+    VOICE_INPUT_ENABLED_KEY,
+    VOICE_INPUT_PERMISSION_STATE_KEY,
+    VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY,
+  ]);
+  const hasEnabled = Object.prototype.hasOwnProperty.call(result || {}, VOICE_INPUT_ENABLED_KEY);
+  return {
+    voiceInputEnabled: hasEnabled ? Boolean(result[VOICE_INPUT_ENABLED_KEY]) : true,
+    voiceInputPermissionState: result?.[VOICE_INPUT_PERMISSION_STATE_KEY] || 'unknown',
+    voiceInputPermissionLastChecked: result?.[VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY] || null,
+  };
+}
+export const setVoiceInputSettings = (updates) => chromeStorageSet('local', updates);
 export function isMicrophonePermissionDenied(error) {
   if (!error) return false;
-  const name = typeof error.name === 'string' ? error.name.toLowerCase() : '';
-  const code = typeof error.error === 'string' ? error.error.toLowerCase() : '';
-  const message = typeof error.message === 'string' ? error.message.toLowerCase() : '';
+  const lower = (value) => (typeof value === 'string' ? value.toLowerCase() : '');
+  const name = lower(error.name);
+  const code = lower(error.error);
+  const message = lower(error.message);
   return (
-    name === 'notallowederror' ||
-    name === 'permissiondeniederror' ||
+    ['notallowederror', 'permissiondeniederror'].includes(name) ||
     code === 'not-allowed' ||
-    message.includes('permission denied') ||
-    message.includes('permission dismissed') ||
-    message.includes('not allowed')
+    ['permission denied', 'permission dismissed', 'not allowed'].some((part) =>
+      message.includes(part)
+    )
   );
 }
-// prettier-ignore
 export function getVoiceToggleDisabledReason(settings = voiceInputSettings) {
-  if (!isSpeechRecognitionSupported() || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return 'unsupported';
+  if (
+    !isSpeechRecognitionSupported() ||
+    !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
+  )
+    return 'unsupported';
   if (!settings.voiceInputEnabled) return 'disabled';
   if (settings.voiceInputPermissionState === 'denied') return 'denied';
   return null;
@@ -119,17 +116,24 @@ export function toggleVoiceInput(voiceToggleButton, userInput) {
 }
 function applyContinuousUi(active, voiceToggleButton, userInput) {
   if (voiceToggleButton) {
-    for (const cls of ['active', 'listening']) {
-      if (active) voiceToggleButton.classList.add(cls);
-      else voiceToggleButton.classList.remove(cls);
-    }
+    for (const cls of ['active', 'listening']) voiceToggleButton.classList.toggle(cls, active);
     const icon = voiceToggleButton.querySelector('.material-symbols-outlined');
     if (icon) icon.textContent = active ? 'stop' : 'mic';
   }
   if (userInput)
     userInput.placeholder = active ? 'Listening... Speak now' : 'Type a prompt or paste an image';
 }
-// prettier-ignore
+function stopRecognition(recognition) {
+  try {
+    recognition.stop();
+  } catch (_) {
+    try {
+      recognition.abort?.();
+    } catch (_) {
+      /* ignore */
+    }
+  }
+}
 async function handlePermissionDenied() {
   try {
     await persistDeniedVoiceInputState();
@@ -137,7 +141,11 @@ async function handlePermissionDenied() {
     console.error('Failed to persist denied microphone state:', storageError);
   }
   if (firstPermissionDenial) {
-    loadingManager.showToast('Microphone access denied. Re-enable voice input in Settings after updating the browser microphone permission.', 'error', 8000);
+    loadingManager.showToast(
+      'Microphone access denied. Re-enable voice input in Settings after updating the browser microphone permission.',
+      'error',
+      8000
+    );
     firstPermissionDenial = false;
   } else loadingManager.showToast('Microphone access denied', 'error');
 }
@@ -219,15 +227,7 @@ export function stopVoiceInput(voiceToggleButton, userInput) {
     const recognition = speechRecognition;
     speechRecognition = null;
     recognitionMode = null;
-    try {
-      recognition.stop();
-    } catch (_) {
-      try {
-        recognition.abort?.();
-      } catch (_) {
-        /* ignore */
-      }
-    }
+    stopRecognition(recognition);
   }
   isListening = false;
   continuousRecognitionUi = { voiceToggleButton: null, userInput: null };
@@ -236,13 +236,7 @@ export function stopVoiceInput(voiceToggleButton, userInput) {
 function stopActiveRecognitionForNewStart() {
   const cancelOneShot = cancelActiveOneShot;
   cancelActiveOneShot = null;
-  if (typeof cancelOneShot === 'function') {
-    try {
-      cancelOneShot();
-    } catch (_) {
-      /* ignore */
-    }
-  }
+  callSafely(cancelOneShot);
   if (speechRecognition && recognitionMode === 'continuous') {
     const { voiceToggleButton, userInput } = continuousRecognitionUi;
     stopVoiceInput(voiceToggleButton, userInput);
@@ -252,40 +246,51 @@ function stopActiveRecognitionForNewStart() {
     const recognition = speechRecognition;
     speechRecognition = null;
     recognitionMode = null;
-    try {
-      recognition.stop();
-    } catch (_) {
-      /* ignore */
-    }
+    stopRecognition(recognition);
   }
 }
 export const getIsListening = () => isListening;
-// prettier-ignore
-export function listenOnce({ onFinal, onTranscript, onError, onEnd, lang = 'en-US', interimResults = false } = {}) {
+function rejectListen(code, message, onError, onEnd) {
+  scheduleMicrotask(() => {
+    const error = new Error(message);
+    error.code = code;
+    callSafely(onError, error);
+    callSafely(onEnd);
+  });
+  return function stopIgnored() {};
+}
+export function listenOnce({
+  onFinal,
+  onTranscript,
+  onError,
+  onEnd,
+  lang = 'en-US',
+  interimResults = false,
+} = {}) {
   stopActiveRecognitionForNewStart();
   const settingBlock =
-    voiceInputSettings.voiceInputEnabled === false ? 'disabled' : voiceInputSettings.voiceInputPermissionState === 'denied' ? 'denied' : null;
-  if (settingBlock) {
-    scheduleMicrotask(() => {
-      const error = new Error(
-        settingBlock === 'disabled' ? 'Voice input is disabled in Options.' : 'Microphone permission is denied. Re-enable voice input in Options.'
-      );
-      error.code = settingBlock;
-      callSafely(onError, error);
-      callSafely(onEnd);
-    });
-    return function stopDisabled() {};
-  }
+    voiceInputSettings.voiceInputEnabled === false
+      ? 'disabled'
+      : voiceInputSettings.voiceInputPermissionState === 'denied'
+        ? 'denied'
+        : null;
+  if (settingBlock)
+    return rejectListen(
+      settingBlock,
+      settingBlock === 'disabled'
+        ? 'Voice input is disabled in Options.'
+        : 'Microphone permission is denied. Re-enable voice input in Options.',
+      onError,
+      onEnd
+    );
   const Recognition = getSpeechRecognitionConstructor();
-  if (!Recognition) {
-    scheduleMicrotask(() => {
-      const error = new Error('Speech recognition is not supported in this browser');
-      error.code = 'unsupported';
-      callSafely(onError, error);
-      callSafely(onEnd);
-    });
-    return function stopUnsupported() {};
-  }
+  if (!Recognition)
+    return rejectListen(
+      'unsupported',
+      'Speech recognition is not supported in this browser',
+      onError,
+      onEnd
+    );
   const recognition = new Recognition();
   speechRecognition = recognition;
   recognitionMode = 'once';
@@ -295,12 +300,13 @@ export function listenOnce({ onFinal, onTranscript, onError, onEnd, lang = 'en-U
   let settled = false;
   let finalTranscript = '';
   const detach = () => {
-    try {
-      recognition.onstart = null;
-      recognition.onresult = null;
-      recognition.onerror = null;
-      recognition.onend = null;
-    } catch (_) { /* ignore */ }
+    for (const name of ['onstart', 'onresult', 'onerror', 'onend']) {
+      try {
+        recognition[name] = null;
+      } catch (_) {
+        /* ignore */
+      }
+    }
   };
   const cleanup = () => {
     if (speechRecognition === recognition) {
@@ -309,21 +315,15 @@ export function listenOnce({ onFinal, onTranscript, onError, onEnd, lang = 'en-U
     }
     if (cancelActiveOneShot === stop) cancelActiveOneShot = null;
   };
-  const abortRecognition = () => {
-    try {
-      recognition.stop();
-    } catch (_) {
-      try {
-        recognition.abort?.();
-      } catch (_) { /* ignore */ }
-    }
+  const release = (abort) => {
+    cleanup();
+    detach();
+    if (abort) stopRecognition(recognition);
   };
   const stop = () => {
     if (settled) return;
     settled = true;
-    cleanup();
-    detach();
-    abortRecognition();
+    release(true);
   };
   cancelActiveOneShot = stop;
   recognition.onresult = (event) => {
@@ -344,9 +344,7 @@ export function listenOnce({ onFinal, onTranscript, onError, onEnd, lang = 'en-U
     const trimmed = finalTranscript.trim();
     if (!trimmed) return;
     settled = true;
-    cleanup();
-    detach();
-    abortRecognition();
+    release(true);
     callSafely(onTranscript, trimmed, true);
     callSafely(onFinal, trimmed);
     callSafely(onEnd);
@@ -354,9 +352,7 @@ export function listenOnce({ onFinal, onTranscript, onError, onEnd, lang = 'en-U
   recognition.onerror = (event) => {
     if (settled) return;
     settled = true;
-    cleanup();
-    detach();
-    abortRecognition();
+    release(true);
     const code = typeof event?.error === 'string' ? event.error : 'unknown';
     const error = new Error(`Speech recognition error: ${code}`);
     error.code = code;
@@ -366,8 +362,7 @@ export function listenOnce({ onFinal, onTranscript, onError, onEnd, lang = 'en-U
   recognition.onend = () => {
     if (settled) return;
     settled = true;
-    cleanup();
-    detach();
+    release(false);
     const trimmed = finalTranscript.trim();
     if (trimmed) {
       callSafely(onTranscript, trimmed, true);
@@ -381,8 +376,7 @@ export function listenOnce({ onFinal, onTranscript, onError, onEnd, lang = 'en-U
     scheduleMicrotask(() => {
       if (settled) return;
       settled = true;
-      cleanup();
-      detach();
+      release(false);
       const failure = error instanceof Error ? error : new Error(String(error));
       if (!failure.code) failure.code = 'start-failed';
       callSafely(onError, failure);

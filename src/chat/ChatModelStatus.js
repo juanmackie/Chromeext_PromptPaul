@@ -22,7 +22,6 @@ export function resolveDisplayedProfile(profiles, lastSelectedProfileId) {
     defaultProfile: list.find((profile) => profile.id === 'default'),
   });
 }
-// prettier-ignore
 function renderProfile(elements, profile) {
   const mode = profile ? formatMode(profile.provider) : ' - ';
   const model = formatModel(profile?.modelName);
@@ -31,14 +30,19 @@ function renderProfile(elements, profile) {
   elements.modelElement.textContent = model;
   elements.reasoningElement.textContent = reasoning;
   elements.statusElement.title = `Current mode: ${mode}. Model: ${model}. Reasoning level: ${reasoning}.`;
-  elements.statusElement.setAttribute('aria-label', `Current mode: ${mode}, model: ${model}, reasoning level: ${reasoning}`);
+  elements.statusElement.setAttribute(
+    'aria-label',
+    `Current mode: ${mode}, model: ${model}, reasoning level: ${reasoning}`
+  );
 }
-// prettier-ignore
 function refreshStatus(elements) {
   chrome.storage.local.get(['profiles', 'lastSelectedProfileId'], (result) => {
     if (chrome.runtime.lastError) return;
     const profiles = Array.isArray(result.profiles) ? result.profiles : [];
-    renderProfile(elements, effectiveProfileOverride || resolveDisplayedProfile(profiles, result.lastSelectedProfileId));
+    renderProfile(
+      elements,
+      effectiveProfileOverride || resolveDisplayedProfile(profiles, result.lastSelectedProfileId)
+    );
   });
 }
 export function setEffectiveProfile(profile) {
@@ -49,8 +53,12 @@ export function setEffectiveProfile(profile) {
   if (next) renderProfile(boundElements, next);
   else refreshStatus(boundElements);
 }
-// prettier-ignore
-export function initChatModelStatus({ statusElement, modeElement, reasoningElement, modelElement }) {
+export function initChatModelStatus({
+  statusElement,
+  modeElement,
+  reasoningElement,
+  modelElement,
+}) {
   if (!statusElement || !modeElement || !reasoningElement || !modelElement) return;
   boundElements = { statusElement, modeElement, reasoningElement, modelElement };
   const refresh = () => refreshStatus(boundElements);

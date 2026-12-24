@@ -4,7 +4,11 @@ import { loadingManager } from '../../loadingManager.js';
 import { getChatVoice } from './ChatLazy.js';
 import { createVoiceLoop, describeVoiceLoopState, getHandsFreeEnabled } from './ChatVoiceLoop.js';
 import { speakText, stopSpeaking } from './ChatSpeech.js';
-// prettier-ignore
+const VOICE_TOGGLE_DEBOUNCE_MS = 500;
+const HANDS_FREE_DISABLED_TITLES = {
+  disabled: 'Voice input is disabled in Options',
+  denied: 'Microphone permission is denied',
+};
 export function createVoiceUiController(chat) {
   const { refs, streamState } = chat;
   let errandArmed = false;
@@ -26,7 +30,12 @@ export function createVoiceUiController(chat) {
     button.addEventListener('click', () => {
       const next = !errandArmed;
       setErrandArmed(next);
-      loadingManager.showToast(next ? 'Errand armed: the next task runs in a background tab while you keep working.' : 'Errand cancelled.', 'info');
+      loadingManager.showToast(
+        next
+          ? 'Errand armed: the next task runs in a background tab while you keep working.'
+          : 'Errand cancelled.',
+        'info'
+      );
       if (next) refs.userInput.focus();
     });
   }
@@ -40,22 +49,30 @@ export function createVoiceUiController(chat) {
       if (!handsFreeButton.disabled) handsFreeButton.title = view.statusText || view.label;
       handsFreeButton.classList.toggle('active', snapshot.enabled === true);
     };
+    const enableIfPreferred = () =>
+      getHandsFreeEnabled().then((enabled) => {
+        if (enabled && !handsFreeButton?.disabled && !chat.voiceLoopManager.getSnapshot().enabled)
+          void chat.voiceLoopManager.toggleHandsFree(true);
+      });
     refreshHandsFreeAvailability = () => {
       if (!handsFreeButton) return;
       let reason = null;
       try {
-        reason = typeof voice.getVoiceToggleDisabledReason === 'function' ? voice.getVoiceToggleDisabledReason() : null;
-      } catch (_) { /* ignore */ }
+        reason =
+          typeof voice.getVoiceToggleDisabledReason === 'function'
+            ? voice.getVoiceToggleDisabledReason()
+            : null;
+      } catch (_) {
+        /* ignore */
+      }
       handsFreeButton.disabled = Boolean(reason);
-      if (reason) {
-        handsFreeButton.title =
-          reason === 'disabled'
-            ? 'Voice input is disabled in Options'
-            : reason === 'denied'
-              ? 'Microphone permission is denied'
-              : 'Voice input is not supported in this browser';
-        if (chat.voiceLoopManager?.getSnapshot().enabled) chat.voiceLoopManager.stop();
-      } else if (chat.voiceLoopManager) updateUi(chat.voiceLoopManager.getSnapshot());
+      if (!reason) {
+        if (chat.voiceLoopManager) updateUi(chat.voiceLoopManager.getSnapshot());
+        return;
+      }
+      handsFreeButton.title =
+        HANDS_FREE_DISABLED_TITLES[reason] || 'Voice input is not supported in this browser';
+      if (chat.voiceLoopManager?.getSnapshot().enabled) chat.voiceLoopManager.stop();
     };
     refreshHandsFreeAvailability();
     chat.voiceLoopManager = createVoiceLoop({
@@ -64,11 +81,13 @@ export function createVoiceUiController(chat) {
       stopSpeaking,
       sendInstruction: async (transcript) => {
         if (chat.isResponseBusy()) throw new Error('A response is already running');
-        if (!refs.userInput || refs.userInput.disabled) throw new Error('Chat input is unavailable');
+        if (!refs.userInput || refs.userInput.disabled)
+          throw new Error('Chat input is unavailable');
         refs.userInput.value = transcript;
         refs.userInput.dispatchEvent(new Event('input', { bubbles: true }));
         await chat.sendMessage();
-        if (!streamState.getRunId() && !chat.hasLiveStreamingRun()) throw new Error('Voice instruction was not sent');
+        if (!streamState.getRunId() && !chat.hasLiveStreamingRun())
+          throw new Error('Voice instruction was not sent');
       },
       onStateChange: updateUi,
     });
@@ -77,63 +96,59 @@ export function createVoiceUiController(chat) {
     handsFreeButton?.addEventListener('click', () => {
       void chat.voiceLoopManager?.toggleHandsFree();
     });
-    if (!handsFreeButton?.disabled)
-      getHandsFreeEnabled().then((enabled) => {
-        if (enabled && !handsFreeButton?.disabled && !chat.voiceLoopManager.getSnapshot().enabled) void chat.voiceLoopManager.toggleHandsFree(true);
-      });
+    if (!handsFreeButton?.disabled) void enableIfPreferred();
   }
   const voiceToggleButton = document.getElementById('voice-toggle-button');
   if (voiceToggleButton) {
     let lastVoiceToggleTime = 0;
-    const VOICE_TOGGLE_DEBOUNCE_MS = 500;
-    const debouncedToggleVoiceInput = async () => {
+    voiceToggleButton.addEventListener('click', async () => {
       const now = Date.now();
       if (now - lastVoiceToggleTime < VOICE_TOGGLE_DEBOUNCE_MS) return;
       lastVoiceToggleTime = now;
       const voice = await getChatVoice();
       voice.toggleVoiceInput(voiceToggleButton, refs.userInput);
-    };
-    voiceToggleButton.addEventListener('click', debouncedToggleVoiceInput);
+    });
   }
   getChatVoice().then(async (voice) => {
     try {
       await voice.syncVoiceInputSettings();
-    } catch (_) { /* ignore */ }
+    } catch (_) {
+      /* ignore */
+    }
     voice.updateVoiceToggleButtonState(voiceToggleButton);
     setupHandsFreeVoice(voice);
-    window.addEventListener('beforeunload', function () {
+    window.addEventListener('beforeunload', () => {
       if (voice.getIsListening()) voice.stopVoiceInput(voiceToggleButton, refs.userInput);
       chat.voiceLoopManager?.dispose?.();
     });
-    chrome.storage.onChanged.addListener((changes, area) => {
+    chrome.storage.onChanged.addListener(async (changes, area) => {
       if (area !== 'local') return;
-      const voiceChanged = Boolean(changes['voiceInputEnabled'] || changes['voiceInputPermissionState']);
-      const handsFreeChanged = Boolean(changes['handsFreeVoiceEnabled'] && chat.voiceLoopManager);
-      const settleVoice = voiceChanged
-        ? voice
-            .syncVoiceInputSettings()
-            .then(() => {
-              voice.updateVoiceToggleButtonState(voiceToggleButton);
-              refreshHandsFreeAvailability();
-            })
-            .catch(() => {})
-        : Promise.resolve();
-      settleVoice.then(() => {
-        const button = document.getElementById('hands-free-toggle-button');
-        if (handsFreeChanged) {
-          const enabled = changes['handsFreeVoiceEnabled'].newValue === true;
-          const loopEnabled = chat.voiceLoopManager.getSnapshot().enabled;
-          if (enabled !== loopEnabled) {
-            if (enabled && button?.disabled) return;
-            void chat.voiceLoopManager.toggleHandsFree(enabled);
-          }
-          return;
-        }
-        if (voiceChanged && button && !button.disabled && chat.voiceLoopManager && !chat.voiceLoopManager.getSnapshot().enabled)
-          getHandsFreeEnabled().then((enabled) => {
-            if (enabled && !button.disabled && !chat.voiceLoopManager.getSnapshot().enabled) void chat.voiceLoopManager.toggleHandsFree(true);
-          });
-      });
+      const voiceChanged = Boolean(changes.voiceInputEnabled || changes.voiceInputPermissionState);
+      const handsFreeChanged = Boolean(changes.handsFreeVoiceEnabled && chat.voiceLoopManager);
+      if (voiceChanged) {
+        await voice.syncVoiceInputSettings().catch(() => {});
+        voice.updateVoiceToggleButtonState(voiceToggleButton);
+        refreshHandsFreeAvailability();
+      }
+      const button = document.getElementById('hands-free-toggle-button');
+      if (handsFreeChanged) {
+        const enabled = changes.handsFreeVoiceEnabled.newValue === true;
+        if (enabled === chat.voiceLoopManager.getSnapshot().enabled) return;
+        if (enabled && button?.disabled) return;
+        void chat.voiceLoopManager.toggleHandsFree(enabled);
+        return;
+      }
+      if (
+        voiceChanged &&
+        button &&
+        !button.disabled &&
+        chat.voiceLoopManager &&
+        !chat.voiceLoopManager.getSnapshot().enabled
+      )
+        getHandsFreeEnabled().then((enabled) => {
+          if (enabled && !button.disabled && !chat.voiceLoopManager.getSnapshot().enabled)
+            void chat.voiceLoopManager.toggleHandsFree(true);
+        });
     });
   });
   setupErrandToggle();

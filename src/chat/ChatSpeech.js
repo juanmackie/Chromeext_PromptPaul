@@ -10,6 +10,43 @@ const GOOGLE_VOICE_PATTERN = /google/i;
 const NATURAL_VOICE_PATTERN = /natural|neural|enhanced|premium|studio/i;
 const TOOL_CHATTER_LINE_PATTERN =
   /^(?:[-*]\s*)?(?:loaded skill:|loading skill:|using custom instruction:|response stopped|processing \d+ dropped file|✅ tool\b|❌\s*(?:error|failed)|⚠️\s*(?:no final answer|the model returned))/i;
+const CODE_RULES = [
+  [/```[\s\S]*?```|~~~[\s\S]*?~~~/g, ' '],
+  [/```[\s\S]*$|~~~[\s\S]*$/g, ' '],
+  [/`[^`\n]*`/g, ' '],
+];
+const SECRET_SPEECH_RULES = [
+  [/-----BEGIN[^-]+-----[\s\S]*?-----END[^-]+-----/g, ' redacted '],
+  [/\bsk-[A-Za-z0-9_-]{16,}\b/g, ' redacted '],
+  [/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}\b/gi, ' redacted '],
+  [
+    /\b(api[ _-]?key|access[ _-]?token|refresh[ _-]?token|secret|password|passwd|authorization)\s*[:=]\s*\S+/gi,
+    '$1 redacted',
+  ],
+];
+const HTML_ENTITY_RULES = [
+  [/&nbsp;/gi, ' '],
+  [/&amp;/gi, '&'],
+  [/&lt;/gi, '<'],
+  [/&gt;/gi, '>'],
+  [/&quot;/gi, '"'],
+  [/&#39;/g, "'"],
+];
+const LINK_RULES = [
+  [/!\[([^\]]*)\]\([^)]*\)/g, '$1'],
+  [/\[([^\]]+)\]\([^)]*\)/g, '$1'],
+  [/\[([^\]]+)\]\[[^\]]*\]/g, '$1'],
+  [/\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi, ' '],
+];
+const BLOCK_RULES = [
+  [/^[ \t]{0,3}#{1,6}[ \t]+/gm, ''],
+  [/^[ \t]{0,3}>[ \t]?/gm, ''],
+  [/^[ \t]{0,3}(?:[-*+]|\d+[.)])[ \t]+/gm, ''],
+  [/^[ \t]{0,3}(?:[-*_][ \t]*){3,}$/gm, ' '],
+  [/(\*\*|__|~~|\*|_|`)/g, ''],
+];
+const applyReplacements = (value, rules) =>
+  rules.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), value);
 let speechGeneration = 0;
 let pendingSpeechCancel = null;
 function getTtsApi() {
@@ -19,22 +56,16 @@ function getTtsApi() {
 function cancelPendingSpeech() {
   const cancel = pendingSpeechCancel;
   pendingSpeechCancel = null;
-  if (typeof cancel === 'function') cancel();
+  callSafely(cancel);
 }
 function stopChromeTts() {
   const tts = getTtsApi();
   if (!tts || typeof tts.stop !== 'function') return;
-  try {
-    tts.stop(() => {
-      try {
-        void chrome.runtime?.lastError;
-      } catch (_) {
-        /* ignore */
-      }
-    });
-  } catch (_) {
-    /* ignore */
-  }
+  callSafely(tts.stop, () =>
+    callSafely(() => {
+      void chrome.runtime?.lastError;
+    })
+  );
 }
 const normalizeLang = (value) =>
   String(value || '')
@@ -78,7 +109,6 @@ export function isSpeechAvailable() {
   const tts = getTtsApi();
   return Boolean(tts && typeof tts.speak === 'function');
 }
-// prettier-ignore
 export const getSpeechVoices = () =>
   new Promise((resolve) => {
     const tts = getTtsApi();
@@ -94,13 +124,14 @@ export const getSpeechVoices = () =>
           resolve([]);
           return;
         }
-        resolve(Array.isArray(voices) ? voices.filter((voice) => voice && typeof voice === 'object') : []);
+        resolve(
+          Array.isArray(voices) ? voices.filter((voice) => voice && typeof voice === 'object') : []
+        );
       });
     } catch (_) {
       resolve([]);
     }
   });
-// prettier-ignore
 export function pickPreferredVoice(voices, lang = DEFAULT_LANGUAGE) {
   if (!Array.isArray(voices)) return null;
   const candidates = voices.filter((voice) => voice && typeof voice === 'object');
@@ -113,7 +144,10 @@ export function pickPreferredVoice(voices, lang = DEFAULT_LANGUAGE) {
     return voiceLang === requested || primaryLang(voiceLang) === requestedPrimary;
   });
   if (matching.length > 0) return sortVoices(matching, (voice) => voiceRank(voice, requested))[0];
-  return sortVoices(candidates, (voice) => [voice.default === true || voice.isDefault === true ? 0 : 1, voice.remote === true ? 0 : 1])[0];
+  return sortVoices(candidates, (voice) => [
+    voice.default === true || voice.isDefault === true ? 0 : 1,
+    voice.remote === true ? 0 : 1,
+  ])[0];
 }
 function resolveMaxChars(maxChars) {
   if (maxChars === undefined || maxChars === null) return DEFAULT_MAX_CHARS;
@@ -126,10 +160,8 @@ function truncateToLimit(value, limit) {
   const available = limit - TRUNCATION_NOTE.length;
   if (available <= 0) return value.slice(0, limit).trim();
   const candidate = value.slice(0, available);
-  let match;
   let lastBoundary = -1;
-  const sentencePattern = /[.!?](?=\s|$)/g;
-  while ((match = sentencePattern.exec(candidate)) !== null) lastBoundary = match.index + 1;
+  for (const match of candidate.matchAll(/[.!?](?=\s|$)/g)) lastBoundary = match.index + 1;
   let cut;
   if (lastBoundary > 0) cut = candidate.slice(0, lastBoundary).trimEnd();
   else {
@@ -139,51 +171,25 @@ function truncateToLimit(value, limit) {
   if (!cut) return value.slice(0, limit).trim();
   return `${cut}${TRUNCATION_NOTE}`;
 }
-// prettier-ignore
-const SECRET_SPEECH_RULES = [
-  [/-----BEGIN[^-]+-----[\s\S]*?-----END[^-]+-----/g, ' redacted '],
-  [/\bsk-[A-Za-z0-9_-]{16,}\b/g, ' redacted '],
-  [/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}\b/gi, ' redacted '],
-  [/\b(api[ _-]?key|access[ _-]?token|refresh[ _-]?token|secret|password|passwd|authorization)\s*[:=]\s*\S+/gi, '$1 redacted'],
-];
-const HTML_ENTITY_RULES = [
-  [/&nbsp;/gi, ' '],
-  [/&amp;/gi, '&'],
-  [/&lt;/gi, '<'],
-  [/&gt;/gi, '>'],
-  [/&quot;/gi, '"'],
-  [/&#39;/g, "'"],
-];
-// prettier-ignore
 export function prepareTextForSpeech(text, maxChars = DEFAULT_MAX_CHARS) {
   const limit = resolveMaxChars(maxChars);
-  let value = typeof text === 'string' ? text : text == null ? '' : String(text);
+  let value = typeof text === 'string' ? text : String(text ?? '');
   if (!value.trim() || limit <= 0) return '';
   value = value.replace(/\r\n?/g, '\n');
-  for (const pattern of [/```[\s\S]*?```/g, /~~~[\s\S]*?~~~/g, /```[\s\S]*$/g, /~~~[\s\S]*$/g, /`[^`\n]*`/g]) value = value.replace(pattern, ' ');
-  for (const [pattern, replacement] of SECRET_SPEECH_RULES) value = value.replace(pattern, replacement);
+  value = applyReplacements(value, CODE_RULES);
+  value = applyReplacements(value, SECRET_SPEECH_RULES);
   value = value.replace(/<!--[\s\S]*?-->/g, ' ');
   value = value.replace(/<[^>]+>/g, ' ');
-  for (const [pattern, replacement] of HTML_ENTITY_RULES) value = value.replace(pattern, replacement);
-  for (const [pattern, replacement] of [
-    [/!\[([^\]]*)\]\([^)]*\)/g, '$1'],
-    [/\[([^\]]+)\]\([^)]*\)/g, '$1'],
-    [/\[([^\]]+)\]\[[^\]]*\]/g, '$1'],
-    [/\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi, ' '],
-  ])
-    value = value.replace(pattern, replacement);
+  value = applyReplacements(value, HTML_ENTITY_RULES);
+  value = applyReplacements(value, LINK_RULES);
   value = value.replace(/^[ \t]*\|?[ \t:|-]*-[ \t:|-]*\|?[ \t]*$/gm, ' ');
   value = value.replace(/\|/g, ' ');
-  for (const [pattern, replacement] of [
-    [/^[ \t]{0,3}#{1,6}[ \t]+/gm, ''],
-    [/^[ \t]{0,3}>[ \t]?/gm, ''],
-    [/^[ \t]{0,3}(?:[-*+]|\d+[.)])[ \t]+/gm, ''],
-    [/^[ \t]{0,3}(?:[-*_][ \t]*){3,}$/gm, ' '],
-    [/(\*\*|__|~~|\*|_|`)/g, ''],
-  ])
-    value = value.replace(pattern, replacement);
-  value = value.replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}]/gu, '');
-  for (const pattern of [/\uFE0F/g, /\uFE0E/g, /\u200D/g, /\u20E3/g]) value = value.replace(pattern, '');
+  value = applyReplacements(value, BLOCK_RULES);
+  value = value.replace(
+    /[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}]/gu,
+    ''
+  );
+  value = value.replace(/\uFE0F|\uFE0E|\u200D|\u20E3/g, '');
   value = value
     .split('\n')
     .filter((line) => !TOOL_CHATTER_LINE_PATTERN.test(line.trim()))
@@ -201,21 +207,16 @@ export async function speakText(text, handlers = {}) {
     callSafely(onEnd);
     return false;
   }
-  if (!isSpeechAvailable()) {
-    const error = new Error('Text-to-speech is not available');
-    error.code = 'unavailable';
-    callSafely(onError, error);
+  const speechError = (message, code) => Object.assign(new Error(message), { code });
+  const failUnavailable = () => {
+    callSafely(onError, speechError('Text-to-speech is not available', 'unavailable'));
     return false;
-  }
+  };
+  if (!isSpeechAvailable()) return failUnavailable();
   const voices = await getSpeechVoices();
   if (generation !== speechGeneration) return false;
   const tts = getTtsApi();
-  if (!tts || typeof tts.speak !== 'function') {
-    const error = new Error('Text-to-speech is not available');
-    error.code = 'unavailable';
-    callSafely(onError, error);
-    return false;
-  }
+  if (!tts || typeof tts.speak !== 'function') return failUnavailable();
   const voice = pickPreferredVoice(voices, DEFAULT_LANGUAGE);
   const speakOptions = { rate: SPEECH_RATE, pitch: SPEECH_PITCH, volume: 1, enqueue: false };
   if (voice?.voiceName) speakOptions.voiceName = voice.voiceName;
@@ -248,13 +249,12 @@ export async function speakText(text, handlers = {}) {
         }
       } else if (type === 'end') finish(true);
       else if (type === 'error') {
-        const error = new Error(event?.errorMessage || event?.error || 'Text-to-speech failed');
-        error.code = 'tts-error';
-        finish(false, error);
+        finish(
+          false,
+          speechError(event?.errorMessage || event?.error || 'Text-to-speech failed', 'tts-error')
+        );
       } else if (type === 'cancelled' || type === 'interrupted') {
-        const error = new Error('Text-to-speech was interrupted');
-        error.code = 'tts-cancelled';
-        finish(false, error);
+        finish(false, speechError('Text-to-speech was interrupted', 'tts-cancelled'));
       }
     };
     try {
@@ -262,11 +262,8 @@ export async function speakText(text, handlers = {}) {
         if (generation !== speechGeneration) return;
         try {
           const lastError = chrome.runtime?.lastError;
-          if (lastError) {
-            const error = new Error(lastError.message || 'Text-to-speech failed');
-            error.code = 'tts-error';
-            finish(false, error);
-          }
+          if (lastError)
+            finish(false, speechError(lastError.message || 'Text-to-speech failed', 'tts-error'));
         } catch (_) {
           /* ignore */
         }

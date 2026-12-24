@@ -6,7 +6,13 @@ import { extractPdfText } from '../utils/pdfExtractor.js';
 import { friendlyRuntimeErrorMessage } from '../utils/runtimeErrors.js';
 import { requestBackground, showChatArea } from './ChatDom.js';
 import { isPageActionsEnabled, setPageActionsEnabled } from './ChatPageAutomation.js';
-// prettier-ignore
+function removeLoadedContainers() {
+  document.querySelectorAll('.loaded-content-container').forEach((container) => container.remove());
+}
+async function fetchLoadedContent() {
+  const response = await requestBackground({ action: 'getLoadContent' });
+  return response && response.action === 'loadContentResponse' ? response : null;
+}
 export function createPageController(chat) {
   const { refs, state, streamState, chatUI } = chat;
   function removePageContextHistory() {
@@ -23,16 +29,17 @@ export function createPageController(chat) {
       hasMediaContext: Boolean(streamState.getMediaData()),
     });
     removePageContextHistory();
-    document.querySelectorAll('.loaded-content-container').forEach((container) => {
-      container.remove();
-    });
+    removeLoadedContainers();
     chatUI.addLoadedContentMessage(prepared.sourceInfo, response.content);
     chat.showSiteSuggestions(response.url, response.platform, response.platformInfo);
     state.lastLoadedPageContext = prepared.pageContext;
     state.lastLoadedPageRequest = {
       text: prepared.fitted.text,
       truncated: prepared.fitted.truncated,
-      sourceTabId: Number.isInteger(response.sourceTabId) && response.sourceTabId > 0 ? response.sourceTabId : null,
+      sourceTabId:
+        Number.isInteger(response.sourceTabId) && response.sourceTabId > 0
+          ? response.sourceTabId
+          : null,
       metadata: {
         title: response.title,
         siteName: response.siteName,
@@ -44,7 +51,8 @@ export function createPageController(chat) {
     chat.composer.setPageContext({
       title: prepared.sourceInfo,
       details: prepared.details,
-      type: response.siteName && response.siteName !== 'Unknown' ? response.siteName : 'Page content',
+      type:
+        response.siteName && response.siteName !== 'Unknown' ? response.siteName : 'Page content',
       truncated: prepared.fitted.truncated,
     });
     state.pageContextHistoryMessage = prepared.historyMessage;
@@ -53,8 +61,11 @@ export function createPageController(chat) {
     refs.userInput.focus();
     const statusParts = ['Content loaded.'];
     if (prepared.fitted.truncated)
-      statusParts.push(`Trimmed to fit context budget (${prepared.fitted.includedTokens}/${prepared.fitted.originalTokens} estimated tokens).`);
-    if (Number.isFinite(Number(response.loadMs))) statusParts.push(`Page read in ${Math.max(0, Math.round(Number(response.loadMs)))} ms.`);
+      statusParts.push(
+        `Trimmed to fit context budget (${prepared.fitted.includedTokens}/${prepared.fitted.originalTokens} estimated tokens).`
+      );
+    if (Number.isFinite(Number(response.loadMs)))
+      statusParts.push(`Page read in ${Math.max(0, Math.round(Number(response.loadMs)))} ms.`);
     chatUI.addMessage('System', statusParts.join(' '));
     chat.syncChatAreaHeight();
   }
@@ -78,7 +89,11 @@ export function createPageController(chat) {
         readStrategy: 'auto',
         loadMs: Number(response.loadMs || 0) + pdfMs,
       });
-      if (truncated) chatUI.addMessage('System', `Note: only the first 300 pages were read (PDF has ${numPages} pages).`);
+      if (truncated)
+        chatUI.addMessage(
+          'System',
+          `Note: only the first 300 pages were read (PDF has ${numPages} pages).`
+        );
       if (followUpInstruction) void chat.makeApiCall(followUpInstruction, 'auto');
     } catch (pdfError) {
       loadingManager.hideToast(pdfToast);
@@ -91,23 +106,20 @@ export function createPageController(chat) {
     try {
       loadingToast = loadingManager.showToast('Loading tab content...', 'info');
       const loadStartedAt = Date.now();
-      const response = await requestBackground({ action: 'getLoadContent' });
-      if (response && response.action === 'loadContentResponse') {
-        const loadMs = Date.now() - loadStartedAt;
-        if (response.isPdf) await loadPdfContent({ ...response, loadMs }, loadingToast);
-        else if (response.success && response.content) {
-          loadingManager.hideToast(loadingToast);
-          applyLoadedPageContent({ ...response, loadMs });
-        } else {
-          loadingManager.hideToast(loadingToast);
-          const errorMsg = response.error || 'Content not available';
-          console.error('Chat.js: Add page button - Failed:', errorMsg);
-          loadingManager.showToast('No content received: ' + errorMsg, 'error');
-        }
-      } else {
+      const response = await fetchLoadedContent();
+      if (!response) {
         loadingManager.hideToast(loadingToast);
         loadingManager.showToast('Unexpected response from background script', 'error');
+        return;
       }
+      const loadMs = Date.now() - loadStartedAt;
+      if (response.isPdf) return void (await loadPdfContent({ ...response, loadMs }, loadingToast));
+      loadingManager.hideToast(loadingToast);
+      if (response.success && response.content)
+        return void applyLoadedPageContent({ ...response, loadMs });
+      const errorMsg = response.error || 'Content not available';
+      console.error('Chat.js: Add page button - Failed:', errorMsg);
+      loadingManager.showToast('No content received: ' + errorMsg, 'error');
     } catch (error) {
       if (loadingToast) loadingManager.hideToast(loadingToast);
       console.error('Chat.js: Add page button - Error:', error.message);
@@ -118,43 +130,40 @@ export function createPageController(chat) {
     removePageContextHistory();
     state.lastLoadedPageContext = null;
     chat.composer?.setSiteActions?.([]);
-    document.querySelectorAll('.loaded-content-container').forEach((container) => {
-      container.remove();
-    });
+    removeLoadedContainers();
     chat.composer.setPageContext(null);
     chat.syncChatAreaHeight();
     if (!silent) loadingManager.showToast('Page content detached', 'info');
   }
   async function loadCurrentPageContext(loadingToast = null) {
-    const response = await requestBackground({ action: 'getLoadContent' });
-    if (!response || response.action !== 'loadContentResponse') throw new Error('Unexpected response from background script');
+    const response = await fetchLoadedContent();
+    if (!response) throw new Error('Unexpected response from background script');
     if (response.isPdf) {
       await loadPdfContent(response, loadingToast);
       return;
     }
     if (loadingToast) loadingManager.hideToast(loadingToast);
-    if (!response.success || !response.content) throw new Error(response.error || 'Content not available');
+    if (!response.success || !response.content)
+      throw new Error(response.error || 'Content not available');
     applyLoadedPageContent(response);
   }
-  async function runStarterPageSummary() {
+  async function runStarterPageAction(action) {
     const toast = loadingManager.showToast('Loading page content…', 'info');
     try {
       await loadCurrentPageContext(toast);
-      await chat.executePagePresetMode('summary');
+      await action();
     } catch (error) {
       if (toast) loadingManager.hideToast(toast);
       loadingManager.showToast(friendlyRuntimeErrorMessage(error), 'error');
     }
   }
+  async function runStarterPageSummary() {
+    await runStarterPageAction(() => chat.executePagePresetMode('summary'));
+  }
   async function runStarterAskPage() {
-    const toast = loadingManager.showToast('Loading page content…', 'info');
-    try {
-      await loadCurrentPageContext(toast);
+    await runStarterPageAction(() => {
       refs.userInput.focus();
-    } catch (error) {
-      if (toast) loadingManager.hideToast(toast);
-      loadingManager.showToast(friendlyRuntimeErrorMessage(error), 'error');
-    }
+    });
   }
   async function toggleActStarter() {
     let enabled;
