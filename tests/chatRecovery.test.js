@@ -18,7 +18,15 @@ import {
   savePageActionCheckpoint,
 } from '../src/utils/pageActionCheckpoint.js';
 vi.mock('../loadingManager.js', () => ({ loadingManager: { showToast: vi.fn() } }));
-const { startRun, executeRun, getRunAuth, refreshRunOwnerToken, setRunOwnerToken, clearRunOwnerToken, resumeActRun } = await import('../src/chat/ChatAPI.js');
+const {
+  startRun,
+  executeRun,
+  getRunAuth,
+  refreshRunOwnerToken,
+  setRunOwnerToken,
+  clearRunOwnerToken,
+  resumeActRun,
+} = await import('../src/chat/ChatAPI.js');
 const { friendlyRuntimeErrorMessage } = await import('../src/utils/runtimeErrors.js');
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -62,29 +70,61 @@ describe('Act retry gating', () => {
 });
 describe('Act recovery outcome selection', () => {
   it('maps active and waiting runs onto existing controls', () => {
-    expect(selectActRecoveryOutcome({ status: 'running', active: true }).recoveryAction).toBe('watch');
+    expect(selectActRecoveryOutcome({ status: 'running', active: true }).recoveryAction).toBe(
+      'watch'
+    );
     expect(selectActRecoveryOutcome({ waiting: 'manual' }).recoveryAction).toBe('resume');
-    expect(selectActRecoveryOutcome({ status: 'running', waiting: 'approval' })).toMatchObject({ recoveryAction: 'approve', gated: false });
+    expect(selectActRecoveryOutcome({ status: 'running', waiting: 'approval' })).toMatchObject({
+      recoveryAction: 'approve',
+      gated: false,
+    });
     expect(selectActRecoveryOutcome({ waiting: 'answer' }).recoveryAction).toBe('answer');
   });
   it('allows a plain retry only when nothing was changed on the page', () => {
-    expect(selectActRecoveryOutcome({ status: 'error' })).toMatchObject({ recoveryAction: 'retry', gated: false, hasVerifiedWork: false });
-    expect(selectActRecoveryOutcome({ status: 'stopped', remainingSteps: 3 })).toMatchObject({ recoveryAction: 'retry-or-continue', gated: false });
+    expect(selectActRecoveryOutcome({ status: 'error' })).toMatchObject({
+      recoveryAction: 'retry',
+      gated: false,
+      hasVerifiedWork: false,
+    });
+    expect(selectActRecoveryOutcome({ status: 'stopped', remainingSteps: 3 })).toMatchObject({
+      recoveryAction: 'retry-or-continue',
+      gated: false,
+    });
   });
   it('never suggests replaying unverified or interrupted work', () => {
-    const unverified = selectActRecoveryOutcome({ status: 'error', unverified: true, completedSteps: 1 });
+    const unverified = selectActRecoveryOutcome({
+      status: 'error',
+      unverified: true,
+      completedSteps: 1,
+    });
     expect(unverified).toMatchObject({ recoveryAction: 'fresh-inspection', gated: true });
     expect(unverified.unresolved).toContain('unverified-mutation');
-    expect(selectActRecoveryOutcome({ status: 'paused' }).recoveryAction).not.toBe('fresh-inspection');
-    expect(selectActRecoveryOutcome({ status: 'paused', unverified: true })).toMatchObject({ recoveryAction: 'fresh-inspection', gated: true });
-    expect(selectActRecoveryOutcome({ status: 'error', blockedSteps: 2 }).recoveryAction).toBe('fresh-inspection');
-    const mutation = selectActRecoveryOutcome({ status: 'complete', unverified: true, completedSteps: 2 });
+    expect(selectActRecoveryOutcome({ status: 'paused' }).recoveryAction).not.toBe(
+      'fresh-inspection'
+    );
+    expect(selectActRecoveryOutcome({ status: 'paused', unverified: true })).toMatchObject({
+      recoveryAction: 'fresh-inspection',
+      gated: true,
+    });
+    expect(selectActRecoveryOutcome({ status: 'error', blockedSteps: 2 }).recoveryAction).toBe(
+      'fresh-inspection'
+    );
+    const mutation = selectActRecoveryOutcome({
+      status: 'complete',
+      unverified: true,
+      completedSteps: 2,
+    });
     expect(mutation.hasVerifiedWork).toBe(true);
     expect(mutation.recoveryAction).not.toBe('retry');
     expect(mutation.recoveryAction).not.toBe('retry-or-continue');
   });
   it('reports finished only when no unresolved work remains', () => {
-    expect(selectActRecoveryOutcome({ status: 'complete', taskComplete: true })).toMatchObject({ hasVerifiedWork: false, unresolved: [], recoveryAction: 'finished', gated: false });
+    expect(selectActRecoveryOutcome({ status: 'complete', taskComplete: true })).toMatchObject({
+      hasVerifiedWork: false,
+      unresolved: [],
+      recoveryAction: 'finished',
+      gated: false,
+    });
   });
   it('treats background live statuses as watch, never as a terminal retry', () => {
     // PageTaskProgress sends the raw background status (ready between turns,
@@ -95,7 +135,9 @@ describe('Act recovery outcome selection', () => {
     }
     expect(selectActRecoveryOutcome({ status: 'executing_tool' }).recoveryAction).toBe('watch');
     for (const status of ['complete', 'error', 'aborted', 'stopped']) {
-      expect(selectActRecoveryOutcome({ status, remainingSteps: 2 }).recoveryAction).toBe('retry-or-continue');
+      expect(selectActRecoveryOutcome({ status, remainingSteps: 2 }).recoveryAction).toBe(
+        'retry-or-continue'
+      );
     }
   });
 });
@@ -104,8 +146,13 @@ describe('run liveness inspection', () => {
     const journal = { runId: 'run-1', events: [] };
     stubChrome({ response: { success: true, active: true, journal } });
     await expect(inspectRunLiveness('run-1')).resolves.toEqual({ state: 'active', journal });
-    const { sendMessage } = stubChrome({ response: { success: true, active: false, journal: null } });
-    await expect(inspectRunLiveness('older-run')).resolves.toEqual({ state: 'inactive', journal: null });
+    const { sendMessage } = stubChrome({
+      response: { success: true, active: false, journal: null },
+    });
+    await expect(inspectRunLiveness('older-run')).resolves.toEqual({
+      state: 'inactive',
+      journal: null,
+    });
     // The exact run id is asked for, never just the session pointer.
     expect(sendMessage).toHaveBeenCalledWith({ action: 'getRunJournal', runId: 'older-run' });
   });
@@ -240,8 +287,21 @@ describe('Act mission inbox and exact recovery identity', () => {
     // The active run is represented by its journal notice, so its own
     // checkpoint is excluded while older missions remain eligible.
     globalThis.chrome = {
-      storage: { session: { get: vi.fn(async () => ({ promptPaulActiveRunV1: { runId: 'mission-b', sourceTabId: 12 } })) } },
-      runtime: { sendMessage: vi.fn(async () => ({ success: true, active: true, journal: { runId: 'mission-b' }, ownerToken: 'owner-1' })) },
+      storage: {
+        session: {
+          get: vi.fn(async () => ({
+            promptPaulActiveRunV1: { runId: 'mission-b', sourceTabId: 12 },
+          })),
+        },
+      },
+      runtime: {
+        sendMessage: vi.fn(async () => ({
+          success: true,
+          active: true,
+          journal: { runId: 'mission-b' },
+          ownerToken: 'owner-1',
+        })),
+      },
     };
     const withActive = await loadActRecovery();
     expect(withActive.checkpoints.map((entry) => entry.runId)).toEqual(['mission-a']);
@@ -255,7 +315,10 @@ describe('Act mission inbox and exact recovery identity', () => {
       vi.fn(),
       vi.fn()
     );
-    expect(missionCards(chatArea).map((card) => card.dataset.actMission)).toEqual(['mission-b', 'mission-a']);
+    expect(missionCards(chatArea).map((card) => card.dataset.actMission)).toEqual([
+      'mission-b',
+      'mission-a',
+    ]);
     const discardB = findButton(missionCards(chatArea)[0], 'Discard');
     await discardB.listeners.click[0]();
     expect((await listPageActionCheckpoints()).map((entry) => entry.runId)).toEqual(['mission-a']);
@@ -277,13 +340,17 @@ describe('Act mission inbox and exact recovery identity', () => {
   });
   it('refuses to discard a mission whose run is still live', async () => {
     await seedOlderAndNewerMissions();
-    vi.stubGlobal('chrome', { runtime: { sendMessage: vi.fn(async () => ({ success: true, active: true })) } });
+    vi.stubGlobal('chrome', {
+      runtime: { sendMessage: vi.fn(async () => ({ success: true, active: true })) },
+    });
     await expect(discardActMission('mission-b')).rejects.toThrow(/still running/i);
     expect(await getPageActionCheckpoint('mission-b')).not.toBeNull();
   });
   it('discards a mission once its run is no longer live', async () => {
     await seedOlderAndNewerMissions();
-    vi.stubGlobal('chrome', { runtime: { sendMessage: vi.fn(async () => ({ success: true, active: false })) } });
+    vi.stubGlobal('chrome', {
+      runtime: { sendMessage: vi.fn(async () => ({ success: true, active: false })) },
+    });
     await discardActMission('mission-b');
     expect(await getPageActionCheckpoint('mission-b')).toBeNull();
     expect(await getPageActionCheckpoint('mission-a')).not.toBeNull();
@@ -298,7 +365,9 @@ describe('Act mission inbox and exact recovery identity', () => {
         proposedTab: { id: 21, title: 'Open page', url: 'https://open.example/' },
       },
     });
-    await expect(resumeActRun({ runId: 'mission-1' })).rejects.toMatchObject({ destinationChoice: expect.objectContaining({ reason: 'missing' }) });
+    await expect(resumeActRun({ runId: 'mission-1' })).rejects.toMatchObject({
+      destinationChoice: expect.objectContaining({ reason: 'missing' }),
+    });
   });
   it('resolves Re-inspect to the exact selected mission, never the latest checkpoint', async () => {
     await seedOlderAndNewerMissions();
@@ -308,21 +377,34 @@ describe('Act mission inbox and exact recovery identity', () => {
     expect(resolveActMissionRunId(null)).toBe('');
     expect(resolveActMissionRunId({ unverified: true })).toBe('');
     // The older mission is selected even though mission-b is the latest record.
-    await expect(loadSelectedActCheckpoint({ runId: 'mission-a', unverified: true })).resolves.toMatchObject({ runId: 'mission-a', instruction: 'Older mission A' });
+    await expect(
+      loadSelectedActCheckpoint({ runId: 'mission-a', unverified: true })
+    ).resolves.toMatchObject({ runId: 'mission-a', instruction: 'Older mission A' });
     // Without an established identity, or with a gone mission, selection fails
     // explicitly instead of silently substituting the newest checkpoint.
-    await expect(loadSelectedActCheckpoint({ unverified: true })).rejects.toThrow(/can't tell which Act task/i);
+    await expect(loadSelectedActCheckpoint({ unverified: true })).rejects.toThrow(
+      /can't tell which Act task/i
+    );
     await expect(loadSelectedActCheckpoint('')).rejects.toThrow(/can't tell which Act task/i);
-    await expect(loadSelectedActCheckpoint({ runId: 'mission-missing' })).rejects.toThrow(/mission-missing.*no longer available/i);
+    await expect(loadSelectedActCheckpoint({ runId: 'mission-missing' })).rejects.toThrow(
+      /mission-missing.*no longer available/i
+    );
   });
 });
 describe('run owner token and channel errors', () => {
   beforeEach(() => {
     clearRunOwnerToken('run-1');
-    globalThis.chrome = { runtime: { sendMessage: vi.fn() }, storage: { session: { set: vi.fn(() => Promise.resolve()), remove: vi.fn(() => Promise.resolve()) } } };
+    globalThis.chrome = {
+      runtime: { sendMessage: vi.fn() },
+      storage: {
+        session: { set: vi.fn(() => Promise.resolve()), remove: vi.fn(() => Promise.resolve()) },
+      },
+    };
   });
   it('keeps the owner token after the background accepts execution', async () => {
-    chrome.runtime.sendMessage.mockResolvedValueOnce({ runId: 'run-1', ownerToken: 'owner-1', sourceTabId: 7 }).mockResolvedValueOnce({ success: true, accepted: true });
+    chrome.runtime.sendMessage
+      .mockResolvedValueOnce({ runId: 'run-1', ownerToken: 'owner-1', sourceTabId: 7 })
+      .mockResolvedValueOnce({ success: true, accepted: true });
     await startRun({ sourceTabId: 7 });
     await executeRun('run-1', [{ role: 'user', content: 'long task' }]);
     expect(getRunAuth('run-1', 7)).toEqual({ ownerToken: 'owner-1', sourceTabId: 7 });
@@ -335,14 +417,25 @@ describe('run owner token and channel errors', () => {
   });
   it('refreshes a missing owner token before a live approval decision', async () => {
     clearRunOwnerToken('run-1');
-    chrome.runtime.sendMessage.mockResolvedValueOnce({ success: true, active: true, ownerToken: 'owner-recovered' });
+    chrome.runtime.sendMessage.mockResolvedValueOnce({
+      success: true,
+      active: true,
+      ownerToken: 'owner-recovered',
+    });
     await expect(refreshRunOwnerToken('run-1')).resolves.toBe(true);
-    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ action: 'getRunJournal', runId: 'run-1' });
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+      action: 'getRunJournal',
+      runId: 'run-1',
+    });
     expect(getRunAuth('run-1', 7)).toEqual({ ownerToken: 'owner-recovered', sourceTabId: 7 });
   });
   it('translates Chrome transient channel closures into a recoverable message', () => {
     expect(
-      friendlyRuntimeErrorMessage(new Error('A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received'))
+      friendlyRuntimeErrorMessage(
+        new Error(
+          'A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received'
+        )
+      )
     ).toBe('The page connection was interrupted. Reload the tab and try again.');
   });
 });

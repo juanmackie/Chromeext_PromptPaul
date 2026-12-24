@@ -9,7 +9,17 @@ describe('executing run worker lifetime', () => {
     vi.stubGlobal('chrome', { runtime: { getPlatformInfo, sendMessage: async () => {} } });
     orch = new RunOrchestrator(
       { getEligibleSnapshot: () => [], getSkillNames: () => [] },
-      { pageActionExecutor: async () => ({ success: true, snapshot: { snapshotId: 'lifetime-state', url: 'https://example.test/', title: 'Greeting fixture', elements: [] } }) }
+      {
+        pageActionExecutor: async () => ({
+          success: true,
+          snapshot: {
+            snapshotId: 'lifetime-state',
+            url: 'https://example.test/',
+            title: 'Greeting fixture',
+            elements: [],
+          },
+        }),
+      }
     );
     orch._buildTools = async () => [];
   });
@@ -25,9 +35,17 @@ describe('executing run worker lifetime', () => {
         continued = true;
         return orch.execute(run.id, {}, true);
       }
-      const toolCall = { function: { arguments: JSON.stringify({ question: 'Which greeting should I use?' }) } };
+      const toolCall = {
+        function: { arguments: JSON.stringify({ question: 'Which greeting should I use?' }) },
+      };
       if (waiting === 'approval') {
-        await orch._requestPageActionConfirmation(run, 'page_input', { text: 'Hello' }, { label: 'Greeting', tag: 'input' }, { risk: 'low', reason: 'Confirm the greeting.' });
+        await orch._requestPageActionConfirmation(
+          run,
+          'page_input',
+          { text: 'Hello' },
+          { label: 'Greeting', tag: 'input' },
+          { risk: 'low', reason: 'Confirm the greeting.' }
+        );
       } else if (waiting === 'manual') {
         run.pageActions.snapshot = { url: 'https://example.test/', title: 'Greeting fixture' };
         await orch._executePageManualIntervention(run.id, toolCall);
@@ -52,18 +70,21 @@ describe('executing run worker lifetime', () => {
     }
     return orch.resolvePageUserInput(runId, state.pendingUserInput.id, 'Hello');
   }
-  it.each(['clarification', 'approval', 'manual'])('keeps a pending %s alive and releases the worker after the decision', async (waiting) => {
-    const { runId, execution } = await startWaitingRun(waiting);
-    await vi.advanceTimersByTimeAsync(40_000);
-    expect(getPlatformInfo).toHaveBeenCalled();
-    expect(resolveWait(runId, waiting)).toBe(true);
-    await execution;
-    const callsAtCompletion = getPlatformInfo.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(getPlatformInfo).toHaveBeenCalledTimes(callsAtCompletion);
-    expect(orch.getRun(runId)).toBeUndefined();
-    expect(vi.getTimerCount()).toBe(0);
-  });
+  it.each(['clarification', 'approval', 'manual'])(
+    'keeps a pending %s alive and releases the worker after the decision',
+    async (waiting) => {
+      const { runId, execution } = await startWaitingRun(waiting);
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(getPlatformInfo).toHaveBeenCalled();
+      expect(resolveWait(runId, waiting)).toBe(true);
+      await execution;
+      const callsAtCompletion = getPlatformInfo.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(getPlatformInfo).toHaveBeenCalledTimes(callsAtCompletion);
+      expect(orch.getRun(runId)).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  );
   it('keeps concurrent runs independent when one completes', async () => {
     const first = await startWaitingRun();
     const second = await startWaitingRun();

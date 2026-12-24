@@ -1,18 +1,35 @@
 const { expect, test } = require('@playwright/test');
-const { fixtureUrl, setupSharedBrowserSuite, runPageTool, harnessCall } = require('./browserTestSupport.js');
+const {
+  fixtureUrl,
+  setupSharedBrowserSuite,
+  runPageTool,
+  harnessCall,
+} = require('./browserTestSupport.js');
 const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-notch-', {});
 const host = () => '[data-prompt-paul-notch-host]';
 test('shows an isolated quick-action notch, persists its position and dictates', async () => {
   const target = await shared.context.newPage();
   await target.goto(fixtureUrl(fixtureServer, 'form.html'));
   await expect(target.locator(host())).toHaveCount(0);
-  await shared.harness.evaluate(() => new Promise((resolve) => chrome.storage.sync.set({ themePreference: 'light', darkTheme: false }, resolve)));
+  await shared.harness.evaluate(
+    () =>
+      new Promise((resolve) =>
+        chrome.storage.sync.set({ themePreference: 'light', darkTheme: false }, resolve)
+      )
+  );
   await shared.harness.evaluate(
     () =>
       new Promise((resolve) =>
         chrome.storage.local.set(
           {
-            profiles: [{ id: 'default', provider: 'api', modelName: 'openrouter/free', reasoningLevel: 'high' }],
+            profiles: [
+              {
+                id: 'default',
+                provider: 'api',
+                modelName: 'openrouter/free',
+                reasoningLevel: 'high',
+              },
+            ],
             lastSelectedProfileId: 'default',
             instructions: [
               { id: 'pinned-summarize', name: 'Summarize cleanly', content: 'Summarize this.' },
@@ -21,7 +38,13 @@ test('shows an isolated quick-action notch, persists its position and dictates',
               { id: 'pinned-formal', name: 'Make formal', content: 'Make this formal.' },
               { id: 'pinned-short', name: 'Shorten text', content: 'Shorten this.' },
             ],
-            pinnedQuickActions: ['pinned-summarize', 'pinned-proofread', 'pinned-explain', 'pinned-formal', 'pinned-short'],
+            pinnedQuickActions: [
+              'pinned-summarize',
+              'pinned-proofread',
+              'pinned-explain',
+              'pinned-formal',
+              'pinned-short',
+            ],
           },
           resolve
         )
@@ -39,9 +62,19 @@ test('shows an isolated quick-action notch, persists its position and dictates',
   await expect(shell).toHaveAttribute('data-theme', 'light');
   await expect(notchHost.locator('.notch-model-status')).toHaveText('API · openrouter/free · high');
   // The notch follows the saved theme, including the system preference.
-  await shared.harness.evaluate(() => new Promise((resolve) => chrome.storage.sync.set({ themePreference: 'dark', darkTheme: true }, resolve)));
+  await shared.harness.evaluate(
+    () =>
+      new Promise((resolve) =>
+        chrome.storage.sync.set({ themePreference: 'dark', darkTheme: true }, resolve)
+      )
+  );
   await expect(shell).toHaveAttribute('data-theme', 'dark');
-  await shared.harness.evaluate(() => new Promise((resolve) => chrome.storage.sync.set({ themePreference: 'system', darkTheme: false }, resolve)));
+  await shared.harness.evaluate(
+    () =>
+      new Promise((resolve) =>
+        chrome.storage.sync.set({ themePreference: 'system', darkTheme: false }, resolve)
+      )
+  );
   await target.emulateMedia({ colorScheme: 'dark' });
   await expect(shell).toHaveAttribute('data-theme', 'dark');
   await target.emulateMedia({ colorScheme: 'light' });
@@ -57,16 +90,28 @@ test('shows an isolated quick-action notch, persists its position and dictates',
   const rail = notchHost.locator('.notch-rail');
   const dragRailBox = await rail.boundingBox();
   expect(dragRailBox).not.toBeNull();
-  await target.mouse.move(dragRailBox.x + dragRailBox.width / 2, dragRailBox.y + dragRailBox.height / 2);
+  await target.mouse.move(
+    dragRailBox.x + dragRailBox.width / 2,
+    dragRailBox.y + dragRailBox.height / 2
+  );
   await target.mouse.down();
-  await target.mouse.move(dragRailBox.x + dragRailBox.width / 2 + 220, dragRailBox.y + dragRailBox.height / 2, { steps: 5 });
+  await target.mouse.move(
+    dragRailBox.x + dragRailBox.width / 2 + 220,
+    dragRailBox.y + dragRailBox.height / 2,
+    { steps: 5 }
+  );
   await target.mouse.up();
   const centerOf = async () => {
     const box = await notchHost.boundingBox();
     return box ? box.x + box.width / 2 : 0;
   };
   await expect.poll(centerOf).toBeGreaterThan(initialCenter + 100);
-  const storedPosition = await shared.harness.evaluate(() => new Promise((resolve) => chrome.storage.local.get('notchPosition', (result) => resolve(result.notchPosition))));
+  const storedPosition = await shared.harness.evaluate(
+    () =>
+      new Promise((resolve) =>
+        chrome.storage.local.get('notchPosition', (result) => resolve(result.notchPosition))
+      )
+  );
   expect(storedPosition).toBeGreaterThan(50);
   await target.reload();
   await expect(notchHost).toHaveCount(1);
@@ -78,13 +123,20 @@ test('shows an isolated quick-action notch, persists its position and dictates',
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(notchHost.locator('.notch-panel')).toBeVisible();
   await expect(notchHost.locator('.notch-pinned-action')).toHaveCount(4);
-  await expect(notchHost.locator('.notch-pinned-action').first()).toContainText('Summarize cleanly');
+  await expect(notchHost.locator('.notch-pinned-action').first()).toContainText(
+    'Summarize cleanly'
+  );
   await expect(notchHost.locator('.notch-pinned-more')).toHaveText('+ 1 more in All actions');
   await expect(notchHost.locator('[data-notch-action="summarizePage"]')).toBeVisible();
   // Dictation: the mock recognition is installed first, and the transcript is
   // delivered once the page has actually created its recognizer.
   const targetTabId = await shared.harness.evaluate(
-    (targetUrl) => new Promise((resolve) => chrome.tabs.query({}, (tabs) => resolve(tabs.find((tab) => tab.url === targetUrl)?.id || null))),
+    (targetUrl) =>
+      new Promise((resolve) =>
+        chrome.tabs.query({}, (tabs) =>
+          resolve(tabs.find((tab) => tab.url === targetUrl)?.id || null)
+        )
+      ),
     target.url()
   );
   expect(targetTabId).not.toBeNull();
@@ -122,7 +174,13 @@ test('shows an isolated quick-action notch, persists its position and dictates',
       () =>
         shared.harness.evaluate(
           (tabId) =>
-            chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED', func: () => Boolean(self.__notchMockRecognition) }).then((results) => Boolean(results?.[0]?.result)),
+            chrome.scripting
+              .executeScript({
+                target: { tabId },
+                world: 'ISOLATED',
+                func: () => Boolean(self.__notchMockRecognition),
+              })
+              .then((results) => Boolean(results?.[0]?.result)),
           targetTabId
         ),
       { timeout: 10_000 }
@@ -143,7 +201,9 @@ test('shows an isolated quick-action notch, persists its position and dictates',
       }),
     targetTabId
   );
-  await expect(notchHost.locator('.notch-feedback')).not.toContainText('may only be called in response to a user gesture');
+  await expect(notchHost.locator('.notch-feedback')).not.toContainText(
+    'may only be called in response to a user gesture'
+  );
   await expect(notchHost.locator('.notch-panel')).toBeHidden();
   // Act activity feedback: the glow appears while a run is active and clears after.
   await toggle.click();
@@ -184,12 +244,21 @@ test('shows an isolated quick-action notch, persists its position and dictates',
   await options.locator('#saveNotch').click();
   await expect(options.locator('#notchSaveStatus')).toHaveText('Notch is off.');
   await expect(notchHost).toHaveCount(0);
-  await shared.harness.evaluate(() => new Promise((resolve) => chrome.storage.local.set({ notchEnabled: false }, () => chrome.storage.local.set({ notchEnabled: true }, resolve))));
+  await shared.harness.evaluate(
+    () =>
+      new Promise((resolve) =>
+        chrome.storage.local.set({ notchEnabled: false }, () =>
+          chrome.storage.local.set({ notchEnabled: true }, resolve)
+        )
+      )
+  );
   await expect(notchHost).toHaveCount(1);
   const laterPage = await shared.context.newPage();
   await laterPage.goto(fixtureUrl(fixtureServer, 'form.html'));
   await expect(laterPage.locator(host())).toHaveCount(1);
-  await shared.harness.evaluate(() => new Promise((resolve) => chrome.storage.local.set({ notchEnabled: false }, resolve)));
+  await shared.harness.evaluate(
+    () => new Promise((resolve) => chrome.storage.local.set({ notchEnabled: false }, resolve))
+  );
   await expect(notchHost).toHaveCount(0);
   await expect(laterPage.locator(host())).toHaveCount(0);
 });
@@ -202,17 +271,29 @@ test('shows Act activity feedback on demand while the notch stays disabled', asy
   expect(started.runId).toBeTruthy();
   const runId = started.runId;
   try {
-    const inspected = await runPageTool(shared.harness, runId, 'feedback-inspect', 'page_get_state', {});
+    const inspected = await runPageTool(
+      shared.harness,
+      runId,
+      'feedback-inspect',
+      'page_get_state',
+      {}
+    );
     expect(inspected.result?.snapshot).toBeTruthy();
     await shared.harness.evaluate(
       ({ id }) => {
-        void window.pageActionHarness.executeTool(id, 'feedback-wait', 'page_wait', { condition: 'text', text: 'Act feedback sentinel is absent', timeoutMs: 1_000 });
+        void window.pageActionHarness.executeTool(id, 'feedback-wait', 'page_wait', {
+          condition: 'text',
+          text: 'Act feedback sentinel is absent',
+          timeoutMs: 1_000,
+        });
         return true;
       },
       { id: runId }
     );
     await expect(target.locator('[data-prompt-paul-act-glow]')).toHaveCount(1);
-    await expect.poll(() => harnessCall(shared.harness, 'getToolResult', runId, 'feedback-wait')).not.toBeNull();
+    await expect
+      .poll(() => harnessCall(shared.harness, 'getToolResult', runId, 'feedback-wait'))
+      .not.toBeNull();
     // The glow marks the page for the whole run, not one action: it stays after
     // the page action completes and clears when the run ends.
     await expect(target.locator('[data-prompt-paul-act-glow]')).toHaveCount(1);

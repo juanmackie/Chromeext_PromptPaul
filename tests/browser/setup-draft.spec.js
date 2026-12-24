@@ -1,5 +1,10 @@
 const { expect, test } = require('@playwright/test');
-const { fixtureUrl, setupSharedBrowserSuite, seedBrowserProfile, startScriptedProvider } = require('./browserTestSupport.js');
+const {
+  fixtureUrl,
+  setupSharedBrowserSuite,
+  seedBrowserProfile,
+  startScriptedProvider,
+} = require('./browserTestSupport.js');
 let providerServer;
 const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-setup-draft-', {
   beforeEach: async () => {
@@ -10,8 +15,16 @@ test.afterEach(async () => {
   await providerServer?.close();
   providerServer = null;
 });
-const startProviderServer = () => startScriptedProvider({ reply: 'Fixture reply with the preserved context.', recordAuthorization: true });
-const seedProfile = (endpoint, profileId = 'setup-draft-fixture', apiKey = 'pp-local-fixture-not-a-real-key') =>
+const startProviderServer = () =>
+  startScriptedProvider({
+    reply: 'Fixture reply with the preserved context.',
+    recordAuthorization: true,
+  });
+const seedProfile = (
+  endpoint,
+  profileId = 'setup-draft-fixture',
+  apiKey = 'pp-local-fixture-not-a-real-key'
+) =>
   seedBrowserProfile(shared.harness, endpoint, { profileId, name: 'Setup draft fixture', apiKey });
 function dispatchDocumentDrop(page, files) {
   return page.evaluate(
@@ -38,9 +51,15 @@ test('guided setup shows provider paths, opens Options, and verifies only on use
   await expect(guide).toBeVisible();
   await expect(guide.locator('.setup-path-button')).toHaveCount(3);
   await expect(guide.locator('button.setup-path-button[data-setup-provider="api"]')).toBeVisible();
-  await expect(guide.locator('button.setup-path-button[data-setup-provider="codex"]')).toBeVisible();
-  await expect(guide.locator('button.setup-path-button[data-setup-provider="hermes"]')).toBeVisible();
-  await expect.poll(async () => guide.locator('.setup-suggestion').first().textContent()).toContain('Summarize this page');
+  await expect(
+    guide.locator('button.setup-path-button[data-setup-provider="codex"]')
+  ).toBeVisible();
+  await expect(
+    guide.locator('button.setup-path-button[data-setup-provider="hermes"]')
+  ).toBeVisible();
+  await expect
+    .poll(async () => guide.locator('.setup-suggestion').first().textContent())
+    .toContain('Summarize this page');
   await chat.bringToFront();
   const optionsPromise = shared.context.waitForEvent('page');
   await guide.locator('button.setup-path-button[data-setup-provider="api"]').click();
@@ -70,7 +89,9 @@ test('guided setup shows provider paths, opens Options, and verifies only on use
 });
 test('rejected setup sends keep the draft and document without provider calls', async () => {
   const chat = await shared.openChat();
-  await dispatchDocumentDrop(chat, [{ name: 'notes.txt', type: 'text/plain', text: 'Alpha notes' }]);
+  await dispatchDocumentDrop(chat, [
+    { name: 'notes.txt', type: 'text/plain', text: 'Alpha notes' },
+  ]);
   await expect(chat.locator('#document-strip')).toBeVisible();
   await chat.locator('#user-input').fill('Draft under setup');
   await chat.locator('#send-button').click();
@@ -86,7 +107,9 @@ test('asynchronous failures restore the draft and document; duplicate sends make
   await seedProfile(providerServer.endpoint);
   providerServer.state.chatMode = 'fail';
   const chat = await shared.openChat();
-  await dispatchDocumentDrop(chat, [{ name: 'notes.txt', type: 'text/plain', text: 'Keep these notes attached' }]);
+  await dispatchDocumentDrop(chat, [
+    { name: 'notes.txt', type: 'text/plain', text: 'Keep these notes attached' },
+  ]);
   await expect(chat.locator('#document-strip')).toBeVisible();
   const originalPrompt = 'Keep this draft and the notes attached';
   await chat.locator('#user-input').fill(originalPrompt);
@@ -95,7 +118,9 @@ test('asynchronous failures restore the draft and document; duplicate sends make
     button.click();
     button.click();
   });
-  await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'error', { timeout: 45000 });
+  await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'error', {
+    timeout: 45000,
+  });
   await expect.poll(() => providerServer.state.chatRequests.length).toBe(1);
   await expect(chat.locator('.user-message')).toHaveCount(1);
   await expect(chat.locator('#user-input')).toHaveValue(originalPrompt);
@@ -106,7 +131,9 @@ test('asynchronous failures restore the draft and document; duplicate sends make
   await expect(chat.locator('#user-input')).toHaveValue('Edited after the failure');
   providerServer.state.chatMode = 'ok';
   await chat.locator('#send-button').click();
-  await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', { timeout: 45000 });
+  await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', {
+    timeout: 45000,
+  });
   expect(providerServer.state.chatRequests).toHaveLength(2);
   const secondBody = providerServer.state.chatRequests[1].body;
   const userMessages = secondBody.messages.filter((message) => message.role === 'user');

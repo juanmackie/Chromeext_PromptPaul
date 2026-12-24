@@ -54,19 +54,33 @@ test('routes same- and cross-origin frame controls and omits payment frames', as
     // A payment frame is never indexed and is reported as an omission instead.
     expect(started.snapshot.content).toContain('omitted by safety policy');
     expect(started.snapshot.content).not.toContain('Card number');
-    expect(started.snapshot.elements.some((element) => /card number/i.test(element.label || ''))).toBe(false);
-    const crossOriginControl = started.snapshot.elements.find((element) => element.label === 'Frame action' && element.frameOrigin === childUrl.origin);
+    expect(
+      started.snapshot.elements.some((element) => /card number/i.test(element.label || ''))
+    ).toBe(false);
+    const crossOriginControl = started.snapshot.elements.find(
+      (element) => element.label === 'Frame action' && element.frameOrigin === childUrl.origin
+    );
     expect(crossOriginControl, JSON.stringify(started.snapshot.elements)).toBeTruthy();
-    const action = await runPageTool(harness(), runId, 'cross-frame-click', 'page_click', { snapshotId: started.snapshot.snapshotId, index: crossOriginControl.index });
-    expect(action.result.actionReceipt.disposition, JSON.stringify(action)).toBe('delivered_verified');
+    const action = await runPageTool(harness(), runId, 'cross-frame-click', 'page_click', {
+      snapshotId: started.snapshot.snapshotId,
+      index: crossOriginControl.index,
+    });
+    expect(action.result.actionReceipt.disposition, JSON.stringify(action)).toBe(
+      'delivered_verified'
+    );
     await expect(target.frameLocator('iframe').nth(2).locator('#frame-clicked')).toHaveText('1');
     // A blocked frame origin is refused at inspection, not routed and then refused.
     await abortRun(harness(), runId);
     runId = null;
-    await harness().evaluate((origin) => chrome.storage.local.set({ pageActionSitePolicies: { [origin]: 'block' } }), childUrl.origin);
+    await harness().evaluate(
+      (origin) => chrome.storage.local.set({ pageActionSitePolicies: { [origin]: 'block' } }),
+      childUrl.origin
+    );
     const blocked = await startAndInspect(harness(), url, 'frames-blocked');
     runId = blocked.runId;
-    expect(blocked.snapshot.elements.some((element) => element.frameOrigin === childUrl.origin)).toBe(false);
+    expect(
+      blocked.snapshot.elements.some((element) => element.frameOrigin === childUrl.origin)
+    ).toBe(false);
     expect(blocked.snapshot.content).toContain('omitted by safety policy');
   } finally {
     await abortRun(harness(), runId);
@@ -77,15 +91,24 @@ test('discovers and routes an iframe inside an open shadow root', async () => {
   const target = await openTarget(url);
   let runId;
   try {
-    await expect.poll(() => target.frames().some((frame) => frame.url().includes('act-frame-child.html'))).toBe(true);
+    await expect
+      .poll(() => target.frames().some((frame) => frame.url().includes('act-frame-child.html')))
+      .toBe(true);
     await harnessCall(harness(), 'setTrustedMode', true);
     const started = await startAndInspect(harness(), url, 'shadow-frame');
     runId = started.runId;
-    const frame = target.frames().find((candidate) => candidate.url().includes('act-frame-child.html'));
+    const frame = target
+      .frames()
+      .find((candidate) => candidate.url().includes('act-frame-child.html'));
     expect(frame, 'the shadow-root iframe must be present').toBeTruthy();
-    const control = started.snapshot.elements.find((element) => element.label === 'Frame action' && element.frameOrigin === new URL(url).origin);
+    const control = started.snapshot.elements.find(
+      (element) => element.label === 'Frame action' && element.frameOrigin === new URL(url).origin
+    );
     expect(control, JSON.stringify(started.snapshot.elements)).toBeTruthy();
-    const result = await runPageTool(harness(), runId, 'shadow-frame-click', 'page_click', { snapshotId: started.snapshot.snapshotId, index: control.index });
+    const result = await runPageTool(harness(), runId, 'shadow-frame-click', 'page_click', {
+      snapshotId: started.snapshot.snapshotId,
+      index: control.index,
+    });
     expect(result.result.actionReceipt.disposition).toBe('delivered_verified');
     await expect(frame.locator('#frame-clicked')).toHaveText('1');
   } finally {
@@ -100,7 +123,13 @@ test('refuses a blocked origin before extraction and fails fast without a conten
   const blocked = await harness().evaluate(async (url) => {
     const tab = (await chrome.tabs.query({})).find((entry) => entry.url === url);
     await window.pageActionHarness.ping(url);
-    return chrome.tabs.sendMessage(tab.id, { action: 'pageAction', runId: 'blocked-direct', pageAction: 'page_get_state', args: {}, blockedOrigins: [new URL(url).origin] });
+    return chrome.tabs.sendMessage(tab.id, {
+      action: 'pageAction',
+      runId: 'blocked-direct',
+      pageAction: 'page_get_state',
+      args: {},
+      blockedOrigins: [new URL(url).origin],
+    });
   }, url);
   // Refusal happens before any extraction: no snapshot comes back at all.
   expect(blocked).toMatchObject({ success: false, code: 'PAGE_ACTION_SITE_BLOCKED' });
@@ -115,30 +144,55 @@ test('refuses a blocked origin before extraction and fails fast without a conten
 test('refuses stale, occluded and disabled targets without dispatching a click', async () => {
   const dynamicUrl = fixtureUrl(fixtureServer, 'dynamic-page.html');
   const target = await openTarget(dynamicUrl);
-  const initial = await runDirectPageAction(harness(), dynamicUrl, 'dynamic-page', 'page_get_state');
-  const dynamicTarget = initial.snapshot.elements.find((element) => element.label === 'Run dynamic action');
+  const initial = await runDirectPageAction(
+    harness(),
+    dynamicUrl,
+    'dynamic-page',
+    'page_get_state'
+  );
+  const dynamicTarget = initial.snapshot.elements.find(
+    (element) => element.label === 'Run dynamic action'
+  );
   expect(dynamicTarget).toBeTruthy();
   // The control is replaced by a new node with the same label.
   await target.evaluate(() => window.replaceDynamicTarget());
-  const rebound = await runDirectPageAction(harness(), dynamicUrl, 'dynamic-page', 'page_click', { snapshotId: initial.snapshot.snapshotId, index: dynamicTarget.index });
+  const rebound = await runDirectPageAction(harness(), dynamicUrl, 'dynamic-page', 'page_click', {
+    snapshotId: initial.snapshot.snapshotId,
+    index: dynamicTarget.index,
+  });
   expect(rebound.code).toBe('PAGE_STATE_STALE');
   await expect(target.locator('#status')).toHaveText('Idle');
   // Fresh inspection exposes the replacement and the click lands.
   const fresh = await runDirectPageAction(harness(), dynamicUrl, 'dynamic-page', 'page_get_state');
-  const replacement = fresh.snapshot.elements.find((element) => element.label === 'Run dynamic action');
+  const replacement = fresh.snapshot.elements.find(
+    (element) => element.label === 'Run dynamic action'
+  );
   expect(replacement.index).not.toBe(dynamicTarget.index);
-  const delivered = await runDirectPageAction(harness(), dynamicUrl, 'dynamic-page', 'page_click', { snapshotId: fresh.snapshot.snapshotId, index: replacement.index });
+  const delivered = await runDirectPageAction(harness(), dynamicUrl, 'dynamic-page', 'page_click', {
+    snapshotId: fresh.snapshot.snapshotId,
+    index: replacement.index,
+  });
   expect(delivered.success).toBe(true);
   await expect(target.locator('#status')).toHaveText('Dynamic action completed');
   // A full-viewport cover makes the control unreachable for a real user, so the
   // click is withheld and reported instead of being dispatched into the cover.
-  const current = await runDirectPageAction(harness(), dynamicUrl, 'dynamic-page', 'page_get_state');
-  const currentTarget = current.snapshot.elements.find((element) => element.label === 'Run dynamic action');
+  const current = await runDirectPageAction(
+    harness(),
+    dynamicUrl,
+    'dynamic-page',
+    'page_get_state'
+  );
+  const currentTarget = current.snapshot.elements.find(
+    (element) => element.label === 'Run dynamic action'
+  );
   await target.evaluate(() => window.coverDynamicTarget());
   await target.evaluate(() => {
     document.getElementById('status').textContent = 'Idle';
   });
-  const covered = await runDirectPageAction(harness(), dynamicUrl, 'dynamic-page', 'page_click', { snapshotId: current.snapshot.snapshotId, index: currentTarget.index });
+  const covered = await runDirectPageAction(harness(), dynamicUrl, 'dynamic-page', 'page_click', {
+    snapshotId: current.snapshot.snapshotId,
+    index: currentTarget.index,
+  });
   expect(covered.success).toBe(false);
   expect(covered.code).toBe('PAGE_ACTION_TARGET_OCCLUDED');
   expect(covered.preDispatch).toBe(true);
@@ -154,12 +208,20 @@ test('refuses stale, occluded and disabled targets without dispatching a click',
     runId = inspected.runId;
     const disabled = inspected.snapshot.elements.find((element) => element.disabled === true);
     expect(disabled, JSON.stringify(inspected.snapshot.elements)).toBeTruthy();
-    const refused = await runPageTool(harness(), runId, 'gmail-list-disabled', 'page_click', { snapshotId: inspected.snapshot.snapshotId, index: disabled.index });
+    const refused = await runPageTool(harness(), runId, 'gmail-list-disabled', 'page_click', {
+      snapshotId: inspected.snapshot.snapshotId,
+      index: disabled.index,
+    });
     expect(refused.result?.error, JSON.stringify(refused)).toBe('PAGE_ACTION_TARGET_DISABLED');
     expect(refused.result?.message).toContain('disabled');
-    const enabled = inspected.snapshot.elements.find((element) => element.disabled !== true && element.tag === 'button');
+    const enabled = inspected.snapshot.elements.find(
+      (element) => element.disabled !== true && element.tag === 'button'
+    );
     expect(enabled, JSON.stringify(inspected.snapshot.elements)).toBeTruthy();
-    const clicked = await runPageTool(harness(), runId, 'gmail-list-enabled', 'page_click', { snapshotId: inspected.snapshot.snapshotId, index: enabled.index });
+    const clicked = await runPageTool(harness(), runId, 'gmail-list-enabled', 'page_click', {
+      snapshotId: inspected.snapshot.snapshotId,
+      index: enabled.index,
+    });
     expect(clicked.error, JSON.stringify(clicked)).toBeUndefined();
     expect(clicked.result?.actionReceipt?.disposition).toBeTruthy();
   } finally {
@@ -204,7 +266,8 @@ test('writes range, date, custom-slider, option and contenteditable values with 
     });
     const started = await startAndInspect(harness(), url, 'set-value');
     runId = started.runId;
-    let snapshot = (await runPageTool(harness(), runId, 'set-observe', 'page_get_state', {})).result.snapshot;
+    let snapshot = (await runPageTool(harness(), runId, 'set-observe', 'page_get_state', {})).result
+      .snapshot;
     for (const [label, value] of [
       ['Volume', '75'],
       ['Appointment date', '2026-10-05'],
@@ -218,7 +281,11 @@ test('writes range, date, custom-slider, option and contenteditable values with 
       const entry = snapshot.elements.find((candidate) => candidate.label === label);
       expect(entry, `missing ${label} in the snapshot`).toBeTruthy();
       const action = ['Notes', 'Body'].includes(label) ? 'page_input' : 'page_set_value';
-      const args = { snapshotId: snapshot.snapshotId, index: entry.index, ...(action === 'page_input' ? { text: value, mode: 'append' } : { value }) };
+      const args = {
+        snapshotId: snapshot.snapshotId,
+        index: entry.index,
+        ...(action === 'page_input' ? { text: value, mode: 'append' } : { value }),
+      };
       const result = await runPageTool(harness(), runId, 'set-' + label, action, args);
       expect(result.result.error, JSON.stringify(result)).toBeUndefined();
       expect(result.result.actionReceipt.disposition).toBe('delivered_verified');
@@ -229,7 +296,9 @@ test('writes range, date, custom-slider, option and contenteditable values with 
     await expect(target.locator('textarea')).toHaveValue('Start plus');
     await expect(target.locator('[contenteditable]')).toHaveText('Start plus');
     // Journals record actions, never the values a user typed.
-    expect(JSON.stringify(await harnessCall(harness(), 'getJournal', runId))).not.toContain('Start plus');
+    expect(JSON.stringify(await harnessCall(harness(), 'getJournal', runId))).not.toContain(
+      'Start plus'
+    );
   } finally {
     await abortRun(harness(), runId);
   }
@@ -238,31 +307,54 @@ test('writes range, date, custom-slider, option and contenteditable values with 
   await target.goto(selectUrl);
   const inspect = () => runDirectPageAction(harness(), selectUrl, 'select-label', 'page_get_state');
   const selectOption = ({ snapshotId, index, option }) =>
-    runDirectPageAction(harness(), { url: selectUrl, snapshotId, index, option }.url, 'select-label', 'page_select', {
-      snapshotId: { url: selectUrl, snapshotId, index, option }.snapshotId,
-      index: { url: selectUrl, snapshotId, index, option }.index,
-      option: { url: selectUrl, snapshotId, index, option }.option,
-    });
+    runDirectPageAction(
+      harness(),
+      { url: selectUrl, snapshotId, index, option }.url,
+      'select-label',
+      'page_select',
+      {
+        snapshotId: { url: selectUrl, snapshotId, index, option }.snapshotId,
+        index: { url: selectUrl, snapshotId, index, option }.index,
+        option: { url: selectUrl, snapshotId, index, option }.option,
+      }
+    );
   const initial = await inspect();
   expect(initial.success, JSON.stringify(initial)).toBe(true);
   // The snapshot discloses 'North America' for an option whose text is 'NA'.
   expect(
-    initial.snapshot.elements.some((element) => element.tag === 'option' && element.label === 'North America'),
+    initial.snapshot.elements.some(
+      (element) => element.tag === 'option' && element.label === 'North America'
+    ),
     JSON.stringify(initial.snapshot.elements)
   ).toBe(true);
   const optionIndex = initial.snapshot.elements.find((element) => element.tag === 'option')?.index;
-  const wrongTarget = await selectOption({ snapshotId: initial.snapshot.snapshotId, index: optionIndex, option: 'North America' });
+  const wrongTarget = await selectOption({
+    snapshotId: initial.snapshot.snapshotId,
+    index: optionIndex,
+    option: 'North America',
+  });
   expect(wrongTarget.success).toBe(false);
   expect(String(wrongTarget.error)).toContain('Use the index of the <select> control itself');
   const select = initial.snapshot.elements.find((element) => element.tag === 'select');
-  const missing = await selectOption({ snapshotId: initial.snapshot.snapshotId, index: select.index, option: 'Atlantis' });
+  const missing = await selectOption({
+    snapshotId: initial.snapshot.snapshotId,
+    index: select.index,
+    option: 'Atlantis',
+  });
   expect(JSON.stringify(missing)).toContain('not found');
   await expect(target.locator('#region')).toHaveValue('na');
   const refreshed = await inspect();
   const refreshedSelect = refreshed.snapshot.elements.find((element) => element.tag === 'select');
-  const chosen = await selectOption({ snapshotId: refreshed.snapshot.snapshotId, index: refreshedSelect.index, option: 'North America' });
+  const chosen = await selectOption({
+    snapshotId: refreshed.snapshot.snapshotId,
+    index: refreshedSelect.index,
+    option: 'North America',
+  });
   expect(chosen.success, JSON.stringify(chosen)).toBe(true);
-  expect(chosen.actionReceipt).toMatchObject({ disposition: 'delivered_verified', evidence: { kind: 'selected_option_match', matched: true } });
+  expect(chosen.actionReceipt).toMatchObject({
+    disposition: 'delivered_verified',
+    evidence: { kind: 'selected_option_match', matched: true },
+  });
   await expect(target.locator('#region')).toHaveValue('na');
   // A compose surface indexes its contenteditable body as an editable field.
   const composeUrl = fixtureUrl(fixtureServer, 'gmail-compose.html');
@@ -271,7 +363,9 @@ test('writes range, date, custom-slider, option and contenteditable values with 
   try {
     const inspected = await startAndInspect(harness(), composeUrl, 'gmail-compose');
     composeRun = inspected.runId;
-    const body = inspected.snapshot.elements.find((element) => element.editable === true && element.label === 'Message body');
+    const body = inspected.snapshot.elements.find(
+      (element) => element.editable === true && element.label === 'Message body'
+    );
     expect(body, JSON.stringify(inspected.snapshot.elements)).toBeTruthy();
     const written = await runPageTool(harness(), composeRun, 'gmail-compose-input', 'page_input', {
       snapshotId: inspected.snapshot.snapshotId,
@@ -290,9 +384,14 @@ test('collects, finds and clicks an open shadow-root control', async () => {
   const state = await runDirectPageAction(harness(), url, 'shadow', 'page_get_state');
   const control = state.snapshot.elements.find((entry) => entry.label === 'Choose blue');
   expect(control, JSON.stringify(state.snapshot.elements)).toBeTruthy();
-  const found = await runDirectPageAction(harness(), url, 'shadow', 'page_find_text', { query: 'Choose blue' });
+  const found = await runDirectPageAction(harness(), url, 'shadow', 'page_find_text', {
+    query: 'Choose blue',
+  });
   expect(found.found).toBe(true);
-  const clicked = await runDirectPageAction(harness(), url, 'shadow', 'page_click', { snapshotId: state.snapshot.snapshotId, index: control.index });
+  const clicked = await runDirectPageAction(harness(), url, 'shadow', 'page_click', {
+    snapshotId: state.snapshot.snapshotId,
+    index: control.index,
+  });
   expect(clicked.success, JSON.stringify(clicked)).toBe(true);
   await expect(target.locator('body')).toHaveAttribute('data-selection', 'blue');
 });
@@ -304,22 +403,45 @@ test('delivers focused Escape, indexed Enter and an approved submit, refusing ch
   try {
     const started = await startAndInspect(harness(), url, 'keyboard');
     runId = started.runId;
-    const keyResult = await runPageTool(harness(), runId, 'escape-key', 'page_keypress', { key: 'Escape' });
+    const keyResult = await runPageTool(harness(), runId, 'escape-key', 'page_keypress', {
+      key: 'Escape',
+    });
     expect(keyResult.result.error).toBeUndefined();
     await expect(target.locator('#dialog')).toBeHidden();
     let state = await runPageTool(harness(), runId, 'search-state', 'page_get_state', {});
     const search = state.result.snapshot.elements.find((entry) => entry.label === 'Search');
-    const input = await runPageTool(harness(), runId, 'search-input', 'page_input', { snapshotId: state.result.snapshot.snapshotId, index: search.index, text: 'Cedar' });
-    const enter = await runPageTool(harness(), runId, 'search-enter', 'page_keypress', { snapshotId: input.result.snapshot.snapshotId, index: search.index, key: 'Enter' });
+    const input = await runPageTool(harness(), runId, 'search-input', 'page_input', {
+      snapshotId: state.result.snapshot.snapshotId,
+      index: search.index,
+      text: 'Cedar',
+    });
+    const enter = await runPageTool(harness(), runId, 'search-enter', 'page_keypress', {
+      snapshotId: input.result.snapshot.snapshotId,
+      index: search.index,
+      key: 'Enter',
+    });
     expect(enter.result.snapshot.content).toContain('Found Cedar');
     // Submitting the form is high risk: no delivery before an explicit decision.
     state = await runPageTool(harness(), runId, 'message-state', 'page_get_state', {});
     const message = state.result.snapshot.elements.find((entry) => entry.label === 'Message');
-    await harness().evaluate(({ id, args }) => (void window.pageActionHarness.executeTool(id, 'send-input', 'page_input', args), true), {
-      id: runId,
-      args: { snapshotId: state.result.snapshot.snapshotId, index: message.index, text: 'Hello', submit: true },
-    });
-    await expect.poll(() => harnessCall(harness(), 'getConfirmation', runId)).toMatchObject({ action: 'page_input', risk: 'high' });
+    await harness().evaluate(
+      ({ id, args }) => (
+        void window.pageActionHarness.executeTool(id, 'send-input', 'page_input', args),
+        true
+      ),
+      {
+        id: runId,
+        args: {
+          snapshotId: state.result.snapshot.snapshotId,
+          index: message.index,
+          text: 'Hello',
+          submit: true,
+        },
+      }
+    );
+    await expect
+      .poll(() => harnessCall(harness(), 'getConfirmation', runId))
+      .toMatchObject({ action: 'page_input', risk: 'high' });
     expect(await target.locator('body').getAttribute('data-sent')).toBeNull();
     await harnessCall(harness(), 'resolveConfirmation', url, runId, true, false);
     await expect(target.locator('body')).toHaveAttribute('data-sent', 'Hello');
@@ -327,7 +449,9 @@ test('delivers focused Escape, indexed Enter and an approved submit, refusing ch
     // holds focus when the action runs.
     await runPageTool(harness(), runId, 'focus-state', 'page_get_state', {});
     await target.locator('#search').focus();
-    const stale = await runPageTool(harness(), runId, 'stale-focus', 'page_keypress', { key: 'Escape' });
+    const stale = await runPageTool(harness(), runId, 'stale-focus', 'page_keypress', {
+      key: 'Escape',
+    });
     expect(stale.result.error).toBe('PAGE_STATE_STALE');
     expect(keyResult.success).toBe(true);
   } finally {
@@ -337,76 +461,127 @@ test('delivers focused Escape, indexed Enter and an approved submit, refusing ch
 test('scrolls an indexed or focused nested panel instead of the window', async () => {
   const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=nested-scroll');
   const target = await openTarget(url);
-  const noMovement = await runDirectPageAction(harness(), url, 'scroll', 'page_scroll', { direction: 'up', pages: 1 });
+  const noMovement = await runDirectPageAction(harness(), url, 'scroll', 'page_scroll', {
+    direction: 'up',
+    pages: 1,
+  });
   expect(noMovement.message).toMatch(/page did not move/i);
   expect(noMovement.actionReceipt.disposition).toBe('delivered_unverified');
   const state = await runDirectPageAction(harness(), url, 'scroll', 'page_get_state');
   const panel = state.snapshot.elements.find((entry) => entry.label === 'Activity panel');
   expect(panel, JSON.stringify(state.snapshot.elements)).toBeTruthy();
-  const first = await runDirectPageAction(harness(), url, 'scroll', 'page_scroll', { snapshotId: state.snapshot.snapshotId, index: panel.index, direction: 'down', pages: 1 });
+  const first = await runDirectPageAction(harness(), url, 'scroll', 'page_scroll', {
+    snapshotId: state.snapshot.snapshotId,
+    index: panel.index,
+    direction: 'down',
+    pages: 1,
+  });
   expect(first.actionReceipt.disposition).toBe('delivered_verified');
   const indexed = await target.locator('#scroll-list').evaluate((node) => node.scrollTop);
   expect(indexed).toBeGreaterThan(0);
   // An unscoped scroll with focus inside the panel must move the panel, not the window.
   await target.locator('#scroll-list').focus();
-  await runDirectPageAction(harness(), url, 'scroll', 'page_scroll', { direction: 'down', pages: 1 });
-  expect(await target.locator('#scroll-list').evaluate((node) => node.scrollTop)).toBeGreaterThan(indexed);
+  await runDirectPageAction(harness(), url, 'scroll', 'page_scroll', {
+    direction: 'down',
+    pages: 1,
+  });
+  expect(await target.locator('#scroll-list').evaluate((node) => node.scrollTop)).toBeGreaterThan(
+    indexed
+  );
   expect(await target.evaluate(() => window.scrollY)).toBe(0);
 });
 test('settles input and scroll in a hidden tab without quarantining its bridge', async () => {
   const targetUrl = fixtureUrl(fixtureServer, 'act-hidden-settle.html');
-  await withIsolatedBrowser('prompt-paul-hidden-settle-', { realVisibility: true }, async (context) => {
-    const harnessPage = await openHarness(context);
-    // The ordinary Playwright page driver emulates focus and visibility.
-    // Disable its defaults and create the target explicitly inactive.
-    const targetTabId = await harnessPage.evaluate(async (url) => {
-      const [tab] = await chrome.tabs.query({ url: location.href });
-      await chrome.tabs.update(tab.id, { active: true });
-      await chrome.windows.update(tab.windowId, { focused: true });
-      return (await chrome.tabs.create({ url, active: false, windowId: tab.windowId })).id;
-    }, targetUrl);
-    await expect.poll(() => harnessPage.evaluate(async (id) => (await chrome.tabs.get(id)).status, targetTabId)).toBe('complete');
-    const inspectTarget = () =>
-      harnessPage.evaluate(async (id) => {
-        const [state] = await chrome.scripting.executeScript({
-          target: { tabId: id },
-          func: () => ({ visibility: document.visibilityState, value: document.querySelector('#notes').value, scrollY: window.scrollY }),
-        });
-        return state.result;
-      }, targetTabId);
-    expect((await inspectTarget()).visibility).toBe('hidden');
-    const state = await runDirectPageAction(harnessPage, targetUrl, 'hidden-settle', 'page_get_state');
-    expect(state.success, JSON.stringify(state)).toBe(true);
-    const notes = state.snapshot.elements.find((element) => element.label === 'Notes');
-    expect(notes).toBeTruthy();
-    // The settlement gate must answer inside the action budget, not wait for
-    // a visibility change that never comes in a background tab.
-    const input = await harnessPage.evaluate(
-      ({ url, args }) =>
-        Promise.race([
-          window.pageActionHarness.directAction(url, 'hidden-settle', 'page_input', args),
-          new Promise((resolve) => setTimeout(() => resolve({ success: false, code: 'HIDDEN_SETTLE_TIMEOUT' }), 5_000)),
-        ]),
-      { url: targetUrl, args: { snapshotId: state.snapshot.snapshotId, index: notes.index, text: 'Background note' } }
-    );
-    expect(input.success, JSON.stringify(input)).toBe(true);
-    expect(input.actionReceipt.disposition).toBe('delivered_verified');
-    expect(await inspectTarget()).toMatchObject({ value: 'Background note', visibility: 'hidden' });
-    const started = await harnessCall(harnessPage, 'startRun', targetUrl);
-    const runId = started.runId;
-    expect(runId, JSON.stringify(started)).toBeTruthy();
-    try {
-      await runPageTool(harnessPage, runId, 'hidden-state', 'page_get_state', {});
-      const scroll = await runPageTool(harnessPage, runId, 'hidden-scroll', 'page_scroll', { direction: 'down', pages: 0.5 });
-      expect(scroll.success, JSON.stringify(scroll)).toBe(true);
-      expect((await inspectTarget()).scrollY).toBeGreaterThan(0);
+  await withIsolatedBrowser(
+    'prompt-paul-hidden-settle-',
+    { realVisibility: true },
+    async (context) => {
+      const harnessPage = await openHarness(context);
+      // The ordinary Playwright page driver emulates focus and visibility.
+      // Disable its defaults and create the target explicitly inactive.
+      const targetTabId = await harnessPage.evaluate(async (url) => {
+        const [tab] = await chrome.tabs.query({ url: location.href });
+        await chrome.tabs.update(tab.id, { active: true });
+        await chrome.windows.update(tab.windowId, { focused: true });
+        return (await chrome.tabs.create({ url, active: false, windowId: tab.windowId })).id;
+      }, targetUrl);
+      await expect
+        .poll(() =>
+          harnessPage.evaluate(async (id) => (await chrome.tabs.get(id)).status, targetTabId)
+        )
+        .toBe('complete');
+      const inspectTarget = () =>
+        harnessPage.evaluate(async (id) => {
+          const [state] = await chrome.scripting.executeScript({
+            target: { tabId: id },
+            func: () => ({
+              visibility: document.visibilityState,
+              value: document.querySelector('#notes').value,
+              scrollY: window.scrollY,
+            }),
+          });
+          return state.result;
+        }, targetTabId);
       expect((await inspectTarget()).visibility).toBe('hidden');
-      const fresh = await runPageTool(harnessPage, runId, 'after-hidden-scroll', 'page_get_state', {});
-      expect(fresh.result?.snapshot, JSON.stringify(fresh)).toBeTruthy();
-    } finally {
-      await abortRun(harnessPage, runId);
+      const state = await runDirectPageAction(
+        harnessPage,
+        targetUrl,
+        'hidden-settle',
+        'page_get_state'
+      );
+      expect(state.success, JSON.stringify(state)).toBe(true);
+      const notes = state.snapshot.elements.find((element) => element.label === 'Notes');
+      expect(notes).toBeTruthy();
+      // The settlement gate must answer inside the action budget, not wait for
+      // a visibility change that never comes in a background tab.
+      const input = await harnessPage.evaluate(
+        ({ url, args }) =>
+          Promise.race([
+            window.pageActionHarness.directAction(url, 'hidden-settle', 'page_input', args),
+            new Promise((resolve) =>
+              setTimeout(() => resolve({ success: false, code: 'HIDDEN_SETTLE_TIMEOUT' }), 5_000)
+            ),
+          ]),
+        {
+          url: targetUrl,
+          args: {
+            snapshotId: state.snapshot.snapshotId,
+            index: notes.index,
+            text: 'Background note',
+          },
+        }
+      );
+      expect(input.success, JSON.stringify(input)).toBe(true);
+      expect(input.actionReceipt.disposition).toBe('delivered_verified');
+      expect(await inspectTarget()).toMatchObject({
+        value: 'Background note',
+        visibility: 'hidden',
+      });
+      const started = await harnessCall(harnessPage, 'startRun', targetUrl);
+      const runId = started.runId;
+      expect(runId, JSON.stringify(started)).toBeTruthy();
+      try {
+        await runPageTool(harnessPage, runId, 'hidden-state', 'page_get_state', {});
+        const scroll = await runPageTool(harnessPage, runId, 'hidden-scroll', 'page_scroll', {
+          direction: 'down',
+          pages: 0.5,
+        });
+        expect(scroll.success, JSON.stringify(scroll)).toBe(true);
+        expect((await inspectTarget()).scrollY).toBeGreaterThan(0);
+        expect((await inspectTarget()).visibility).toBe('hidden');
+        const fresh = await runPageTool(
+          harnessPage,
+          runId,
+          'after-hidden-scroll',
+          'page_get_state',
+          {}
+        );
+        expect(fresh.result?.snapshot, JSON.stringify(fresh)).toBeTruthy();
+      } finally {
+        await abortRun(harnessPage, runId);
+      }
     }
-  });
+  );
 });
 test('pauses when a page click opens a JavaScript dialog and resumes without replay', async () => {
   test.setTimeout(60_000);
@@ -431,8 +606,17 @@ test('pauses when a page click opens a JavaScript dialog and resumes without rep
     target.once('dialog', (pendingDialog) => {
       dialog = pendingDialog;
     });
-    const action = runPageTool(harness(), runId, 'dialog-click', 'page_click', { snapshotId: started.snapshot.snapshotId, index: button.index });
-    await expect.poll(async () => Boolean(dialog) || Boolean(await harnessCall(harness(), 'getConfirmation', runId)), { timeout: 8_000 }).toBe(true);
+    const action = runPageTool(harness(), runId, 'dialog-click', 'page_click', {
+      snapshotId: started.snapshot.snapshotId,
+      index: button.index,
+    });
+    await expect
+      .poll(
+        async () =>
+          Boolean(dialog) || Boolean(await harnessCall(harness(), 'getConfirmation', runId)),
+        { timeout: 8_000 }
+      )
+      .toBe(true);
     const confirmation = await harnessCall(harness(), 'getConfirmation', runId);
     if (confirmation) {
       const decision = await harnessCall(harness(), 'resolveConfirmation', url, runId, true);
@@ -446,9 +630,15 @@ test('pauses when a page click opens a JavaScript dialog and resumes without rep
     const resumed = await harnessCall(harness(), 'resumeManualIntervention', runId);
     expect(resumed.success).toBe(true);
     const result = await action;
-    expect(result.result.actionReceipt).toEqual({ disposition: 'delivered_unverified', evidence: { kind: 'page_unresponsive' } });
+    expect(result.result.actionReceipt).toEqual({
+      disposition: 'delivered_unverified',
+      evidence: { kind: 'page_unresponsive' },
+    });
     expect(result.result.snapshot.snapshotId).toBeTruthy();
-    await expect(target.locator('button').filter({ hasText: 'Show alert' })).toHaveAttribute('data-clicks', '1');
+    await expect(target.locator('button').filter({ hasText: 'Show alert' })).toHaveAttribute(
+      'data-clicks',
+      '1'
+    );
   } finally {
     if (dialog) await dialog.accept().catch(() => {});
     await abortRun(harness(), runId);
@@ -465,7 +655,10 @@ test('pauses for user intervention after a state-changing action leaves the page
     runId = inspected.runId;
     const button = inspected.snapshot.elements.find((element) => element.label === 'Freeze me');
     expect(button, JSON.stringify(inspected.snapshot.elements)).toBeTruthy();
-    const action = runPageTool(harness(), runId, 'freeze-click', 'page_click', { snapshotId: inspected.snapshot.snapshotId, index: button.index });
+    const action = runPageTool(harness(), runId, 'freeze-click', 'page_click', {
+      snapshotId: inspected.snapshot.snapshotId,
+      index: button.index,
+    });
     await expect
       .poll(() => harnessCall(harness(), 'getManualIntervention', runId), { timeout: 25_000 })
       .toMatchObject({ state: 'paused', question: expect.stringContaining('browser dialog') });
@@ -481,17 +674,31 @@ test('rejects privileged runtime requests from a content script', async () => {
   await openTarget(url);
   const tab = await harnessCall(harness(), 'findTab', url);
   expect(tab?.id).toBeTruthy();
-  const extraction = await harnessCall(harness(), 'sendFromContentScript', tab.id, { action: 'getTabContent', tabId: 999999 });
+  const extraction = await harnessCall(harness(), 'sendFromContentScript', tab.id, {
+    action: 'getTabContent',
+    tabId: 999999,
+  });
   expect(extraction.success).toBe(false);
   expect(extraction.error).toContain('Prompt Paul');
-  const run = await harnessCall(harness(), 'sendFromContentScript', tab.id, { action: 'startRun', config: { pageActions: true, sourceTabId: tab.id } });
+  const run = await harnessCall(harness(), 'sendFromContentScript', tab.id, {
+    action: 'startRun',
+    config: { pageActions: true, sourceTabId: tab.id },
+  });
   expect(run.error).toContain('Prompt Paul page');
-  for (const message of [{ action: 'getActModelSupport' }, { action: 'setPageActionSitePolicy', origin: new URL(url).origin, policy: 'allow_low_risk' }]) {
+  for (const message of [
+    { action: 'getActModelSupport' },
+    { action: 'setPageActionSitePolicy', origin: new URL(url).origin, policy: 'allow_low_risk' },
+  ]) {
     const denied = await harnessCall(harness(), 'sendFromContentScript', tab.id, message);
     expect(denied.success).toBe(false);
     expect(denied.error).toContain('Prompt Paul');
   }
-  expect(await harness().evaluate(async () => (await chrome.storage.local.get(['pageActionSitePolicies'])).pageActionSitePolicies || {})).toEqual({});
+  expect(
+    await harness().evaluate(
+      async () =>
+        (await chrome.storage.local.get(['pageActionSitePolicies'])).pageActionSitePolicies || {}
+    )
+  ).toEqual({});
 });
 test('recovers page-action messaging after the extension service worker is restarted', async () => {
   const url = fixtureUrl(fixtureServer, 'form.html');
@@ -506,7 +713,9 @@ test('recovers page-action messaging after the extension service worker is resta
       runId = first.runId;
       const cdp = await context.newCDPSession(target);
       const targets = await cdp.send('Target.getTargets');
-      const worker = targets.targetInfos.find((entry) => entry.type === 'service_worker' && entry.url.includes('chrome-extension://'));
+      const worker = targets.targetInfos.find(
+        (entry) => entry.type === 'service_worker' && entry.url.includes('chrome-extension://')
+      );
       expect(worker, 'Prompt Paul service worker was not discoverable').toBeTruthy();
       await cdp.send('Target.closeTarget', { targetId: worker.targetId });
       await abortRun(harnessPage, runId);
@@ -522,7 +731,13 @@ test('recovers page-action messaging after the extension service worker is resta
         )
         .toMatchObject({ runId: expect.any(String) });
       runId = recovered.runId;
-      const state = await runPageTool(harnessPage, runId, 'worker-after-state', 'page_get_state', {});
+      const state = await runPageTool(
+        harnessPage,
+        runId,
+        'worker-after-state',
+        'page_get_state',
+        {}
+      );
       expect(state.result?.snapshot?.elements?.length).toBeGreaterThan(0);
     } finally {
       await abortRun(harnessPage, runId);
@@ -538,7 +753,13 @@ test('reconnects the page-action bridge after a same-URL document reload', async
     runId = initial.runId;
     await target.reload();
     await expect(target).toHaveURL(url);
-    const refreshed = await runPageTool(harness(), runId, 'same-url-after-reload', 'page_get_state', {});
+    const refreshed = await runPageTool(
+      harness(),
+      runId,
+      'same-url-after-reload',
+      'page_get_state',
+      {}
+    );
     expect(refreshed.result?.snapshot, JSON.stringify(refreshed)).toBeTruthy();
     expect(refreshed.result.snapshot.url).toBe(url);
   } finally {
@@ -556,12 +777,20 @@ test('follows a same-tab link and navigates a blank-target link without opening 
     const link = inspected.snapshot.elements.find((element) => element.label === 'Open same tab');
     expect(link?.href).toBe(landingUrl);
     const actionStarted = await harness().evaluate(
-      ({ runId, snapshotId, index }) => (void window.pageActionHarness.executeTool(runId, 'same-link-click', 'page_click', { snapshotId, index }), true),
+      ({ runId, snapshotId, index }) => (
+        void window.pageActionHarness.executeTool(runId, 'same-link-click', 'page_click', {
+          snapshotId,
+          index,
+        }),
+        true
+      ),
       { runId, snapshotId: inspected.snapshot.snapshotId, index: link.index }
     );
     expect(actionStarted).toBe(true);
     await expect(target).toHaveURL(landingUrl);
-    await expect.poll(() => harnessCall(harness(), 'getToolResult', runId, 'same-link-click')).toMatchObject({ result: { navigated: true } });
+    await expect
+      .poll(() => harnessCall(harness(), 'getToolResult', runId, 'same-link-click'))
+      .toMatchObject({ result: { navigated: true } });
     await abortRun(harness(), runId);
     runId = null;
     // A _blank link is followed in the current tab: no extra tab is created.
@@ -570,14 +799,27 @@ test('follows a same-tab link and navigates a blank-target link without opening 
     const blankRun = await harnessCall(harness(), 'startRun', url, true);
     runId = blankRun.runId;
     const state = await runPageTool(harness(), runId, 'blank-state', 'page_get_state', {});
-    const blankLink = state.result.snapshot.elements.find((element) => element.label === 'Open new tab');
+    const blankLink = state.result.snapshot.elements.find(
+      (element) => element.label === 'Open new tab'
+    );
     expect(blankLink?.target).toBe('_blank');
-    await harness().evaluate(({ runId, snapshotId, index }) => (void window.pageActionHarness.executeTool(runId, 'blank-link', 'page_open_link', { snapshotId, index }), true), {
-      runId,
-      snapshotId: state.result.snapshot.snapshotId,
-      index: blankLink.index,
-    });
-    await expect.poll(() => harnessCall(harness(), 'getToolResult', runId, 'blank-link')).toMatchObject({ success: true });
+    await harness().evaluate(
+      ({ runId, snapshotId, index }) => (
+        void window.pageActionHarness.executeTool(runId, 'blank-link', 'page_open_link', {
+          snapshotId,
+          index,
+        }),
+        true
+      ),
+      {
+        runId,
+        snapshotId: state.result.snapshot.snapshotId,
+        index: blankLink.index,
+      }
+    );
+    await expect
+      .poll(() => harnessCall(harness(), 'getToolResult', runId, 'blank-link'))
+      .toMatchObject({ success: true });
     await expect.poll(() => target.url()).toContain('/landing.html');
     expect(shared.context.pages().map((page) => page.url())).toHaveLength(pagesBefore);
     await expect(target.locator('#destination')).toHaveText('Landing destination');
@@ -593,11 +835,20 @@ test('reuses an owned tab when the same destination is opened again', async () =
   const runId = started.runId;
   let first;
   try {
-    first = await runPageTool(harness(), runId, 'reuse-open-1', 'page_open_tab', { url: `${destinationUrl}?filter=books`, background: true });
+    first = await runPageTool(harness(), runId, 'reuse-open-1', 'page_open_tab', {
+      url: `${destinationUrl}?filter=books`,
+      background: true,
+    });
     expect(first.result?.ready, JSON.stringify(first)).toBe(true);
     expect(first.result?.reused).toBeUndefined();
-    const second = await runPageTool(harness(), runId, 'reuse-open-2', 'page_open_tab', { url: `${destinationUrl}?filter=newest` });
-    expect(second.result, JSON.stringify(second)).toMatchObject({ openedTabId: first.result.openedTabId, ready: true, reused: true });
+    const second = await runPageTool(harness(), runId, 'reuse-open-2', 'page_open_tab', {
+      url: `${destinationUrl}?filter=newest`,
+    });
+    expect(second.result, JSON.stringify(second)).toMatchObject({
+      openedTabId: first.result.openedTabId,
+      ready: true,
+      reused: true,
+    });
     const tabs = await runPageTool(harness(), runId, 'reuse-tabs', 'page_list_tabs', {});
     expect(tabs.result.tabs.filter((tab) => tab.url.includes('/links.html'))).toHaveLength(1);
     const groupId = await harness().evaluate(async (tabId) => {
@@ -630,9 +881,15 @@ test('verifies one click that hides its own visible dialog', async () => {
     runId = started.runId;
     const control = started.snapshot.elements.find((element) => element.label === 'Close dialog');
     expect(control, JSON.stringify(started.snapshot.elements)).toBeTruthy();
-    const result = await runPageTool(harness(), runId, 'dialog-dismissal-click', 'page_click', { snapshotId: started.snapshot.snapshotId, index: control.index });
+    const result = await runPageTool(harness(), runId, 'dialog-dismissal-click', 'page_click', {
+      snapshotId: started.snapshot.snapshotId,
+      index: control.index,
+    });
     // The receipt is read back from the page, not assumed from the click.
-    expect(result.result.actionReceipt).toMatchObject({ disposition: 'delivered_verified', evidence: { kind: 'dialog_dismissed' } });
+    expect(result.result.actionReceipt).toMatchObject({
+      disposition: 'delivered_verified',
+      evidence: { kind: 'dialog_dismissed' },
+    });
     expect(await target.locator('[role="dialog"]').isVisible()).toBe(false);
     expect(await target.locator('body').getAttribute('data-dismissed')).toBe('true');
     expect(await target.evaluate(() => window.__dismissDialogDispatches)).toBe(1);
@@ -670,17 +927,34 @@ test('a denied high-risk click leaves its dialog visible and undispatched', asyn
     expect(control, JSON.stringify(started.snapshot.elements)).toBeTruthy();
     await harness().evaluate(
       ({ runId, snapshotId, index }) => {
-        void window.pageActionHarness.executeTool(runId, 'dialog-denied-click', 'page_click', { snapshotId, index });
+        void window.pageActionHarness.executeTool(runId, 'dialog-denied-click', 'page_click', {
+          snapshotId,
+          index,
+        });
         return true;
       },
       { runId, snapshotId: started.snapshot.snapshotId, index: control.index }
     );
-    await expect.poll(() => harnessCall(harness(), 'getConfirmation', runId)).toMatchObject({ action: 'page_click' });
+    await expect
+      .poll(() => harnessCall(harness(), 'getConfirmation', runId))
+      .toMatchObject({ action: 'page_click' });
     await harnessCall(harness(), 'resolveConfirmation', url, runId, false);
     await expect
-      .poll(() => harnessCall(harness(), 'getToolResult', { runId, toolId: 'dialog-denied-click' }.runId, { runId, toolId: 'dialog-denied-click' }.toolId))
+      .poll(() =>
+        harnessCall(
+          harness(),
+          'getToolResult',
+          { runId, toolId: 'dialog-denied-click' }.runId,
+          { runId, toolId: 'dialog-denied-click' }.toolId
+        )
+      )
       .toMatchObject({ result: { error: 'PAGE_ACTION_DENIED' } });
-    const result = await harnessCall(harness(), 'getToolResult', { runId, toolId: 'dialog-denied-click' }.runId, { runId, toolId: 'dialog-denied-click' }.toolId);
+    const result = await harnessCall(
+      harness(),
+      'getToolResult',
+      { runId, toolId: 'dialog-denied-click' }.runId,
+      { runId, toolId: 'dialog-denied-click' }.toolId
+    );
     expect(result.result.actionReceipt).toBeUndefined();
     expect(await target.locator('[data-dialog-id="own"]').isVisible()).toBe(true);
     expect(await target.evaluate(() => window.__dialogDismissClicks)).toBe(0);
@@ -694,7 +968,10 @@ test('refuses a link whose live destination changes during pointer events', asyn
   const initial = await runDirectPageAction(harness(), url, 'mutating-link', 'page_get_state');
   const link = initial.snapshot.elements.find((element) => element.label === 'Open mutating link');
   expect(link?.href).toBe(fixtureUrl(fixtureServer, 'landing.html'));
-  const clicked = await runDirectPageAction(harness(), url, 'mutating-link', 'page_click', { snapshotId: initial.snapshot.snapshotId, index: link.index });
+  const clicked = await runDirectPageAction(harness(), url, 'mutating-link', 'page_click', {
+    snapshotId: initial.snapshot.snapshotId,
+    index: link.index,
+  });
   expect(clicked.success).toBe(false);
   expect(clicked.code).toBe('PAGE_STATE_STALE');
   expect(clicked.preDispatch).toBe(true);

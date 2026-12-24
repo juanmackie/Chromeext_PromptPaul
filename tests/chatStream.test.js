@@ -27,7 +27,9 @@ describe('StreamStateManager orchestrator event ordering', () => {
     const first = { type: 'content', sequence: 1 };
     expect(state.queueOrchestratorEvent(first)).toEqual([first]);
     expect(state.queueOrchestratorEvent(first)).toEqual([]);
-    expect(state.queueOrchestratorEvent({ type: 'content', sequence: 0 })).toEqual([{ type: 'content', sequence: 0 }]);
+    expect(state.queueOrchestratorEvent({ type: 'content', sequence: 0 })).toEqual([
+      { type: 'content', sequence: 0 },
+    ]);
   });
   it('flushes buffered events before a terminal event when a sequence is unavailable', () => {
     const state = new StreamStateManager();
@@ -83,136 +85,154 @@ describe('StreamStateManager orchestrator event ordering', () => {
       vi.useRealTimers();
     }
   });
-  it.each([false, true])('renders all accumulated reasoning on finalization after hidden flush (visibility restored: %s)', (restoreVisibility) => {
-    const previousDocument = globalThis.document;
-    const previousDOMParser = globalThis.DOMParser;
-    const createElement = (tagName) => ({
-      tagName: tagName.toUpperCase(),
-      children: [],
-      _html: '',
-      appendChild(child) {
-        this.children.push(child);
-        child.parentElement = this;
-        return child;
-      },
-      replaceChildren() {
-        this._html = '';
-        this.children = [];
-      },
-      set innerHTML(value) {
-        this._html = String(value);
-        this.children = [];
-      },
-      get innerHTML() {
-        return this._html + this.children.map((child) => child.innerHTML || child.textContent || '').join('');
-      },
-    });
-    globalThis.document = {
-      visibilityState: 'hidden',
-      createElement,
-      createDocumentFragment: () => createElement('fragment'),
-      createTextNode: (textContent) => ({ textContent }),
-      importNode: (node) => node,
-    };
-    globalThis.DOMParser = class {};
-    try {
-      const state = new StreamStateManager();
-      const reasoningElement = createElement('div');
-      state.setReasoningContentElement(reasoningElement);
-      state.queueRenderReasoning('hidden reasoning stays complete');
-      state.flushPendingReasoning();
-      expect(state._reasoningBuffer).toBe('');
-      expect(state._reasoningMarkdownState.needsFullRender).toBe(true);
-      if (restoreVisibility) globalThis.document.visibilityState = 'visible';
-      state.finalizeReasoning();
-      expect(reasoningElement.innerHTML).toContain('hidden reasoning stays complete');
-    } finally {
-      globalThis.document = previousDocument;
-      globalThis.DOMParser = previousDOMParser;
-    }
-  });
-  it.each([
-    ['reference links across blocks', 'See [docs][d].\n\n[d]: https://example.com', ['See [docs][d].\n\n', '[d]: https://example.com']],
-    ['unfinished fenced blocks', '```\ncode', ['```\ncode']],
-  ])('renders canonical full Markdown for reasoning when finalizing (%s)', (_case, markdown, chunks) => {
-    const previousDocument = globalThis.document;
-    const previousDOMParser = globalThis.DOMParser;
-    const previousMarked = globalThis.marked;
-    const previousDOMPurify = globalThis.DOMPurify;
-    const makeElement = (tagName = 'div') => ({
-      tagName: tagName.toUpperCase(),
-      children: [],
-      parentElement: null,
-      _html: '',
-      appendChild(child) {
-        this.children.push(child);
-        child.parentElement = this;
-        return child;
-      },
-      replaceChildren() {
-        this._html = '';
-        this.children = [];
-      },
-      remove() {
-        if (!this.parentElement) return;
-        this.parentElement.children = this.parentElement.children.filter((child) => child !== this);
-        this.parentElement = null;
-      },
-      set innerHTML(value) {
-        this._html = String(value);
-        this.children = [];
-      },
-      get innerHTML() {
-        return this._html + this.children.map((child) => child.innerHTML || child.textContent || '').join('');
-      },
-    });
-    globalThis.document = {
-      visibilityState: 'visible',
-      createElement: makeElement,
-      createDocumentFragment: () => makeElement('fragment'),
-      createTextNode: (textContent) => ({ textContent }),
-      importNode: (node) => node,
-    };
-    globalThis.DOMParser = class {
-      parseFromString(markdownHtml) {
-        const node = makeElement('span');
-        node.innerHTML = markdownHtml;
-        return { body: { childNodes: [node] } };
-      }
-    };
-    const markedWrapper = { ...marked, parse: vi.fn(marked.parse.bind(marked)) };
-    globalThis.marked = markedWrapper;
-    delete globalThis.DOMPurify;
-    const parseSpy = markedWrapper.parse;
-    try {
-      const state = new StreamStateManager();
-      const reasoningElement = makeElement();
-      state.setReasoningContentElement(reasoningElement);
-      for (const chunk of chunks) {
-        state.queueRenderReasoning(chunk);
+  it.each([false, true])(
+    'renders all accumulated reasoning on finalization after hidden flush (visibility restored: %s)',
+    (restoreVisibility) => {
+      const previousDocument = globalThis.document;
+      const previousDOMParser = globalThis.DOMParser;
+      const createElement = (tagName) => ({
+        tagName: tagName.toUpperCase(),
+        children: [],
+        _html: '',
+        appendChild(child) {
+          this.children.push(child);
+          child.parentElement = this;
+          return child;
+        },
+        replaceChildren() {
+          this._html = '';
+          this.children = [];
+        },
+        set innerHTML(value) {
+          this._html = String(value);
+          this.children = [];
+        },
+        get innerHTML() {
+          return (
+            this._html +
+            this.children.map((child) => child.innerHTML || child.textContent || '').join('')
+          );
+        },
+      });
+      globalThis.document = {
+        visibilityState: 'hidden',
+        createElement,
+        createDocumentFragment: () => createElement('fragment'),
+        createTextNode: (textContent) => ({ textContent }),
+        importNode: (node) => node,
+      };
+      globalThis.DOMParser = class {};
+      try {
+        const state = new StreamStateManager();
+        const reasoningElement = createElement('div');
+        state.setReasoningContentElement(reasoningElement);
+        state.queueRenderReasoning('hidden reasoning stays complete');
         state.flushPendingReasoning();
+        expect(state._reasoningBuffer).toBe('');
+        expect(state._reasoningMarkdownState.needsFullRender).toBe(true);
+        if (restoreVisibility) globalThis.document.visibilityState = 'visible';
+        state.finalizeReasoning();
+        expect(reasoningElement.innerHTML).toContain('hidden reasoning stays complete');
+      } finally {
+        globalThis.document = previousDocument;
+        globalThis.DOMParser = previousDOMParser;
       }
-      state.finalizeReasoning();
-      const canonicalHtml = reasoningElement.innerHTML;
-      const parseCount = parseSpy.mock.calls.length;
-      state.finalizeReasoning();
-      expect(parseSpy).toHaveBeenCalledTimes(parseCount);
-      expect(canonicalHtml).toBe(renderMarkdown(markdown));
-      const continuation = `${markdown}\nMore.`;
-      state.queueRenderReasoning('\nMore.');
-      state.flushPendingReasoning();
-      state.finalizeReasoning();
-      expect(reasoningElement.innerHTML).toBe(renderMarkdown(continuation));
-    } finally {
-      parseSpy.mockRestore();
-      globalThis.document = previousDocument;
-      globalThis.DOMParser = previousDOMParser;
-      if (previousMarked === undefined) delete globalThis.marked;
-      else globalThis.marked = previousMarked;
-      if (previousDOMPurify === undefined) delete globalThis.DOMPurify;
-      else globalThis.DOMPurify = previousDOMPurify;
     }
-  });
+  );
+  it.each([
+    [
+      'reference links across blocks',
+      'See [docs][d].\n\n[d]: https://example.com',
+      ['See [docs][d].\n\n', '[d]: https://example.com'],
+    ],
+    ['unfinished fenced blocks', '```\ncode', ['```\ncode']],
+  ])(
+    'renders canonical full Markdown for reasoning when finalizing (%s)',
+    (_case, markdown, chunks) => {
+      const previousDocument = globalThis.document;
+      const previousDOMParser = globalThis.DOMParser;
+      const previousMarked = globalThis.marked;
+      const previousDOMPurify = globalThis.DOMPurify;
+      const makeElement = (tagName = 'div') => ({
+        tagName: tagName.toUpperCase(),
+        children: [],
+        parentElement: null,
+        _html: '',
+        appendChild(child) {
+          this.children.push(child);
+          child.parentElement = this;
+          return child;
+        },
+        replaceChildren() {
+          this._html = '';
+          this.children = [];
+        },
+        remove() {
+          if (!this.parentElement) return;
+          this.parentElement.children = this.parentElement.children.filter(
+            (child) => child !== this
+          );
+          this.parentElement = null;
+        },
+        set innerHTML(value) {
+          this._html = String(value);
+          this.children = [];
+        },
+        get innerHTML() {
+          return (
+            this._html +
+            this.children.map((child) => child.innerHTML || child.textContent || '').join('')
+          );
+        },
+      });
+      globalThis.document = {
+        visibilityState: 'visible',
+        createElement: makeElement,
+        createDocumentFragment: () => makeElement('fragment'),
+        createTextNode: (textContent) => ({ textContent }),
+        importNode: (node) => node,
+      };
+      globalThis.DOMParser = class {
+        parseFromString(markdownHtml) {
+          const node = makeElement('span');
+          node.innerHTML = markdownHtml;
+          return { body: { childNodes: [node] } };
+        }
+      };
+      const markedWrapper = { ...marked, parse: vi.fn(marked.parse.bind(marked)) };
+      globalThis.marked = markedWrapper;
+      delete globalThis.DOMPurify;
+      const parseSpy = markedWrapper.parse;
+      try {
+        const state = new StreamStateManager();
+        const reasoningElement = makeElement();
+        state.setReasoningContentElement(reasoningElement);
+        for (const chunk of chunks) {
+          state.queueRenderReasoning(chunk);
+          state.flushPendingReasoning();
+        }
+        state.finalizeReasoning();
+        const canonicalHtml = reasoningElement.innerHTML;
+        const parseCount = parseSpy.mock.calls.length;
+        state.finalizeReasoning();
+        expect(parseSpy).toHaveBeenCalledTimes(parseCount);
+        expect(canonicalHtml).toBe(renderMarkdown(markdown));
+        const continuation = `${markdown}\nMore.`;
+        state.queueRenderReasoning('\nMore.');
+        state.flushPendingReasoning();
+        state.finalizeReasoning();
+        expect(reasoningElement.innerHTML).toBe(renderMarkdown(continuation));
+      } finally {
+        parseSpy.mockRestore();
+        globalThis.document = previousDocument;
+        globalThis.DOMParser = previousDOMParser;
+        if (previousMarked === undefined) delete globalThis.marked;
+        else globalThis.marked = previousMarked;
+        if (previousDOMPurify === undefined) delete globalThis.DOMPurify;
+        else globalThis.DOMPurify = previousDOMPurify;
+      }
+    }
+  );
   it('passes through events from legacy senders without sequence metadata', () => {
     const state = new StreamStateManager();
     const event = { type: 'content', data: 'Hello' };

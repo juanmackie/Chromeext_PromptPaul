@@ -1,14 +1,25 @@
 const { expect, test } = require('@playwright/test');
-const { fixtureUrl, setupSharedBrowserSuite, seedBrowserProfile } = require('./browserTestSupport.js');
+const {
+  fixtureUrl,
+  setupSharedBrowserSuite,
+  seedBrowserProfile,
+} = require('./browserTestSupport.js');
 const MAX_SCREENSHOT_CHARS = 140_000;
 const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-look-at-page-', {});
-const seedProfile = (endpointUrl, modelName) => seedBrowserProfile(shared.harness, endpointUrl, { profileId: 'look-at-page-e2e', name: 'Look at page fixture', modelName });
+const seedProfile = (endpointUrl, modelName) =>
+  seedBrowserProfile(shared.harness, endpointUrl, {
+    profileId: 'look-at-page-e2e',
+    name: 'Look at page fixture',
+    modelName,
+  });
 async function stubWorkerCapture({ fail = false } = {}) {
-  const worker = shared.context.serviceWorkers()[0] ?? (await shared.context.waitForEvent('serviceworker'));
+  const worker =
+    shared.context.serviceWorkers()[0] ?? (await shared.context.waitForEvent('serviceworker'));
   await worker.evaluate(
     async ({ fail }) => {
       if (fail) {
-        chrome.tabs.captureVisibleTab = () => Promise.reject(new Error('Either the <all_urls> or activeTab permission is required.'));
+        chrome.tabs.captureVisibleTab = () =>
+          Promise.reject(new Error('Either the <all_urls> or activeTab permission is required.'));
         return;
       }
       const canvas = new OffscreenCanvas(900, 600);
@@ -33,7 +44,9 @@ async function stubWorkerCapture({ fail = false } = {}) {
 async function sendMessage(chat, text) {
   await chat.locator('#user-input').fill(text);
   await chat.locator('#send-button').click();
-  await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', { timeout: 45000 });
+  await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', {
+    timeout: 45000,
+  });
 }
 function offeredTools(request) {
   return (request.body?.tools || []).map((tool) => tool.function?.name);

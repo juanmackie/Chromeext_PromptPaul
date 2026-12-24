@@ -59,6 +59,37 @@ function makeFakeDocument() {
   };
   return { createElement: (tag) => Object.assign(makeEl(), { tagName: tag }) };
 }
+function withFakeDocument(fn) {
+  const realDocument = globalThis.document;
+  globalThis.document = makeFakeDocument();
+  try {
+    return fn();
+  } finally {
+    globalThis.document = realDocument;
+  }
+}
+function initController(options = {}) {
+  return chatComposer.initComposer({
+    container: options.container ?? makeContainer('idle'),
+    tray: options.tray ?? makeTray(),
+    row:
+      'row' in options
+        ? options.row
+        : {
+            innerHTML: '',
+            hidden: true,
+            children: [],
+            appendChild(child) {
+              this.children.push(child);
+              return child;
+            },
+          },
+    chatArea: 'chatArea' in options ? options.chatArea : { querySelectorAll: () => [] },
+    inputField: options.inputField ?? null,
+    overflowMenu: options.overflowMenu ?? null,
+    handlers: options.handlers ?? {},
+  });
+}
 afterEach(() => {
   delete globalThis.chrome;
 });
@@ -78,7 +109,10 @@ describe('composer context state', () => {
       isActive: false,
       runState: 'idle',
     });
-    expect(getContextState(tray, makeContainer('streaming'))).toMatchObject({ runState: 'streaming', isActive: true });
+    expect(getContextState(tray, makeContainer('streaming'))).toMatchObject({
+      runState: 'streaming',
+      isActive: true,
+    });
     expect(getContextState(tray, makeContainer('bogus')).runState).toBe('idle');
     expect(getContextState(null, null)).toMatchObject({ hasSelectedText: false, runState: 'idle' });
     expect(isTrayVisible(tray)).toBe(true);
@@ -91,7 +125,9 @@ describe('user request identity', () => {
     const identity = buildUserRequestIdentity(instruction);
     expect(identity).toEqual({ instruction });
     expect(identity.instruction).toHaveLength(instruction.length);
-    expect(buildUserRequestIdentity({ instruction: '  Summarize  ' })).toEqual({ instruction: 'Summarize' });
+    expect(buildUserRequestIdentity({ instruction: '  Summarize  ' })).toEqual({
+      instruction: 'Summarize',
+    });
     expect(buildUserRequestIdentity('')).toBeNull();
     expect(buildUserRequestIdentity(null)).toBeNull();
   });
@@ -112,7 +148,9 @@ describe('composer actions', () => {
   });
   it('shows starter actions only while no context is attached', () => {
     const empty = { hasSelectedText: false, hasPageContext: false, hasMedia: false };
-    expect(getContextActions(empty).map((a) => a.label)).toEqual(expect.arrayContaining(['Summarize page', 'Ask about page', 'Act on page']));
+    expect(getContextActions(empty).map((a) => a.label)).toEqual(
+      expect.arrayContaining(['Summarize page', 'Ask about page', 'Act on page'])
+    );
     expect(getQuickActions(empty)).toHaveLength(3);
     const withDocument = getContextActions({ hasDocument: true }).map((a) => a.label);
     expect(withDocument).not.toContain('Summarize page');
@@ -120,8 +158,12 @@ describe('composer actions', () => {
   });
   it('includes site suggestions only while page context is attached', () => {
     const site = [{ id: 'site:YouTube', label: 'YouTube', type: 'site', run: () => {} }];
-    expect(getContextActions({ hasPageContext: true }, site).map((a) => a.label)).toContain('YouTube');
-    expect(getContextActions({ hasSelectedText: true, hasPageContext: false }, site).map((a) => a.label)).not.toContain('YouTube');
+    expect(getContextActions({ hasPageContext: true }, site).map((a) => a.label)).toContain(
+      'YouTube'
+    );
+    expect(
+      getContextActions({ hasSelectedText: true, hasPageContext: false }, site).map((a) => a.label)
+    ).not.toContain('YouTube');
   });
   it('puts the distinctive GitHub site action first in the visible row', () => {
     // Descriptor shape produced by buildSiteActions for GitHub cards.
@@ -141,7 +183,12 @@ describe('composer actions', () => {
     ];
     const labels = getQuickActions({ hasPageContext: true }, youtubeSite).map((a) => a.label);
     expect(labels[0]).toBe('Explain this moment');
-    expect(labels).toEqual(['Explain this moment', 'Chapter notes', 'Summarize video', 'Technical']);
+    expect(labels).toEqual([
+      'Explain this moment',
+      'Chapter notes',
+      'Summarize video',
+      'Technical',
+    ]);
   });
   it('loses no action from the full context set when site actions are prioritized', () => {
     const site = [
@@ -196,19 +243,20 @@ describe('composer controller', () => {
       return null;
     };
     const tray = makeTray(strip);
-    const controller = chatComposer.initComposer({
-      container: makeContainer('idle'),
-      tray,
-      row: { innerHTML: '', hidden: true, children: [] },
-      chatArea: { querySelectorAll: () => [] },
-      inputField: null,
-      handlers: {},
+    const controller = initController({ tray });
+    controller.setPageContext({
+      title: 'My Article (Medium)',
+      details: 'https://example.com/a (trimmed)',
+      truncated: true,
     });
-    controller.setPageContext({ title: 'My Article (Medium)', details: 'https://example.com/a (trimmed)', truncated: true });
     expect(titleEl.textContent).toBe('My Article (Medium)');
     expect(detailsEl.textContent).toContain('trimmed to fit context budget');
     expect(tray.hidden).toBe(false);
-    controller.setPageContext({ title: 'Trimmed URL', details: 'https://example.com/trimmed', truncated: false });
+    controller.setPageContext({
+      title: 'Trimmed URL',
+      details: 'https://example.com/trimmed',
+      truncated: false,
+    });
     expect(detailsEl.textContent).toContain('https://example.com/trimmed');
     expect(detailsEl.textContent).not.toContain('trimmed to fit context budget');
     controller.setPageContext(null);
@@ -216,9 +264,7 @@ describe('composer controller', () => {
     expect(tray.hidden).toBe(true);
   });
   it('does not append a null Act indicator when Act is disabled', () => {
-    const realDocument = globalThis.document;
-    globalThis.document = makeFakeDocument();
-    try {
+    withFakeDocument(() => {
       const row = {
         innerHTML: '',
         hidden: true,
@@ -229,22 +275,22 @@ describe('composer controller', () => {
           return child;
         },
       };
-      const controller = chatComposer.initComposer({
-        container: makeContainer('idle'),
-        tray: makeTray(makeElement('attachment-strip', true), makeElement('selected-text-strip', true), makeElement('page-context-strip', true)),
+      const controller = initController({
+        tray: makeTray(
+          makeElement('attachment-strip', true),
+          makeElement('selected-text-strip', true),
+          makeElement('page-context-strip', true)
+        ),
         row,
-        chatArea: { querySelectorAll: () => [] },
-        inputField: null,
-        handlers: {},
       });
       expect(() => controller.refresh()).not.toThrow();
       expect(row.hidden).toBe(false);
-      expect(row.children.some((child) => child.className === 'ext-chip ext-chip--act')).toBe(false);
+      expect(row.children.some((child) => child.className === 'ext-chip ext-chip--act')).toBe(
+        false
+      );
       expect(typeof controller.setSiteActions).toBe('function');
       expect(typeof controller.setActEnabled).toBe('function');
-    } finally {
-      globalThis.document = realDocument;
-    }
+    });
   });
 });
 describe('Act correction composer strip', () => {
@@ -302,9 +348,21 @@ describe('Act correction composer strip', () => {
         },
       };
       const handlers = { onCancelActCorrection: vi.fn() };
-      const controller = chatComposer.initComposer({ container: makeContainer('idle'), tray, row: null, chatArea: null, inputField: input, overflowMenu: null, handlers });
-      expect(controller.prefillActCorrection({ instruction: 'Original instruction', runId: 'run-old' })).toBe(true);
-      expect(controller.getActCorrection()).toEqual({ instruction: 'Original instruction', runId: 'run-old' });
+      const controller = initController({
+        tray,
+        row: null,
+        chatArea: null,
+        inputField: input,
+        overflowMenu: null,
+        handlers,
+      });
+      expect(
+        controller.prefillActCorrection({ instruction: 'Original instruction', runId: 'run-old' })
+      ).toBe(true);
+      expect(controller.getActCorrection()).toEqual({
+        instruction: 'Original instruction',
+        runId: 'run-old',
+      });
       expect(input.value).toBe('Original instruction');
       expect(input.focused).toBe(true);
       expect(input.events).toHaveLength(1);
@@ -314,7 +372,9 @@ describe('Act correction composer strip', () => {
       expect(strip.hidden).toBe(false);
       expect(strip.className).toBe('act-correction-context');
       expect(strip.dataset.actCorrectionContext).toBe('true');
-      expect(strip.children[0].textContent).toBe('Previous task stopped - edit the instruction and send, or Cancel.');
+      expect(strip.children[0].textContent).toBe(
+        'Previous task stopped - edit the instruction and send, or Cancel.'
+      );
       const cancel = strip.children[1];
       expect(cancel.className).toBe('act-correction-cancel');
       expect(cancel.dataset.cancelActCorrection).toBe('true');
@@ -339,7 +399,9 @@ describe('Act correction composer strip', () => {
 });
 describe('recovery rows', () => {
   function setup(messages) {
-    const chatArea = { querySelectorAll: (selector) => (selector === '.user-message' ? messages : []) };
+    const chatArea = {
+      querySelectorAll: (selector) => (selector === '.user-message' ? messages : []),
+    };
     const bubble = {
       querySelector: () => null,
       children: [],
@@ -350,11 +412,14 @@ describe('recovery rows', () => {
     return { chatArea, bubble };
   }
   it('binds each row to its own prompt and originating request identity', () => {
-    const realDocument = globalThis.document;
-    globalThis.document = makeFakeDocument();
-    try {
-      const oldRequest = { instruction: 'summarize this', context: { type: 'selected_text', text: 'OLD SELECTION TEXT' } };
-      const messages = [{ dataset: { prompt: 'first' }, textContent: '', requestIdentity: oldRequest }];
+    withFakeDocument(() => {
+      const oldRequest = {
+        instruction: 'summarize this',
+        context: { type: 'selected_text', text: 'OLD SELECTION TEXT' },
+      };
+      const messages = [
+        { dataset: { prompt: 'first' }, textContent: '', requestIdentity: oldRequest },
+      ];
       const handlers = { onPrompt: vi.fn(), onEdit: vi.fn() };
       const { chatArea, bubble } = setup(messages);
       ensureRecoveryRow(bubble, { retry: true, edit: true }, handlers, chatArea);
@@ -362,38 +427,48 @@ describe('recovery rows', () => {
       bubble.children[0].children[0].listeners.click[0]();
       bubble.children[0].children[1].listeners.click[0]();
       // Retry replays the OLD context, not the context attached now.
-      expect(handlers.onPrompt.mock.calls[0][0]).toEqual({ instruction: 'first', request: oldRequest });
+      expect(handlers.onPrompt.mock.calls[0][0]).toEqual({
+        instruction: 'first',
+        request: oldRequest,
+      });
       expect(handlers.onPrompt.mock.calls[0][1]).toBe('retry');
       expect(handlers.onEdit).toHaveBeenCalledWith('first', oldRequest);
-    } finally {
-      globalThis.document = realDocument;
-    }
+    });
   });
   it('retries a resumed turn with the full instruction, not the display text', () => {
-    const realDocument = globalThis.document;
-    globalThis.document = makeFakeDocument();
-    try {
+    withFakeDocument(() => {
       const fullInstruction = `${'x'.repeat(300)}\nsecond line`;
       const display = `${fullInstruction.split('\n')[0].slice(0, 240)}…`;
-      const messages = [{ dataset: { prompt: display }, textContent: '', requestIdentity: buildUserRequestIdentity(fullInstruction) }];
+      const messages = [
+        {
+          dataset: { prompt: display },
+          textContent: '',
+          requestIdentity: buildUserRequestIdentity(fullInstruction),
+        },
+      ];
       const handlers = { onPrompt: vi.fn() };
       const { chatArea, bubble } = setup(messages);
       ensureRecoveryRow(bubble, { retry: true, edit: false }, handlers, chatArea);
       bubble.children[0].children[0].listeners.click[0]();
-      expect(handlers.onPrompt).toHaveBeenCalledWith({ instruction: display, request: { instruction: fullInstruction } }, 'retry');
-    } finally {
-      globalThis.document = realDocument;
-    }
+      expect(handlers.onPrompt).toHaveBeenCalledWith(
+        { instruction: display, request: { instruction: fullInstruction } },
+        'retry'
+      );
+    });
   });
   it('routes an unverified Act retry through fresh inspection instead of replaying it', () => {
-    const realDocument = globalThis.document;
-    globalThis.document = makeFakeDocument();
-    try {
+    withFakeDocument(() => {
       const messages = [{ dataset: { prompt: 'quit the tab' }, textContent: '' }];
       const gatedHandlers = { onPrompt: vi.fn(), onActFreshInspection: vi.fn() };
       const { chatArea, bubble } = setup(messages);
       const gatedOutcome = { status: 'complete', unverified: true };
-      ensureRecoveryRow(bubble, { retry: true, edit: false }, gatedHandlers, chatArea, gatedOutcome);
+      ensureRecoveryRow(
+        bubble,
+        { retry: true, edit: false },
+        gatedHandlers,
+        chatArea,
+        gatedOutcome
+      );
       const gate = bubble.children[0].children[0];
       expect(gate.textContent).toBe('Re-inspect first');
       gate.listeners.click[0]();
@@ -401,14 +476,15 @@ describe('recovery rows', () => {
       expect(gatedHandlers.onActFreshInspection).toHaveBeenCalledWith(gatedOutcome);
       const plainHandlers = { onPrompt: vi.fn(), onActFreshInspection: vi.fn() };
       const plain = setup(messages).bubble;
-      ensureRecoveryRow(plain, { retry: true, edit: false }, plainHandlers, chatArea, { status: 'complete', verified: true });
+      ensureRecoveryRow(plain, { retry: true, edit: false }, plainHandlers, chatArea, {
+        status: 'complete',
+        verified: true,
+      });
       expect(plain.children[0].children[0].textContent).toBe('Retry');
       plain.children[0].children[0].listeners.click[0]();
       expect(plainHandlers.onPrompt).toHaveBeenCalledTimes(1);
       expect(plainHandlers.onActFreshInspection).not.toHaveBeenCalled();
-    } finally {
-      globalThis.document = realDocument;
-    }
+    });
   });
 });
 describe('document attachments', () => {
@@ -420,20 +496,32 @@ describe('document attachments', () => {
   });
   it('attaches only the first dropped document and reports the limit once', () => {
     expect(resolveDocumentDrop([])).toEqual({ attach: null, limitMessage: null });
-    expect(resolveDocumentDrop([docPlan('notes.txt')])).toMatchObject({ attach: { name: 'notes.txt', text: 'content' }, limitMessage: null });
+    expect(resolveDocumentDrop([docPlan('notes.txt')])).toMatchObject({
+      attach: { name: 'notes.txt', text: 'content' },
+      limitMessage: null,
+    });
     const many = resolveDocumentDrop([docPlan('a.txt'), docPlan('b.csv'), docPlan('c.json')]);
     expect(many.attach.name).toBe('a.txt');
     expect(many.limitMessage).toContain('Only one document can be attached at a time');
     expect(many.limitMessage).toContain('c.json');
-    expect(resolveDocumentDrop([{ kind: 'document', preview: { name: '' }, text: '  ' }])).toEqual({ attach: null, limitMessage: null });
+    expect(resolveDocumentDrop([{ kind: 'document', preview: { name: '' }, text: '  ' }])).toEqual({
+      attach: null,
+      limitMessage: null,
+    });
   });
   it('builds a bounded structured document request', () => {
-    const doc = { name: 'notes.txt', text: 'line one\nline two', instruction: 'Analyze this attached document.' };
+    const doc = {
+      name: 'notes.txt',
+      text: 'line one\nline two',
+      instruction: 'Analyze this attached document.',
+    };
     expect(buildDocumentPromptRequest('Who owns the migration?', doc)).toEqual({
       instruction: 'Who owns the migration?',
       context: { type: 'document', text: 'line one\nline two', metadata: { name: 'notes.txt' } },
     });
-    expect(buildDocumentPromptRequest('   ', doc).instruction).toBe('Analyze this attached document.');
+    expect(buildDocumentPromptRequest('   ', doc).instruction).toBe(
+      'Analyze this attached document.'
+    );
     expect(buildDocumentPromptRequest('hi', null)).toBeNull();
     expect(buildDocumentPromptRequest('hi', { name: '', text: 'x' })).toBeNull();
   });
@@ -462,16 +550,14 @@ describe('pending document lifecycle', () => {
       '#document-keep-button': makeButton('document-keep-button'),
     };
     const strip = { id: 'document-strip', hidden: true, querySelector: (sel) => els[sel] || null };
-    const tray = makeTray(makeElement('attachment-strip', true), makeElement('selected-text-strip', true), makeElement('page-context-strip', true), strip);
+    const tray = makeTray(
+      makeElement('attachment-strip', true),
+      makeElement('selected-text-strip', true),
+      makeElement('page-context-strip', true),
+      strip
+    );
     tray.hidden = true;
-    const controller = chatComposer.initComposer({
-      container: makeContainer('idle'),
-      tray,
-      row: { innerHTML: '', hidden: true, children: [] },
-      chatArea: { querySelectorAll: () => [] },
-      inputField: null,
-      handlers: {},
-    });
+    const controller = initController({ tray });
     return { controller, tray, strip, els };
   }
   const doc = (name, text = 'a\nb', extra = {}) => ({ name, text, lineCount: 2, ...extra });
@@ -523,12 +609,25 @@ describe('pending document lifecycle', () => {
 });
 describe('page selection and context', () => {
   it('reads the first non-empty frame selection with an active-tab fallback', async () => {
-    globalThis.chrome = { scripting: { executeScript: vi.fn().mockResolvedValue([{ result: '' }, { result: '  Selected page text  ' }]) } };
+    globalThis.chrome = {
+      scripting: {
+        executeScript: vi
+          .fn()
+          .mockResolvedValue([{ result: '' }, { result: '  Selected page text  ' }]),
+      },
+    };
     await expect(readCurrentPageSelection(17)).resolves.toBe('Selected page text');
-    expect(chrome.scripting.executeScript).toHaveBeenCalledWith(expect.objectContaining({ target: { tabId: 17, allFrames: true } }));
-    globalThis.chrome = { tabs: { query: vi.fn((_query, resolve) => resolve([{ id: 23 }])) }, scripting: { executeScript: vi.fn().mockResolvedValue([{ result: 'Live selection' }]) } };
+    expect(chrome.scripting.executeScript).toHaveBeenCalledWith(
+      expect.objectContaining({ target: { tabId: 17, allFrames: true } })
+    );
+    globalThis.chrome = {
+      tabs: { query: vi.fn((_query, resolve) => resolve([{ id: 23 }])) },
+      scripting: { executeScript: vi.fn().mockResolvedValue([{ result: 'Live selection' }]) },
+    };
     await expect(readCurrentPageSelection()).resolves.toBe('Live selection');
-    globalThis.chrome = { scripting: { executeScript: vi.fn().mockRejectedValue(new Error('Restricted page')) } };
+    globalThis.chrome = {
+      scripting: { executeScript: vi.fn().mockRejectedValue(new Error('Restricted page')) },
+    };
     await expect(readCurrentPageSelection(17)).resolves.toBe('');
   });
   it('prepares one consistent page chip and model context payload', () => {
@@ -550,7 +649,9 @@ describe('page selection and context', () => {
     expect(prepared.historyMessage.content).toContain('Reader mode succeeded');
     // No screenshot is attached, so the prompt must not claim one.
     expect(prepared.historyMessage.content).not.toContain('Visual screenshot context');
-    expect(prepared.historyMessage.content).toContain('Additional media attachment context is active.');
+    expect(prepared.historyMessage.content).toContain(
+      'Additional media attachment context is active.'
+    );
   });
 });
 describe('run state vocabulary', () => {
@@ -578,36 +679,30 @@ describe('run state vocabulary', () => {
 });
 describe('session context pins', () => {
   function makeController(tray, handlers = {}) {
-    return chatComposer.initComposer({
-      container: makeContainer('idle'),
-      tray,
-      row: {
-        innerHTML: '',
-        hidden: true,
-        children: [],
-        appendChild(child) {
-          this.children.push(child);
-          return child;
-        },
-      },
-      chatArea: { querySelectorAll: () => [] },
-      inputField: null,
-      handlers,
-    });
+    return initController({ tray, handlers });
   }
   it('offers the pin action only while context is attached', () => {
     expect(getContextActions({}).some((action) => action.id === 'pin-context')).toBe(false);
-    expect(getContextActions({ hasSelectedText: true }).some((action) => action.id === 'pin-context')).toBe(true);
-    expect(getContextActions({ hasPageContext: true }).some((action) => action.id === 'pin-context')).toBe(true);
-    expect(getContextActions({ hasDocument: true }).some((action) => action.id === 'pin-context')).toBe(true);
+    expect(
+      getContextActions({ hasSelectedText: true }).some((action) => action.id === 'pin-context')
+    ).toBe(true);
+    expect(
+      getContextActions({ hasPageContext: true }).some((action) => action.id === 'pin-context')
+    ).toBe(true);
+    expect(
+      getContextActions({ hasDocument: true }).some((action) => action.id === 'pin-context')
+    ).toBe(true);
   });
   it('pins bounded sources, dedupes by identity, caps the list, and unpins one at a time', () => {
-    const realDocument = globalThis.document;
-    globalThis.document = makeFakeDocument();
-    try {
+    withFakeDocument(() => {
       const tray = makeTray(makeElement('page-context-strip', true));
       const controller = makeController(tray);
-      const page = { type: 'page_content', text: 'page body', metadata: { url: 'https://example.com/a' }, label: 'Page' };
+      const page = {
+        type: 'page_content',
+        text: 'page body',
+        metadata: { url: 'https://example.com/a' },
+        label: 'Page',
+      };
       const documentSource = { type: 'document', text: 'doc body', label: 'doc.txt' };
       expect(controller.getPinnedContexts()).toEqual([]);
       expect(controller.pinContexts([page, documentSource])).toBe(2);
@@ -630,29 +725,27 @@ describe('session context pins', () => {
       expect(controller.clearPinnedContexts()).toBe(true);
       expect(controller.getPinnedContexts()).toEqual([]);
       expect(strip.hidden).toBe(true);
-    } finally {
-      globalThis.document = realDocument;
-    }
+    });
   });
   it('keeps pins in memory only and bounds each pinned source', () => {
-    const realDocument = globalThis.document;
-    globalThis.document = makeFakeDocument();
-    const storageSet = vi.fn();
-    globalThis.chrome = { storage: { local: { set: storageSet, get: vi.fn() } } };
-    try {
+    withFakeDocument(() => {
+      const storageSet = vi.fn();
+      globalThis.chrome = { storage: { local: { set: storageSet, get: vi.fn() } } };
       const controller = makeController(makeTray());
-      controller.pinContexts([{ type: 'page_content', text: 'x'.repeat(100_000), metadata: { url: 'https://e.example/' } }]);
+      controller.pinContexts([
+        {
+          type: 'page_content',
+          text: 'x'.repeat(100_000),
+          metadata: { url: 'https://e.example/' },
+        },
+      ]);
       expect(controller.getPinnedContexts()[0].text.length).toBe(60_000);
       expect(storageSet).not.toHaveBeenCalled();
-    } finally {
-      globalThis.document = realDocument;
-    }
+    });
   });
   it('routes the pin action to the handler', () => {
-    const realDocument = globalThis.document;
-    globalThis.document = makeFakeDocument();
     let called = 0;
-    try {
+    withFakeDocument(() => {
       const row = {
         innerHTML: '',
         hidden: true,
@@ -662,12 +755,9 @@ describe('session context pins', () => {
           return child;
         },
       };
-      const controller = chatComposer.initComposer({
-        container: makeContainer('idle'),
+      const controller = initController({
         tray: makeTray(makeElement('page-context-strip', false)),
         row,
-        chatArea: { querySelectorAll: () => [] },
-        inputField: null,
         handlers: { onPinContext: () => (called += 1) },
       });
       controller.refresh();
@@ -675,8 +765,6 @@ describe('session context pins', () => {
       expect(chip).toBeDefined();
       chip.listeners.click.forEach((listener) => listener());
       expect(called).toBe(1);
-    } finally {
-      globalThis.document = realDocument;
-    }
+    });
   });
 });

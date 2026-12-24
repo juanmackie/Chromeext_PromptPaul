@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { FakeElement, fakeDocument } from './helpers/fakeDom.js';
 import { setupRecentWorkHandlers } from '../src/options/OptionsRecentWork.js';
-import { RECENT_WORK_ENABLED_KEY, RECENT_WORK_ENTRIES_KEY, sanitizeRecentWorkVisit } from '../src/context/index.js';
+import {
+  RECENT_WORK_ENABLED_KEY,
+  RECENT_WORK_ENTRIES_KEY,
+  sanitizeRecentWorkVisit,
+} from '../src/context/index.js';
 const NOW = Date.UTC(2026, 0, 5, 12, 0, 0);
 import { createMemoryStorage } from './helpers/storage.js';
 const createFakeStorage = (initial = {}) => createMemoryStorage(initial);
@@ -19,7 +23,16 @@ function setup(overrides = {}) {
     overrides.storage ||
     createFakeStorage({
       [RECENT_WORK_ENABLED_KEY]: true,
-      [RECENT_WORK_ENTRIES_KEY]: [sanitizeRecentWorkVisit({ url: 'https://stripe.com/invoices?token=secret#frag', title: 'Stripe Invoices', visitedAt: NOW - 5 * 60_000 }, NOW)],
+      [RECENT_WORK_ENTRIES_KEY]: [
+        sanitizeRecentWorkVisit(
+          {
+            url: 'https://stripe.com/invoices?token=secret#frag',
+            title: 'Stripe Invoices',
+            visitedAt: NOW - 5 * 60_000,
+          },
+          NOW
+        ),
+      ],
     });
   const toasts = [];
   const controller = setupRecentWorkHandlers({
@@ -64,7 +77,9 @@ describe('OptionsRecentWork', () => {
     toggle.checked = false;
     toggle.dispatch('change');
     await vi.waitFor(() => expect(storage.data[RECENT_WORK_ENABLED_KEY]).toBe(false));
-    await vi.waitFor(() => expect(findById(container, 'recentWorkStatus').textContent).toContain('paused'));
+    await vi.waitFor(() =>
+      expect(findById(container, 'recentWorkStatus').textContent).toContain('paused')
+    );
     expect(toggle.disabled).toBe(false);
   });
   it('requires confirmation before clearing all stored entries', async () => {

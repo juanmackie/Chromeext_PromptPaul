@@ -1,9 +1,26 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
-import { VISION_CAPS, boundScreenshot, drainPendingScreenshots, getLookAtPageTool, getVisionState, lookAtPageAvailable, lookAtRunPage } from '../src/vision/index.js';
-const SMALL_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AF+g6wAAAAASUVORK5CYII=';
+import {
+  VISION_CAPS,
+  boundScreenshot,
+  drainPendingScreenshots,
+  getLookAtPageTool,
+  getVisionState,
+  lookAtPageAvailable,
+  lookAtRunPage,
+} from '../src/vision/index.js';
+import { makeToolCall as makeCall } from './helpers/runOrchestrator.js';
+const SMALL_PNG =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AF+g6wAAAAASUVORK5CYII=';
 function chatRun(overrides = {}) {
-  return { id: 'run-1', sourceTabId: 7, config: { provider: 'api', modelName: 'gpt-4o' }, pageActions: { enabled: false }, abortController: new AbortController(), ...overrides };
+  return {
+    id: 'run-1',
+    sourceTabId: 7,
+    config: { provider: 'api', modelName: 'gpt-4o' },
+    pageActions: { enabled: false },
+    abortController: new AbortController(),
+    ...overrides,
+  };
 }
 function captureReturning(value) {
   return vi.fn().mockResolvedValue(value);
@@ -25,17 +42,39 @@ describe('lookAtPageAvailable', () => {
     expect(lookAtPageAvailable(chatRun(), capture)).toBe(true);
   });
   it('is never offered to a text-only model', () => {
-    expect(lookAtPageAvailable(chatRun({ config: { provider: 'api', modelName: 'gpt-3.5-turbo' } }), capture)).toBe(false);
+    expect(
+      lookAtPageAvailable(
+        chatRun({ config: { provider: 'api', modelName: 'gpt-3.5-turbo' } }),
+        capture
+      )
+    ).toBe(false);
   });
   it('is not offered without a capture function or to Hermes', () => {
     expect(lookAtPageAvailable(chatRun(), null)).toBe(false);
-    expect(lookAtPageAvailable(chatRun({ config: { provider: 'hermes', modelName: 'gpt-4o' } }), capture)).toBe(false);
-    expect(lookAtPageAvailable(chatRun({ config: { provider: 'hermes', modelName: 'gpt-4o' }, pageActions: { enabled: true } }), capture)).toBe(false);
+    expect(
+      lookAtPageAvailable(chatRun({ config: { provider: 'hermes', modelName: 'gpt-4o' } }), capture)
+    ).toBe(false);
+    expect(
+      lookAtPageAvailable(
+        chatRun({
+          config: { provider: 'hermes', modelName: 'gpt-4o' },
+          pageActions: { enabled: true },
+        }),
+        capture
+      )
+    ).toBe(false);
   });
   it('is offered to vision-capable Act runs unless the site or destination is blocked', () => {
     expect(lookAtPageAvailable(chatRun({ pageActions: { enabled: true } }), capture)).toBe(true);
-    expect(lookAtPageAvailable(chatRun({ pageActions: { enabled: true, siteBlocked: true } }), capture)).toBe(false);
-    expect(lookAtPageAvailable(chatRun({ pageActions: { enabled: true, privateDestinationBlocked: true } }), capture)).toBe(false);
+    expect(
+      lookAtPageAvailable(chatRun({ pageActions: { enabled: true, siteBlocked: true } }), capture)
+    ).toBe(false);
+    expect(
+      lookAtPageAvailable(
+        chatRun({ pageActions: { enabled: true, privateDestinationBlocked: true } }),
+        capture
+      )
+    ).toBe(false);
   });
 });
 describe('lookAtRunPage', () => {
@@ -59,7 +98,11 @@ describe('lookAtRunPage', () => {
       { capture: vi.fn().mockRejectedValue(new Error('activeTab required')) },
       { capture: captureReturning(null) },
       { capture: captureReturning({ dataUrl: 'not-an-image' }) },
-      { capture: captureReturning({ dataUrl: `data:image/png;base64,${'A'.repeat(VISION_CAPS.maxBase64Chars + 8)}` }) },
+      {
+        capture: captureReturning({
+          dataUrl: `data:image/png;base64,${'A'.repeat(VISION_CAPS.maxBase64Chars + 8)}`,
+        }),
+      },
     ];
     for (const { capture } of cases) {
       const run = chatRun();
@@ -71,27 +114,59 @@ describe('lookAtRunPage', () => {
     }
   });
   it('captures the active Act target tab, falling back to the source tab', async () => {
-    const run = chatRun({ sourceTabId: 7, pageActions: { enabled: true, targetTabId: 12, snapshot: { url: 'https://example.test/page' } } });
+    const run = chatRun({
+      sourceTabId: 7,
+      pageActions: {
+        enabled: true,
+        targetTabId: 12,
+        snapshot: { url: 'https://example.test/page' },
+      },
+    });
     const capture = captureReturning({ dataUrl: SMALL_PNG, url: 'https://example.test/page' });
     const result = await lookAtRunPage(run, capture);
     expect(result.result.attached).toBe(true);
     expect(capture).toHaveBeenCalledWith(12);
     drainPendingScreenshots(run);
-    const fallbackRun = chatRun({ sourceTabId: 7, pageActions: { enabled: true, snapshot: { url: 'https://example.test/page' } } });
-    const fallbackCapture = captureReturning({ dataUrl: SMALL_PNG, url: 'https://example.test/page' });
+    const fallbackRun = chatRun({
+      sourceTabId: 7,
+      pageActions: { enabled: true, snapshot: { url: 'https://example.test/page' } },
+    });
+    const fallbackCapture = captureReturning({
+      dataUrl: SMALL_PNG,
+      url: 'https://example.test/page',
+    });
     await lookAtRunPage(fallbackRun, fallbackCapture);
     expect(fallbackCapture).toHaveBeenCalledWith(7);
   });
   it('never falls back to the user source tab for an errand without a work tab', async () => {
-    const errand = chatRun({ sourceTabId: 7, pageActions: { enabled: true, errand: true, targetTabId: null, snapshot: { url: 'https://example.test/page' } } });
+    const errand = chatRun({
+      sourceTabId: 7,
+      pageActions: {
+        enabled: true,
+        errand: true,
+        targetTabId: null,
+        snapshot: { url: 'https://example.test/page' },
+      },
+    });
     const capture = captureReturning({ dataUrl: SMALL_PNG, url: 'https://example.test/page' });
     const refused = await lookAtRunPage(errand, capture);
     expect(refused.success).toBe(true);
     expect(refused.result.error).toBe('SCREENSHOT_UNAVAILABLE');
     expect(capture).not.toHaveBeenCalled();
     expect(drainPendingScreenshots(errand)).toEqual([]);
-    const activeErrand = chatRun({ sourceTabId: 7, pageActions: { enabled: true, errand: true, targetTabId: 19, snapshot: { url: 'https://example.test/page' } } });
-    const errandCapture = captureReturning({ dataUrl: SMALL_PNG, url: 'https://example.test/page' });
+    const activeErrand = chatRun({
+      sourceTabId: 7,
+      pageActions: {
+        enabled: true,
+        errand: true,
+        targetTabId: 19,
+        snapshot: { url: 'https://example.test/page' },
+      },
+    });
+    const errandCapture = captureReturning({
+      dataUrl: SMALL_PNG,
+      url: 'https://example.test/page',
+    });
     const attached = await lookAtRunPage(activeErrand, errandCapture);
     expect(attached.result.attached).toBe(true);
     expect(errandCapture).toHaveBeenCalledWith(19);
@@ -99,9 +174,23 @@ describe('lookAtRunPage', () => {
   });
   it('refuses captures on blocked Act runs and sensitive Act origins without calling capture', async () => {
     const cases = [
-      chatRun({ pageActions: { enabled: true, siteBlocked: true, snapshot: { url: 'https://example.test/page' } } }),
-      chatRun({ pageActions: { enabled: true, privateDestinationBlocked: true, snapshot: { url: 'https://example.test/page' } } }),
-      chatRun({ pageActions: { enabled: true, snapshot: { url: 'https://accounts.google.com/signin' } } }),
+      chatRun({
+        pageActions: {
+          enabled: true,
+          siteBlocked: true,
+          snapshot: { url: 'https://example.test/page' },
+        },
+      }),
+      chatRun({
+        pageActions: {
+          enabled: true,
+          privateDestinationBlocked: true,
+          snapshot: { url: 'https://example.test/page' },
+        },
+      }),
+      chatRun({
+        pageActions: { enabled: true, snapshot: { url: 'https://accounts.google.com/signin' } },
+      }),
       chatRun({ pageActions: { enabled: true, documentUrl: 'https://vault.bitwarden.com/vault' } }),
     ];
     for (const run of cases) {
@@ -116,8 +205,13 @@ describe('lookAtRunPage', () => {
     }
   });
   it('refuses an Act capture when the captured tab reports a sensitive origin', async () => {
-    const run = chatRun({ pageActions: { enabled: true, snapshot: { url: 'https://example.test/page' } } });
-    const capture = captureReturning({ dataUrl: SMALL_PNG, url: 'https://accounts.google.com/signin' });
+    const run = chatRun({
+      pageActions: { enabled: true, snapshot: { url: 'https://example.test/page' } },
+    });
+    const capture = captureReturning({
+      dataUrl: SMALL_PNG,
+      url: 'https://accounts.google.com/signin',
+    });
     const result = await lookAtRunPage(run, capture);
     expect(result.success).toBe(true);
     expect(result.result.error).toBe('SCREENSHOT_UNAVAILABLE');
@@ -141,7 +235,9 @@ describe('lookAtRunPage', () => {
     const controller = new AbortController();
     controller.abort();
     const run = chatRun({ abortController: controller });
-    await expect(lookAtRunPage(run, captureReturning({ dataUrl: SMALL_PNG }), { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(
+      lookAtRunPage(run, captureReturning({ dataUrl: SMALL_PNG }), { signal: controller.signal })
+    ).rejects.toMatchObject({ name: 'AbortError' });
   });
   it('drains each queued screenshot once', async () => {
     const run = chatRun();
@@ -178,32 +274,64 @@ describe('RunOrchestrator wiring', () => {
     const visionRun = chatRun();
     orch.activeRuns.set(visionRun.id, visionRun);
     const visionTools = (await orch._buildTools(visionRun)).map((tool) => tool.function.name);
-    expect(visionTools).toContain('look_at_page');
-    expect(visionTools).toContain('read_url');
-    const textRun = chatRun({ id: 'run-2', config: { provider: 'api', modelName: 'gpt-3.5-turbo' } });
+    for (const expected1 of ['look_at_page', 'read_url']) expect(visionTools).toContain(expected1);
+    const textRun = chatRun({
+      id: 'run-2',
+      config: { provider: 'api', modelName: 'gpt-3.5-turbo' },
+    });
     const textTools = (await orch._buildTools(textRun)).map((tool) => tool.function.name);
     expect(textTools).not.toContain('look_at_page');
   });
   it('offers look_at_page during a vision-capable Act run but not on blocked or Hermes Act runs', async () => {
     const orch = makeOrchestrator();
-    const actRun = chatRun({ id: 'act-run-1', pageActions: { enabled: true, targetTabId: 12, snapshot: { url: 'https://example.test/page' } } });
+    const actRun = chatRun({
+      id: 'act-run-1',
+      pageActions: {
+        enabled: true,
+        targetTabId: 12,
+        snapshot: { url: 'https://example.test/page' },
+      },
+    });
     orch.activeRuns.set(actRun.id, actRun);
-    expect((await orch._buildTools(actRun)).map((tool) => tool.function.name)).toContain('look_at_page');
-    const blockedRun = chatRun({ id: 'act-run-2', pageActions: { enabled: true, privateDestinationBlocked: true, snapshot: { url: 'https://example.test/page' } } });
-    expect((await orch._buildTools(blockedRun)).map((tool) => tool.function.name)).not.toContain('look_at_page');
+    expect((await orch._buildTools(actRun)).map((tool) => tool.function.name)).toContain(
+      'look_at_page'
+    );
+    const blockedRun = chatRun({
+      id: 'act-run-2',
+      pageActions: {
+        enabled: true,
+        privateDestinationBlocked: true,
+        snapshot: { url: 'https://example.test/page' },
+      },
+    });
+    expect((await orch._buildTools(blockedRun)).map((tool) => tool.function.name)).not.toContain(
+      'look_at_page'
+    );
     const hermesActRun = chatRun({
       id: 'act-run-3',
       config: { provider: 'hermes', modelName: 'gpt-4o' },
       pageActions: { enabled: true, snapshot: { url: 'https://example.test/page' } },
     });
-    expect((await orch._buildTools(hermesActRun)).map((tool) => tool.function.name)).not.toContain('look_at_page');
+    expect((await orch._buildTools(hermesActRun)).map((tool) => tool.function.name)).not.toContain(
+      'look_at_page'
+    );
   });
   it('dispatches look_at_page during an Act run to the active target tab', async () => {
-    const capture = vi.fn().mockResolvedValue({ dataUrl: SMALL_PNG, url: 'https://example.test/page' });
+    const capture = vi
+      .fn()
+      .mockResolvedValue({ dataUrl: SMALL_PNG, url: 'https://example.test/page' });
     const orch = makeOrchestrator({ pageScreenshotCapture: capture });
-    const run = chatRun({ id: 'act-dispatch-1', sourceTabId: 7, pageActions: { enabled: true, targetTabId: 12, snapshot: { url: 'https://example.test/page' } } });
+    const run = chatRun({
+      id: 'act-dispatch-1',
+      sourceTabId: 7,
+      pageActions: {
+        enabled: true,
+        targetTabId: 12,
+        snapshot: { url: 'https://example.test/page' },
+      },
+    });
     orch.activeRuns.set(run.id, run);
-    const result = await orch.executeTool(run.id, { id: 'look-act-1', function: { name: 'look_at_page', arguments: '{}' } });
+    const result = await orch.executeTool(run.id, makeCall('look-act-1', 'look_at_page', '{}'));
     expect(result.success).toBe(true);
     expect(result.result.attached).toBe(true);
     expect(capture).toHaveBeenCalledWith(12);
@@ -211,14 +339,28 @@ describe('RunOrchestrator wiring', () => {
   });
   it('refuses look_at_page dispatch on sensitive Act origins and Hermes Act runs', async () => {
     const cases = [
-      chatRun({ id: 'act-sensitive-1', pageActions: { enabled: true, targetTabId: 12, snapshot: { url: 'https://accounts.google.com/signin' } } }),
-      chatRun({ id: 'hermes-act-1', config: { provider: 'hermes', modelName: 'gpt-4o' }, pageActions: { enabled: true, snapshot: { url: 'https://example.test/page' } } }),
+      chatRun({
+        id: 'act-sensitive-1',
+        pageActions: {
+          enabled: true,
+          targetTabId: 12,
+          snapshot: { url: 'https://accounts.google.com/signin' },
+        },
+      }),
+      chatRun({
+        id: 'hermes-act-1',
+        config: { provider: 'hermes', modelName: 'gpt-4o' },
+        pageActions: { enabled: true, snapshot: { url: 'https://example.test/page' } },
+      }),
     ];
     for (const run of cases) {
       const capture = vi.fn();
       const orch = makeOrchestrator({ pageScreenshotCapture: capture });
       orch.activeRuns.set(run.id, run);
-      const result = await orch.executeTool(run.id, { id: `look-${run.id}`, function: { name: 'look_at_page', arguments: '{}' } });
+      const result = await orch.executeTool(
+        run.id,
+        makeCall(`look-${run.id}`, 'look_at_page', '{}')
+      );
       expect(result.success).toBe(true);
       expect(result.result.error).toBe('SCREENSHOT_UNAVAILABLE');
       expect(capture).not.toHaveBeenCalled();
@@ -227,7 +369,10 @@ describe('RunOrchestrator wiring', () => {
   it('appends a queued screenshot as a user message carrying the image', async () => {
     const orch = makeOrchestrator();
     const run = chatRun();
-    await lookAtRunPage(run, captureReturning({ dataUrl: SMALL_PNG, url: 'https://example.test/' }));
+    await lookAtRunPage(
+      run,
+      captureReturning({ dataUrl: SMALL_PNG, url: 'https://example.test/' })
+    );
     run.conversationHistory = [];
     orch._attachPendingScreenshots(run);
     expect(run.conversationHistory).toHaveLength(1);

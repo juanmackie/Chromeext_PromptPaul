@@ -17,7 +17,11 @@ describe('webFetchGrounding', () => {
       },
       { maxBytes: 200 }
     );
-    expect(requested).toEqual(['https://one.example/', 'https://two.example/', 'https://three.example/']);
+    expect(requested).toEqual([
+      'https://one.example/',
+      'https://two.example/',
+      'https://three.example/',
+    ]);
     expect(result.pages).toHaveLength(3);
     expect(result.pages[0]).toMatchObject({ id: 'one', title: 'Fetched title' });
     expect(result.outcomes).toHaveLength(3);
@@ -38,7 +42,10 @@ describe('webFetchGrounding', () => {
     );
     expect(requested).toEqual(['https://one.example/', 'https://two.example/']);
     expect(result.pages).toHaveLength(2);
-    expect(result.outcomes.map((o) => o.url)).toEqual(['https://one.example/', 'https://two.example/']);
+    expect(result.outcomes.map((o) => o.url)).toEqual([
+      'https://one.example/',
+      'https://two.example/',
+    ]);
   });
   it('tries up to five ranked results to obtain three readable pages', async () => {
     const requested = [];
@@ -53,7 +60,11 @@ describe('webFetchGrounding', () => {
     );
     expect(requested).toHaveLength(5); // tries all 5 ranked results
     expect(result.pages).toHaveLength(3); // stops after 3 readable
-    expect(result.pages.map((p) => p.url)).toEqual(['https://page1.example/', 'https://page3.example/', 'https://page4.example/']);
+    expect(result.pages.map((p) => p.url)).toEqual([
+      'https://page1.example/',
+      'https://page3.example/',
+      'https://page4.example/',
+    ]);
   });
   it('skips an inaccessible page without losing other results', async () => {
     const result = await extractGroundingPages(
@@ -72,24 +83,37 @@ describe('webFetchGrounding', () => {
     expect(result.outcomes[1].status).toBe('success');
   });
   it('treats empty content as an extraction failure', async () => {
-    const result = await extractGroundingPages([{ id: 'empty', url: 'https://empty.example/' }], async () => ({ content: '', url: 'https://empty.example/' }));
+    const result = await extractGroundingPages(
+      [{ id: 'empty', url: 'https://empty.example/' }],
+      async () => ({ content: '', url: 'https://empty.example/' })
+    );
     expect(result.pages).toHaveLength(0);
     expect(result.outcomes[0].status).toBe('empty');
   });
   it('treats null page returns as extraction failures', async () => {
-    const result = await extractGroundingPages([{ id: 'null', url: 'https://null.example/' }], async () => null);
+    const result = await extractGroundingPages(
+      [{ id: 'null', url: 'https://null.example/' }],
+      async () => null
+    );
     expect(result.pages).toHaveLength(0);
     expect(result.outcomes[0].status).toBe('empty');
   });
   it('clamps extracted content to the shared byte budget', async () => {
-    const result = await extractGroundingPages([{ id: 'one', url: 'https://one.example/' }], async () => ({ content: 'x'.repeat(500) }), { maxBytes: 100 });
+    const result = await extractGroundingPages(
+      [{ id: 'one', url: 'https://one.example/' }],
+      async () => ({ content: 'x'.repeat(500) }),
+      { maxBytes: 100 }
+    );
     expect(result.pages).toHaveLength(1);
     expect(result.pages[0].markdown).toContain('[page content truncated]');
     expect(result.pages[0].truncated).toBe(true);
     expect(new TextEncoder().encode(result.pages[0].markdown).byteLength).toBeLessThanOrEqual(100);
   });
   it('reports truncation as metadata rather than inferring it from the marker', async () => {
-    const result = await extractGroundingPages([{ id: 'short', url: 'https://short.example/' }], async () => ({ content: 'Short page.\n\n[page content truncated]' }));
+    const result = await extractGroundingPages(
+      [{ id: 'short', url: 'https://short.example/' }],
+      async () => ({ content: 'Short page.\n\n[page content truncated]' })
+    );
     expect(result.pages[0].truncated).toBe(false);
   });
   it('distinguishes exhausted extraction budget from unsupported content', async () => {
@@ -102,7 +126,10 @@ describe('webFetchGrounding', () => {
       { maxBytes: 100 }
     );
     expect(result.pages).toHaveLength(1);
-    expect(result.outcomes.map((outcome) => outcome.status)).toEqual(['success', 'budget_exhausted']);
+    expect(result.outcomes.map((outcome) => outcome.status)).toEqual([
+      'success',
+      'budget_exhausted',
+    ]);
   });
   it('caps each page at 8 KB and total at 24 KB', async () => {
     const bigContent = 'x'.repeat(9_000);
@@ -117,21 +144,31 @@ describe('webFetchGrounding', () => {
     for (const page of result.pages) {
       expect(new TextEncoder().encode(page.markdown).byteLength).toBeLessThanOrEqual(8_000);
     }
-    const totalBytes = result.pages.reduce((sum, p) => sum + new TextEncoder().encode(p.markdown).byteLength, 0);
+    const totalBytes = result.pages.reduce(
+      (sum, p) => sum + new TextEncoder().encode(p.markdown).byteLength,
+      0
+    );
     expect(totalBytes).toBeLessThanOrEqual(24_000);
   });
   it('propagates aborts so the run can stop promptly', async () => {
     const controller = new AbortController();
     controller.abort();
     await expect(
-      extractGroundingPages([{ id: 'one', url: 'https://one.example/' }], async () => ({ content: 'should not be used' }), { signal: controller.signal })
+      extractGroundingPages(
+        [{ id: 'one', url: 'https://one.example/' }],
+        async () => ({ content: 'should not be used' }),
+        { signal: controller.signal }
+      )
     ).rejects.toMatchObject({ name: 'AbortError' });
   });
   it('records timeout outcomes for slow page reads', async () => {
-    const result = await extractGroundingPages([{ id: 'slow', url: 'https://slow.example/' }], async () => {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      return { content: 'slow content', url: 'https://slow.example/' };
-    });
+    const result = await extractGroundingPages(
+      [{ id: 'slow', url: 'https://slow.example/' }],
+      async () => {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return { content: 'slow content', url: 'https://slow.example/' };
+      }
+    );
     expect(result.pages).toHaveLength(1);
     expect(result.outcomes[0].status).toBe('success');
   });

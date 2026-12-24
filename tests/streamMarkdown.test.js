@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { advanceStreamingMarkdown, createStreamingMarkdownState, renderStreamingMarkdownDelta, STREAM_MARKDOWN_MAX_TAIL_CHARS } from '../src/utils/streamMarkdown.js';
+import {
+  advanceStreamingMarkdown,
+  createStreamingMarkdownState,
+  renderStreamingMarkdownDelta,
+  STREAM_MARKDOWN_MAX_TAIL_CHARS,
+} from '../src/utils/streamMarkdown.js';
 class FakeElement {
   constructor(tagName = 'div') {
     this.tagName = tagName.toUpperCase();
@@ -32,7 +37,11 @@ function fakeDocument() {
 describe('streaming Markdown block scanner', () => {
   it('commits complete paragraphs and retains an incomplete tail', () => {
     const state = createStreamingMarkdownState();
-    expect(advanceStreamingMarkdown(state, 'First paragraph.\n\nSecond')).toMatchObject({ committed: 'First paragraph.\n\n', tail: 'Second', inFence: false });
+    expect(advanceStreamingMarkdown(state, 'First paragraph.\n\nSecond')).toMatchObject({
+      committed: 'First paragraph.\n\n',
+      tail: 'Second',
+      inFence: false,
+    });
   });
   it.each([
     ['```js\nconst x = 1;\n```\n\nnext', '```js\nconst x = 1;\n```\n\n', 'next'],
@@ -40,7 +49,12 @@ describe('streaming Markdown block scanner', () => {
     ['```js\r\ncode\r\n```\r\nnext', '```js\r\ncode\r\n```\r\n', 'next'],
   ])('does not commit code before the fence closes', (input, expectedCommitted, expectedTail) => {
     const state = createStreamingMarkdownState();
-    expect(advanceStreamingMarkdown(state, input)).toMatchObject({ committed: expectedCommitted, tail: expectedTail, inFence: false, fenceClosed: true });
+    expect(advanceStreamingMarkdown(state, input)).toMatchObject({
+      committed: expectedCommitted,
+      tail: expectedTail,
+      inFence: false,
+      fenceClosed: true,
+    });
   });
   it('does not rescan the retained opening fence from the post-fence state', () => {
     const state = createStreamingMarkdownState();
@@ -70,7 +84,12 @@ describe('streaming Markdown block scanner', () => {
   });
   it('keeps text after a closed fence in the unfinished tail', () => {
     const state = createStreamingMarkdownState();
-    expect(advanceStreamingMarkdown(state, '```\ncode\n```\nnext\nmore')).toMatchObject({ committed: '```\ncode\n```\n', tail: 'next\nmore', inFence: false, fenceClosed: true });
+    expect(advanceStreamingMarkdown(state, '```\ncode\n```\nnext\nmore')).toMatchObject({
+      committed: '```\ncode\n```\n',
+      tail: 'next\nmore',
+      inFence: false,
+      fenceClosed: true,
+    });
   });
   it('does not treat a different fence marker as a close', () => {
     const state = createStreamingMarkdownState();
@@ -101,7 +120,10 @@ describe('streaming Markdown block scanner', () => {
         return { body: { childNodes: [] } };
       }
     };
-    const answer = Array.from({ length: 400 }, (_, index) => `Paragraph ${index}: ${'x'.repeat(72)}\n\n`).join('');
+    const answer = Array.from(
+      { length: 400 },
+      (_, index) => `Paragraph ${index}: ${'x'.repeat(72)}\n\n`
+    ).join('');
     let accumulatedText = '';
     let parsedChars = 0;
     for (let offset = 0; offset < answer.length; offset += 128) {
@@ -149,7 +171,12 @@ describe('streaming Markdown block scanner', () => {
   });
   it('supports empty input without changing state', () => {
     const state = createStreamingMarkdownState();
-    expect(advanceStreamingMarkdown(state, '')).toEqual({ committed: '', tail: '', inFence: false, fenceClosed: false });
+    expect(advanceStreamingMarkdown(state, '')).toEqual({
+      committed: '',
+      tail: '',
+      inFence: false,
+      fenceClosed: false,
+    });
   });
 });
 describe('reasoning stream finalization', () => {
@@ -157,7 +184,12 @@ describe('reasoning stream finalization', () => {
     const { marked } = await import('marked');
     const { StreamStateManager } = await import('../src/chat/ChatStream.js');
     const reasoning = 'See [docs][d].\n\n[d]: https://example.com';
-    const originalGlobals = { document: globalThis.document, DOMParser: globalThis.DOMParser, marked: globalThis.marked, DOMPurify: globalThis.DOMPurify };
+    const originalGlobals = {
+      document: globalThis.document,
+      DOMParser: globalThis.DOMParser,
+      marked: globalThis.marked,
+      DOMPurify: globalThis.DOMPurify,
+    };
     globalThis.document = { ...fakeDocument(), visibilityState: 'visible' };
     globalThis.DOMParser = class {
       parseFromString() {

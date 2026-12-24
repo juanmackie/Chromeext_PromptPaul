@@ -57,7 +57,9 @@ export class FakeElement {
     return walk(this);
   }
   text() {
-    return [this.textContent, ...this.children.map((child) => child.text())].filter(Boolean).join(' ');
+    return [this.textContent, ...this.children.map((child) => child.text())]
+      .filter(Boolean)
+      .join(' ');
   }
 }
 export const fakeDocument = { activeElement: null, createElement: (tag) => new FakeElement(tag) };

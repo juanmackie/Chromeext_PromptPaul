@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { resolveDomContextBudget, fitTextToTokenBudget, estimateTextTokens } from '../src/utils/contextBudget.js';
+import {
+  resolveDomContextBudget,
+  fitTextToTokenBudget,
+  estimateTextTokens,
+} from '../src/utils/contextBudget.js';
 describe('contextBudget', () => {
   describe('estimateTextTokens', () => {
     it('returns 0 for empty text', () => {

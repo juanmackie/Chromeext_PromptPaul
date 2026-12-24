@@ -1,15 +1,30 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MEMORY_CAPS, MEMORY_ENABLED_KEY, MEMORY_ENTRIES_KEY, createMemoryStore, memoryDedupeKey, normalizeMemoryEntriesForBackup, validateMemoryText } from '../src/memory/index.js';
+import {
+  MEMORY_CAPS,
+  MEMORY_ENABLED_KEY,
+  MEMORY_ENTRIES_KEY,
+  createMemoryStore,
+  memoryDedupeKey,
+  normalizeMemoryEntriesForBackup,
+  validateMemoryText,
+} from '../src/memory/index.js';
 import { createMemoryStorage as createStorage } from './helpers/storage.js';
-const createMemoryStorage = (initial = {}, options = {}) => createStorage(initial, { clone: true, ...options });
+const createMemoryStorage = (initial = {}, options = {}) =>
+  createStorage(initial, { clone: true, ...options });
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe('memory text validation', () => {
   it('normalizes whitespace and control characters and enforces the text cap', () => {
-    expect(validateMemoryText('  Prefers\u0000 concise \n\n answers  ')).toEqual({ ok: true, text: 'Prefers concise answers' });
+    expect(validateMemoryText('  Prefers\u0000 concise \n\n answers  ')).toEqual({
+      ok: true,
+      text: 'Prefers concise answers',
+    });
     expect(validateMemoryText('   \n\t ')).toMatchObject({ ok: false, error: 'MEMORY_EMPTY' });
-    expect(validateMemoryText('x'.repeat(MEMORY_CAPS.maxTextChars + 1))).toMatchObject({ ok: false, error: 'MEMORY_TOO_LONG' });
+    expect(validateMemoryText('x'.repeat(MEMORY_CAPS.maxTextChars + 1))).toMatchObject({
+      ok: false,
+      error: 'MEMORY_TOO_LONG',
+    });
     expect(validateMemoryText(`${'word '.repeat(47)}words`)).toMatchObject({ ok: true });
   });
   it('rejects secret-shaped and sensitive content', () => {
@@ -27,13 +42,24 @@ describe('memory text validation', () => {
       'Authorization: bearer abcdef1234567890',
     ];
     for (const text of rejected) {
-      expect(validateMemoryText(text), text).toMatchObject({ ok: false, error: 'MEMORY_SENSITIVE' });
+      expect(validateMemoryText(text), text).toMatchObject({
+        ok: false,
+        error: 'MEMORY_SENSITIVE',
+      });
     }
   });
   it('rejects URL-only and pasted dump content', () => {
-    expect(validateMemoryText('https://example.com/a/long/path?q=1')).toMatchObject({ ok: false, error: 'MEMORY_UNSUPPORTED_CONTENT' });
-    expect(validateMemoryText('See https://example.com/a and https://example.com/b')).toMatchObject({ ok: false, error: 'MEMORY_UNSUPPORTED_CONTENT' });
-    expect(validateMemoryText('line one\nline two\nline three\nline four')).toMatchObject({ ok: false, error: 'MEMORY_UNSUPPORTED_CONTENT' });
+    expect(validateMemoryText('https://example.com/a/long/path?q=1')).toMatchObject({
+      ok: false,
+      error: 'MEMORY_UNSUPPORTED_CONTENT',
+    });
+    expect(validateMemoryText('See https://example.com/a and https://example.com/b')).toMatchObject(
+      { ok: false, error: 'MEMORY_UNSUPPORTED_CONTENT' }
+    );
+    expect(validateMemoryText('line one\nline two\nline three\nline four')).toMatchObject({
+      ok: false,
+      error: 'MEMORY_UNSUPPORTED_CONTENT',
+    });
   });
   it('dedupes by case-insensitive normalized text', () => {
     expect(memoryDedupeKey('  Uses   DARK   theme ')).toBe(memoryDedupeKey('uses dark theme'));
@@ -47,7 +73,11 @@ describe('memory store', () => {
     const first = await store.add('Prefers concise answers');
     expect(first.ok).toBe(true);
     expect(first.duplicate).toBe(false);
-    expect(first.entry).toMatchObject({ text: 'Prefers concise answers', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' });
+    expect(first.entry).toMatchObject({
+      text: 'Prefers concise answers',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
     expect(first.entry.id.length).toBeLessThanOrEqual(MEMORY_CAPS.maxIdChars);
     const duplicate = await store.add('  prefers   CONCISE answers ');
     expect(duplicate).toMatchObject({ ok: true, duplicate: true });
@@ -91,7 +121,12 @@ describe('memory store', () => {
   it('serializes concurrent writes so no update is lost', async () => {
     const storage = createMemoryStorage({}, { delay: 5 });
     const store = createMemoryStore({ storage });
-    const results = await Promise.all([store.add('Fact alpha'), store.add('Fact beta'), store.add('Fact gamma'), store.add('Fact delta')]);
+    const results = await Promise.all([
+      store.add('Fact alpha'),
+      store.add('Fact beta'),
+      store.add('Fact gamma'),
+      store.add('Fact delta'),
+    ]);
     expect(results.every((result) => result.ok)).toBe(true);
     const texts = (await store.list()).map((entry) => entry.text).sort();
     expect(texts).toEqual(['Fact alpha', 'Fact beta', 'Fact delta', 'Fact gamma']);
@@ -113,11 +148,21 @@ describe('memory store', () => {
     const storage = createMemoryStorage({}, { delay: 5 });
     const firstStore = createMemoryStore({ storage });
     const secondStore = createMemoryStore({ storage });
-    const results = await Promise.all([firstStore.add('Fact one'), secondStore.add('Fact two'), firstStore.add('Fact three'), secondStore.add('Fact four')]);
+    const results = await Promise.all([
+      firstStore.add('Fact one'),
+      secondStore.add('Fact two'),
+      firstStore.add('Fact three'),
+      secondStore.add('Fact four'),
+    ]);
     expect(results.every((result) => result.ok)).toBe(true);
     expect(lockCalls.length).toBe(4);
     expect(lockCalls.every((name) => name === 'promptPaulMemoryStore')).toBe(true);
-    expect((await firstStore.list()).map((entry) => entry.text).sort()).toEqual(['Fact four', 'Fact one', 'Fact three', 'Fact two']);
+    expect((await firstStore.list()).map((entry) => entry.text).sort()).toEqual([
+      'Fact four',
+      'Fact one',
+      'Fact three',
+      'Fact two',
+    ]);
   });
   it('defaults memory enabled to true and persists the toggle', async () => {
     const storage = createMemoryStorage();
@@ -129,10 +174,22 @@ describe('memory store', () => {
   });
   it('skips corrupted or disallowed stored entries when reading', async () => {
     const storage = createMemoryStorage({
-      [MEMORY_ENTRIES_KEY]: [{ id: 'ok', text: 'Valid saved fact', createdAt: '2026-01-01T00:00:00.000Z' }, { id: 'bad', text: 'My password is hunter2' }, 'not an object', null],
+      [MEMORY_ENTRIES_KEY]: [
+        { id: 'ok', text: 'Valid saved fact', createdAt: '2026-01-01T00:00:00.000Z' },
+        { id: 'bad', text: 'My password is hunter2' },
+        'not an object',
+        null,
+      ],
     });
     const store = createMemoryStore({ storage });
-    expect(await store.list()).toEqual([{ id: 'ok', text: 'Valid saved fact', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }]);
+    expect(await store.list()).toEqual([
+      {
+        id: 'ok',
+        text: 'Valid saved fact',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
   });
   it('reports storage failures as bounded error results', async () => {
     const failing = {
@@ -146,13 +203,21 @@ describe('memory store', () => {
     const store = createMemoryStore({ storage: failing });
     expect(await store.add('A fact')).toMatchObject({ ok: false, error: 'MEMORY_STORAGE_ERROR' });
     expect(await store.clear()).toMatchObject({ ok: false, error: 'MEMORY_STORAGE_ERROR' });
-    expect(await store.setEnabled(true)).toMatchObject({ ok: false, error: 'MEMORY_STORAGE_ERROR' });
+    expect(await store.setEnabled(true)).toMatchObject({
+      ok: false,
+      error: 'MEMORY_STORAGE_ERROR',
+    });
   });
 });
 describe('backup normalization', () => {
   it('bounds imported entries, drops invalid or secret records, and dedupes text', () => {
     const result = normalizeMemoryEntriesForBackup([
-      { id: 'keep-1', text: '  Uses   dark mode ', createdAt: '2026-01-02T03:04:05.000Z', updatedAt: '2026-01-03T03:04:05.000Z' },
+      {
+        id: 'keep-1',
+        text: '  Uses   dark mode ',
+        createdAt: '2026-01-02T03:04:05.000Z',
+        updatedAt: '2026-01-03T03:04:05.000Z',
+      },
       { id: 'dup', text: 'uses dark mode' },
       { id: 'secret', text: 'My API key is sk-1234567890abcdefghijklmnop' },
       { id: 'empty', text: '   ' },
@@ -161,12 +226,23 @@ describe('backup normalization', () => {
     ]);
     expect(result.valid).toBe(true);
     expect(result.value).toHaveLength(2);
-    expect(result.value[0]).toEqual({ id: 'keep-1', text: 'Uses dark mode', createdAt: '2026-01-02T03:04:05.000Z', updatedAt: '2026-01-03T03:04:05.000Z' });
+    expect(result.value[0]).toEqual({
+      id: 'keep-1',
+      text: 'Uses dark mode',
+      createdAt: '2026-01-02T03:04:05.000Z',
+      updatedAt: '2026-01-03T03:04:05.000Z',
+    });
     expect(result.value[1].text).toBe('Second valid fact');
     expect(result.value[1].id.length).toBeLessThanOrEqual(MEMORY_CAPS.maxIdChars);
   });
   it('rejects malformed or over-cap backup arrays', () => {
     expect(normalizeMemoryEntriesForBackup('nope')).toMatchObject({ valid: false });
-    expect(normalizeMemoryEntriesForBackup(Array.from({ length: MEMORY_CAPS.maxEntries + 1 }, (_, index) => ({ text: `Fact ${index}` })))).toMatchObject({ valid: false });
+    expect(
+      normalizeMemoryEntriesForBackup(
+        Array.from({ length: MEMORY_CAPS.maxEntries + 1 }, (_, index) => ({
+          text: `Fact ${index}`,
+        }))
+      )
+    ).toMatchObject({ valid: false });
   });
 });

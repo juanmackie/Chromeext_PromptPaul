@@ -19,7 +19,10 @@ function shouldCaptureDiagnostics() {
   return process.env.PROMPT_PAUL_CAPTURE_DIAGNOSTICS === 'true';
 }
 function diagnosticsDirectory() {
-  return path.resolve(process.env.PROMPT_PAUL_DIAGNOSTICS_DIR || path.join(repoRoot, 'artifacts', 'browser-diagnostics'));
+  return path.resolve(
+    process.env.PROMPT_PAUL_DIAGNOSTICS_DIR ||
+      path.join(repoRoot, 'artifacts', 'browser-diagnostics')
+  );
 }
 async function captureBrowserDiagnostics(context) {
   if (!shouldCaptureDiagnostics()) return;
@@ -30,7 +33,10 @@ async function captureBrowserDiagnostics(context) {
       const trace = await worker.evaluate(async () => globalThis.promptPaulDevDiagnostics?.get?.());
       fs.mkdirSync(diagnosticsDirectory(), { recursive: true });
       const fileName = `trace-${process.pid}-${String(++diagnosticsCaptureIndex).padStart(3, '0')}.json`;
-      fs.writeFileSync(path.join(diagnosticsDirectory(), fileName), JSON.stringify(trace || { schemaVersion: 1, entries: [] }, null, 2));
+      fs.writeFileSync(
+        path.join(diagnosticsDirectory(), fileName),
+        JSON.stringify(trace || { schemaVersion: 1, entries: [] }, null, 2)
+      );
     } catch (_) {
       // The worker may be gone during browser shutdown; test cleanup remains best effort.
     }
@@ -72,14 +78,25 @@ function getBrandedExecutable(requested) {
   }
   const candidates =
     requested === 'edge'
-      ? ['C:/Program Files/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe']
-      : ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe'];
+      ? [
+          'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+          'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+        ]
+      : [
+          'C:/Program Files/Google/Chrome/Application/chrome.exe',
+          'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+        ];
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 async function launchTestBrowser(userDataDir, options = {}) {
-  const requested = String(process.env.PROMPT_PAUL_BROWSER || process.env.PROMPT_PAUL_BROWSER_CHANNEL || '').toLowerCase();
+  const requested = String(
+    process.env.PROMPT_PAUL_BROWSER || process.env.PROMPT_PAUL_BROWSER_CHANNEL || ''
+  ).toLowerCase();
   if (!requested && !process.env.PROMPT_PAUL_BROWSER_EXECUTABLE && !options.realVisibility) {
-    const context = await chromium.launchPersistentContext(userDataDir, browserLaunchOptions(userDataDir));
+    const context = await chromium.launchPersistentContext(
+      userDataDir,
+      browserLaunchOptions(userDataDir)
+    );
     const closeContext = context.close.bind(context);
     context.close = async () => {
       await captureBrowserDiagnostics(context);
@@ -88,9 +105,14 @@ async function launchTestBrowser(userDataDir, options = {}) {
     return { context };
   }
   const executable =
-    !requested && !process.env.PROMPT_PAUL_BROWSER_EXECUTABLE && options.realVisibility ? chromium.executablePath() : getBrandedExecutable(requested === 'edge' ? 'edge' : 'chrome');
+    !requested && !process.env.PROMPT_PAUL_BROWSER_EXECUTABLE && options.realVisibility
+      ? chromium.executablePath()
+      : getBrandedExecutable(requested === 'edge' ? 'edge' : 'chrome');
   if (!executable) {
-    throw new Error(`No ${requested === 'edge' ? 'Microsoft Edge' : 'Google Chrome'} executable was found. ` + 'Set PROMPT_PAUL_BROWSER_EXECUTABLE to an installed browser.');
+    throw new Error(
+      `No ${requested === 'edge' ? 'Microsoft Edge' : 'Google Chrome'} executable was found. ` +
+        'Set PROMPT_PAUL_BROWSER_EXECUTABLE to an installed browser.'
+    );
   }
   const port = await getFreePort();
   const headlessArgs =
@@ -118,7 +140,9 @@ async function launchTestBrowser(userDataDir, options = {}) {
   let browser;
   for (let attempt = 0; attempt < 40; attempt += 1) {
     try {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { noDefaults: options.realVisibility === true });
+      browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, {
+        noDefaults: options.realVisibility === true,
+      });
       break;
     } catch (_) {
       await new Promise((resolve) => setTimeout(resolve, 250));
@@ -145,7 +169,9 @@ async function launchTestBrowser(userDataDir, options = {}) {
       // taskkill reports an already-dead pid as a non-zero status. Teardown
       // must never fail a test whose assertions already passed.
       try {
-        execFileSync('taskkill', ['/pid', String(processHandle.pid), '/t', '/f'], { stdio: 'ignore' });
+        execFileSync('taskkill', ['/pid', String(processHandle.pid), '/t', '/f'], {
+          stdio: 'ignore',
+        });
       } catch (_) {
         // The browser process is already gone.
       }
@@ -172,17 +198,44 @@ function readMockRequestBody(request) {
   });
 }
 function openAiSsePayload(content) {
-  const base = { id: 'chatcmpl-mock', object: 'chat.completion.chunk', created: 1, model: 'fixture-model' };
-  const first = { ...base, choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }] };
+  const base = {
+    id: 'chatcmpl-mock',
+    object: 'chat.completion.chunk',
+    created: 1,
+    model: 'fixture-model',
+  };
+  const first = {
+    ...base,
+    choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }],
+  };
   const last = { ...base, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] };
   return `data: ${JSON.stringify(first)}\n\ndata: ${JSON.stringify(last)}\n\ndata: [DONE]\n\n`;
 }
 function openAiToolCallSsePayload(name, rawArguments = '{}') {
-  const base = { id: 'chatcmpl-mock', object: 'chat.completion.chunk', created: 1, model: 'fixture-model' };
+  const base = {
+    id: 'chatcmpl-mock',
+    object: 'chat.completion.chunk',
+    created: 1,
+    model: 'fixture-model',
+  };
   const call = {
     ...base,
     choices: [
-      { index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'call-mock-1', type: 'function', function: { name, arguments: rawArguments } }] }, finish_reason: null },
+      {
+        index: 0,
+        delta: {
+          role: 'assistant',
+          tool_calls: [
+            {
+              index: 0,
+              id: 'call-mock-1',
+              type: 'function',
+              function: { name, arguments: rawArguments },
+            },
+          ],
+        },
+        finish_reason: null,
+      },
     ],
   };
   const last = { ...base, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] };
@@ -197,8 +250,16 @@ function serveMockChat(request, response, state, requestUrl) {
       } catch (_) {
         body = null;
       }
-      state.mockRequests.push({ url: requestUrl.pathname + requestUrl.search, hasAuthorization: Boolean(request.headers.authorization), body });
-      if (requestUrl.searchParams.get('reject_named_tools') === '1' && body?.tool_choice && typeof body.tool_choice === 'object') {
+      state.mockRequests.push({
+        url: requestUrl.pathname + requestUrl.search,
+        hasAuthorization: Boolean(request.headers.authorization),
+        body,
+      });
+      if (
+        requestUrl.searchParams.get('reject_named_tools') === '1' &&
+        body?.tool_choice &&
+        typeof body.tool_choice === 'object'
+      ) {
         response.writeHead(400, { 'content-type': 'application/json' });
         response.end(JSON.stringify({ error: { message: 'Named tool choice is unsupported.' } }));
         return;
@@ -209,7 +270,9 @@ function serveMockChat(request, response, state, requestUrl) {
         // One scripted call, then the ordinary reply: the harness exercises the
         // real loop instead of a single canned turn.
         state.toolCallsEmitted += 1;
-        response.end(openAiToolCallSsePayload(scriptedTool, requestUrl.searchParams.get('tool_args') || '{}'));
+        response.end(
+          openAiToolCallSsePayload(scriptedTool, requestUrl.searchParams.get('tool_args') || '{}')
+        );
         return;
       }
       if (requestUrl.searchParams.get('hold') === '1') {
@@ -249,8 +312,16 @@ function serveFixture(request, response, state) {
     response.end(
       JSON.stringify({
         data: [
-          { id: 'fixture-model', name: 'Fixture tool model (simulated)', supported_parameters: ['tools'] },
-          { id: 'fixture-text-only', name: 'Fixture text model (simulated)', supported_parameters: ['temperature'] },
+          {
+            id: 'fixture-model',
+            name: 'Fixture tool model (simulated)',
+            supported_parameters: ['tools'],
+          },
+          {
+            id: 'fixture-text-only',
+            name: 'Fixture text model (simulated)',
+            supported_parameters: ['temperature'],
+          },
           { id: 'fixture-unknown', name: 'Fixture unknown model (simulated)' },
         ],
       })
@@ -266,7 +337,11 @@ function serveFixture(request, response, state) {
   const filePath = path.join(fixtureRoot, fileName);
   let isFile;
   try {
-    isFile = fileName.length > 0 && filePath.startsWith(fixtureRoot) && fs.existsSync(filePath) && fs.statSync(filePath).isFile();
+    isFile =
+      fileName.length > 0 &&
+      filePath.startsWith(fixtureRoot) &&
+      fs.existsSync(filePath) &&
+      fs.statSync(filePath).isFile();
   } catch (_) {
     isFile = false;
   }
@@ -276,7 +351,10 @@ function serveFixture(request, response, state) {
     return;
   }
   if (fileName.endsWith('.json.gz')) {
-    response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-encoding': 'gzip' });
+    response.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'content-encoding': 'gzip',
+    });
   } else {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
   }
@@ -319,10 +397,14 @@ async function getExtensionId(context) {
   }
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
-    const serviceWorker = await context.waitForEvent('serviceworker', { timeout: Math.max(1, deadline - Date.now()) });
+    const serviceWorker = await context.waitForEvent('serviceworker', {
+      timeout: Math.max(1, deadline - Date.now()),
+    });
     if (await isPromptPaulWorker(serviceWorker)) return new URL(serviceWorker.url()).hostname;
   }
-  throw new Error('Prompt Paul service worker did not start; verify the browser loaded the unpacked extension.');
+  throw new Error(
+    'Prompt Paul service worker did not start; verify the browser loaded the unpacked extension.'
+  );
 }
 async function openHarness(context) {
   try {
@@ -332,7 +414,12 @@ async function openHarness(context) {
     await expect(harness.locator('#status')).toHaveAttribute('data-ready', 'true');
     if (shouldCaptureDiagnostics()) {
       await harness.evaluate(async () => {
-        await chrome.storage.session.set({ promptPaulDevDiagnosticsConfigV1: { enabled: true, expiresAt: Date.now() + 24 * 60 * 60 * 1_000 } });
+        await chrome.storage.session.set({
+          promptPaulDevDiagnosticsConfigV1: {
+            enabled: true,
+            expiresAt: Date.now() + 24 * 60 * 60 * 1_000,
+          },
+        });
       });
     }
     return harness;
@@ -345,9 +432,16 @@ async function openHarness(context) {
   }
 }
 async function startAndInspect(harness, targetUrl, prefix) {
-  const started = await harness.evaluate(({ targetUrl }) => window.pageActionHarness.startRun(targetUrl), { targetUrl });
+  const started = await harness.evaluate(
+    ({ targetUrl }) => window.pageActionHarness.startRun(targetUrl),
+    { targetUrl }
+  );
   expect(started.runId, JSON.stringify(started)).toBeTruthy();
-  const state = await harness.evaluate(({ runId, prefix }) => window.pageActionHarness.executeTool(runId, `${prefix}-state`, 'page_get_state', {}), { runId: started.runId, prefix });
+  const state = await harness.evaluate(
+    ({ runId, prefix }) =>
+      window.pageActionHarness.executeTool(runId, `${prefix}-state`, 'page_get_state', {}),
+    { runId: started.runId, prefix }
+  );
   expect(state.error, JSON.stringify(state)).toBeUndefined();
   expect(state.result?.snapshot, JSON.stringify(state)).toBeTruthy();
   return { runId: started.runId, snapshot: state.result.snapshot };
@@ -394,29 +488,66 @@ async function createSharedBrowserContext(tmpPrefix = 'prompt-paul-shared-', opt
   }
 }
 async function setActStrictMode(harness, enabled = true) {
-  await harness.evaluate((value) => chrome.storage.local.set({ pageActionsStrictMode: Boolean(value) }), enabled);
+  await harness.evaluate(
+    (value) => chrome.storage.local.set({ pageActionsStrictMode: Boolean(value) }),
+    enabled
+  );
 }
 async function seedBrowserProfile(target, endpoint, options = {}) {
-  const { profileId = 'fixture-profile', name = 'Fixture profile', modelName = 'fixture-model', apiKey = 'pp-local-fixture-not-a-real-key', extra = {} } = options;
+  const {
+    profileId = 'fixture-profile',
+    name = 'Fixture profile',
+    modelName = 'fixture-model',
+    apiKey = 'pp-local-fixture-not-a-real-key',
+    extra = {},
+  } = options;
   await target.evaluate(
     ({ profileId, name, endpoint, apiKey, modelName, extra }) =>
       chrome.storage.local.get(['profiles']).then(({ profiles = [] }) => {
         const next = profiles.filter((profile) => profile.id !== profileId);
-        next.push({ id: profileId, name, provider: 'api', llmEndpoint: endpoint, apiKey, modelName, ...extra });
+        next.push({
+          id: profileId,
+          name,
+          provider: 'api',
+          llmEndpoint: endpoint,
+          apiKey,
+          modelName,
+          ...extra,
+        });
         return chrome.storage.local.set({ profiles: next, lastSelectedProfileId: profileId });
       }),
     { profileId, name, endpoint, apiKey, modelName, extra }
   );
 }
 function runPageTool(harness, runId, id, name, args = {}) {
-  return harness.evaluate(({ runId, id, name, args }) => window.pageActionHarness.executeTool(runId, id, name, args), { runId, id, name, args });
+  return harness.evaluate(
+    ({ runId, id, name, args }) => window.pageActionHarness.executeTool(runId, id, name, args),
+    { runId, id, name, args }
+  );
 }
 function runDirectPageAction(harness, url, runId, action, args = {}) {
-  return harness.evaluate(({ url, runId, action, args }) => window.pageActionHarness.directAction(url, runId, action, args), { url, runId, action, args });
+  return harness.evaluate(
+    ({ url, runId, action, args }) =>
+      window.pageActionHarness.directAction(url, runId, action, args),
+    { url, runId, action, args }
+  );
 }
 async function startScriptedProvider(options = {}) {
-  const { reply = 'Fixture reply.', recordAuthorization = false, modelsMode = 'ok', chatMode = 'ok' } = options;
-  const state = { modelsMode, chatMode, modelRequests: 0, recordAuthorization, reply, chatRequests: [], sockets: new Set() };
+  const {
+    reply = 'Fixture reply.',
+    recordAuthorization = false,
+    modelsMode = 'ok',
+    chatMode = 'ok',
+  } = options;
+  const state = {
+    modelsMode,
+    chatMode,
+    modelRequests: 0,
+    recordAuthorization,
+    reply,
+    chatRequests: [],
+    sockets: new Set(),
+  };
   const server = http.createServer((request, response) => {
     const requestUrl = new URL(request.url, 'http://127.0.0.1');
     if (request.method === 'GET' && requestUrl.pathname === '/models') {
@@ -427,7 +558,11 @@ async function startScriptedProvider(options = {}) {
         return;
       }
       response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ data: [{ id: 'fixture-model', supported_parameters: ['tools', 'temperature'] }] }));
+      response.end(
+        JSON.stringify({
+          data: [{ id: 'fixture-model', supported_parameters: ['tools', 'temperature'] }],
+        })
+      );
       return;
     }
     if (request.method === 'POST' && requestUrl.pathname === '/chat') {
@@ -444,7 +579,10 @@ async function startScriptedProvider(options = {}) {
           // Malformed fixture requests still record their presence for assertions.
         }
         if (state.recordAuthorization) {
-          state.chatRequests.push({ hasAuthorization: Boolean(request.headers.authorization), body });
+          state.chatRequests.push({
+            hasAuthorization: Boolean(request.headers.authorization),
+            body,
+          });
         } else {
           state.chatRequests.push(body);
         }
@@ -453,7 +591,10 @@ async function startScriptedProvider(options = {}) {
           response.end(JSON.stringify({ error: { message: 'Simulated provider failure.' } }));
           return;
         }
-        response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+        response.writeHead(200, {
+          'content-type': 'text/event-stream',
+          'cache-control': 'no-cache',
+        });
         response.end(openAiSsePayload(state.reply));
       });
       return;
@@ -484,7 +625,10 @@ async function startScriptedProvider(options = {}) {
   };
 }
 function harnessCall(harness, method, ...args) {
-  return harness.evaluate(({ method, args }) => window.pageActionHarness[method](...args), { method, args });
+  return harness.evaluate(({ method, args }) => window.pageActionHarness[method](...args), {
+    method,
+    args,
+  });
 }
 async function openChatPage(context, harness) {
   const extensionId = new URL(harness.url()).hostname;

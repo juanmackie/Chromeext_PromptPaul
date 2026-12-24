@@ -39,8 +39,20 @@ function entryFrom(url, title, visitedAt = NOW) {
 }
 describe('sanitizeRecentWorkVisit', () => {
   it('keeps only bounded HTTP(S) origin plus path metadata', () => {
-    const entry = sanitizeRecentWorkVisit(visit('https://Example.com/client-profile?token=secret#section', '  Client\n  profile  ', NOW - 1_000), NOW);
-    expect(entry).toEqual({ url: 'https://example.com/client-profile', title: 'Client profile', host: 'example.com', visitedAt: NOW - 1_000 });
+    const entry = sanitizeRecentWorkVisit(
+      visit(
+        'https://Example.com/client-profile?token=secret#section',
+        '  Client\n  profile  ',
+        NOW - 1_000
+      ),
+      NOW
+    );
+    expect(entry).toEqual({
+      url: 'https://example.com/client-profile',
+      title: 'Client profile',
+      host: 'example.com',
+      visitedAt: NOW - 1_000,
+    });
     expect(JSON.stringify(entry)).not.toContain('secret');
     expect(JSON.stringify(entry)).not.toContain('section');
   });
@@ -69,36 +81,75 @@ describe('sanitizeRecentWorkVisit', () => {
     for (const url of rejected) {
       expect(sanitizeRecentWorkVisit(visit(url, 'Page'), NOW), url).toBeNull();
     }
-    expect(sanitizeRecentWorkVisit(visit('https://example.com/', 'Page', NOW, { incognito: true }), NOW)).toBeNull();
+    expect(
+      sanitizeRecentWorkVisit(visit('https://example.com/', 'Page', NOW, { incognito: true }), NOW)
+    ).toBeNull();
     expect(sanitizeRecentWorkVisit(null, NOW)).toBeNull();
     expect(sanitizeRecentWorkVisit({ url: 42 }, NOW)).toBeNull();
   });
   it('bounds URL and title, and normalizes missing or future timestamps', () => {
-    expect(sanitizeRecentWorkVisit(visit(`https://example.com/${'a'.repeat(MAX_RECENT_WORK_URL_CHARS + 1)}`, 'Long'), NOW)).toBeNull();
-    const boundedTitle = sanitizeRecentWorkVisit(visit('https://example.com/', 'x'.repeat(300), NOW), NOW);
+    expect(
+      sanitizeRecentWorkVisit(
+        visit(`https://example.com/${'a'.repeat(MAX_RECENT_WORK_URL_CHARS + 1)}`, 'Long'),
+        NOW
+      )
+    ).toBeNull();
+    const boundedTitle = sanitizeRecentWorkVisit(
+      visit('https://example.com/', 'x'.repeat(300), NOW),
+      NOW
+    );
     expect(boundedTitle.title).toHaveLength(MAX_RECENT_WORK_TITLE_CHARS);
-    const missingTitle = sanitizeRecentWorkVisit({ url: 'https://example.com/', visitedAt: 'not-a-date' }, NOW);
+    const missingTitle = sanitizeRecentWorkVisit(
+      { url: 'https://example.com/', visitedAt: 'not-a-date' },
+      NOW
+    );
     expect(missingTitle).toMatchObject({ title: 'example.com', visitedAt: NOW });
-    const future = sanitizeRecentWorkVisit(visit('https://example.com/', 'Future', NOW + 60_000), NOW);
+    const future = sanitizeRecentWorkVisit(
+      visit('https://example.com/', 'Future', NOW + 60_000),
+      NOW
+    );
     expect(future.visitedAt).toBe(NOW);
-    const longQuery = sanitizeRecentWorkVisit(visit(`https://example.com/short?q=${'q'.repeat(900)}`, 'Query'), NOW);
+    const longQuery = sanitizeRecentWorkVisit(
+      visit(`https://example.com/short?q=${'q'.repeat(900)}`, 'Query'),
+      NOW
+    );
     expect(longQuery.url).toBe('https://example.com/short');
   });
 });
 describe('recordRecentWorkVisit and pruneRecentWork', () => {
   it('deduplicates by URL, updates to the newest visit, and moves it first', () => {
     let entries = [];
-    entries = recordRecentWorkVisit(entries, visit('https://example.com/a', 'First', NOW - 2_000), NOW);
-    entries = recordRecentWorkVisit(entries, visit('https://example.com/b', 'Second', NOW - 1_000), NOW);
-    entries = recordRecentWorkVisit(entries, visit('https://example.com/a?updated=1#hash', 'Updated', NOW), NOW);
+    entries = recordRecentWorkVisit(
+      entries,
+      visit('https://example.com/a', 'First', NOW - 2_000),
+      NOW
+    );
+    entries = recordRecentWorkVisit(
+      entries,
+      visit('https://example.com/b', 'Second', NOW - 1_000),
+      NOW
+    );
+    entries = recordRecentWorkVisit(
+      entries,
+      visit('https://example.com/a?updated=1#hash', 'Updated', NOW),
+      NOW
+    );
     expect(entries).toHaveLength(2);
-    expect(entries[0]).toMatchObject({ url: 'https://example.com/a', title: 'Updated', visitedAt: NOW });
+    expect(entries[0]).toMatchObject({
+      url: 'https://example.com/a',
+      title: 'Updated',
+      visitedAt: NOW,
+    });
     expect(entries[1].url).toBe('https://example.com/b');
   });
   it('caps entries and prunes expired or invalid records', () => {
     let entries = [];
     for (let index = 0; index < MAX_RECENT_WORK_ENTRIES + 10; index += 1) {
-      entries = recordRecentWorkVisit(entries, visit(`https://example.com/${index}`, `Page ${index}`, NOW - 10_000 + index), NOW);
+      entries = recordRecentWorkVisit(
+        entries,
+        visit(`https://example.com/${index}`, `Page ${index}`, NOW - 10_000 + index),
+        NOW
+      );
     }
     expect(entries).toHaveLength(MAX_RECENT_WORK_ENTRIES);
     expect(entries[0].url).toBe(`https://example.com/${MAX_RECENT_WORK_ENTRIES + 9}`);
@@ -113,13 +164,18 @@ describe('recordRecentWorkVisit and pruneRecentWork', () => {
       ],
       NOW
     );
-    expect(expired.map((entry) => entry.url)).toEqual(['https://example.com/dupe', 'https://example.com/fresh']);
+    expect(expired.map((entry) => entry.url)).toEqual([
+      'https://example.com/dupe',
+      'https://example.com/fresh',
+    ]);
     expect(expired[0].title).toBe('New dupe');
     expect(pruneRecentWork('not-an-array', NOW)).toEqual([]);
   });
   it('keeps existing choices when an invalid visit is recorded', () => {
     const existing = [entryFrom('https://example.com/a', 'A')];
-    expect(recordRecentWorkVisit(existing, visit('chrome://settings', 'Bad'), NOW)).toEqual(existing);
+    expect(recordRecentWorkVisit(existing, visit('chrome://settings', 'Bad'), NOW)).toEqual(
+      existing
+    );
   });
 });
 describe('queryRecentWork and formatRecentWorkForModel', () => {
@@ -129,11 +185,17 @@ describe('queryRecentWork and formatRecentWorkForModel', () => {
     entryFrom('https://stripe.com/invoices', 'Stripe Invoices', NOW - 1_000),
   ];
   it('returns the most recent bounded entries for an empty query', () => {
-    expect(queryRecentWork(entries, '', { now: NOW }).map((entry) => entry.host)).toEqual(['stripe.com', 'docs.stripe.com', 'github.com']);
+    expect(queryRecentWork(entries, '', { now: NOW }).map((entry) => entry.host)).toEqual([
+      'stripe.com',
+      'docs.stripe.com',
+      'github.com',
+    ]);
     expect(queryRecentWork(entries, '   ', { now: () => NOW, limit: 2 })).toHaveLength(2);
   });
   it('matches tokens case-insensitively across title, host, and URL, and ranks relevance', () => {
-    expect(queryRecentWork(entries, 'stripe', { now: NOW })[0].url).toBe('https://stripe.com/invoices');
+    expect(queryRecentWork(entries, 'stripe', { now: NOW })[0].url).toBe(
+      'https://stripe.com/invoices'
+    );
     expect(queryRecentWork(entries, 'STRIPE INVOICE', { now: NOW })).toEqual([entries[2]]);
     expect(queryRecentWork(entries, 'github repository', { now: NOW })).toEqual([entries[0]]);
     expect(queryRecentWork(entries, 'billing', { now: NOW })).toEqual([entries[1]]);
@@ -142,15 +204,27 @@ describe('queryRecentWork and formatRecentWorkForModel', () => {
   it('rejects too-short non-empty queries and caps result limits', () => {
     expect(queryRecentWork(entries, 'a', { now: NOW })).toEqual([]);
     expect(queryRecentWork(entries, 'stripe', { now: NOW, limit: 1 })).toHaveLength(1);
-    const many = Array.from({ length: 12 }, (_, index) => entryFrom(`https://example.com/${index}`, `Page ${index}`, NOW - index * 100));
-    expect(queryRecentWork(many, '', { now: NOW, limit: 99 })).toHaveLength(MAX_RECENT_WORK_QUERY_RESULTS);
+    const many = Array.from({ length: 12 }, (_, index) =>
+      entryFrom(`https://example.com/${index}`, `Page ${index}`, NOW - index * 100)
+    );
+    expect(queryRecentWork(many, '', { now: NOW, limit: 99 })).toHaveLength(
+      MAX_RECENT_WORK_QUERY_RESULTS
+    );
   });
   it('bounds model results by count and serialized character budget', () => {
-    const longEntries = Array.from({ length: 10 }, (_, index) => entryFrom(`https://example.com/${'a'.repeat(340)}/${index}`, `${'Title '.repeat(40)}${index}`, NOW - index * 100));
+    const longEntries = Array.from({ length: 10 }, (_, index) =>
+      entryFrom(
+        `https://example.com/${'a'.repeat(340)}/${index}`,
+        `${'Title '.repeat(40)}${index}`,
+        NOW - index * 100
+      )
+    );
     const formatted = formatRecentWorkForModel(longEntries);
     expect(formatted.truncated).toBe(true);
     expect(formatted.entries.length).toBeLessThanOrEqual(MAX_RECENT_WORK_QUERY_RESULTS);
-    expect(JSON.stringify(formatted.entries).length).toBeLessThanOrEqual(MAX_RECENT_WORK_RESULT_CHARS);
+    expect(JSON.stringify(formatted.entries).length).toBeLessThanOrEqual(
+      MAX_RECENT_WORK_RESULT_CHARS
+    );
     for (const entry of formatted.entries) {
       expect(Object.keys(entry)).toEqual(['title', 'url', 'host', 'visitedAt']);
     }
@@ -173,7 +247,11 @@ describe('recent-work storage adapter', () => {
     const storage = createFakeStorage();
     await expect(loadRecentWork(storage, NOW)).resolves.toEqual([]);
     const saved = await saveRecentWork(
-      [visit('https://example.com/ok?x=1', 'OK', NOW), visit('chrome://settings', 'Nope', NOW), visit('https://example.com/old', 'Old', NOW - RECENT_WORK_TTL_MS - 1)],
+      [
+        visit('https://example.com/ok?x=1', 'OK', NOW),
+        visit('chrome://settings', 'Nope', NOW),
+        visit('https://example.com/old', 'Old', NOW - RECENT_WORK_TTL_MS - 1),
+      ],
       storage,
       NOW
     );
@@ -186,14 +264,27 @@ describe('recent-work storage adapter', () => {
   });
 });
 describe('createRecentWorkTracker', () => {
-  const activeTab = (url, overrides = {}) => ({ active: true, status: 'complete', url, title: 'Page title', incognito: false, ...overrides });
+  const activeTab = (url, overrides = {}) => ({
+    active: true,
+    status: 'complete',
+    url,
+    title: 'Page title',
+    incognito: false,
+    ...overrides,
+  });
   it('records only active, complete, non-incognito HTTP(S) tabs and ignores duplicates', async () => {
     const storage = createFakeStorage();
     const tracker = createRecentWorkTracker({ storage, now: () => NOW });
-    await expect(tracker.track(activeTab('https://example.com/page?token=secret#frag', { title: 'Client' }))).resolves.toBe(true);
-    expect(storage.data[RECENT_WORK_ENTRIES_KEY]).toEqual([{ url: 'https://example.com/page', title: 'Client', host: 'example.com', visitedAt: NOW }]);
+    await expect(
+      tracker.track(activeTab('https://example.com/page?token=secret#frag', { title: 'Client' }))
+    ).resolves.toBe(true);
+    expect(storage.data[RECENT_WORK_ENTRIES_KEY]).toEqual([
+      { url: 'https://example.com/page', title: 'Client', host: 'example.com', visitedAt: NOW },
+    ]);
     const writesAfterFirst = storage.writes;
-    await expect(tracker.track(activeTab('https://example.com/page?token=secret#frag', { title: 'Client' }))).resolves.toBe(false);
+    await expect(
+      tracker.track(activeTab('https://example.com/page?token=secret#frag', { title: 'Client' }))
+    ).resolves.toBe(false);
     expect(storage.writes).toBe(writesAfterFirst);
     for (const tab of [
       activeTab('https://example.com/loading', { status: 'loading' }),
@@ -246,7 +337,10 @@ describe('createRecentWorkTracker', () => {
     await tracker.flush();
     expect(first).toBe(true);
     expect(second).toBe(true);
-    expect(inner.data[RECENT_WORK_ENTRIES_KEY].map((entry) => entry.url).sort()).toEqual(['https://example.com/one', 'https://example.com/two']);
+    expect(inner.data[RECENT_WORK_ENTRIES_KEY].map((entry) => entry.url).sort()).toEqual([
+      'https://example.com/one',
+      'https://example.com/two',
+    ]);
   });
   it('returns false instead of throwing when storage fails', async () => {
     let failGet = true;
@@ -273,11 +367,17 @@ describe('createRecentWorkTracker', () => {
   });
 });
 describe('recent_work tool', () => {
-  const entries = [entryFrom('https://github.com/acme/client', 'acme/client repository', NOW - 3_000), entryFrom('https://stripe.com/invoices', 'Stripe Invoices', NOW - 1_000)];
+  const entries = [
+    entryFrom('https://github.com/acme/client', 'acme/client repository', NOW - 3_000),
+    entryFrom('https://stripe.com/invoices', 'Stripe Invoices', NOW - 1_000),
+  ];
   it('describes a bounded optional query and never offers itself to Act or Hermes', () => {
     const tool = getRecentWorkTool();
     expect(tool.function.name).toBe('recent_work');
-    expect(tool.function.parameters.properties.query).toMatchObject({ type: 'string', maxLength: MAX_RECENT_WORK_QUERY_CHARS });
+    expect(tool.function.parameters.properties.query).toMatchObject({
+      type: 'string',
+      maxLength: MAX_RECENT_WORK_QUERY_CHARS,
+    });
     expect(tool.function.parameters.required).toBeUndefined();
     expect(tool.function.parameters.additionalProperties).toBe(false);
     expect(tool.function.description).toContain('Never invent');
@@ -287,13 +387,20 @@ describe('recent_work tool', () => {
   });
   it('returns bounded matching metadata and charges the run query budget', async () => {
     const run = {};
-    const result = await runRecentWorkQuery(run, { query: 'stripe' }, { loadEntries: async () => entries, now: NOW });
+    const result = await runRecentWorkQuery(
+      run,
+      { query: 'stripe' },
+      { loadEntries: async () => entries, now: NOW }
+    );
     expect(result.success).toBe(true);
     expect(result.result.entries).toEqual([entries[1]]);
     expect(result.result.note).toContain('untrusted');
     expect(result.result.truncated).toBe(false);
     expect(run.recentWork.queries).toBe(1);
-    const fromJson = await runRecentWorkQuery(run, JSON.stringify({ query: 'acme' }), { loadEntries: async () => entries, now: NOW });
+    const fromJson = await runRecentWorkQuery(run, JSON.stringify({ query: 'acme' }), {
+      loadEntries: async () => entries,
+      now: NOW,
+    });
     expect(fromJson.result.entries).toEqual([entries[0]]);
     expect(run.recentWork.queries).toBe(2);
   });
@@ -302,11 +409,21 @@ describe('recent_work tool', () => {
     const empty = await runRecentWorkQuery(emptyRun, {}, { loadEntries: async () => [], now: NOW });
     expect(empty.result.entries).toEqual([]);
     expect(empty.result.note).toMatch(/No recent browser work/);
-    const noMatch = await runRecentWorkQuery({}, { query: 'not-present' }, { loadEntries: async () => entries, now: NOW });
+    const noMatch = await runRecentWorkQuery(
+      {},
+      { query: 'not-present' },
+      { loadEntries: async () => entries, now: NOW }
+    );
     expect(noMatch.result.entries).toEqual([]);
     expect(noMatch.result.note).toMatch(/match that query/);
-    const recent = await runRecentWorkQuery({}, undefined, { loadEntries: async () => entries, now: NOW });
-    expect(recent.result.entries.map((entry) => entry.url)).toEqual(['https://stripe.com/invoices', 'https://github.com/acme/client']);
+    const recent = await runRecentWorkQuery({}, undefined, {
+      loadEntries: async () => entries,
+      now: NOW,
+    });
+    expect(recent.result.entries.map((entry) => entry.url)).toEqual([
+      'https://stripe.com/invoices',
+      'https://github.com/acme/client',
+    ]);
   });
   it('respects the disabled state without charging the budget', async () => {
     const run = {};
@@ -326,7 +443,11 @@ describe('recent_work tool', () => {
     expect(disabledByFlag.result.error).toBe('RECENT_WORK_DISABLED');
     expect(loads).toBe(0);
     expect(run.recentWork).toBeUndefined();
-    const disabledByLoader = await runRecentWorkQuery(run, {}, { loadEntries: async () => ({ enabled: false, entries }), now: NOW });
+    const disabledByLoader = await runRecentWorkQuery(
+      run,
+      {},
+      { loadEntries: async () => ({ enabled: false, entries }), now: NOW }
+    );
     expect(disabledByLoader.result.error).toBe('RECENT_WORK_DISABLED');
     expect(run.recentWork.queries).toBe(0);
   });
@@ -342,10 +463,20 @@ describe('recent_work tool', () => {
     expect(run.recentWork.queries).toBe(3);
   });
   it('returns bounded errors for invalid arguments and load failures without throwing', async () => {
-    const invalidCases = ['{bad json', [], { query: 5 }, { query: 'a' }, { query: 'x'.repeat(121) }, { extra: true }];
+    const invalidCases = [
+      '{bad json',
+      [],
+      { query: 5 },
+      { query: 'a' },
+      { query: 'x'.repeat(121) },
+      { extra: true },
+    ];
     for (const rawArgs of invalidCases) {
       const run = {};
-      const result = await runRecentWorkQuery(run, rawArgs, { loadEntries: async () => entries, now: NOW });
+      const result = await runRecentWorkQuery(run, rawArgs, {
+        loadEntries: async () => entries,
+        now: NOW,
+      });
       expect(result.success, JSON.stringify(rawArgs)).toBe(true);
       expect(result.result.error).toBe('RECENT_WORK_INVALID_ARGS');
       expect(run.recentWork).toBeUndefined();
@@ -365,10 +496,18 @@ describe('recent_work tool', () => {
     expect(unavailable.result.error).toBe('RECENT_WORK_UNAVAILABLE');
   });
   it('bounds long result sets and reports truncation', async () => {
-    const many = Array.from({ length: 12 }, (_, index) => entryFrom(`https://example.com/${'b'.repeat(340)}/${index}`, `${'Client '.repeat(30)}${index}`, NOW - index * 100));
+    const many = Array.from({ length: 12 }, (_, index) =>
+      entryFrom(
+        `https://example.com/${'b'.repeat(340)}/${index}`,
+        `${'Client '.repeat(30)}${index}`,
+        NOW - index * 100
+      )
+    );
     const result = await runRecentWorkQuery({}, {}, { loadEntries: async () => many, now: NOW });
     expect(result.result.entries.length).toBeLessThanOrEqual(MAX_RECENT_WORK_QUERY_RESULTS);
-    expect(JSON.stringify(result.result.entries).length).toBeLessThanOrEqual(MAX_RECENT_WORK_RESULT_CHARS);
+    expect(JSON.stringify(result.result.entries).length).toBeLessThanOrEqual(
+      MAX_RECENT_WORK_RESULT_CHARS
+    );
     expect(result.result.truncated).toBe(true);
   });
 });

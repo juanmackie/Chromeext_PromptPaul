@@ -1,7 +1,8 @@
 /** Shared in-memory storage double for context and memory modules. */
 export function createMemoryStorage(initial = {}, options = {}) {
   const { clone = false, delay = 0 } = options;
-  const copy = (value) => (clone && value !== undefined ? JSON.parse(JSON.stringify(value)) : value);
+  const copy = (value) =>
+    clone && value !== undefined ? JSON.parse(JSON.stringify(value)) : value;
   const data = copy(initial) ?? {};
   let writes = 0;
   let writesInFlight = 0;

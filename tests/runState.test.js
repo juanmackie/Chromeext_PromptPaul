@@ -7,7 +7,15 @@ describe('background run liveness', () => {
     }
   });
   it('treats ended, paused, unknown, and missing statuses as non-live', () => {
-    for (const status of ['complete', 'error', 'aborted', 'stopped', 'paused', 'bogus', undefined]) {
+    for (const status of [
+      'complete',
+      'error',
+      'aborted',
+      'stopped',
+      'paused',
+      'bogus',
+      undefined,
+    ]) {
       expect(isLiveRunStatus(status)).toBe(false);
     }
   });

@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { MAX_DOCUMENT_CHARS, getDocumentExtension, isDocumentFile, prepareDroppedFile, readFileAsDocumentText, validateDroppedFile } from '../src/chat/ChatMedia.js';
+import {
+  MAX_DOCUMENT_CHARS,
+  getDocumentExtension,
+  isDocumentFile,
+  prepareDroppedFile,
+  readFileAsDocumentText,
+  validateDroppedFile,
+} from '../src/chat/ChatMedia.js';
 function makeFile(overrides = {}) {
   return { name: 'file.txt', type: 'text/plain', size: 10, ...overrides };
 }
@@ -29,16 +36,19 @@ describe('chat document attachments', () => {
   });
   describe('validateDroppedFile', () => {
     it('accepts documents within the size ceiling', () => {
-      expect(validateDroppedFile(makeFile({ name: 'notes.md', size: 100 }))).toEqual({ valid: true });
+      expect(validateDroppedFile(makeFile({ name: 'notes.md', size: 100 }))).toEqual({
+        valid: true,
+      });
     });
     it('rejects oversized documents with a readable error', () => {
       const result = validateDroppedFile(makeFile({ name: 'big.csv', size: 21 * 1024 * 1024 }));
       expect(result.valid).toBe(false);
-      expect(result.error).toContain('big.csv');
-      expect(result.error).toContain('max 20 MB');
+      for (const expected of ['big.csv', 'max 20 MB']) expect(result.error).toContain(expected);
     });
     it('still accepts media by MIME prefix', () => {
-      expect(validateDroppedFile(makeFile({ name: 'shot.png', type: 'image/png' }))).toEqual({ valid: true });
+      expect(validateDroppedFile(makeFile({ name: 'shot.png', type: 'image/png' }))).toEqual({
+        valid: true,
+      });
     });
     it('rejects unsupported binaries with updated guidance', () => {
       const result = validateDroppedFile(makeFile({ name: 'app.exe', type: '' }));
@@ -80,7 +90,9 @@ describe('chat document attachments', () => {
           this.onerror();
         }
       };
-      await expect(readFileAsDocumentText(makeFile({ name: 'bad.csv' }))).rejects.toThrow('bad.csv');
+      await expect(readFileAsDocumentText(makeFile({ name: 'bad.csv' }))).rejects.toThrow(
+        'bad.csv'
+      );
     });
   });
   describe('prepareDroppedFile', () => {

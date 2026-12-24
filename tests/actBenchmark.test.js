@@ -1,7 +1,21 @@
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
-const { actOutcomeClass, buildSummary, invalidAttemptReason, isStrictSuccess, summarizeActOutcomes } = createRequire(import.meta.url)('../scripts/act-benchmark.js');
-const doneRecord = { taskId: 'search-enter', run: 1, success: true, endStateMatches: true, outcomeDone: true, actOutcome: { status: 'done', reason: null }, failureCodes: [] };
+const {
+  actOutcomeClass,
+  buildSummary,
+  invalidAttemptReason,
+  isStrictSuccess,
+  summarizeActOutcomes,
+} = createRequire(import.meta.url)('../scripts/act-benchmark.js');
+const doneRecord = {
+  taskId: 'search-enter',
+  run: 1,
+  success: true,
+  endStateMatches: true,
+  outcomeDone: true,
+  actOutcome: { status: 'done', reason: null },
+  failureCodes: [],
+};
 describe('Act benchmark outcome classification', () => {
   it('still passes a historical done record under legacy and strict fields', () => {
     expect(actOutcomeClass(doneRecord)).toBe('done');
@@ -27,7 +41,13 @@ describe('Act benchmark outcome classification', () => {
     expect(summarizeActOutcomes([record]).endStateOutcomeDisagreements).toBe(1);
   });
   it('counts an end-state match with a blocked outcome as a disagreement', () => {
-    const record = { ...doneRecord, success: false, outcomeDone: false, actOutcome: { status: 'blocked', reason: 'ambiguous' }, failureCodes: ['ACT_AMBIGUOUS'] };
+    const record = {
+      ...doneRecord,
+      success: false,
+      outcomeDone: false,
+      actOutcome: { status: 'blocked', reason: 'ambiguous' },
+      failureCodes: ['ACT_AMBIGUOUS'],
+    };
     expect(actOutcomeClass(record)).toBe('notDone');
     expect(isStrictSuccess(record)).toBe(false);
     const outcomes = summarizeActOutcomes([record]);
@@ -43,7 +63,14 @@ describe('Act benchmark outcome classification', () => {
     expect(outcomes.strictPassed).toBe(0);
   });
   it('classifies provider failures separately from measured outcomes', () => {
-    const record = { ...doneRecord, success: false, endStateMatches: false, outcomeDone: false, actOutcome: null, failureCodes: ['API'] };
+    const record = {
+      ...doneRecord,
+      success: false,
+      endStateMatches: false,
+      outcomeDone: false,
+      actOutcome: null,
+      failureCodes: ['API'],
+    };
     expect(invalidAttemptReason(record)).toBe('provider_error');
     const outcomes = summarizeActOutcomes([record, doneRecord]);
     expect(outcomes.providerErrors).toBe(1);
@@ -79,8 +106,22 @@ describe('Act benchmark outcome classification', () => {
       actOutcome: null,
     };
     expect(actOutcomeClass(completionWithMissingEvidence)).toBe('missing');
-    expect(actOutcomeClass({ ...completionWithMissingEvidence, outcomeEvidence: 'reported', actOutcome: { status: 'done', reason: null } })).toBe('done');
+    expect(
+      actOutcomeClass({
+        ...completionWithMissingEvidence,
+        outcomeEvidence: 'reported',
+        actOutcome: { status: 'done', reason: null },
+      })
+    ).toBe('done');
     // The first-action objective is explicit even without a Mind2Web task id.
-    expect(actOutcomeClass({ ...doneRecord, taskId: 'plain-task', evaluationObjective: 'first_action', outcomeDone: true, actOutcome: null })).toBe('done');
+    expect(
+      actOutcomeClass({
+        ...doneRecord,
+        taskId: 'plain-task',
+        evaluationObjective: 'first_action',
+        outcomeDone: true,
+        actOutcome: null,
+      })
+    ).toBe('done');
   });
 });

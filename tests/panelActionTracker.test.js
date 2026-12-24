@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PANEL_ACTION_HISTORY_LIMIT, PanelActionTracker } from '../src/chat/PanelActionTracker.js';
+import {
+  DEFAULT_PANEL_ACTION_HISTORY_LIMIT,
+  PanelActionTracker,
+} from '../src/chat/PanelActionTracker.js';
 describe('PanelActionTracker', () => {
   it('ignores a redelivered older action after newer ones', () => {
     const tracker = new PanelActionTracker();

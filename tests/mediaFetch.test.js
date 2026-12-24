@@ -28,7 +28,10 @@ describe('mediaFetch', () => {
       },
       releaseLock() {},
     };
-    const response = { headers: { get: () => 'application/octet-stream' }, body: { getReader: () => reader } };
+    const response = {
+      headers: { get: () => 'application/octet-stream' },
+      body: { getReader: () => reader },
+    };
     await expect(readMediaBlob(response)).rejects.toThrow('too large');
     expect(cancelled).toBe(true);
   });

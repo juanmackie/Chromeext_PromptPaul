@@ -12,7 +12,9 @@ import { estimateTextTokens } from '../src/utils/contextBudget.js';
 import { composeUserPrompt } from '../src/prompts.js';
 describe('context sanitization', () => {
   it('keeps only HTTP(S) URLs and strips query and fragment', () => {
-    expect(sanitizeContextUrl('https://example.com/a/b?token=secret#part')).toBe('https://example.com/a/b');
+    expect(sanitizeContextUrl('https://example.com/a/b?token=secret#part')).toBe(
+      'https://example.com/a/b'
+    );
     expect(sanitizeContextUrl('http://example.com/x?q=1')).toBe('http://example.com/x');
     expect(sanitizeContextUrl('javascript:alert(1)')).toBe('');
     expect(sanitizeContextUrl('chrome-extension://abc/page.html')).toBe('');
@@ -38,8 +40,16 @@ describe('context sanitization', () => {
 });
 describe('context source identity', () => {
   it('is stable for the same page across active and pinned copies', () => {
-    const active = { type: 'page_content', text: 'first copy', metadata: { url: 'https://example.com/article?utm=1' } };
-    const pinned = { type: 'page_content', text: 'second copy with different text', metadata: { url: 'https://example.com/article' } };
+    const active = {
+      type: 'page_content',
+      text: 'first copy',
+      metadata: { url: 'https://example.com/article?utm=1' },
+    };
+    const pinned = {
+      type: 'page_content',
+      text: 'second copy with different text',
+      metadata: { url: 'https://example.com/article' },
+    };
     expect(contextSourceKey(active)).toBe(contextSourceKey(pinned));
   });
   it('distinguishes different pages, documents, and selections', () => {
@@ -106,13 +116,28 @@ describe('allocateContextMaterial', () => {
     expect(result.status).toContain('huge.txt');
   });
   it('handles empty and malformed input', () => {
-    expect(allocateContextMaterial({})).toEqual({ entries: [], status: '', omittedCount: 0, truncatedCount: 0, totalTokens: 0 });
+    expect(allocateContextMaterial({})).toEqual({
+      entries: [],
+      status: '',
+      omittedCount: 0,
+      truncatedCount: 0,
+      totalTokens: 0,
+    });
     expect(allocateContextMaterial({ entries: [null, {}, { text: '   ' }] }).entries).toEqual([]);
   });
 });
 describe('buildEffectivePromptRequest', () => {
-  const page = { type: 'page_content', text: 'Page body', metadata: { title: 'Page', url: 'https://example.com/page?secret=1' } };
-  const pin = { type: 'document', text: 'Pinned document body', metadata: { name: 'notes.txt' }, label: 'notes.txt' };
+  const page = {
+    type: 'page_content',
+    text: 'Page body',
+    metadata: { title: 'Page', url: 'https://example.com/page?secret=1' },
+  };
+  const pin = {
+    type: 'document',
+    text: 'Pinned document body',
+    metadata: { name: 'notes.txt' },
+    label: 'notes.txt',
+  };
   it('leaves plain instructions and single small contexts alone', () => {
     expect(buildEffectivePromptRequest({ promptRequest: 'hello' })).toBe('hello');
     const request = { instruction: 'summarize', context: page };
@@ -120,7 +145,14 @@ describe('buildEffectivePromptRequest', () => {
   });
   it('keeps one fitting source byte-identical, including CRLF and edge whitespace', () => {
     const text = '  first line\r\nsecond line\r\n\r\n\r\n\r\nfifth line  ';
-    const request = { instruction: 'summarize', context: { type: 'page_content', text, metadata: { title: 'Page', url: 'https://example.com/page?secret=1' } } };
+    const request = {
+      instruction: 'summarize',
+      context: {
+        type: 'page_content',
+        text,
+        metadata: { title: 'Page', url: 'https://example.com/page?secret=1' },
+      },
+    };
     const effective = buildEffectivePromptRequest({ promptRequest: request });
     expect(effective.context.text).toBe(text);
     expect(effective.contexts).toBeUndefined();
@@ -144,12 +176,19 @@ describe('buildEffectivePromptRequest', () => {
   });
   it('discloses the prompt character cap even when the token budget fits', () => {
     const text = 'a'.repeat(200_000);
-    const assemble = (value) => buildEffectivePromptRequest({ promptRequest: { instruction: 'summarize', context: { type: 'page_content', text: value } }, modelId: 'claude-4' });
+    const assemble = (value) =>
+      buildEffectivePromptRequest({
+        promptRequest: { instruction: 'summarize', context: { type: 'page_content', text: value } },
+        modelId: 'claude-4',
+      });
     expect(assemble(text).contextStatus).toBeUndefined();
     const effective = assemble(text + 'b'.repeat(50_000));
     expect(effective.contextStatus).toContain('Truncated');
     expect(effective.context.text).toBe(text);
-    expect(effective.contextSources[0]).toMatchObject({ truncated: true, includedTokens: estimateTextTokens(text) });
+    expect(effective.contextSources[0]).toMatchObject({
+      truncated: true,
+      includedTokens: estimateTextTokens(text),
+    });
     expect(composeUserPrompt(effective)).toContain(effective.contextStatus);
   });
   it('bounds a source whose normalized copy fits but raw whitespace does not', () => {
@@ -167,24 +206,39 @@ describe('buildEffectivePromptRequest', () => {
   });
   it('merges an explicit pin beside the base context without duplicating it', () => {
     const request = { instruction: 'compare', context: page };
-    const effective = buildEffectivePromptRequest({ promptRequest: request, pinnedContexts: [pin, { ...page, text: 'same page, second copy' }], totalTokens: 10_000 });
+    const effective = buildEffectivePromptRequest({
+      promptRequest: request,
+      pinnedContexts: [pin, { ...page, text: 'same page, second copy' }],
+      totalTokens: 10_000,
+    });
     expect(effective.contexts).toHaveLength(2);
     expect(effective.contexts[0].type).toBe('page_content');
     expect(effective.contexts[1].type).toBe('document');
     expect(effective.context).toBe(effective.contexts[0]);
-    expect(effective.contextSources.map((source) => source.sourceKind)).toEqual(['page_content', 'pinned']);
+    expect(effective.contextSources.map((source) => source.sourceKind)).toEqual([
+      'page_content',
+      'pinned',
+    ]);
     expect(effective.contextSources[0].url).toBe('https://example.com/page');
     expect(effective.contextSources[0]).not.toHaveProperty('text');
   });
   it('adds a pin to a plain string instruction', () => {
-    const effective = buildEffectivePromptRequest({ promptRequest: 'hello', pinnedContexts: [pin], totalTokens: 10_000 });
+    const effective = buildEffectivePromptRequest({
+      promptRequest: 'hello',
+      pinnedContexts: [pin],
+      totalTokens: 10_000,
+    });
     expect(typeof effective).toBe('object');
     expect(effective.instruction).toBe('hello');
     expect(effective.contexts).toHaveLength(1);
     expect(effective.contexts[0].text).toBe('Pinned document body');
   });
   it('reports truncation and omission in the status and manifest', () => {
-    const effective = buildEffectivePromptRequest({ promptRequest: { instruction: 'read', context: page }, pinnedContexts: [{ ...pin, text: 'LONG '.repeat(500) }], totalTokens: 40 });
+    const effective = buildEffectivePromptRequest({
+      promptRequest: { instruction: 'read', context: page },
+      pinnedContexts: [{ ...pin, text: 'LONG '.repeat(500) }],
+      totalTokens: 40,
+    });
     expect(effective.contextStatus).toMatch(/Truncated|Omitted/);
     expect(effective.contextStatus.length).toBeLessThanOrEqual(MAX_CONTEXT_STATUS_CHARS);
     const sources = effective.contextSources;
@@ -214,7 +268,12 @@ describe('citation manifest', () => {
   });
 });
 describe('saved memory context', () => {
-  const memoryEntry = { type: 'memory', text: 'User-provided saved memory. Prefers concise bullet answers.', metadata: { type: 'memory' }, label: 'Saved memory' };
+  const memoryEntry = {
+    type: 'memory',
+    text: 'User-provided saved memory. Prefers concise bullet answers.',
+    metadata: { type: 'memory' },
+    label: 'Saved memory',
+  };
   it('accepts memory entries with the Saved memory label and priority above media', () => {
     const result = allocateContextMaterial({
       entries: [
@@ -232,11 +291,18 @@ describe('saved memory context', () => {
     expect(selected.includedTokens).toBeGreaterThan(memory.includedTokens);
   });
   it('includes memory in the citation manifest and reports truncation', () => {
-    const effective = buildEffectivePromptRequest({ promptRequest: { instruction: 'summarize', context: memoryEntry }, totalTokens: 10 });
+    const effective = buildEffectivePromptRequest({
+      promptRequest: { instruction: 'summarize', context: memoryEntry },
+      totalTokens: 10,
+    });
     expect(effective.contextStatus).toMatch(/Truncated/);
     expect(effective.context.type).toBe('memory');
     expect(effective.contextSources).toHaveLength(1);
-    expect(effective.contextSources[0]).toMatchObject({ label: 'Saved memory', sourceKind: 'memory', truncated: true });
+    expect(effective.contextSources[0]).toMatchObject({
+      label: 'Saved memory',
+      sourceKind: 'memory',
+      truncated: true,
+    });
     expect(effective.contextSources[0]).not.toHaveProperty('text');
     const composed = composeUserPrompt(effective);
     expect(composed).toContain('User-provided saved memory');

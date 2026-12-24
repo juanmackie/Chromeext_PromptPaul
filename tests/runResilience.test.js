@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { classifyProviderError, compactConversationHistory, detectRepeatedOutput, getProviderTimeoutMs, redactProviderErrorMessage } from '../src/utils/runResilience.js';
+import {
+  classifyProviderError,
+  compactConversationHistory,
+  detectRepeatedOutput,
+  getProviderTimeoutMs,
+  redactProviderErrorMessage,
+} from '../src/utils/runResilience.js';
 import { getRetryDelay } from '../src/utils/retryBackoff.js';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import { createStubSkillManager } from './helpers/runOrchestrator.js';
@@ -40,7 +46,10 @@ describe('run resilience helpers', () => {
     const result = compactConversationHistory(
       [
         { role: 'user', content: 'Original objective' },
-        ...Array.from({ length: 20 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', content: `Older turn ${index} ${'x'.repeat(400)}` })),
+        ...Array.from({ length: 20 }, (_, index) => ({
+          role: index % 2 ? 'assistant' : 'user',
+          content: `Older turn ${index} ${'x'.repeat(400)}`,
+        })),
         { role: 'user', content: 'Latest question' },
       ],
       500
@@ -53,14 +62,22 @@ describe('run resilience helpers', () => {
   it('detects a long exact repetition but ignores varied, low-diversity, and partial repeats', () => {
     const fragment = 'This is a repeated provider fragment that is long enough to detect. ';
     expect(detectRepeatedOutput(fragment.repeat(8))).toMatchObject({ repetitions: 8 });
-    expect(detectRepeatedOutput(`Prefix: ${fragment.repeat(5)} trailing note.`)).toMatchObject({ repetitions: 5 });
+    expect(detectRepeatedOutput(`Prefix: ${fragment.repeat(5)} trailing note.`)).toMatchObject({
+      repetitions: 5,
+    });
     expect(detectRepeatedOutput('repeat '.repeat(40))).toBeNull();
-    const varied = Array.from({ length: 12 }, (_, index) => `Paragraph ${index + 1}: observation ${index * 7919} has value ${index ** 3}.`).join('\n\n');
+    const varied = Array.from(
+      { length: 12 },
+      (_, index) => `Paragraph ${index + 1}: observation ${index * 7919} has value ${index ** 3}.`
+    ).join('\n\n');
     expect(detectRepeatedOutput(varied)).toBeNull();
     expect(detectRepeatedOutput('ab'.repeat(600))).toBeNull();
     // A repeated prefix that does not cover enough of the response.
     const prefix = 'abcdefghijkl'.repeat(5).repeat(6);
-    const tail = Array.from({ length: 10 }, (_, index) => `Distinct closing note ${index}: value ${index * index * 7} and ${index ** 3}.`).join(' ');
+    const tail = Array.from(
+      { length: 10 },
+      (_, index) => `Distinct closing note ${index}: value ${index * index * 7} and ${index ** 3}.`
+    ).join(' ');
     expect(detectRepeatedOutput(prefix + tail)).toBeNull();
   });
   it('counts Unicode code points across cached repeated-prefix matches', () => {
@@ -70,7 +87,9 @@ describe('run resilience helpers', () => {
     expect(detectRepeatedOutput(fragment.repeat(150))).toMatchObject({ repetitions: 150 });
   });
   it('redacts credential-shaped provider details', () => {
-    expect(redactProviderErrorMessage('Invalid api_key=secret-value')).toBe('Invalid api_key=[redacted]');
+    expect(redactProviderErrorMessage('Invalid api_key=secret-value')).toBe(
+      'Invalid api_key=[redacted]'
+    );
   });
   it('caps retry delays deterministically and rejects on abort', async () => {
     const options = { baseMs: 100, maxMs: 500, jitter: 0.2, random: () => 0.5 };
@@ -85,7 +104,12 @@ describe('run resilience helpers', () => {
       await vi.advanceTimersByTimeAsync(20);
       await expect(finished).resolves.toBeUndefined();
       const controller = new AbortController();
-      const aborted = waitForRetry(0, { baseMs: 20, maxMs: 20, jitter: 0, signal: controller.signal });
+      const aborted = waitForRetry(0, {
+        baseMs: 20,
+        maxMs: 20,
+        jitter: 0,
+        signal: controller.signal,
+      });
       controller.abort();
       await expect(aborted).rejects.toMatchObject({ name: 'AbortError' });
     } finally {
@@ -114,13 +138,24 @@ describe('RunOrchestrator approval-wait deadline pause', () => {
   it('extends the run deadline by the time an approval card waits', async () => {
     vi.useFakeTimers();
     try {
-      const orch = new RunOrchestrator(skillManager, { runBudgetMs: 120_000, pageActionExecutor: async () => ({ success: true, snapshot: makePageSnapshot() }) });
+      const orch = new RunOrchestrator(skillManager, {
+        runBudgetMs: 120_000,
+        pageActionExecutor: async () => ({ success: true, snapshot: makePageSnapshot() }),
+      });
       orch._emitEvent = () => {};
-      const runId = await orch.startRun({ pageActions: true, pageActionsStrictMode: true, sourceTabId: 7, tool_choice: 'auto' });
+      const runId = await orch.startRun({
+        pageActions: true,
+        pageActionsStrictMode: true,
+        sourceTabId: 7,
+        tool_choice: 'auto',
+      });
       const run = orch.activeRuns.get(runId);
       expect(run.resilience.approvalWaitStartedAt).toBeUndefined();
       await orch.executeTool(runId, makePageCall('wait-state', 'page_get_state', {}));
-      const pending = orch.executeTool(runId, makePageCall('wait-click', 'page_click', { snapshotId: 'page-snap-1', index: 1 }));
+      const pending = orch.executeTool(
+        runId,
+        makePageCall('wait-click', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
+      );
       await vi.advanceTimersByTimeAsync(0);
       expect(run.resilience.approvalWaitStartedAt).toBeTypeOf('number');
       const deadlineBefore = run.resilience.deadlineAt;
@@ -143,7 +178,9 @@ describe('RunOrchestrator approval-wait deadline pause', () => {
     try {
       vi.setSystemTime(1_000_000);
       const orch = new RunOrchestrator(skillManager);
-      const run = { resilience: { deadlineAt: 500_000, approvalWaitStartedAt: 1_000_000 - 720_000 } };
+      const run = {
+        resilience: { deadlineAt: 500_000, approvalWaitStartedAt: 1_000_000 - 720_000 },
+      };
       orch._extendDeadlineForApprovalWait(run);
       expect(run.resilience.deadlineAt).toBe(500_000 + 10 * 60 * 1_000);
       expect(run.resilience.approvalWaitExtensions).toBe(1);
@@ -157,12 +194,24 @@ describe('RunOrchestrator approval-wait deadline pause', () => {
   it('extends the deadline without treating an approval timeout as a user denial', async () => {
     vi.useFakeTimers();
     try {
-      const orch = new RunOrchestrator(skillManager, { runBudgetMs: 300_000, pageActionExecutor: async () => ({ success: true, snapshot: makePageSnapshot() }) });
+      const orch = new RunOrchestrator(skillManager, {
+        runBudgetMs: 300_000,
+        pageActionExecutor: async () => ({ success: true, snapshot: makePageSnapshot() }),
+      });
       orch._emitEvent = () => {};
-      const runId = await orch.startRun({ pageActions: true, pageActionsStrictMode: true, sourceTabId: 7, tool_choice: 'auto', pageActionConfirmationTimeoutMs: 60_000 });
+      const runId = await orch.startRun({
+        pageActions: true,
+        pageActionsStrictMode: true,
+        sourceTabId: 7,
+        tool_choice: 'auto',
+        pageActionConfirmationTimeoutMs: 60_000,
+      });
       const run = orch.activeRuns.get(runId);
       await orch.executeTool(runId, makePageCall('timeout-state', 'page_get_state', {}));
-      const pending = orch.executeTool(runId, makePageCall('timeout-click', 'page_click', { snapshotId: 'page-snap-1', index: 1 }));
+      const pending = orch.executeTool(
+        runId,
+        makePageCall('timeout-click', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
+      );
       await vi.advanceTimersByTimeAsync(0);
       const deadlineBefore = run.resilience.deadlineAt;
       await vi.advanceTimersByTimeAsync(60_001);
@@ -195,8 +244,7 @@ describe('RunOrchestrator long-run controls', () => {
     const orch = new RunOrchestrator(skillManager, { maxIterations: 1 });
     const run = await orch.startRun({ provider: 'api', messages: [] });
     const state = orch.getRun(run);
-    expect(orch._claimProviderCall(state)).toBe(true);
-    expect(orch._claimProviderCall(state)).toBe(true);
+    for (const expected1 of [true, true]) expect(orch._claimProviderCall(state)).toBe(expected1);
     expect(state.resilience.wrapUp).toBe(true);
     expect(orch._getEffectiveToolChoice(state)).toBe('none');
     expect(orch._claimProviderCall(state)).toBe(false);
@@ -246,7 +294,12 @@ describe('RunOrchestrator long-run controls', () => {
   });
   it('forwards provider-reported usage on an ordinary completion', async () => {
     const originalFetch = global.fetch;
-    global.fetch = async () => streamResponseWithUsage('Plain answer.', { prompt_tokens: 10, completion_tokens: 2, cost: 0.001 });
+    global.fetch = async () =>
+      streamResponseWithUsage('Plain answer.', {
+        prompt_tokens: 10,
+        completion_tokens: 2,
+        cost: 0.001,
+      });
     const events = [];
     const orch = new RunOrchestrator(skillManager);
     orch._emitEvent = (_runId, event) => events.push(event);

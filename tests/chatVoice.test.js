@@ -40,7 +40,10 @@ describe('listenOnce', () => {
     const staleResult = recognition.onresult;
     const staleError = recognition.onerror;
     const staleEnd = recognition.onend;
-    recognition.onresult({ resultIndex: 0, results: [{ 0: { transcript: '  Hello world  ' }, isFinal: true }] });
+    recognition.onresult({
+      resultIndex: 0,
+      results: [{ 0: { transcript: '  Hello world  ' }, isFinal: true }],
+    });
     expect(onTranscript).toHaveBeenCalledWith('Hello world', true);
     expect(onFinal).toHaveBeenCalledWith('Hello world');
     expect(onEnd).toHaveBeenCalledTimes(1);
@@ -60,10 +63,16 @@ describe('listenOnce', () => {
     listenOnce({ onFinal, onTranscript, interimResults: true });
     const recognition = instances[0];
     expect(recognition.interimResults).toBe(true);
-    recognition.onresult({ resultIndex: 0, results: [{ 0: { transcript: 'Hel' }, isFinal: false }] });
+    recognition.onresult({
+      resultIndex: 0,
+      results: [{ 0: { transcript: 'Hel' }, isFinal: false }],
+    });
     expect(onTranscript).toHaveBeenCalledWith('Hel', false);
     expect(onFinal).not.toHaveBeenCalled();
-    recognition.onresult({ resultIndex: 0, results: [{ 0: { transcript: 'Hello' }, isFinal: true }] });
+    recognition.onresult({
+      resultIndex: 0,
+      results: [{ 0: { transcript: 'Hello' }, isFinal: true }],
+    });
     expect(onFinal).toHaveBeenCalledWith('Hello');
   });
   it('surfaces recognition errors once and ends', () => {
@@ -111,7 +120,10 @@ describe('listenOnce', () => {
     expect(firstRecognition.stop).toHaveBeenCalled();
     staleFirstResult({ resultIndex: 0, results: [{ 0: { transcript: 'stale' }, isFinal: true }] });
     expect(firstFinal).not.toHaveBeenCalled();
-    instances[1].onresult({ resultIndex: 0, results: [{ 0: { transcript: 'fresh' }, isFinal: true }] });
+    instances[1].onresult({
+      resultIndex: 0,
+      results: [{ 0: { transcript: 'fresh' }, isFinal: true }],
+    });
     expect(secondFinal).toHaveBeenCalledWith('fresh');
   });
   it('refuses to listen when voice input is disabled or microphone permission is denied', async () => {

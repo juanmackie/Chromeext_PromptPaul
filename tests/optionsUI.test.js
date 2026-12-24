@@ -40,7 +40,11 @@ describe('credential masking', () => {
   it('masks a stored key and requires a typed one only when unconfigured', () => {
     const masked = makeInput('secret-value');
     applyCredentialMask(masked, true);
-    expect(masked).toMatchObject({ value: '', required: false, placeholder: MASKED_KEY_PLACEHOLDER });
+    expect(masked).toMatchObject({
+      value: '',
+      required: false,
+      placeholder: MASKED_KEY_PLACEHOLDER,
+    });
     expect(masked.dataset.configured).toBe('true');
     const unconfigured = makeInput('anything');
     unconfigured.dataset.configured = 'true';
@@ -80,7 +84,10 @@ describe('dirty tracking and unsaved-changes guard', () => {
   it('requests a beforeunload prompt only for dirty state and sticky user activation', () => {
     function runBeforeUnload({ dirty = true, activation = { hasBeenActive: true } } = {}) {
       const listeners = new Map();
-      vi.stubGlobal('window', { addEventListener: vi.fn((type, listener) => listeners.set(type, listener)), removeEventListener: vi.fn() });
+      vi.stubGlobal('window', {
+        addEventListener: vi.fn((type, listener) => listeners.set(type, listener)),
+        removeEventListener: vi.fn(),
+      });
       vi.stubGlobal('document', {});
       vi.stubGlobal('navigator', activation ? { userActivation: activation } : {});
       const field = makeInput('initial');
@@ -109,7 +116,15 @@ describe('save feedback', () => {
     const markClean = vi.fn();
     const onSuccess = vi.fn();
     const write = vi.fn().mockResolvedValue();
-    await runErrorAwareSave({ button, write, successMessage: 'Saved.', errorLabel: 'Failed', notify, onSuccess, markClean })();
+    await runErrorAwareSave({
+      button,
+      write,
+      successMessage: 'Saved.',
+      errorLabel: 'Failed',
+      notify,
+      onSuccess,
+      markClean,
+    })();
     expect(write).toHaveBeenCalledTimes(1);
     expect(onSuccess).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith('Saved.', false, true);
@@ -120,7 +135,14 @@ describe('save feedback', () => {
     const button = makeButton();
     const notify = vi.fn();
     const markClean = vi.fn();
-    await runErrorAwareSave({ button, write: vi.fn().mockRejectedValue(new Error('boom')), successMessage: 'Saved.', errorLabel: 'Failed', notify, markClean })();
+    await runErrorAwareSave({
+      button,
+      write: vi.fn().mockRejectedValue(new Error('boom')),
+      successMessage: 'Saved.',
+      errorLabel: 'Failed',
+      notify,
+      markClean,
+    })();
     expect(notify).toHaveBeenCalledWith('Failed: boom', true, true);
     expect(button.classList.add).toHaveBeenCalledWith('is-error');
     expect(markClean).not.toHaveBeenCalled();
@@ -132,9 +154,12 @@ describe('connection status rendering', () => {
   it('renders connected and configured states without over-claiming', () => {
     const text = makeTextEl();
     const icon = makeIconEl();
-    renderSetupStatus(text, icon, { connected: true, model: 'gpt-4', endpointHost: 'api.example.com' });
-    expect(text.textContent).toContain('Connected');
-    expect(text.textContent).toContain('gpt-4');
+    renderSetupStatus(text, icon, {
+      connected: true,
+      model: 'gpt-4',
+      endpointHost: 'api.example.com',
+    });
+    for (const expected of ['Connected', 'gpt-4']) expect(text.textContent).toContain(expected);
     expect(icon.classList.toggle).toHaveBeenCalledWith('is-connected', true);
     const configuredText = makeTextEl();
     const configuredIcon = makeIconEl();
@@ -150,12 +175,27 @@ describe('connection status rendering', () => {
     const text = makeTextEl();
     const action = { textContent: '', classList: { add: vi.fn(), remove: vi.fn() }, onclick: null };
     const onRetry = vi.fn();
-    renderSetupStatus(text, makeIconEl(), { configured: true, error: 'gateway offline', provider: 'hermes', onRetry, retryLabel: 'Retry' }, action);
+    renderSetupStatus(
+      text,
+      makeIconEl(),
+      {
+        configured: true,
+        error: 'gateway offline',
+        provider: 'hermes',
+        onRetry,
+        retryLabel: 'Retry',
+      },
+      action
+    );
     expect(text.textContent).toContain('failed');
     expect(action.classList.remove).toHaveBeenCalledWith('d-none');
     action.onclick();
     expect(onRetry).toHaveBeenCalled();
-    const hiddenAction = { textContent: '', classList: { add: vi.fn(), remove: vi.fn() }, onclick: null };
+    const hiddenAction = {
+      textContent: '',
+      classList: { add: vi.fn(), remove: vi.fn() },
+      onclick: null,
+    };
     renderSetupStatus(makeTextEl(), null, { connected: true, provider: 'api' }, hiddenAction);
     expect(hiddenAction.classList.add).toHaveBeenCalledWith('d-none');
   });
@@ -193,7 +233,10 @@ function makeFakeElement({ id, attributes = {}, children = [] }) {
     },
     contains: (target) => {
       if (target === element) return true;
-      return children.some((child) => child === target || (typeof child.contains === 'function' && child.contains(target)));
+      return children.some(
+        (child) =>
+          child === target || (typeof child.contains === 'function' && child.contains(target))
+      );
     },
     scrollIntoView: (options) => {
       element.scrollCalls.push(options);
@@ -210,18 +253,38 @@ function makeTabsFixture(hash = '') {
     privacyStatus: makeFakeElement({ id: 'privacySaveStatus' }),
   };
   const tabs = [
-    makeFakeElement({ id: 'tab-connection', attributes: { 'aria-controls': 'panel-connection', 'aria-selected': 'true', tabindex: '0' } }),
-    makeFakeElement({ id: 'tab-act', attributes: { 'aria-controls': 'panel-act', 'aria-selected': 'false', tabindex: '-1' } }),
-    makeFakeElement({ id: 'tab-prompts', attributes: { 'aria-controls': 'panel-prompts', 'aria-selected': 'false', tabindex: '-1' } }),
-    makeFakeElement({ id: 'tab-data', attributes: { 'aria-controls': 'panel-data', 'aria-selected': 'false', tabindex: '-1' } }),
+    makeFakeElement({
+      id: 'tab-connection',
+      attributes: { 'aria-controls': 'panel-connection', 'aria-selected': 'true', tabindex: '0' },
+    }),
+    makeFakeElement({
+      id: 'tab-act',
+      attributes: { 'aria-controls': 'panel-act', 'aria-selected': 'false', tabindex: '-1' },
+    }),
+    makeFakeElement({
+      id: 'tab-prompts',
+      attributes: { 'aria-controls': 'panel-prompts', 'aria-selected': 'false', tabindex: '-1' },
+    }),
+    makeFakeElement({
+      id: 'tab-data',
+      attributes: { 'aria-controls': 'panel-data', 'aria-selected': 'false', tabindex: '-1' },
+    }),
   ];
   const panels = [
-    makeFakeElement({ id: 'panel-connection', children: [sections.connectionSection, sections.endpoint] }),
+    makeFakeElement({
+      id: 'panel-connection',
+      children: [sections.connectionSection, sections.endpoint],
+    }),
     makeFakeElement({ id: 'panel-act', children: [] }),
-    makeFakeElement({ id: 'panel-prompts', children: [sections.skillsCollapse, sections.toolsTable] }),
+    makeFakeElement({
+      id: 'panel-prompts',
+      children: [sections.skillsCollapse, sections.toolsTable],
+    }),
     makeFakeElement({ id: 'panel-data', children: [sections.privacyStatus] }),
   ];
-  const byId = new Map([...tabs, ...panels, ...Object.values(sections)].map((element) => [element.id, element]));
+  const byId = new Map(
+    [...tabs, ...panels, ...Object.values(sections)].map((element) => [element.id, element])
+  );
   const fakeDocument = {
     querySelectorAll: (selector) => {
       if (selector === '[role="tab"]') return tabs;
@@ -298,11 +361,15 @@ describe('options tabs', () => {
     const controller = initOptionsTabs(fixture);
     expect(controller.getActiveTab()).toBe(fixture.tabs[0]);
     expect(fixture.panels.map((panel) => panel.hidden)).toEqual([false, true, true, true]);
-    expect(fixture.sections.connectionSection.scrollCalls).toEqual([{ behavior: 'auto', block: 'start' }]);
+    expect(fixture.sections.connectionSection.scrollCalls).toEqual([
+      { behavior: 'auto', block: 'start' },
+    ]);
     fixture.window.setHash('#skillsCollapse');
     expect(controller.getActiveTab()).toBe(fixture.tabs[2]);
     expect(fixture.panels.map((panel) => panel.hidden)).toEqual([true, true, false, true]);
-    expect(fixture.sections.skillsCollapse.scrollCalls).toEqual([{ behavior: 'smooth', block: 'start' }]);
+    expect(fixture.sections.skillsCollapse.scrollCalls).toEqual([
+      { behavior: 'smooth', block: 'start' },
+    ]);
     fixture.window.setHash('#privacySaveStatus');
     expect(controller.getActiveTab()).toBe(fixture.tabs[3]);
     expect(fixture.sections.privacyStatus.scrollCalls).toHaveLength(1);
@@ -316,7 +383,10 @@ describe('options tabs', () => {
   });
   it('resolves tab ids, panel ids and unknown hashes', () => {
     const fixture = makeTabsFixture();
-    const lookup = (id) => [...fixture.tabs, ...fixture.panels, ...Object.values(fixture.sections)].find((element) => element.id === id) || null;
+    const lookup = (id) =>
+      [...fixture.tabs, ...fixture.panels, ...Object.values(fixture.sections)].find(
+        (element) => element.id === id
+      ) || null;
     const options = { tabs: fixture.tabs, panels: fixture.panels, getElementById: lookup };
     expect(resolveTabForHash('', options)).toBeNull();
     expect(resolveTabForHash('#tab-data', options)).toBe(fixture.tabs[3]);

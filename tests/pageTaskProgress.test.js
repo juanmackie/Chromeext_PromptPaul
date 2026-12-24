@@ -80,8 +80,19 @@ describe('page_task_progress derivation', () => {
     const event = progressOf(events);
     expect(event.hasPlanner).toBe(true);
     expect(event.currentStep).toBe('Review summary');
-    expect(event.steps.map((s) => s.status)).toEqual(['completed', 'completed', 'current', 'pending', 'blocked']);
-    expect(event.outcome).toMatchObject({ completedSteps: 2, blockedSteps: 1, remainingSteps: 2, taskComplete: false });
+    expect(event.steps.map((s) => s.status)).toEqual([
+      'completed',
+      'completed',
+      'current',
+      'pending',
+      'blocked',
+    ]);
+    expect(event.outcome).toMatchObject({
+      completedSteps: 2,
+      blockedSteps: 1,
+      remainingSteps: 2,
+      taskComplete: false,
+    });
     // An unfinished planner is never reported as a finished task.
     expect(event.taskComplete).toBe(false);
     // A resolved planner stays distinct from any single verified receipt.
@@ -162,15 +173,24 @@ describe('page_task_progress journal safety', () => {
       type: 'page_task_progress',
       status: 'running',
       hasPlanner: true,
-      steps: Array.from({ length: 20 }, (_, i) => ({ index: i, label: `Step ${i}`, status: 'completed' })),
+      steps: Array.from({ length: 20 }, (_, i) => ({
+        index: i,
+        label: `Step ${i}`,
+        status: 'completed',
+      })),
     });
     expect(safe.steps.length).toBe(12);
     // Another event type never inherits an opportunistic outcome block.
-    expect(orch._journalEvent({ type: 'tool_execution', outcome: { bad: true, data: 'secret' } }).outcome).toBeUndefined();
+    expect(
+      orch._journalEvent({ type: 'tool_execution', outcome: { bad: true, data: 'secret' } }).outcome
+    ).toBeUndefined();
   });
   it('stores a bounded tab title and origin without retaining the page URL', () => {
     const run = { pageActions: {} };
-    capturePageTaskTarget(run, { title: ` ${'x'.repeat(ACT_PROGRESS_CAPS.maxTargetLabelChars + 20)} `, url: 'https://shop.example.com/checkout?token=private#payment' });
+    capturePageTaskTarget(run, {
+      title: ` ${'x'.repeat(ACT_PROGRESS_CAPS.maxTargetLabelChars + 20)} `,
+      url: 'https://shop.example.com/checkout?token=private#payment',
+    });
     expect(run.pageActions.currentTabTitle).toHaveLength(ACT_PROGRESS_CAPS.maxTargetLabelChars);
     expect(run.pageActions.currentTabOrigin).toBe('https://shop.example.com');
     expect(JSON.stringify(run)).not.toContain('private');
@@ -188,17 +208,35 @@ describe('Act planning and consent are independent', () => {
     const run = {
       config: { userInstruction: instruction },
       pageActions: { enabled: true },
-      conversationHistory: [{ role: 'user', content: composeUserPrompt({ instruction, context: { type: 'page_content', text: 'Page body' } }) }],
+      conversationHistory: [
+        {
+          role: 'user',
+          content: composeUserPrompt({
+            instruction,
+            context: { type: 'page_content', text: 'Page body' },
+          }),
+        },
+      ],
     };
     orch._initializeActPlanner(run);
     // Planner text is whitespace-collapsed, but the tail after the boundary survives.
-    expect(run.pageActions.planner.originalInstruction).toBe('Compare the two offers --- Section B --- Keep this tail');
+    expect(run.pageActions.planner.originalInstruction).toBe(
+      'Compare the two offers --- Section B --- Keep this tail'
+    );
   });
   it('excludes appended page context from a legacy planner instruction', () => {
     const orch = new RunOrchestrator(createStubSkillManager());
     const run = {
       pageActions: { enabled: true },
-      conversationHistory: [{ role: 'user', content: composeUserPrompt({ instruction: 'Summarize this.', context: { type: 'page_content', text: 'Long page body '.repeat(100) } }) }],
+      conversationHistory: [
+        {
+          role: 'user',
+          content: composeUserPrompt({
+            instruction: 'Summarize this.',
+            context: { type: 'page_content', text: 'Long page body '.repeat(100) },
+          }),
+        },
+      ],
     };
     orch._initializeActPlanner(run);
     expect(run.pageActions.planner.originalInstruction).toBe('Summarize this.');
@@ -208,7 +246,12 @@ describe('Act planning and consent are independent', () => {
     orch._emitEvent = vi.fn();
     const run = {
       pageActions: { enabled: true, sessionApproval: false },
-      conversationHistory: [{ role: 'user', content: 'Open the menu, then review the entries and select the requested entry.' }],
+      conversationHistory: [
+        {
+          role: 'user',
+          content: 'Open the menu, then review the entries and select the requested entry.',
+        },
+      ],
     };
     orch._initializeActPlanner(run);
     expect(run.pageActions.planner.subGoals).toEqual([]);

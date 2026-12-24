@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
-import { createStubSkillManager, makeToolCall as makeCall } from './helpers/runOrchestrator.js';
+import {
+  createStubSkillManager,
+  makeToolCall as makeCall,
+  pageActionReceipt,
+  pageElement,
+} from './helpers/runOrchestrator.js';
 const skills = createStubSkillManager();
 function makeSnapshot(overrides = {}) {
   return {
@@ -38,23 +43,47 @@ async function startWithState(respond) {
   await orch.executeTool(runId, makeCall('state', 'page_get_state', {}));
   return { orch, runId, run, calls };
 }
-const mutate = (orch, runId, id, text) => orch.executeTool(runId, makeCall(id, 'page_input', { snapshotId: 'page-snap-1', index: 0, text }));
+const mutate = (orch, runId, id, text) =>
+  orch.executeTool(
+    runId,
+    makeCall(id, 'page_input', { snapshotId: 'page-snap-1', index: 0, text })
+  );
 describe('Act loop guard progress detection', () => {
   it('resets the no-progress streak on focus, scroll, and indexed scope changes', async () => {
     const base = makeSnapshot();
-    const focusSnapshot = makeSnapshot({ focusedElement: { index: 0, elementKey: 'focus-search', tag: 'input', role: 'textbox', label: 'Search' } });
-    const scrollSnapshot = makeSnapshot({ focusedElement: focusSnapshot.focusedElement, scroll: { x: 0, y: 240 } });
+    const focusSnapshot = makeSnapshot({
+      focusedElement: {
+        index: 0,
+        elementKey: 'focus-search',
+        tag: 'input',
+        role: 'textbox',
+        label: 'Search',
+      },
+    });
+    const scrollSnapshot = makeSnapshot({
+      focusedElement: focusSnapshot.focusedElement,
+      scroll: { x: 0, y: 240 },
+    });
     const scopeSnapshot = makeSnapshot({
       focusedElement: focusSnapshot.focusedElement,
       scroll: { x: 0, y: 240 },
       elements: [
         { index: 0, tag: 'input', label: 'Search', type: 'text', sensitive: false },
-        { index: 1, tag: 'button', label: 'Close details', text: 'Close details', sensitive: false },
+        pageElement(1, 'button', 'Close details', { text: 'Close details' }),
       ],
     });
-    const snapshots = { 'noop-1': base, 'noop-2': base, focus: focusSnapshot, scroll: scrollSnapshot, scope: scopeSnapshot, after: scopeSnapshot };
+    const snapshots = {
+      'noop-1': base,
+      'noop-2': base,
+      focus: focusSnapshot,
+      scroll: scrollSnapshot,
+      scope: scopeSnapshot,
+      after: scopeSnapshot,
+    };
     const { orch, runId, run } = await startWithState(({ actionName, args }) =>
-      actionName === 'page_get_state' ? { success: true, snapshot: base } : { success: true, snapshot: snapshots[args.text] || base }
+      actionName === 'page_get_state'
+        ? { success: true, snapshot: base }
+        : { success: true, snapshot: snapshots[args.text] || base }
     );
     await mutate(orch, runId, 'noop-1', 'noop-1');
     expect(run.pageActions.noProgressMutationCount).toBe(1);
@@ -77,13 +106,16 @@ describe('Act loop guard progress detection', () => {
   });
   it('includes the current snapshot in a no-progress guard and clears the streak on inspection', async () => {
     const base = makeSnapshot();
-    const { orch, runId, run, calls } = await startWithState(() => ({ success: true, snapshot: base }));
+    const { orch, runId, run, calls } = await startWithState(() => ({
+      success: true,
+      snapshot: base,
+    }));
     run.pageActions.noProgressMutationCount = 3;
     const guard = await mutate(orch, runId, 'blocked', 'alpha');
     expect(guard.result).toMatchObject({
       error: 'PAGE_ACTION_NO_PROGRESS',
       snapshot: { snapshotId: 'page-snap-1', url: 'https://example.test/page' },
-      actionReceipt: { disposition: 'not_delivered', evidence: { kind: 'no_progress_blocked' } },
+      actionReceipt: pageActionReceipt('not_delivered', { kind: 'no_progress_blocked' }),
     });
     expect(calls.filter((call) => call.actionName === 'page_input')).toHaveLength(0);
     // The fresh inspection has the same fingerprint, yet it must clear the
@@ -97,8 +129,12 @@ describe('Act loop guard progress detection', () => {
   });
   it('keeps repeated no-op mutations guarded with a snapshot and recovers after inspection', async () => {
     const base = makeSnapshot();
-    const { orch, runId, run, calls } = await startWithState(() => ({ success: true, snapshot: base }));
-    const click = (id) => orch.executeTool(runId, makeCall(id, 'page_click', { snapshotId: 'page-snap-1', index: 1 }));
+    const { orch, runId, run, calls } = await startWithState(() => ({
+      success: true,
+      snapshot: base,
+    }));
+    const click = (id) =>
+      orch.executeTool(runId, makeCall(id, 'page_click', { snapshotId: 'page-snap-1', index: 1 }));
     await click('repeat-1');
     await click('repeat-2');
     expect(run.pageActions.repeatedActionCount).toBe(2);
@@ -106,7 +142,7 @@ describe('Act loop guard progress detection', () => {
     expect(loop.result).toMatchObject({
       error: 'PAGE_ACTION_LOOP_DETECTED',
       snapshot: { snapshotId: 'page-snap-1', url: 'https://example.test/page' },
-      actionReceipt: { disposition: 'not_delivered', evidence: { kind: 'loop_blocked' } },
+      actionReceipt: pageActionReceipt('not_delivered', { kind: 'loop_blocked' }),
     });
     expect(calls.filter((call) => call.actionName === 'page_click')).toHaveLength(2);
     const fresh = await orch.executeTool(runId, makeCall('fresh', 'page_get_state', {}));
@@ -119,7 +155,10 @@ describe('Act loop guard progress detection', () => {
   });
   it('does not force a redundant inspection after an unverified mutation returns an inline snapshot', async () => {
     const base = makeSnapshot();
-    const { orch, runId, run, calls } = await startWithState(() => ({ success: true, snapshot: base }));
+    const { orch, runId, run, calls } = await startWithState(() => ({
+      success: true,
+      snapshot: base,
+    }));
     const first = await mutate(orch, runId, 'inline-1', 'alpha');
     expect(first.result.error).toBeUndefined();
     expect(first.result.actionReceipt.disposition).toBe('delivered_unverified');

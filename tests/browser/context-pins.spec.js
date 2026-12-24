@@ -1,5 +1,10 @@
 const { expect, test } = require('@playwright/test');
-const { fixtureUrl, setupSharedBrowserSuite, seedBrowserProfile, startScriptedProvider } = require('./browserTestSupport.js');
+const {
+  fixtureUrl,
+  setupSharedBrowserSuite,
+  seedBrowserProfile,
+  startScriptedProvider,
+} = require('./browserTestSupport.js');
 let providerServer;
 const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-context-pins-', {
   beforeEach: async () => {
@@ -12,7 +17,11 @@ test.afterEach(async () => {
   providerServer = null;
 });
 const startProviderServer = () => startScriptedProvider();
-const seedProfile = (endpoint) => seedBrowserProfile(shared.harness, endpoint, { profileId: 'context-pins-fixture', name: 'Context pins fixture' });
+const seedProfile = (endpoint) =>
+  seedBrowserProfile(shared.harness, endpoint, {
+    profileId: 'context-pins-fixture',
+    name: 'Context pins fixture',
+  });
 async function attachPage(chat, target) {
   await target.bringToFront();
   await chat.locator('#add-page-button').click();
@@ -51,7 +60,9 @@ test('a pinned source survives detaching the page and rides along with the next 
   await expect(pinnedStrip).toBeVisible();
   await chat.locator('#user-input').fill('What does the pinned source say about storage?');
   await chat.locator('#send-button').click();
-  await expect(chat.locator('.llm-message').last()).toContainText('Fixture reply.', { timeout: 20000 });
+  await expect(chat.locator('.llm-message').last()).toContainText('Fixture reply.', {
+    timeout: 20000,
+  });
   // The terminal event carries the local timing summary: numbers only.
   const timingLine = chat.locator('.llm-message').last().locator('.run-timing-summary');
   await expect(timingLine).toBeVisible();
@@ -60,8 +71,7 @@ test('a pinned source survives detaching the page and rides along with the next 
   expect(providerServer.state.chatRequests).toHaveLength(1);
   const prompt = lastChatPrompt();
   expect(prompt).toContain('What does the pinned source say about storage?');
-  expect(prompt).toContain('--- Page content ---');
-  expect(prompt).toContain('linchpin');
+  for (const expected1 of ['--- Page content ---', 'linchpin']) expect(prompt).toContain(expected1);
   const citation = chat.locator('.user-message').last().locator('details.user-context-sources');
   await expect(citation).toBeVisible();
   await expect(citation.locator('summary')).toContainText('Context sent: 1 source');

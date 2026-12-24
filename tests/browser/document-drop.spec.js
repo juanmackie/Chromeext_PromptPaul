@@ -1,5 +1,9 @@
 const { expect, test } = require('@playwright/test');
-const { fixtureUrl, setupSharedBrowserSuite, seedBrowserProfile } = require('./browserTestSupport.js');
+const {
+  fixtureUrl,
+  setupSharedBrowserSuite,
+  seedBrowserProfile,
+} = require('./browserTestSupport.js');
 const MAX_DOCUMENT_CHARS = 200_000;
 const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-document-drop-', {});
 function dispatchDocumentDrop(page, files) {
@@ -34,7 +38,8 @@ async function trackNetworkCalls(chat) {
     };
   });
 }
-const seedLocalProfile = (chat, endpointUrl) => seedBrowserProfile(chat, endpointUrl, { profileId: 'doc-drop-e2e', name: 'Doc drop fixture' });
+const seedLocalProfile = (chat, endpointUrl) =>
+  seedBrowserProfile(chat, endpointUrl, { profileId: 'doc-drop-e2e', name: 'Doc drop fixture' });
 async function readLastUserIdentity(chat) {
   return chat.evaluate(() => {
     const messages = document.querySelectorAll('.message.user-message');
@@ -42,8 +47,12 @@ async function readLastUserIdentity(chat) {
     return {
       instruction: request.instruction,
       contextType: request.context ? request.context.type : null,
-      documentName: request.context && request.context.metadata ? request.context.metadata.name : null,
-      hasDocumentText: Boolean(request.context) && typeof request.context.text === 'string' && request.context.text.length > 0,
+      documentName:
+        request.context && request.context.metadata ? request.context.metadata.name : null,
+      hasDocumentText:
+        Boolean(request.context) &&
+        typeof request.context.text === 'string' &&
+        request.context.text.length > 0,
     };
   });
 }
@@ -52,7 +61,9 @@ test('a dropped document attaches locally, is sent as structured context, and ca
   await trackNetworkCalls(chat);
   fixtureServer.resetMockRequests();
   const before = await chat.evaluate(() => window.__ppNetworkCalls.length);
-  await dispatchDocumentDrop(chat, [{ name: 'notes.txt', type: 'text/plain', text: 'line one\nline two\nline three' }]);
+  await dispatchDocumentDrop(chat, [
+    { name: 'notes.txt', type: 'text/plain', text: 'line one\nline two\nline three' },
+  ]);
   const strip = chat.locator('#document-strip');
   await expect(strip).toBeVisible();
   await expect(chat.locator('#document-title')).toHaveText('notes.txt');
@@ -72,15 +83,26 @@ test('a dropped document attaches locally, is sent as structured context, and ca
   // The fixture endpoint only serves GETs, so the run POST fails fast: the
   // deterministic, credential-free "failed submission" case.
   await seedLocalProfile(chat, fixtureUrl(fixtureServer, 'fixture-model'));
-  await dispatchDocumentDrop(chat, [{ name: 'notes.txt', type: 'text/plain', text: 'Diego owns the migration.' }]);
+  await dispatchDocumentDrop(chat, [
+    { name: 'notes.txt', type: 'text/plain', text: 'Diego owns the migration.' },
+  ]);
   await expect(chat.locator('#document-title')).toHaveText('notes.txt');
   await chat.locator('#user-input').fill('Who owns the migration?');
   await chat.locator('#send-button').click();
-  await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'error', { timeout: 45000 });
-  await expect(chat.locator('.message.user-message').last()).toContainText('Who owns the migration?');
+  await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'error', {
+    timeout: 45000,
+  });
+  await expect(chat.locator('.message.user-message').last()).toContainText(
+    'Who owns the migration?'
+  );
   // The bound identity is the structured document context, composed through
   // composeUserPrompt: metadata name plus bounded text.
-  expect(await readLastUserIdentity(chat)).toEqual({ instruction: 'Who owns the migration?', contextType: 'document', documentName: 'notes.txt', hasDocumentText: true });
+  expect(await readLastUserIdentity(chat)).toEqual({
+    instruction: 'Who owns the migration?',
+    contextType: 'document',
+    documentName: 'notes.txt',
+    hasDocumentText: true,
+  });
   // A failed submission retains the attachment for the next send.
   await expect(strip).toBeVisible();
   await expect(chat.locator('#document-title')).toHaveText('notes.txt');
@@ -103,16 +125,26 @@ test('a second document needs an explicit choice, and invalid or oversized files
   // Unsupported binary with an empty MIME type (a typical Windows drop).
   await chat.locator('#document-remove-button').click();
   await dispatchDocumentDrop(chat, [{ name: 'app.exe', type: '', text: 'MZ' }]);
-  await expect(chat.locator('.message.system-message').filter({ hasText: 'Unsupported file type' })).toBeVisible();
+  await expect(
+    chat.locator('.message.system-message').filter({ hasText: 'Unsupported file type' })
+  ).toBeVisible();
   await expect(chat.locator('#document-strip')).toBeHidden();
   // Beyond the 20 MB ceiling.
-  await dispatchDocumentDrop(chat, [{ name: 'big.csv', type: 'text/csv', bytes: 21 * 1024 * 1024 }]);
-  await expect(chat.locator('.message.system-message').filter({ hasText: 'max 20 MB' })).toBeVisible();
+  await dispatchDocumentDrop(chat, [
+    { name: 'big.csv', type: 'text/csv', bytes: 21 * 1024 * 1024 },
+  ]);
+  await expect(
+    chat.locator('.message.system-message').filter({ hasText: 'max 20 MB' })
+  ).toBeVisible();
   await expect(chat.locator('#document-strip')).toBeHidden();
   // Beyond the text budget but inside the size ceiling: attach truncated, and
   // say so instead of silently cutting the document.
-  await dispatchDocumentDrop(chat, [{ name: 'big.md', type: 'text/markdown', text: 'x'.repeat(MAX_DOCUMENT_CHARS + 500) }]);
+  await dispatchDocumentDrop(chat, [
+    { name: 'big.md', type: 'text/markdown', text: 'x'.repeat(MAX_DOCUMENT_CHARS + 500) },
+  ]);
   await expect(chat.locator('#document-strip')).toBeVisible();
   await expect(chat.locator('#document-title')).toHaveText('big.md');
-  await expect(chat.locator('#document-details')).toContainText('truncated to fit the context budget');
+  await expect(chat.locator('#document-details')).toContainText(
+    'truncated to fit the context budget'
+  );
 });

@@ -16,7 +16,10 @@ describe('isWebSearchEnabled', () => {
   it('requires both the stored preference and a configured background key', async () => {
     let requestedKeys;
     global.chrome = {
-      runtime: { lastError: null, sendMessage: (_request, callback) => callback({ configured: true }) },
+      runtime: {
+        lastError: null,
+        sendMessage: (_request, callback) => callback({ configured: true }),
+      },
       storage: {
         local: {
           get: (keys, cb) => {
@@ -38,7 +41,13 @@ describe('isWebSearchEnabled', () => {
 });
 describe('source rendering', () => {
   it('escapes source-title Markdown injection', () => {
-    const block = formatSourcesBlock([{ id: 'src-1', title: 'Trusted](https://evil.example) - [Injected', url: 'https://trusted.example' }]);
+    const block = formatSourcesBlock([
+      {
+        id: 'src-1',
+        title: 'Trusted](https://evil.example) - [Injected',
+        url: 'https://trusted.example',
+      },
+    ]);
     expect(block).toContain('**Sources:**');
     expect(block).not.toContain('evil.example');
     expect(block).toContain('trusted.example');
@@ -89,16 +98,29 @@ describe('source rendering', () => {
 });
 describe('final answer notices', () => {
   it('reports confirmed token exhaustion only with completion metadata', () => {
-    expect(buildFinalResponseBody('Final answer', '', [], { hasReasoning: true })).toBe('Final answer');
-    expect(buildFinalResponseBody('', '', [], { hasReasoning: true, exhausted: true, reason: 'length' })).toBe('⚠️ No final answer. The model used its token budget thinking.');
-    expect(buildFinalResponseBody('', '', [], { hasReasoning: true, exhausted: false, reason: 'stop' })).toBe(
+    expect(buildFinalResponseBody('Final answer', '', [], { hasReasoning: true })).toBe(
+      'Final answer'
+    );
+    expect(
+      buildFinalResponseBody('', '', [], { hasReasoning: true, exhausted: true, reason: 'length' })
+    ).toBe('⚠️ No final answer. The model used its token budget thinking.');
+    expect(
+      buildFinalResponseBody('', '', [], { hasReasoning: true, exhausted: false, reason: 'stop' })
+    ).toBe(
       '⚠️ The model returned reasoning but no final answer. Try again or choose a different model.'
     );
-    expect(buildFinalResponseBody('', '', [], { hasReasoning: false, reason: 'stop' })).toBe('⚠️ The model returned no final answer. Try again or choose a different model.');
+    expect(buildFinalResponseBody('', '', [], { hasReasoning: false, reason: 'stop' })).toBe(
+      '⚠️ The model returned no final answer. Try again or choose a different model.'
+    );
     expect(buildFinalResponseBody('', '', [])).toBe('');
   });
   it('persists the raw answer, not the rendered body or streamed append', () => {
-    expect(resolveAssistantHistoryContent({ content: 'Raw answer' }, 'Streamed text\n\nRetrieved sources (not cited in the answer)')).toBe('Raw answer');
+    expect(
+      resolveAssistantHistoryContent(
+        { content: 'Raw answer' },
+        'Streamed text\n\nRetrieved sources (not cited in the answer)'
+      )
+    ).toBe('Raw answer');
     expect(resolveAssistantHistoryContent({ content: '' }, 'Streamed text')).toBe('Streamed text');
     expect(resolveAssistantHistoryContent(null)).toBe('');
   });
@@ -107,36 +129,74 @@ describe('final answer notices', () => {
       content: 'partial answer',
       contentTruncated: true,
       originalLength: 12_000,
-      grounding: { enabled: true, attempts: 1, sources: [{ title: 'Example', url: 'https://example.test' }] },
+      grounding: {
+        enabled: true,
+        attempts: 1,
+        sources: [{ title: 'Example', url: 'https://example.test' }],
+      },
     });
     expect(truncated).toContain('Response truncated');
     expect(truncated).toContain('this answer is partial');
     expect(truncated).toContain('https://example.test');
-    expect(buildRecoveredBody({ content: 'normal complete answer' })).toBe('normal complete answer');
-    expect(buildRecoveredBody({ contentTruncated: true, content: '' })).toContain('Response truncated');
+    expect(buildRecoveredBody({ content: 'normal complete answer' })).toBe(
+      'normal complete answer'
+    );
+    expect(buildRecoveredBody({ contentTruncated: true, content: '' })).toContain(
+      'Response truncated'
+    );
   });
 });
 describe('tool result classification', () => {
   it('separates errors, empty searches, and successful payloads', () => {
-    expect(classifyToolExecutionResult({ success: true, result: { error: 'WEB_SEARCH_ALREADY_USED', message: 'Continue without searching again.' } })).toMatchObject({
+    expect(
+      classifyToolExecutionResult({
+        success: true,
+        result: { error: 'WEB_SEARCH_ALREADY_USED', message: 'Continue without searching again.' },
+      })
+    ).toMatchObject({
       status: 'error',
       error: 'WEB_SEARCH_ALREADY_USED',
     });
-    expect(classifyToolExecutionResult({ success: true, result: { error: 'WEB_SEARCH_NO_RESULTS', message: 'No usable sources.' } })).toMatchObject({ status: 'no_results' });
-    expect(classifyToolExecutionResult({ success: true, result: { query: 'weather', sources: [{ id: 'src-1' }] } }).status).toBe('success');
+    expect(
+      classifyToolExecutionResult({
+        success: true,
+        result: { error: 'WEB_SEARCH_NO_RESULTS', message: 'No usable sources.' },
+      })
+    ).toMatchObject({ status: 'no_results' });
+    expect(
+      classifyToolExecutionResult({
+        success: true,
+        result: { query: 'weather', sources: [{ id: 'src-1' }] },
+      }).status
+    ).toBe('success');
   });
   it('classifies nested page-tool errors and domain outcomes once', () => {
-    expect(classifyToolExecutionResult({ success: true, result: { error: 'PAGE_STATE_STALE', message: 'Inspect the page again.' } })).toMatchObject({
+    expect(
+      classifyToolExecutionResult({
+        success: true,
+        result: { error: 'PAGE_STATE_STALE', message: 'Inspect the page again.' },
+      })
+    ).toMatchObject({
       status: 'error',
       error: 'PAGE_STATE_STALE',
       executionFailed: true,
     });
-    expect(classifyToolExecutionResult({ success: true, result: { error: 'PAGE_ACTION_TAB_GONE', handled: true, scope: 'tab' } })).toMatchObject({
+    expect(
+      classifyToolExecutionResult({
+        success: true,
+        result: { error: 'PAGE_ACTION_TAB_GONE', handled: true, scope: 'tab' },
+      })
+    ).toMatchObject({
       status: 'error',
       executionFailed: false,
       handledTabFailure: true,
     });
-    expect(classifyToolExecutionResult({ success: true, result: { error: 'PAGE_ACTION_DENIED', actionReceipt: { disposition: 'not_delivered' } } })).toMatchObject({
+    expect(
+      classifyToolExecutionResult({
+        success: true,
+        result: { error: 'PAGE_ACTION_DENIED', actionReceipt: { disposition: 'not_delivered' } },
+      })
+    ).toMatchObject({
       status: 'error',
       executionFailed: true,
       actOutcomeNotFailure: true,

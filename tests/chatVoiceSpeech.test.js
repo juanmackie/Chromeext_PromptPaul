@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getSpeechVoices, isSpeechAvailable, pickPreferredVoice, prepareTextForSpeech, resetSpeechForTests, speakText, stopSpeaking } from '../src/chat/ChatSpeech.js';
+import {
+  getSpeechVoices,
+  isSpeechAvailable,
+  pickPreferredVoice,
+  prepareTextForSpeech,
+  resetSpeechForTests,
+  speakText,
+  stopSpeaking,
+} from '../src/chat/ChatSpeech.js';
 const waitForSpeech = () => new Promise((resolve) => setTimeout(resolve, 0));
 function installChromeTts({ voices = [], speakError = null } = {}) {
   const calls = { speak: [], stop: 0 };
@@ -34,8 +42,18 @@ describe('voice preference', () => {
   const voices = [
     { voiceName: 'Google Deutsch', lang: 'de-DE', remote: true, eventTypes: ['start', 'end'] },
     { voiceName: 'Local English', lang: 'en-US', remote: false, eventTypes: ['start', 'end'] },
-    { voiceName: 'Microsoft Natural English', lang: 'en-US', remote: true, eventTypes: ['start', 'end'] },
-    { voiceName: 'Google UK English Female', lang: 'en-GB', remote: true, eventTypes: ['start', 'end'] },
+    {
+      voiceName: 'Microsoft Natural English',
+      lang: 'en-US',
+      remote: true,
+      eventTypes: ['start', 'end'],
+    },
+    {
+      voiceName: 'Google UK English Female',
+      lang: 'en-GB',
+      remote: true,
+      eventTypes: ['start', 'end'],
+    },
     { voiceName: 'Google US English', lang: 'en-US', remote: true, eventTypes: ['start', 'end'] },
   ];
   it('prefers exact-language remote Google voices deterministically', () => {
@@ -106,7 +124,9 @@ describe('prepareTextForSpeech', () => {
     expect(result).not.toContain('hidden chatter');
   });
   it('removes bare URLs and redacts secret-shaped values', () => {
-    const result = prepareTextForSpeech('See https://example.com/private and use sk-abcdefghijklmnopqrstuvwx with password: hunter2.');
+    const result = prepareTextForSpeech(
+      'See https://example.com/private and use sk-abcdefghijklmnopqrstuvwx with password: hunter2.'
+    );
     expect(result).not.toContain('https://example.com');
     expect(result).not.toContain('sk-abcdefghijklmnopqrstuvwx');
     expect(result).not.toContain('hunter2');
@@ -143,11 +163,20 @@ describe('speakText', () => {
       ],
     });
     const events = [];
-    const promise = speakText('Hello **world**', { onStart: () => events.push('start'), onEnd: () => events.push('end'), onError: () => events.push('error') });
+    const promise = speakText('Hello **world**', {
+      onStart: () => events.push('start'),
+      onEnd: () => events.push('end'),
+      onError: () => events.push('error'),
+    });
     await waitForSpeech();
     expect(calls.speak).toHaveLength(1);
     expect(calls.speak[0].utterance).toBe('Hello world');
-    expect(calls.speak[0].options).toMatchObject({ voiceName: 'Google US English', rate: 1.05, pitch: 1, enqueue: false });
+    expect(calls.speak[0].options).toMatchObject({
+      voiceName: 'Google US English',
+      rate: 1.05,
+      pitch: 1,
+      enqueue: false,
+    });
     calls.speak[0].options.onEvent({ type: 'start' });
     calls.speak[0].options.onEvent({ type: 'end' });
     await expect(promise).resolves.toBe(true);

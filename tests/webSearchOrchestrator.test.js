@@ -1,12 +1,22 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import { createStubSkillManager } from './helpers/runOrchestrator.js';
-const searchTool = { name: 'lookup', endpointUrl: 'https://example.com/lookup', description: 'Lookup data', parameters: { type: 'object', properties: {} } };
-const toolCall = (id, query = 'weather') => ({ id, function: { name: 'web_search', arguments: JSON.stringify({ query }) } });
+const searchTool = {
+  name: 'lookup',
+  endpointUrl: 'https://example.com/lookup',
+  description: 'Lookup data',
+  parameters: { type: 'object', properties: {} },
+};
+const toolCall = (id, query = 'weather') => ({
+  id,
+  function: { name: 'web_search', arguments: JSON.stringify({ query }) },
+});
 const braveResult = (query, sources) => ({
   query,
   retrievedAt: new Date().toISOString(),
-  sources: sources || [{ id: 'src-1', title: 'Weather', url: 'https://example.com', snippets: ['s'] }],
+  sources: sources || [
+    { id: 'src-1', title: 'Weather', url: 'https://example.com', snippets: ['s'] },
+  ],
 });
 afterEach(() => {
   delete global.chrome;
@@ -15,36 +25,66 @@ afterEach(() => {
 describe('web search tool offering', () => {
   it('offers web_search only while grounding is enabled and unused', async () => {
     const orch = new RunOrchestrator(createStubSkillManager());
-    const toolsFor = async (webSearch) => (await orch._buildTools({ config: {}, webSearch })).map((tool) => tool.function?.name);
-    expect(await toolsFor({ enabled: false, attempts: 0, outcome: 'idle' })).not.toContain('web_search');
+    const toolsFor = async (webSearch) =>
+      (await orch._buildTools({ config: {}, webSearch })).map((tool) => tool.function?.name);
+    expect(await toolsFor({ enabled: false, attempts: 0, outcome: 'idle' })).not.toContain(
+      'web_search'
+    );
     expect(await toolsFor({ enabled: true, attempts: 0, outcome: 'idle' })).toContain('web_search');
     expect(await toolsFor({ enabled: true, outcome: 'searching' })).not.toContain('web_search');
     expect(await toolsFor({ enabled: true, outcome: 'failed' })).not.toContain('web_search');
   });
   it('keeps web_search optional across auto, none, and specific user-tool choices', async () => {
     const orch = new RunOrchestrator(createStubSkillManager());
-    const autoId = await orch.startRun({ webSearch: true, tool_choice: 'auto', tools: [searchTool] });
+    const autoId = await orch.startRun({
+      webSearch: true,
+      tool_choice: 'auto',
+      tools: [searchTool],
+    });
     const autoRun = orch.activeRuns.get(autoId);
-    expect((await orch._buildTools(autoRun)).map((tool) => tool.function.name)).toEqual(['lookup', 'web_search']);
+    expect((await orch._buildTools(autoRun)).map((tool) => tool.function.name)).toEqual([
+      'lookup',
+      'web_search',
+    ]);
     expect(orch._getEffectiveToolChoice(autoRun)).toBe('auto');
-    const noneId = await orch.startRun({ webSearch: true, tool_choice: 'none', tools: [searchTool] });
+    const noneId = await orch.startRun({
+      webSearch: true,
+      tool_choice: 'none',
+      tools: [searchTool],
+    });
     const noneRun = orch.activeRuns.get(noneId);
-    expect((await orch._buildTools(noneRun)).map((tool) => tool.function.name)).toEqual(['web_search']);
+    expect((await orch._buildTools(noneRun)).map((tool) => tool.function.name)).toEqual([
+      'web_search',
+    ]);
     noneRun.webSearch.outcome = 'searching';
     expect(await orch._buildTools(noneRun)).toEqual([]);
     expect(orch._getEffectiveToolChoice(noneRun)).toBe('none');
-    const forcedId = await orch.startRun({ webSearch: true, tool_choice: 'lookup', tools: [searchTool] });
+    const forcedId = await orch.startRun({
+      webSearch: true,
+      tool_choice: 'lookup',
+      tools: [searchTool],
+    });
     const forcedRun = orch.activeRuns.get(forcedId);
-    expect((await orch._buildTools(forcedRun)).map((tool) => tool.function.name)).toEqual(['lookup']);
+    expect((await orch._buildTools(forcedRun)).map((tool) => tool.function.name)).toEqual([
+      'lookup',
+    ]);
     forcedRun.toolChoiceState.forcedUserToolSatisfied = true;
-    expect((await orch._buildTools(forcedRun)).map((tool) => tool.function.name)).toEqual(['web_search']);
+    expect((await orch._buildTools(forcedRun)).map((tool) => tool.function.name)).toEqual([
+      'web_search',
+    ]);
   });
   it('never forces a search for rewriting prompts and leaves retrieval to Hermes', async () => {
     const orch = new RunOrchestrator(createStubSkillManager());
-    const runId = await orch.startRun({ webSearch: true, tool_choice: 'auto', messages: [{ role: 'user', content: 'Rewrite this paragraph' }] });
+    const runId = await orch.startRun({
+      webSearch: true,
+      tool_choice: 'auto',
+      messages: [{ role: 'user', content: 'Rewrite this paragraph' }],
+    });
     const state = orch.activeRuns.get(runId);
     expect(orch._getEffectiveToolChoice(state)).toBe('auto');
-    expect((await orch._buildTools(state)).map((tool) => tool.function.name)).toContain('web_search');
+    expect((await orch._buildTools(state)).map((tool) => tool.function.name)).toContain(
+      'web_search'
+    );
     const prompt = orch._buildSystemPrompt(state, []);
     expect(prompt).toContain('AVAILABLE but OPTIONAL');
     expect(prompt).toContain('Do NOT call web_search for rewriting');
@@ -65,15 +105,24 @@ describe('web search budget and errors', () => {
     const orch = new RunOrchestrator(createStubSkillManager());
     orch.activeRuns = new Map();
     orch._emitEvent = () => {};
-    const run = { id: 'r1', config: { apiKey: 'test-key' }, webSearch: { sources: [], outcome: 'idle', ...webSearch }, abortController: new AbortController() };
+    const run = {
+      id: 'r1',
+      config: { apiKey: 'test-key' },
+      webSearch: { sources: [], outcome: 'idle', ...webSearch },
+      abortController: new AbortController(),
+    };
     orch.activeRuns.set(run.id, run);
     return { orch, run };
   }
   it('rejects a second attempt and a disabled run without calling the provider', async () => {
     const alreadyUsed = makeRun({ enabled: true, attempts: 1 });
-    await expect(alreadyUsed.orch.executeTool('r1', toolCall('tc1'))).resolves.toMatchObject({ result: { error: 'WEB_SEARCH_ALREADY_USED' } });
+    await expect(alreadyUsed.orch.executeTool('r1', toolCall('tc1'))).resolves.toMatchObject({
+      result: { error: 'WEB_SEARCH_ALREADY_USED' },
+    });
     const disabled = makeRun({ enabled: false, attempts: 0 });
-    await expect(disabled.orch.executeTool('r1', toolCall('tc1'))).resolves.toMatchObject({ result: { error: 'WEB_SEARCH_DISABLED' } });
+    await expect(disabled.orch.executeTool('r1', toolCall('tc1'))).resolves.toMatchObject({
+      result: { error: 'WEB_SEARCH_DISABLED' },
+    });
   });
   it('marks a failed provider call and consumes the single search slot', async () => {
     const orch = new RunOrchestrator(createStubSkillManager(), {
@@ -90,7 +139,9 @@ describe('web search budget and errors', () => {
     expect(second.result.error).toBe('WEB_SEARCH_ALREADY_USED');
   });
   it('reports no usable sources and stops offering the tool', async () => {
-    const orch = new RunOrchestrator(createStubSkillManager(), { braveSearchExecutor: async (query) => braveResult(query, []) });
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      braveSearchExecutor: async (query) => braveResult(query, []),
+    });
     const runId = await orch.startRun({ webSearch: true, messages: [] });
     const run = orch.activeRuns.get(runId);
     const result = await orch.executeTool(runId, toolCall('search-empty', 'weather'));
@@ -122,11 +173,18 @@ describe('web search budget and errors', () => {
     expect(completions[1].result.result.error).toBe('WEB_SEARCH_ALREADY_USED');
   });
   it('emits an error event when grounding is on but no key is configured', async () => {
-    const orch = new RunOrchestrator(createStubSkillManager(), { webSearchStatusProvider: async () => false });
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      webSearchStatusProvider: async () => false,
+    });
     orch.activeRuns = new Map();
     const events = [];
     orch._emitEvent = (_id, event) => events.push(event);
-    const run = { id: 'missing-key', config: { llmEndpoint: 'https://example.com/v1/chat/completions' }, webSearch: { enabled: true }, conversationHistory: [] };
+    const run = {
+      id: 'missing-key',
+      config: { llmEndpoint: 'https://example.com/v1/chat/completions' },
+      webSearch: { enabled: true },
+      conversationHistory: [],
+    };
     orch.activeRuns.set(run.id, run);
     await orch.execute(run.id, { conversationHistory: [] });
     expect(events.find((event) => event.type === 'error').error).toContain('Brave Search API key');
@@ -141,7 +199,12 @@ describe('web search credential and page extraction', () => {
         return braveResult(query);
       },
     });
-    const runId = await orch.startRun({ apiKey: 'llm-provider-secret', webSearch: true, tool_choice: 'auto', messages: [] });
+    const runId = await orch.startRun({
+      apiKey: 'llm-provider-secret',
+      webSearch: true,
+      tool_choice: 'auto',
+      messages: [],
+    });
     const result = await orch.executeTool(runId, toolCall('search-1'));
     expect(result.success).toBe(true);
     expect(capturedOptions.query).toBe('weather');
@@ -163,7 +226,9 @@ describe('web search credential and page extraction', () => {
     const runId = await orch.startRun({ webSearch: true, messages: [] });
     const result = await orch.executeTool(runId, toolCall('search-outcomes', 'test'));
     const run = orch.activeRuns.get(runId);
-    expect(run.webSearch.extractedPages).toMatchObject([{ title: 'Page A', markdown: 'Content A' }]);
+    expect(run.webSearch.extractedPages).toMatchObject([
+      { title: 'Page A', markdown: 'Content A' },
+    ]);
     expect(run.webSearch.extractionOutcomes).toMatchObject([
       { url: 'https://a.example/', status: 'success' },
       { url: 'https://b.example/', status: 'failed' },
@@ -172,7 +237,8 @@ describe('web search credential and page extraction', () => {
   });
   it('discloses unreadable pages but still returns the search sources', async () => {
     const orch = new RunOrchestrator(createStubSkillManager(), {
-      braveSearchExecutor: async (query) => braveResult(query, [{ id: 'src-1', url: 'https://empty.example/' }]),
+      braveSearchExecutor: async (query) =>
+        braveResult(query, [{ id: 'src-1', url: 'https://empty.example/' }]),
       webSearchPageReader: async () => null,
     });
     const runId = await orch.startRun({ webSearch: true, messages: [] });
@@ -189,7 +255,11 @@ describe('web search credential and page extraction', () => {
       config: {},
       accumulatedText: 'Answer.',
       conversationHistory: [],
-      webSearch: { enabled: true, attempts: 1, sources: [{ id: 'src-1', title: 'Page', url: 'https://x.com', snippets: ['snippet'] }] },
+      webSearch: {
+        enabled: true,
+        attempts: 1,
+        sources: [{ id: 'src-1', title: 'Page', url: 'https://x.com', snippets: ['snippet'] }],
+      },
       abortController: new AbortController(),
     };
     orch.activeRuns.set(run.id, run);
@@ -198,7 +268,11 @@ describe('web search credential and page extraction', () => {
     const plain = new RunOrchestrator(createStubSkillManager());
     plain.activeRuns = new Map();
     plain._emitEvent = (_id, event) => (plain.lastEvent = event);
-    const ungrounded = { ...run, id: 'r2', webSearch: { enabled: false, attempts: 0, sources: [] } };
+    const ungrounded = {
+      ...run,
+      id: 'r2',
+      webSearch: { enabled: false, attempts: 0, sources: [] },
+    };
     plain.activeRuns.set(ungrounded.id, ungrounded);
     await plain._finalizeTextResponse(ungrounded);
     expect(plain.lastEvent.grounding).toBeUndefined();
@@ -220,7 +294,18 @@ describe('web search credential and page extraction', () => {
       let delivered = false;
       const delta =
         seenBodies.length === 1
-          ? { tool_calls: [{ index: 0, id: 'call_ws', function: { name: 'web_search', arguments: JSON.stringify({ query: 'latest AI news' }) } }] }
+          ? {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_ws',
+                  function: {
+                    name: 'web_search',
+                    arguments: JSON.stringify({ query: 'latest AI news' }),
+                  },
+                },
+              ],
+            }
           : { content: 'Grounded answer.' };
       return {
         ok: true,

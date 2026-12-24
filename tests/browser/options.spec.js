@@ -1,6 +1,8 @@
 const { expect, test } = require('@playwright/test');
 const { setupSharedBrowserSuite } = require('./browserTestSupport.js');
-const { shared } = setupSharedBrowserSuite(test, 'prompt-paul-options-', { withFixtureServer: false });
+const { shared } = setupSharedBrowserSuite(test, 'prompt-paul-options-', {
+  withFixtureServer: false,
+});
 async function openOptions() {
   const extensionId = new URL(shared.harness.url()).hostname;
   const options = await shared.context.newPage();
@@ -16,8 +18,21 @@ function seedProfiles() {
         chrome.storage.local.set(
           {
             profiles: [
-              { id: 'default', name: 'Default', provider: 'api', llmEndpoint: 'https://a.example.com/v1', modelName: 'openrouter/free', reasoningLevel: 'high' },
-              { id: 'alt', name: 'Alt', provider: 'api', llmEndpoint: 'https://b.example.com/v1', modelName: 'openrouter/free' },
+              {
+                id: 'default',
+                name: 'Default',
+                provider: 'api',
+                llmEndpoint: 'https://a.example.com/v1',
+                modelName: 'openrouter/free',
+                reasoningLevel: 'high',
+              },
+              {
+                id: 'alt',
+                name: 'Alt',
+                provider: 'api',
+                llmEndpoint: 'https://b.example.com/v1',
+                modelName: 'openrouter/free',
+              },
             ],
             lastSelectedProfileId: 'default',
             notchEnabled: true,
@@ -93,7 +108,9 @@ test('trusted edits guard reload and stay independent per section and profile', 
   await options.locator('#saveNotch').click();
   await expect(options.locator('#unsaved-banner')).toBeHidden();
   await options.reload();
-  await expect.poll(() => options.locator('#llmEndpoint').inputValue()).toBe('https://b.example.com/v1');
+  await expect
+    .poll(() => options.locator('#llmEndpoint').inputValue())
+    .toBe('https://b.example.com/v1');
   expect(dialogs).toBe(2);
   await expect(options.locator('#unsaved-banner')).toBeHidden();
 });
@@ -114,7 +131,9 @@ test('skill feedback is visible and Improve Instruction stays background-routed'
   await options.fill('#skillContent', 'Do the probe thing.');
   await options.locator('#saveSkill').click();
   await expect(options.locator('.ext-toast.success', { hasText: 'Skill added.' })).toBeVisible();
-  await expect(options.locator('#skillsTable tbody tr', { hasText: 'feedback-probe' })).toHaveCount(1);
+  await expect(options.locator('#skillsTable tbody tr', { hasText: 'feedback-probe' })).toHaveCount(
+    1
+  );
   // A Codex profile has no OpenAI-shaped endpoint, so Improve must answer with a
   // capability message from the background and leave the editor untouched.
   await shared.harness.evaluate(
@@ -122,9 +141,25 @@ test('skill feedback is visible and Improve Instruction stays background-routed'
       new Promise((resolve) =>
         chrome.storage.local.set(
           {
-            profiles: [{ id: 'codexprof', name: 'Codex Test', provider: 'codex', modelName: 'gpt-5.1', reasoningLevel: 'high' }],
+            profiles: [
+              {
+                id: 'codexprof',
+                name: 'Codex Test',
+                provider: 'codex',
+                modelName: 'gpt-5.1',
+                reasoningLevel: 'high',
+              },
+            ],
             lastSelectedProfileId: 'codexprof',
-            instructions: [{ id: 'instr-1', name: 'Draft', content: 'tell me a story', tags: [], modalities: [] }],
+            instructions: [
+              {
+                id: 'instr-1',
+                name: 'Draft',
+                content: 'tell me a story',
+                tags: [],
+                modalities: [],
+              },
+            ],
           },
           resolve
         )
@@ -159,8 +194,13 @@ test('refuses a new skill at the cap or against a built-in name, and updates in 
   const options = await openOptions();
   await options.locator('#tab-prompts').click();
   await options.locator('[data-bs-target="#skillsCollapse"]').click();
-  await expect(options.locator('#skillsTable tbody tr').filter({ hasText: 'seed-0' }).first()).toBeVisible({ timeout: 60_000 });
-  const readStored = () => shared.harness.evaluate(() => chrome.storage.local.get(['customSkills']).then(({ customSkills = [] }) => customSkills));
+  await expect(
+    options.locator('#skillsTable tbody tr').filter({ hasText: 'seed-0' }).first()
+  ).toBeVisible({ timeout: 60_000 });
+  const readStored = () =>
+    shared.harness.evaluate(() =>
+      chrome.storage.local.get(['customSkills']).then(({ customSkills = [] }) => customSkills)
+    );
   // A new record at the cap is refused before the write, not silently sliced off.
   await options.fill('#skillName', 'overflow-probe');
   await options.fill('#skillDescription', 'Overflow probe');
@@ -173,7 +213,9 @@ test('refuses a new skill at the cap or against a built-in name, and updates in 
   // A new record cannot shadow a built-in identity, exact or normalized.
   await options.fill('#skillName', 'humanizer');
   await options.locator('#saveSkill').click();
-  await expect(options.locator('.ext-toast.error', { hasText: "built-in skill 'humanizer'" })).toBeVisible();
+  await expect(
+    options.locator('.ext-toast.error', { hasText: "built-in skill 'humanizer'" })
+  ).toBeVisible();
   expect(await readStored()).toHaveLength(count);
   // An existing record still updates at the cap and every other record stays.
   const seedRow = options.locator('#skillsTable tbody tr').filter({ hasText: 'seed-0' }).first();

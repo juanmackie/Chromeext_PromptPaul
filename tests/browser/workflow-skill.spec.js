@@ -1,5 +1,9 @@
 const { expect, test } = require('@playwright/test');
-const { setupSharedBrowserSuite, seedBrowserProfile, startScriptedProvider } = require('./browserTestSupport.js');
+const {
+  setupSharedBrowserSuite,
+  seedBrowserProfile,
+  startScriptedProvider,
+} = require('./browserTestSupport.js');
 let providerServer;
 const { shared } = setupSharedBrowserSuite(test, 'prompt-paul-workflow-skill-', {
   withFixtureServer: false,
@@ -13,7 +17,11 @@ test.afterEach(async () => {
   providerServer = null;
 });
 const startProviderServer = () => startScriptedProvider();
-const seedProfile = (endpoint) => seedBrowserProfile(shared.harness, endpoint, { profileId: 'workflow-skill-fixture', name: 'Workflow skill fixture' });
+const seedProfile = (endpoint) =>
+  seedBrowserProfile(shared.harness, endpoint, {
+    profileId: 'workflow-skill-fixture',
+    name: 'Workflow skill fixture',
+  });
 async function sendAndWait(chat, instruction, expectedRequests) {
   await expect(chat.locator('#send-button')).toBeEnabled({ timeout: 20000 });
   await chat.locator('#user-input').fill(instruction);
@@ -21,7 +29,9 @@ async function sendAndWait(chat, instruction, expectedRequests) {
   await expect.poll(() => providerServer.state.chatRequests.length).toBe(expectedRequests);
 }
 function storedSkills() {
-  return shared.harness.evaluate(() => chrome.storage.local.get(['customSkills']).then(({ customSkills = [] }) => customSkills));
+  return shared.harness.evaluate(() =>
+    chrome.storage.local.get(['customSkills']).then(({ customSkills = [] }) => customSkills)
+  );
 }
 function seedCustomSkills(count) {
   return shared.harness.evaluate(
@@ -57,7 +67,12 @@ test('saves a finished workflow as an editable skill and can run it in one actio
   const chat = await shared.openChat();
   const instruction = 'Archive failed builds and summarize them.';
   await sendAndWait(chat, instruction, 1);
-  await chat.locator('.llm-message').last().locator('.message-actions button').filter({ hasText: 'Save as skill' }).click();
+  await chat
+    .locator('.llm-message')
+    .last()
+    .locator('.message-actions button')
+    .filter({ hasText: 'Save as skill' })
+    .click();
   const dialog = chat.locator('[data-workflow-skill-dialog]');
   await expect(dialog).toBeVisible();
   const nameInput = dialog.locator('[data-skill-name]');
@@ -65,8 +80,12 @@ test('saves a finished workflow as an editable skill and can run it in one actio
   await expect(nameInput).toHaveValue('archive-failed-builds-and-summarize-them');
   await expect(instructions).toHaveValue(instruction);
   await expect(dialog.locator('[data-skill-permissions]')).toContainText('grants no approvals');
-  await expect(dialog.locator('[data-skill-capture-note]')).toContainText('Name and description are generated with URLs and credentials removed');
-  await expect(dialog.locator('[data-skill-capture-note]')).toContainText('approvals are not captured');
+  await expect(dialog.locator('[data-skill-capture-note]')).toContainText(
+    'Name and description are generated with URLs and credentials removed'
+  );
+  await expect(dialog.locator('[data-skill-capture-note]')).toContainText(
+    'approvals are not captured'
+  );
   await nameInput.fill('archive-builds');
   await dialog.locator('[data-skill-description]').fill('Archives failed builds.');
   // Every editable field is real input: the saved skill uses the edits, not the draft.
@@ -83,7 +102,12 @@ test('saves a finished workflow as an editable skill and can run it in one actio
   // A second workflow can be saved and started in one action. The successor
   // request carries the skill's instructions in the system prompt.
   await sendAndWait(chat, 'Check the newest release notes.', 2);
-  await chat.locator('.llm-message').last().locator('.message-actions button').filter({ hasText: 'Save as skill' }).click();
+  await chat
+    .locator('.llm-message')
+    .last()
+    .locator('.message-actions button')
+    .filter({ hasText: 'Save as skill' })
+    .click();
   await expect(dialog).toBeVisible();
   await dialog.locator('[data-skill-name]').fill('release-notes-check');
   // The per-run input is separate from the saved instructions and starts empty.
@@ -103,13 +127,26 @@ test('saves a finished workflow as an editable skill and can run it in one actio
   expect(lastMessage.content.trim()).not.toBe('');
   expect(lastMessage.content).not.toContain('Check the newest release notes.');
   expect(lastMessage.content).not.toContain(instruction);
-  expect(runMessages.filter((message) => message.role === 'user' && message.content === lastMessage.content)).toHaveLength(1);
-  expect(runMessages.filter((message) => message.role === 'user' && message.content === 'Check the newest release notes.')).toHaveLength(1);
+  expect(
+    runMessages.filter(
+      (message) => message.role === 'user' && message.content === lastMessage.content
+    )
+  ).toHaveLength(1);
+  expect(
+    runMessages.filter(
+      (message) => message.role === 'user' && message.content === 'Check the newest release notes.'
+    )
+  ).toHaveLength(1);
   expect((await storedSkills()).map((skill) => skill.name)).toContain('release-notes-check');
   // A different per-run input is sent exactly once as the user turn while the
   // saved skill keeps its own instructions.
   await sendAndWait(chat, 'Triage the open bugs.', 4);
-  await chat.locator('.llm-message').last().locator('.message-actions button').filter({ hasText: 'Save as skill' }).click();
+  await chat
+    .locator('.llm-message')
+    .last()
+    .locator('.message-actions button')
+    .filter({ hasText: 'Save as skill' })
+    .click();
   await expect(dialog).toBeVisible();
   await dialog.locator('[data-skill-name]').fill('bug-triage');
   await dialog.locator('[data-skill-run-input]').fill('Only summarize the blockers.');
@@ -119,7 +156,11 @@ test('saves a finished workflow as an editable skill and can run it in one actio
   expect(triageMessages[0].content).toContain('Triage the open bugs.');
   expect(triageMessages.at(-1).role).toBe('user');
   expect(triageMessages.at(-1).content).toBe('Only summarize the blockers.');
-  expect(triageMessages.filter((message) => message.role === 'user' && message.content === 'Only summarize the blockers.')).toHaveLength(1);
+  expect(
+    triageMessages.filter(
+      (message) => message.role === 'user' && message.content === 'Only summarize the blockers.'
+    )
+  ).toHaveLength(1);
   const savedTriage = (await storedSkills()).find((skill) => skill.name === 'bug-triage');
   expect(savedTriage.skillMd).toContain('Triage the open bugs.');
   expect(savedTriage.skillMd).not.toContain('Only summarize the blockers.');
@@ -128,18 +169,28 @@ test('background saves refuse the cap and built-in identity but update existing 
   test.setTimeout(120_000);
   const count = 500;
   await seedCustomSkills(count);
-  const skillMd = (name, description, body) => `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}`;
-  const overflow = await sendSkillMessage({ action: 'saveCustomSkill', skillMd: skillMd('overflow-probe', 'Overflow probe', 'Should not be stored.') });
+  const skillMd = (name, description, body) =>
+    `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}`;
+  const overflow = await sendSkillMessage({
+    action: 'saveCustomSkill',
+    skillMd: skillMd('overflow-probe', 'Overflow probe', 'Should not be stored.'),
+  });
   expect(overflow.success).toBe(false);
   expect(overflow.error).toContain('full (500)');
   let stored = await storedSkills();
   expect(stored).toHaveLength(count);
   expect(stored.some((skill) => skill.name === 'overflow-probe')).toBe(false);
-  const builtIn = await sendSkillMessage({ action: 'saveCustomSkill', skillMd: skillMd('human-izer', 'Built-in shadow', 'Should not be stored.') });
+  const builtIn = await sendSkillMessage({
+    action: 'saveCustomSkill',
+    skillMd: skillMd('human-izer', 'Built-in shadow', 'Should not be stored.'),
+  });
   expect(builtIn.success).toBe(false);
   expect(builtIn.error).toContain("built-in skill 'humanizer'");
   expect(await storedSkills()).toHaveLength(count);
-  const updated = await sendSkillMessage({ action: 'saveCustomSkill', skillMd: skillMd('seed-0', 'Revised description', 'Revised body.') });
+  const updated = await sendSkillMessage({
+    action: 'saveCustomSkill',
+    skillMd: skillMd('seed-0', 'Revised description', 'Revised body.'),
+  });
   expect(updated).toMatchObject({ success: true, name: 'seed-0', updated: true });
   stored = await storedSkills();
   expect(stored).toHaveLength(count);
@@ -147,7 +198,9 @@ test('background saves refuse the cap and built-in identity but update existing 
   expect(stored.some((skill) => skill.name === 'seed-499')).toBe(true);
   // The save waited for the catalog reload, so the next lookup sees the edit.
   const catalog = await sendSkillMessage({ action: 'getSkills' });
-  expect(catalog.skills.find((skill) => skill.name === 'seed-0').description).toBe('Revised description');
+  expect(catalog.skills.find((skill) => skill.name === 'seed-0').description).toBe(
+    'Revised description'
+  );
 });
 test('a credential pasted into the instruction is warned about and never saved', async () => {
   test.setTimeout(120_000);
@@ -155,7 +208,12 @@ test('a credential pasted into the instruction is warned about and never saved',
   // Synthetic credential shape, never a real key.
   const credential = 'sk-test-1234567890abcdef';
   await sendAndWait(chat, `${credential} archive the failed builds`, 1);
-  await chat.locator('.llm-message').last().locator('.message-actions button').filter({ hasText: 'Save as skill' }).click();
+  await chat
+    .locator('.llm-message')
+    .last()
+    .locator('.message-actions button')
+    .filter({ hasText: 'Save as skill' })
+    .click();
   const dialog = chat.locator('[data-workflow-skill-dialog]');
   await expect(dialog).toBeVisible();
   const name = await dialog.locator('[data-skill-name]').inputValue();
@@ -185,8 +243,24 @@ test('a saved fast path previews value-free steps and falls back to a normal run
     origin: 'https://example.com',
     createdAt: '2026-01-01T00:00:00.000Z',
     steps: [
-      { index: 0, tool: 'page_click', role: 'button', label: 'Apply filter', valueSlot: null, expect: null, riskClass: 'low' },
-      { index: 1, tool: 'page_input', role: 'textbox', label: 'Search', valueSlot: { key: 'query', label: 'Search query', sensitive: false }, expect: null, riskClass: 'medium' },
+      {
+        index: 0,
+        tool: 'page_click',
+        role: 'button',
+        label: 'Apply filter',
+        valueSlot: null,
+        expect: null,
+        riskClass: 'low',
+      },
+      {
+        index: 1,
+        tool: 'page_input',
+        role: 'textbox',
+        label: 'Search',
+        valueSlot: { key: 'query', label: 'Search query', sensitive: false },
+        expect: null,
+        riskClass: 'medium',
+      },
     ],
   };
   const block = `\`\`\`promptpaul-procedure\n${JSON.stringify(procedure, null, 2)}\n\`\`\``;

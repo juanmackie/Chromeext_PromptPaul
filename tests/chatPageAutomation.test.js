@@ -21,7 +21,11 @@ describe('ChatPageAutomation Act permission', () => {
     const makeStorage = (state, area) => ({
       get: (keys, callback) => {
         requestedStorage.push({ area, operation: 'get', keys });
-        callback(Object.fromEntries(keys.map((key) => [key, state[key]]).filter(([, value]) => value !== undefined)));
+        callback(
+          Object.fromEntries(
+            keys.map((key) => [key, state[key]]).filter(([, value]) => value !== undefined)
+          )
+        );
       },
       set: (updates, callback) => {
         requestedStorage.push({ area, operation: 'set', updates });
@@ -34,7 +38,12 @@ describe('ChatPageAutomation Act permission', () => {
         callback?.();
       },
     });
-    global.chrome = { storage: { session: makeStorage(sessionState, 'session'), local: makeStorage(localState, 'local') } };
+    global.chrome = {
+      storage: {
+        session: makeStorage(sessionState, 'session'),
+        local: makeStorage(localState, 'local'),
+      },
+    };
   });
   afterEach(() => {
     delete global.chrome;
@@ -63,8 +72,7 @@ describe('ChatPageAutomation Act permission', () => {
   });
   it('keeps Act enabled across runs and browser sessions until explicitly disabled', async () => {
     await setPageActionsEnabled(true);
-    expect(await isPageActionsEnabled()).toBe(true);
-    expect(await isPageActionsEnabled()).toBe(true);
+    for (const expected of [true, true]) expect(await isPageActionsEnabled()).toBe(expected);
     expect(localState.pageActionsEnabled).toBe(true);
     await setPageActionsEnabled(false);
     expect(await isPageActionsEnabled()).toBe(false);
@@ -232,14 +240,21 @@ describe('ChatPageAutomation run-card reuse', () => {
       expect(summary.textContent).toContain('Completed 2/5: Open form; Fill fields');
       expect(summary.textContent).toContain('Remaining 2: Review summary; Submit');
       expect(summary.textContent).toContain('Blocked/skipped 1: Confirm receipt');
-      updatePageTaskProgress(chatArea, { runId: 'run-plan', status: 'complete', hasPlanner: false, steps: [] }, 'run-plan');
+      updatePageTaskProgress(
+        chatArea,
+        { runId: 'run-plan', status: 'complete', hasPlanner: false, steps: [] },
+        'run-plan'
+      );
       expect(summary.hidden).toBe(true);
       expect(summary.textContent).toBe('');
     });
   });
   it('reuses progress and activity cards without rescanning the transcript', () => {
     const originalDocument = globalThis.document;
-    globalThis.document = { createElement: (tag) => new CardElement(tag), createTextNode: (text) => ({ textContent: text, parentElement: null }) };
+    globalThis.document = {
+      createElement: (tag) => new CardElement(tag),
+      createTextNode: (text) => ({ textContent: text, parentElement: null }),
+    };
     const chatArea = new CardElement('main');
     try {
       const progress = { runId: 'run-cache', currentAction: 'page_get_state', sequence: 1 };
@@ -259,7 +274,10 @@ describe('ChatPageAutomation run-card reuse', () => {
   });
   function withCardDocument(run) {
     const originalDocument = globalThis.document;
-    globalThis.document = { createElement: (tag) => new CardElement(tag), createTextNode: (text) => ({ textContent: text, parentElement: null }) };
+    globalThis.document = {
+      createElement: (tag) => new CardElement(tag),
+      createTextNode: (text) => ({ textContent: text, parentElement: null }),
+    };
     try {
       run();
     } finally {
@@ -272,7 +290,12 @@ describe('ChatPageAutomation run-card reuse', () => {
       const chatArea = new CardElement('main');
       const onStop = vi.fn();
       const onChangeTask = vi.fn();
-      const card = updatePageTaskProgress(chatArea, { runId: 'run-live', status: 'running', currentAction: 'page_click' }, 'run-live', { onStop, onChangeTask });
+      const card = updatePageTaskProgress(
+        chatArea,
+        { runId: 'run-live', status: 'running', currentAction: 'page_click' },
+        'run-live',
+        { onStop, onChangeTask }
+      );
       const controls = card.querySelector('.page-task-progress-controls');
       const stop = card.querySelector('.page-task-progress-stop');
       const changeTask = card.querySelector('.page-task-progress-change-task');
@@ -287,7 +310,12 @@ describe('ChatPageAutomation run-card reuse', () => {
       expect(changeTask.disabled).toBe(true);
       const nextStop = vi.fn();
       const nextChange = vi.fn();
-      updatePageTaskProgress(chatArea, { runId: 'run-live', status: 'executing_tool', currentAction: 'page_click' }, 'run-live', { onStop: nextStop, onChangeTask: nextChange });
+      updatePageTaskProgress(
+        chatArea,
+        { runId: 'run-live', status: 'executing_tool', currentAction: 'page_click' },
+        'run-live',
+        { onStop: nextStop, onChangeTask: nextChange }
+      );
       expect(card.querySelector('.page-task-progress-stop')).toBe(stop);
       expect(stop.disabled).toBe(false);
       expect(changeTask.disabled).toBe(false);
@@ -302,20 +330,39 @@ describe('ChatPageAutomation run-card reuse', () => {
     withCardDocument(() => {
       const chatArea = new CardElement('main');
       const handlers = { onStop: vi.fn(), onChangeTask: vi.fn() };
-      const card = updatePageTaskProgress(chatArea, { runId: 'run-controls', status: 'running' }, 'run-controls', handlers);
+      const card = updatePageTaskProgress(
+        chatArea,
+        { runId: 'run-controls', status: 'running' },
+        'run-controls',
+        handlers
+      );
       const controls = card.querySelector('.page-task-progress-controls');
       const stop = card.querySelector('.page-task-progress-stop');
       const changeTask = card.querySelector('.page-task-progress-change-task');
       expect(controls.hidden).toBe(false);
-      updatePageTaskProgress(chatArea, { runId: 'run-controls', status: 'aborted' }, 'run-controls', handlers);
+      updatePageTaskProgress(
+        chatArea,
+        { runId: 'run-controls', status: 'aborted' },
+        'run-controls',
+        handlers
+      );
       expect(controls.hidden).toBe(true);
       expect(stop.disabled).toBe(true);
       expect(changeTask.disabled).toBe(true);
-      const missingHandlers = updatePageTaskProgress(chatArea, { runId: 'run-no-handlers', status: 'running' }, 'run-no-handlers');
+      const missingHandlers = updatePageTaskProgress(
+        chatArea,
+        { runId: 'run-no-handlers', status: 'running' },
+        'run-no-handlers'
+      );
       expect(missingHandlers.querySelector('.page-task-progress-controls').hidden).toBe(true);
       expect(missingHandlers.querySelector('.page-task-progress-stop').disabled).toBe(true);
       expect(missingHandlers.querySelector('.page-task-progress-change-task').disabled).toBe(true);
-      const partial = updatePageTaskProgress(chatArea, { runId: 'run-partial', status: 'ready' }, 'run-partial', { onStop: vi.fn() });
+      const partial = updatePageTaskProgress(
+        chatArea,
+        { runId: 'run-partial', status: 'ready' },
+        'run-partial',
+        { onStop: vi.fn() }
+      );
       expect(partial.querySelector('.page-task-progress-controls').hidden).toBe(false);
       expect(partial.querySelector('.page-task-progress-stop').disabled).toBe(false);
       expect(partial.querySelector('.page-task-progress-change-task').disabled).toBe(true);
@@ -325,7 +372,9 @@ describe('ChatPageAutomation run-card reuse', () => {
 describe('ChatPageAutomation plain-language delivery mapping', () => {
   it('maps each receipt disposition to plain language', () => {
     expect(formatPlainLanguageDisposition('delivered_verified')).toBe('Verified');
-    expect(formatPlainLanguageDisposition('delivered_unverified')).toBe('Performed - verification unavailable');
+    expect(formatPlainLanguageDisposition('delivered_unverified')).toBe(
+      'Performed - verification unavailable'
+    );
     expect(formatPlainLanguageDisposition('not_delivered')).toBe('Not performed');
   });
   it('returns an empty string for unknown or missing dispositions', () => {
@@ -412,31 +461,61 @@ describe('ChatPageAutomation clarification card', () => {
     chatArea.clientHeight = 0;
     const card = renderPageActionConfirmation(
       chatArea,
-      { confirmationId: 'sensitive-confirm', action: 'Click Save', siteOrigin: 'https://accounts.google.com', siteTrustAllowed: false },
+      {
+        confirmationId: 'sensitive-confirm',
+        action: 'Click Save',
+        siteOrigin: 'https://accounts.google.com',
+        siteTrustAllowed: false,
+      },
       vi.fn()
     );
     const controls = card.children.find((child) => child.className.includes('controls'));
-    expect(controls.children.find((child) => child.textContent.includes('Always allow')).hidden).toBe(true);
-    expect(controls.children.find((child) => child.textContent.includes('Approve similar')).hidden).toBe(true);
-    expect(card.children.some((child) => child.textContent.includes('Saved site trust and run-wide approvals are unavailable on this sensitive site.'))).toBe(true);
+    expect(
+      controls.children.find((child) => child.textContent.includes('Always allow')).hidden
+    ).toBe(true);
+    expect(
+      controls.children.find((child) => child.textContent.includes('Approve similar')).hidden
+    ).toBe(true);
+    expect(
+      card.children.some((child) =>
+        child.textContent.includes(
+          'Saved site trust and run-wide approvals are unavailable on this sensitive site.'
+        )
+      )
+    ).toBe(true);
   });
   it('focuses the approval card rather than approving by default', () => {
     const chatArea = new FakeElement('div');
     chatArea.scrollHeight = 0;
     chatArea.scrollTop = 0;
     chatArea.clientHeight = 0;
-    const card = renderPageActionConfirmation(chatArea, { confirmationId: 'confirm-1', action: 'Click Save', summary: 'Click Save' }, vi.fn());
+    const card = renderPageActionConfirmation(
+      chatArea,
+      { confirmationId: 'confirm-1', action: 'Click Save', summary: 'Click Save' },
+      vi.fn()
+    );
     expect(globalThis.document.activeElement).toBe(card);
     expect(card.tabIndex).toBe(-1);
     expect(card.attributes['aria-label']).toContain('Click Save');
   });
   const render = (resolveAuth) =>
-    handlePageUserInputRequest(new FakeElement('div'), { type: 'page_user_input_request', requestId: 'input-1', question: 'Which one?' }, 'run-1', 7, resolveAuth);
+    handlePageUserInputRequest(
+      new FakeElement('div'),
+      { type: 'page_user_input_request', requestId: 'input-1', question: 'Which one?' },
+      'run-1',
+      7,
+      resolveAuth
+    );
   it('sends the owner token resolved at click time', async () => {
     const card = render(async () => ({ ownerToken: 'fresh-token', sourceTabId: 7 }));
     findInput(card).value = 'first';
     await findSubmit(card).listeners.click();
-    expect(sent[0]).toMatchObject({ action: 'pageUserInputResponse', ownerToken: 'fresh-token', sourceTabId: 7, answer: 'first' });
+    expect(sent[0]).toMatchObject({
+      action: 'pageUserInputResponse',
+      ownerToken: 'fresh-token',
+      sourceTabId: 7,
+      answer: 'first',
+    });
     expect(card.dataset.decision).toBe('sent');
   });
   it('closes the card when the background reports the question expired', async () => {

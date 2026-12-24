@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { MEMORY_CAPS, MEMORY_ENTRIES_KEY, createMemoryStore, executeRemember, getRememberTool } from '../src/memory/index.js';
+import {
+  MEMORY_CAPS,
+  MEMORY_ENTRIES_KEY,
+  createMemoryStore,
+  executeRemember,
+  getRememberTool,
+} from '../src/memory/index.js';
 import { createMemoryStorage as createStorage } from './helpers/storage.js';
 const createMemoryStorage = (initial = {}) => createStorage(initial, { clone: true });
 describe('getRememberTool', () => {
@@ -20,19 +26,44 @@ describe('executeRemember', () => {
     const storage = createMemoryStorage();
     const store = createMemoryStore({ storage });
     const first = await executeRemember({ text: '  Prefers concise answers ' }, { store });
-    expect(first).toMatchObject({ success: true, result: { saved: true, updated: false, text: 'Prefers concise answers', count: 1, max: MEMORY_CAPS.maxEntries } });
+    expect(first).toMatchObject({
+      success: true,
+      result: {
+        saved: true,
+        updated: false,
+        text: 'Prefers concise answers',
+        count: 1,
+        max: MEMORY_CAPS.maxEntries,
+      },
+    });
     expect(first.result.id).toBeTruthy();
     const second = await executeRemember({ text: 'prefers   CONCISE answers' }, { store });
-    expect(second.result).toMatchObject({ saved: true, updated: true, id: first.result.id, count: 1 });
+    expect(second.result).toMatchObject({
+      saved: true,
+      updated: true,
+      id: first.result.id,
+      count: 1,
+    });
     expect(storage.peek()[MEMORY_ENTRIES_KEY]).toHaveLength(1);
   });
   it('returns bounded errors for missing, long, or sensitive text', async () => {
     const storage = createMemoryStorage();
     const store = createMemoryStore({ storage });
-    expect(await executeRemember({}, { store })).toMatchObject({ success: true, result: { error: 'MEMORY_INVALID' } });
-    expect(await executeRemember({ text: '   ' }, { store })).toMatchObject({ success: true, result: { error: 'MEMORY_EMPTY' } });
-    expect(await executeRemember({ text: 'a'.repeat(MEMORY_CAPS.maxToolTextChars + 1) }, { store })).toMatchObject({ success: true, result: { error: 'MEMORY_TOO_LONG' } });
-    expect(await executeRemember({ text: 'My password is hunter2' }, { store })).toMatchObject({ success: true, result: { error: 'MEMORY_SENSITIVE' } });
+    expect(await executeRemember({}, { store })).toMatchObject({
+      success: true,
+      result: { error: 'MEMORY_INVALID' },
+    });
+    expect(await executeRemember({ text: '   ' }, { store })).toMatchObject({
+      success: true,
+      result: { error: 'MEMORY_EMPTY' },
+    });
+    expect(
+      await executeRemember({ text: 'a'.repeat(MEMORY_CAPS.maxToolTextChars + 1) }, { store })
+    ).toMatchObject({ success: true, result: { error: 'MEMORY_TOO_LONG' } });
+    expect(await executeRemember({ text: 'My password is hunter2' }, { store })).toMatchObject({
+      success: true,
+      result: { error: 'MEMORY_SENSITIVE' },
+    });
     expect(storage.peek()[MEMORY_ENTRIES_KEY]).toBeUndefined();
   });
   it('refuses at the cap without evicting existing entries', async () => {
@@ -44,7 +75,10 @@ describe('executeRemember', () => {
     }));
     const storage = createMemoryStorage({ [MEMORY_ENTRIES_KEY]: existing });
     const store = createMemoryStore({ storage });
-    expect(await executeRemember({ text: 'Overflow fact' }, { store })).toMatchObject({ success: true, result: { error: 'MEMORY_LIMIT_REACHED' } });
+    expect(await executeRemember({ text: 'Overflow fact' }, { store })).toMatchObject({
+      success: true,
+      result: { error: 'MEMORY_LIMIT_REACHED' },
+    });
     expect(storage.peek()[MEMORY_ENTRIES_KEY]).toHaveLength(MEMORY_CAPS.maxEntries);
   });
   it('refuses while saved memory is disabled', async () => {
@@ -64,7 +98,13 @@ describe('executeRemember', () => {
       },
     };
     const store = createMemoryStore({ storage: failing });
-    expect(await executeRemember({ text: 'A fact' }, { store })).toMatchObject({ success: true, result: { error: 'MEMORY_STORAGE_ERROR' } });
-    expect(await executeRemember(null, { store })).toMatchObject({ success: true, result: { error: 'MEMORY_STORAGE_ERROR' } });
+    expect(await executeRemember({ text: 'A fact' }, { store })).toMatchObject({
+      success: true,
+      result: { error: 'MEMORY_STORAGE_ERROR' },
+    });
+    expect(await executeRemember(null, { store })).toMatchObject({
+      success: true,
+      result: { error: 'MEMORY_STORAGE_ERROR' },
+    });
   });
 });

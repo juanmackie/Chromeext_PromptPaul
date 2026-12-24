@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-const feedbackSource = fs.readFileSync(new URL('../content_script_act_feedback.js', import.meta.url), 'utf8');
+const feedbackSource = fs.readFileSync(
+  new URL('../content_script_act_feedback.js', import.meta.url),
+  'utf8'
+);
 function createGlowElement() {
   const attributes = new Map();
   const element = {
@@ -33,7 +36,15 @@ function createFeedbackSandbox() {
     }),
   };
   const sendMessage = vi.fn();
-  const sandbox = { window, document, chrome: { runtime: { onMessage: { addListener: (listener) => listeners.push(listener) }, sendMessage } }, setTimeout, clearTimeout };
+  const sandbox = {
+    window,
+    document,
+    chrome: {
+      runtime: { onMessage: { addListener: (listener) => listeners.push(listener) }, sendMessage },
+    },
+    setTimeout,
+    clearTimeout,
+  };
   vm.runInNewContext(feedbackSource, sandbox);
   return {
     document,
@@ -52,7 +63,10 @@ function createFeedbackSandbox() {
 }
 function attachShell(feedback) {
   const attributes = new Map();
-  const shell = { setAttribute: vi.fn((name, value) => attributes.set(name, String(value))), getAttribute: (name) => attributes.get(name) ?? null };
+  const shell = {
+    setAttribute: vi.fn((name, value) => attributes.set(name, String(value))),
+    getAttribute: (name) => attributes.get(name) ?? null,
+  };
   feedback.window.__promptPaulAttachActShell?.(shell);
   return shell;
 }
@@ -66,7 +80,9 @@ describe('Act activity feedback', () => {
     // Dynamic registration and on-demand injection can both evaluate the script.
     vm.runInNewContext(feedbackSource, feedback.sandbox);
     expect(feedback.listenerCount()).toBe(1);
-    expect(feedback.send({ action: 'notchActRunState', active: true, runId: 'run-a' })).toEqual({ received: true });
+    expect(feedback.send({ action: 'notchActRunState', active: true, runId: 'run-a' })).toEqual({
+      received: true,
+    });
     expect(feedback.connectedGlowCount()).toBe(1);
     feedback.send({ action: 'notchActRunState', active: true, runId: 'run-a' });
     feedback.send({ action: 'notchActRunState', active: true, runId: 'run-b' });
@@ -106,7 +122,10 @@ describe('Act activity feedback', () => {
     expect(feedback.connectedGlowCount()).toBe(1);
     // Each lease expiry re-checks with the background instead of clearing.
     vi.advanceTimersByTime(90_000);
-    expect(feedback.sendMessage).toHaveBeenCalledWith({ action: 'notchActRunStateQuery', runId: 'run-a' }, expect.any(Function));
+    expect(feedback.sendMessage).toHaveBeenCalledWith(
+      { action: 'notchActRunStateQuery', runId: 'run-a' },
+      expect.any(Function)
+    );
     expect(feedback.connectedGlowCount()).toBe(1);
     vi.advanceTimersByTime(90_000);
     expect(feedback.connectedGlowCount()).toBe(1);

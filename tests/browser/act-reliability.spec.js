@@ -1,5 +1,14 @@
 const { expect, test } = require('@playwright/test');
-const { abortRun, fixtureUrl, setActStrictMode, startAndInspect, setupSharedBrowserSuite, runDirectPageAction, runPageTool, harnessCall } = require('./browserTestSupport.js');
+const {
+  abortRun,
+  fixtureUrl,
+  setActStrictMode,
+  startAndInspect,
+  setupSharedBrowserSuite,
+  runDirectPageAction,
+  runPageTool,
+  harnessCall,
+} = require('./browserTestSupport.js');
 const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-act-reliability-', {});
 function directAction(url, runId, action, args = {}) {
   return runDirectPageAction(shared.harness, url, runId, action, args);
@@ -19,16 +28,36 @@ test('an already-satisfied field skips confirmation while a real change still co
     const team = started.snapshot.elements.find((entry) => entry.label === 'Team');
     expect(name, JSON.stringify(started.snapshot.elements)).toBeTruthy();
     expect(team, JSON.stringify(started.snapshot.elements)).toBeTruthy();
-    const noop = await executeTool(started.runId, 'noop-name', 'page_input', { snapshotId: started.snapshot.snapshotId, index: name.index, text: 'Ada' });
-    expect(noop.result).toMatchObject({ alreadySatisfied: true, pageChanged: false, actionReceipt: { disposition: 'not_delivered', evidence: { kind: 'already_satisfied' } } });
+    const noop = await executeTool(started.runId, 'noop-name', 'page_input', {
+      snapshotId: started.snapshot.snapshotId,
+      index: name.index,
+      text: 'Ada',
+    });
+    expect(noop.result).toMatchObject({
+      alreadySatisfied: true,
+      pageChanged: false,
+      actionReceipt: { disposition: 'not_delivered', evidence: { kind: 'already_satisfied' } },
+    });
     expect(await harnessCall(shared.harness, 'getConfirmation', started.runId)).toBeNull();
     await expect(target.locator('input[aria-label="Name"]')).toHaveValue('Ada');
     expect(await target.locator('input[aria-label="Name"]').getAttribute('data-edits')).toBe('0');
     // Real edits remain confirmation-gated and are not dispatched before a decision.
-    const changedPromise = executeTool(started.runId, 'change-team', 'page_input', { snapshotId: started.snapshot.snapshotId, index: team.index, text: 'Cedar' });
-    await expect.poll(() => harnessCall(shared.harness, 'getConfirmation', started.runId)).toMatchObject({ action: 'page_input' });
+    const changedPromise = executeTool(started.runId, 'change-team', 'page_input', {
+      snapshotId: started.snapshot.snapshotId,
+      index: team.index,
+      text: 'Cedar',
+    });
+    await expect
+      .poll(() => harnessCall(shared.harness, 'getConfirmation', started.runId))
+      .toMatchObject({ action: 'page_input' });
     expect(await target.locator('input[aria-label="Team"]').getAttribute('data-edits')).toBe('0');
-    const denied = await harnessCall(shared.harness, 'resolveConfirmation', url, started.runId, false);
+    const denied = await harnessCall(
+      shared.harness,
+      'resolveConfirmation',
+      url,
+      started.runId,
+      false
+    );
     expect(denied).toMatchObject({ success: true });
     const changed = await changedPromise;
     expect(changed.result.error).toBe('PAGE_ACTION_DENIED');
@@ -47,7 +76,11 @@ test('autonomous mode applies a low-risk field edit without a confirmation card'
   try {
     const team = started.snapshot.elements.find((entry) => entry.label === 'Team');
     expect(team, JSON.stringify(started.snapshot.elements)).toBeTruthy();
-    const changed = await executeTool(started.runId, 'auto-team', 'page_input', { snapshotId: started.snapshot.snapshotId, index: team.index, text: 'Cedar' });
+    const changed = await executeTool(started.runId, 'auto-team', 'page_input', {
+      snapshotId: started.snapshot.snapshotId,
+      index: team.index,
+      text: 'Cedar',
+    });
     expect(changed.result).toMatchObject({ actionReceipt: { disposition: 'delivered_verified' } });
     await expect(target.locator('input[aria-label="Team"]')).toHaveValue('Cedar');
     expect(await harnessCall(shared.harness, 'getConfirmation', started.runId)).toBeNull();
@@ -67,7 +100,11 @@ test('an empty input is refused before any confirmation or dispatch', async () =
     const field = target.locator('input[aria-label="Name"]');
     await expect(field).toHaveValue('Ada');
     const editsBefore = await field.getAttribute('data-edits');
-    const refused = await executeTool(started.runId, 'empty-input', 'page_input', { snapshotId: started.snapshot.snapshotId, index: name.index, text: '' });
+    const refused = await executeTool(started.runId, 'empty-input', 'page_input', {
+      snapshotId: started.snapshot.snapshotId,
+      index: name.index,
+      text: '',
+    });
     expect(refused.result.error).toBe('PAGE_ACTION_INVALID');
     expect(await harnessCall(shared.harness, 'getConfirmation', started.runId)).toBeNull();
     await expect(field).toHaveValue('Ada');
@@ -90,7 +127,11 @@ test('a control changed after the snapshot is never reported as already satisfie
     // Same document and URL: only the control's value changes after the snapshot.
     await field.fill('Grace');
     const editsAfterFill = await field.getAttribute('data-edits');
-    const stale = await executeTool(started.runId, 'stale-noop', 'page_input', { snapshotId: started.snapshot.snapshotId, index: name.index, text: 'Ada' });
+    const stale = await executeTool(started.runId, 'stale-noop', 'page_input', {
+      snapshotId: started.snapshot.snapshotId,
+      index: name.index,
+      text: 'Ada',
+    });
     expect(stale.result.alreadySatisfied).toBeUndefined();
     expect(stale.result.error).toBe('PAGE_STATE_STALE');
     // The stale snapshot must never overwrite the newer value or claim completion.
@@ -106,7 +147,11 @@ test('shadow-DOM waits, nested shadow scrolling, and busy settlement are observe
   const shadowTarget = await shared.context.newPage();
   await shadowTarget.goto(shadowUrl);
   await shadowTarget.bringToFront();
-  const waited = await directAction(shadowUrl, 'shadow-wait', 'page_wait', { condition: 'text', text: 'Choose blue', timeoutMs: 0 });
+  const waited = await directAction(shadowUrl, 'shadow-wait', 'page_wait', {
+    condition: 'text',
+    text: 'Choose blue',
+    timeoutMs: 0,
+  });
   expect(waited.satisfied, JSON.stringify(waited)).toBe(true);
   const nestedUrl = fixtureUrl(fixtureServer, 'act-benchmark.html?case=shadow-nested-scroll');
   const nestedTarget = await shared.context.newPage();
@@ -117,7 +162,11 @@ test('shadow-DOM waits, nested shadow scrolling, and busy settlement are observe
     initial.snapshot.scrollContainers.some((entry) => entry.label === 'Shadow activity panel'),
     JSON.stringify(initial.snapshot.scrollContainers)
   ).toBe(true);
-  const scrolled = await directAction(nestedUrl, 'shadow-scroll', 'page_scroll', { containerIndex: 0, direction: 'down', pages: 5 });
+  const scrolled = await directAction(nestedUrl, 'shadow-scroll', 'page_scroll', {
+    containerIndex: 0,
+    direction: 'down',
+    pages: 5,
+  });
   expect(scrolled.actionReceipt.disposition, JSON.stringify(scrolled)).toBe('delivered_verified');
   const scrollTop = await nestedTarget.evaluate(() => {
     const host = document.querySelector('benchmark-scroll');
@@ -125,9 +174,14 @@ test('shadow-DOM waits, nested shadow scrolling, and busy settlement are observe
   });
   expect(scrollTop).toBeGreaterThan(0);
   const afterScroll = await directAction(nestedUrl, 'shadow-scroll', 'page_get_state');
-  const choose = afterScroll.snapshot.elements.find((entry) => entry.label === 'Select Shadow Cedar');
+  const choose = afterScroll.snapshot.elements.find(
+    (entry) => entry.label === 'Select Shadow Cedar'
+  );
   expect(choose, JSON.stringify(afterScroll.snapshot.elements)).toBeTruthy();
-  const clicked = await directAction(nestedUrl, 'shadow-scroll', 'page_click', { snapshotId: afterScroll.snapshot.snapshotId, index: choose.index });
+  const clicked = await directAction(nestedUrl, 'shadow-scroll', 'page_click', {
+    snapshotId: afterScroll.snapshot.snapshotId,
+    index: choose.index,
+  });
   expect(clicked.success, JSON.stringify(clicked)).toBe(true);
   await expect(nestedTarget.locator('body')).toHaveAttribute('data-shadow-selection', 'cedar');
   const busyUrl = fixtureUrl(fixtureServer, 'act-benchmark.html?case=shadow-busy-settle');
@@ -137,7 +191,10 @@ test('shadow-DOM waits, nested shadow scrolling, and busy settlement are observe
   const busyState = await directAction(busyUrl, 'shadow-busy', 'page_get_state');
   const start = busyState.snapshot.elements.find((entry) => entry.label === 'Start shadow work');
   expect(start, JSON.stringify(busyState.snapshot.elements)).toBeTruthy();
-  const busyClick = await directAction(busyUrl, 'shadow-busy', 'page_click', { snapshotId: busyState.snapshot.snapshotId, index: start.index });
+  const busyClick = await directAction(busyUrl, 'shadow-busy', 'page_click', {
+    snapshotId: busyState.snapshot.snapshotId,
+    index: start.index,
+  });
   expect(busyClick.success, JSON.stringify(busyClick)).toBe(true);
   expect(busyClick.settle?.waitedMs).toBeGreaterThanOrEqual(700);
   await expect(busyTarget.locator('body')).toHaveAttribute('data-shadow-busy-done', 'true');

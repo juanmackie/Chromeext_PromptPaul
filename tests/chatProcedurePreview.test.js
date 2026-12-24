@@ -8,8 +8,24 @@ function procedure() {
     origin: 'https://example.com',
     createdAt: '2026-01-01T00:00:00.000Z',
     steps: [
-      { index: 0, tool: 'page_click', role: 'button', label: 'Apply filter', valueSlot: null, expect: null, riskClass: 'low' },
-      { index: 1, tool: 'page_input', role: 'textbox', label: 'Search', valueSlot: { key: 'query', label: 'Search query', sensitive: false }, expect: null, riskClass: 'medium' },
+      {
+        index: 0,
+        tool: 'page_click',
+        role: 'button',
+        label: 'Apply filter',
+        valueSlot: null,
+        expect: null,
+        riskClass: 'low',
+      },
+      {
+        index: 1,
+        tool: 'page_input',
+        role: 'textbox',
+        label: 'Search',
+        valueSlot: { key: 'query', label: 'Search query', sensitive: false },
+        expect: null,
+        riskClass: 'medium',
+      },
     ],
   };
 }
@@ -65,7 +81,14 @@ describe('openProcedurePreview', () => {
       hasHighRisk: false,
       slots: [{ key: 'password', label: 'Password', provided: false, sensitive: true }],
       steps: [
-        { index: 0, tool: 'page_input', role: 'textbox', label: 'Password', riskClass: 'high', valueSlot: { key: 'password', label: 'Password', provided: false, sensitive: true } },
+        {
+          index: 0,
+          tool: 'page_input',
+          role: 'textbox',
+          label: 'Password',
+          riskClass: 'high',
+          valueSlot: { key: 'password', label: 'Password', provided: false, sensitive: true },
+        },
       ],
     };
     openProcedurePreview({ host, preview });

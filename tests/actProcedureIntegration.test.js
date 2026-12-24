@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildReplayPreview, compileActProcedure, parseActProcedureFromMarkdown, replayActProcedure, serializeActProcedureBlock } from '../src/act/index.js';
+import {
+  buildReplayPreview,
+  compileActProcedure,
+  parseActProcedureFromMarkdown,
+  replayActProcedure,
+  serializeActProcedureBlock,
+} from '../src/act/index.js';
 import { generateSkillMarkdown, parseSkillMarkdown } from '../src/utils/skillParser.js';
+import { pageActionReceipt } from './helpers/runOrchestrator.js';
 describe('Act procedure end-to-end SKILL.md round-trip and drift bailout', () => {
   const origin = 'https://app.example.com';
   function compileSampleProcedure() {
@@ -18,8 +25,22 @@ describe('Act procedure end-to-end SKILL.md round-trip and drift bailout', () =>
           value: 'SECRET-USER-QUERY-MUST-NOT-PERSIST',
           expect: { type: 'value_set', hint: 'filter populated' },
         },
-        { tool: 'page_click', disposition: 'delivered_verified', role: 'button', label: 'Apply filter', riskClass: 'low', expect: { type: 'state_change', hint: 'filtered list' } },
-        { tool: 'page_click', disposition: 'delivered_verified', role: 'button', label: 'Archive matching', riskClass: 'high', expect: { type: 'state_change', hint: 'archived' } },
+        {
+          tool: 'page_click',
+          disposition: 'delivered_verified',
+          role: 'button',
+          label: 'Apply filter',
+          riskClass: 'low',
+          expect: { type: 'state_change', hint: 'filtered list' },
+        },
+        {
+          tool: 'page_click',
+          disposition: 'delivered_verified',
+          role: 'button',
+          label: 'Archive matching',
+          riskClass: 'high',
+          expect: { type: 'state_change', hint: 'archived' },
+        },
       ],
     });
     expect(compiled.ok).toBe(true);
@@ -44,7 +65,9 @@ describe('Act procedure end-to-end SKILL.md round-trip and drift bailout', () =>
     expect(preview.stepCount).toBe(3);
     expect(preview.hasHighRisk).toBe(true);
     expect(JSON.stringify(preview)).not.toContain('label:stale');
-    expect(preview.slots).toEqual([{ key: 'input_1', label: 'Filter issues', provided: true, sensitive: false }]);
+    expect(preview.slots).toEqual([
+      { key: 'input_1', label: 'Filter issues', provided: true, sensitive: false },
+    ]);
     const requestConfirmation = vi.fn().mockResolvedValue(true);
     const executeAction = vi.fn().mockResolvedValue({ disposition: 'delivered_verified' });
     const getState = vi.fn().mockResolvedValue({
@@ -57,7 +80,11 @@ describe('Act procedure end-to-end SKILL.md round-trip and drift bailout', () =>
         { index: 2, role: 'button', label: 'Archive matching', sensitive: false },
       ],
     });
-    const result = await replayActProcedure({ procedure: parsed.procedure, values: { input_1: 'label:stale' }, deps: { getState, executeAction, requestConfirmation } });
+    const result = await replayActProcedure({
+      procedure: parsed.procedure,
+      values: { input_1: 'label:stale' },
+      deps: { getState, executeAction, requestConfirmation },
+    });
     expect(result.status).toBe('done');
     expect(result.llmCalls).toBe(0);
     expect(result.completedSteps).toBe(3);
@@ -80,7 +107,11 @@ describe('Act procedure end-to-end SKILL.md round-trip and drift bailout', () =>
         { index: 2, role: 'button', label: 'Archive matching', sensitive: false },
       ],
     });
-    const result = await replayActProcedure({ procedure, values: { input_1: 'label:stale' }, deps: { getState, executeAction } });
+    const result = await replayActProcedure({
+      procedure,
+      values: { input_1: 'label:stale' },
+      deps: { getState, executeAction },
+    });
     expect(result.status).toBe('bailout');
     expect(result.reason).toBe('target_missing');
     expect(result.failedStepIndex).toBe(1);
@@ -91,7 +122,10 @@ describe('Act procedure end-to-end SKILL.md round-trip and drift bailout', () =>
   });
   it('marks bailout uncertain on delivered_unverified so callers never replay blindly', async () => {
     const procedure = compileSampleProcedure();
-    const executeAction = vi.fn().mockResolvedValueOnce({ disposition: 'delivered_verified' }).mockResolvedValueOnce({ disposition: 'delivered_unverified' });
+    const executeAction = vi
+      .fn()
+      .mockResolvedValueOnce({ disposition: 'delivered_verified' })
+      .mockResolvedValueOnce({ disposition: 'delivered_unverified' });
     const getState = vi.fn().mockResolvedValue({
       url: `${origin}/issues`,
       origin,
@@ -102,7 +136,11 @@ describe('Act procedure end-to-end SKILL.md round-trip and drift bailout', () =>
         { index: 2, role: 'button', label: 'Archive matching', sensitive: false },
       ],
     });
-    const result = await replayActProcedure({ procedure, values: { input_1: 'label:stale' }, deps: { getState, executeAction } });
+    const result = await replayActProcedure({
+      procedure,
+      values: { input_1: 'label:stale' },
+      deps: { getState, executeAction },
+    });
     expect(result.status).toBe('bailout');
     expect(result.reason).toBe('delivered_unverified');
     expect(result.failedStepIndex).toBe(1);
@@ -116,8 +154,18 @@ describe('Act procedure end-to-end SKILL.md round-trip and drift bailout', () =>
       origin,
       now: '2026-12-21T03:00:00.000Z',
       receipts: [
-        { tool: 'page_click', disposition: 'delivered_verified', role: 'button', label: 'Apply filter', riskClass: 'low', evidence: { kind: 'declared_postcondition', matched: false } },
-        { tool: 'page_click', disposition: 'delivered_verified', role: 'button', label: 'Reset', riskClass: 'low' },
+        pageActionReceipt(
+          'delivered_verified',
+          { kind: 'declared_postcondition', matched: false },
+          { tool: 'page_click', role: 'button', label: 'Apply filter', riskClass: 'low' }
+        ),
+        {
+          tool: 'page_click',
+          disposition: 'delivered_verified',
+          role: 'button',
+          label: 'Reset',
+          riskClass: 'low',
+        },
       ],
     });
     expect(compiled.ok).toBe(true);
@@ -126,9 +174,12 @@ describe('Act procedure end-to-end SKILL.md round-trip and drift bailout', () =>
   it('awaits async policyCheck and rejects mismatched url vs origin or non-HTTP(S) origins', async () => {
     const procedure = compileSampleProcedure();
     const executeAction = vi.fn().mockResolvedValue({ disposition: 'delivered_verified' });
-    const getState = vi
-      .fn()
-      .mockResolvedValue({ url: `${origin}/issues`, origin, snapshotId: 'snap-1', elements: [{ index: 0, role: 'textbox', label: 'Filter issues', sensitive: false }] });
+    const getState = vi.fn().mockResolvedValue({
+      url: `${origin}/issues`,
+      origin,
+      snapshotId: 'snap-1',
+      elements: [{ index: 0, role: 'textbox', label: 'Filter issues', sensitive: false }],
+    });
     const asyncBlocked = await replayActProcedure({
       procedure,
       values: { input_1: 'label:stale' },
@@ -141,14 +192,12 @@ describe('Act procedure end-to-end SKILL.md round-trip and drift bailout', () =>
       procedure,
       values: { input_1: 'label:stale' },
       deps: {
-        getState: vi
-          .fn()
-          .mockResolvedValue({
-            origin,
-            url: 'https://evil.example.com/phish',
-            snapshotId: 'snap-2',
-            elements: [{ index: 0, role: 'textbox', label: 'Filter issues', sensitive: false }],
-          }),
+        getState: vi.fn().mockResolvedValue({
+          origin,
+          url: 'https://evil.example.com/phish',
+          snapshotId: 'snap-2',
+          elements: [{ index: 0, role: 'textbox', label: 'Filter issues', sensitive: false }],
+        }),
         executeAction,
       },
     });
@@ -159,9 +208,12 @@ describe('Act procedure end-to-end SKILL.md round-trip and drift bailout', () =>
       procedure: { ...procedure, origin: 'data:text/html,hi' },
       values: { input_1: 'label:stale' },
       deps: {
-        getState: vi
-          .fn()
-          .mockResolvedValue({ origin: 'null', url: 'data:text/html,hi', snapshotId: 'snap-3', elements: [{ index: 0, role: 'textbox', label: 'Filter issues', sensitive: false }] }),
+        getState: vi.fn().mockResolvedValue({
+          origin: 'null',
+          url: 'data:text/html,hi',
+          snapshotId: 'snap-3',
+          elements: [{ index: 0, role: 'textbox', label: 'Filter issues', sensitive: false }],
+        }),
         executeAction,
       },
     });
@@ -174,7 +226,10 @@ describe('Act procedure end-to-end SKILL.md round-trip and drift bailout', () =>
     const executeAction = vi
       .fn()
       .mockResolvedValueOnce({ disposition: 'delivered_verified' })
-      .mockResolvedValueOnce({ disposition: 'delivered_verified', receipt: { evidence: { kind: 'declared_postcondition', matched: false } } });
+      .mockResolvedValueOnce({
+        disposition: 'delivered_verified',
+        receipt: { evidence: { kind: 'declared_postcondition', matched: false } },
+      });
     const getState = vi.fn().mockResolvedValue({
       url: `${origin}/issues`,
       origin,
@@ -185,7 +240,11 @@ describe('Act procedure end-to-end SKILL.md round-trip and drift bailout', () =>
         { index: 2, role: 'button', label: 'Archive matching', sensitive: false },
       ],
     });
-    const uncertainPostcondition = await replayActProcedure({ procedure, values: { input_1: 'label:stale' }, deps: { getState, executeAction } });
+    const uncertainPostcondition = await replayActProcedure({
+      procedure,
+      values: { input_1: 'label:stale' },
+      deps: { getState, executeAction },
+    });
     expect(uncertainPostcondition.status).toBe('bailout');
     expect(uncertainPostcondition.reason).toBe('delivered_unverified');
     expect(uncertainPostcondition.uncertain).toBe(true);

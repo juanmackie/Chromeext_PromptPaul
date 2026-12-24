@@ -1,25 +1,44 @@
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
-import { createStubSkillManager } from './helpers/runOrchestrator.js';
+import { createStubSkillManager, makeToolCall as makeCall } from './helpers/runOrchestrator.js';
 import { composeUserPrompt, resolveUserInstruction } from '../src/prompts.js';
 import { describe, expect, it } from 'vitest';
-import { REACH_CAPS, claimAutoReadUrls, findMessageUrls, getReadUrlTool, readRunUrl } from '../src/reach/index.js';
+import {
+  REACH_CAPS,
+  claimAutoReadUrls,
+  findMessageUrls,
+  getReadUrlTool,
+  readRunUrl,
+} from '../src/reach/index.js';
 const readPage =
   (contentByUrl = {}) =>
-  async (url) => ({ content: contentByUrl[url] ?? `Readable text from ${url}`, title: `Title for ${url}`, url });
+  async (url) => ({
+    content: contentByUrl[url] ?? `Readable text from ${url}`,
+    title: `Title for ${url}`,
+    url,
+  });
 describe('findMessageUrls', () => {
   it('keeps public URLs in message order and drops the rest', () => {
-    expect(findMessageUrls('Check https://example.com/a, then http://127.0.0.1/x and chrome://settings.')).toEqual(['https://example.com/a']);
+    expect(
+      findMessageUrls('Check https://example.com/a, then http://127.0.0.1/x and chrome://settings.')
+    ).toEqual(['https://example.com/a']);
   });
   it('strips sentence and bracket punctuation from written URLs', () => {
-    expect(findMessageUrls('See (https://example.com/b) and https://example.com/c.')).toEqual(['https://example.com/b', 'https://example.com/c']);
+    expect(findMessageUrls('See (https://example.com/b) and https://example.com/c.')).toEqual([
+      'https://example.com/b',
+      'https://example.com/c',
+    ]);
   });
   it('deduplicates and respects the automatic read cap', () => {
-    const urls = findMessageUrls('https://one.example/ https://one.example/ https://two.example/ https://three.example/');
+    const urls = findMessageUrls(
+      'https://one.example/ https://one.example/ https://two.example/ https://three.example/'
+    );
     expect(urls).toHaveLength(REACH_CAPS.maxAutoUrls);
     expect(urls).toEqual(['https://one.example/', 'https://two.example/']);
   });
   it('ignores private and non-HTTP targets', () => {
-    expect(findMessageUrls('localhost http://localhost:3000/x http://10.0.0.1/y ftp://example.com/z')).toEqual([]);
+    expect(
+      findMessageUrls('localhost http://localhost:3000/x http://10.0.0.1/y ftp://example.com/z')
+    ).toEqual([]);
   });
   it('returns nothing for text without a URL', () => {
     expect(findMessageUrls('Summarize the page.')).toEqual([]);
@@ -41,7 +60,10 @@ describe('claimAutoReadUrls', () => {
     expect(claimAutoReadUrls(run, 'read https://example.com/b')).toEqual([]);
   });
   it('never reads a URL that only appears in appended page context', () => {
-    const composed = composeUserPrompt({ instruction: 'Summarize the page.', context: { type: 'page_content', text: 'See https://example.com/hidden' } });
+    const composed = composeUserPrompt({
+      instruction: 'Summarize the page.',
+      context: { type: 'page_content', text: 'See https://example.com/hidden' },
+    });
     const instruction = resolveUserInstruction({}, [{ role: 'user', content: composed }]);
     expect(claimAutoReadUrls({}, instruction)).toEqual([]);
   });
@@ -64,11 +86,20 @@ describe('readRunUrl', () => {
     const run = {};
     const result = await readRunUrl(run, 'https://example.com/a', readPage());
     expect(result.success).toBe(true);
-    expect(result.result).toMatchObject({ url: 'https://example.com/a', title: 'Title for https://example.com/a', text: 'Readable text from https://example.com/a', truncated: false });
+    expect(result.result).toMatchObject({
+      url: 'https://example.com/a',
+      title: 'Title for https://example.com/a',
+      text: 'Readable text from https://example.com/a',
+      truncated: false,
+    });
   });
   it('marks text that hit the page byte cap', async () => {
     const run = {};
-    const result = await readRunUrl(run, 'https://example.com/long', readPage({ 'https://example.com/long': 'x'.repeat(9_000) }));
+    const result = await readRunUrl(
+      run,
+      'https://example.com/long',
+      readPage({ 'https://example.com/long': 'x'.repeat(9_000) })
+    );
     expect(result.result.truncated).toBe(true);
     expect(result.result.chars).toBeLessThanOrEqual(8_000);
   });
@@ -143,7 +174,10 @@ describe('readRunUrl', () => {
       if (fail) throw new Error('unavailable');
       return { content: 'Recovered', url };
     };
-    const [first, second] = await Promise.all([readRunUrl(run, 'https://example.com/flaky', flakyRead), readRunUrl(run, 'https://example.com/flaky', flakyRead)]);
+    const [first, second] = await Promise.all([
+      readRunUrl(run, 'https://example.com/flaky', flakyRead),
+      readRunUrl(run, 'https://example.com/flaky', flakyRead),
+    ]);
     expect(first.result.error).toBe('READ_URL_FAILED');
     expect(second.result.error).toBe('READ_URL_FAILED');
     expect(run.reach.readUrls.has('https://example.com/flaky')).toBe(false);
@@ -155,7 +189,10 @@ describe('readRunUrl', () => {
   });
   it('reports truncation from extraction metadata, not the content suffix', async () => {
     const run = {};
-    const result = await readRunUrl(run, 'https://example.com/short', async (url) => ({ content: 'Short page.\n\n[page content truncated]', url }));
+    const result = await readRunUrl(run, 'https://example.com/short', async (url) => ({
+      content: 'Short page.\n\n[page content truncated]',
+      url,
+    }));
     expect(result.success).toBe(true);
     expect(result.result.truncated).toBe(false);
   });
@@ -175,7 +212,11 @@ describe('read_url wiring', () => {
   it('does not offer read_url inside Act runs or without a reader', async () => {
     const actOrch = new RunOrchestrator(createStubSkillManager());
     actOrch.webSearchPageReader = wired;
-    const actTools = await actOrch._buildTools({ config: {}, webSearch: { enabled: false }, pageActions: { enabled: true } });
+    const actTools = await actOrch._buildTools({
+      config: {},
+      webSearch: { enabled: false },
+      pageActions: { enabled: true },
+    });
     expect(actTools.map((tool) => tool.function?.name)).not.toContain('read_url');
     const bareOrch = new RunOrchestrator(createStubSkillManager());
     const bareTools = await bareOrch._buildTools({ config: {}, webSearch: { enabled: false } });
@@ -187,7 +228,10 @@ describe('read_url wiring', () => {
     orch.webSearchPageReader = wired;
     const run = { id: 'r1', config: {}, abortController: new AbortController() };
     orch.activeRuns.set(run.id, run);
-    const result = await orch.executeTool(run.id, { id: 'tc1', function: { name: 'read_url', arguments: JSON.stringify({ url: 'https://example.com/x' }) } });
+    const result = await orch.executeTool(
+      run.id,
+      makeCall('tc1', 'read_url', { url: 'https://example.com/x' })
+    );
     expect(result.success).toBe(true);
     expect(result.result.text).toBe('Text from https://example.com/x');
   });
@@ -195,17 +239,36 @@ describe('read_url wiring', () => {
     const orch = new RunOrchestrator(createStubSkillManager());
     orch.activeRuns = new Map();
     orch.webSearchPageReader = wired;
-    const run = { id: 'r1', config: {}, pageActions: { enabled: true }, abortController: new AbortController() };
+    const run = {
+      id: 'r1',
+      config: {},
+      pageActions: { enabled: true },
+      abortController: new AbortController(),
+    };
     orch.activeRuns.set(run.id, run);
-    const result = await orch.executeTool(run.id, { id: 'tc1', function: { name: 'read_url', arguments: JSON.stringify({ url: 'https://example.com/x' }) } });
+    const result = await orch.executeTool(
+      run.id,
+      makeCall('tc1', 'read_url', { url: 'https://example.com/x' })
+    );
     expect(result.result.error).toBe('READ_URL_UNAVAILABLE');
   });
   it('adds URL reading guidance only when the tool is available', () => {
     const orch = new RunOrchestrator(createStubSkillManager());
     orch.webSearchPageReader = wired;
-    const available = orch._buildSystemPrompt({ config: {}, webSearch: { enabled: false }, conversationHistory: [] }, []);
+    const available = orch._buildSystemPrompt(
+      { config: {}, webSearch: { enabled: false }, conversationHistory: [] },
+      []
+    );
     expect(available).toContain('URL READING');
-    const unavailable = orch._buildSystemPrompt({ config: {}, webSearch: { enabled: false }, conversationHistory: [], pageActions: { enabled: true } }, []);
+    const unavailable = orch._buildSystemPrompt(
+      {
+        config: {},
+        webSearch: { enabled: false },
+        conversationHistory: [],
+        pageActions: { enabled: true },
+      },
+      []
+    );
     expect(unavailable).not.toContain('URL READING');
   });
 });

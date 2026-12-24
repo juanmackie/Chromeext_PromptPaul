@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { HANDS_FREE_ENABLED_KEY, VOICE_LOOP_STATES, createVoiceLoop, describeVoiceLoopState, getHandsFreeEnabled, setHandsFreeEnabled } from '../src/chat/ChatVoiceLoop.js';
+import {
+  HANDS_FREE_ENABLED_KEY,
+  VOICE_LOOP_STATES,
+  createVoiceLoop,
+  describeVoiceLoopState,
+  getHandsFreeEnabled,
+  setHandsFreeEnabled,
+} from '../src/chat/ChatVoiceLoop.js';
 function createHarness(overrides = {}) {
   const listens = [];
   const listenOnce = vi.fn((callbacks) => {
@@ -26,7 +33,17 @@ function createHarness(overrides = {}) {
     setListeningUI: (flag) => ui.push(flag),
     ...overrides,
   });
-  return { loop, listens, speaks, listenOnce, speakText, stopSpeaking, sendInstruction, states, ui };
+  return {
+    loop,
+    listens,
+    speaks,
+    listenOnce,
+    speakText,
+    stopSpeaking,
+    sendInstruction,
+    states,
+    ui,
+  };
 }
 afterEach(() => {
   delete globalThis.chrome;
@@ -37,8 +54,17 @@ describe('hands-free voice loop', () => {
     await h.loop.toggleHandsFree();
     expect(h.loop.getState()).toBe(VOICE_LOOP_STATES.LISTENING);
     expect(h.listenOnce).toHaveBeenCalledTimes(1);
-    expect(h.states[0]).toMatchObject({ state: 'listening', enabled: true, status: 'Listening...', error: null });
-    expect(describeVoiceLoopState(h.states[0])).toEqual({ label: 'Hands-free on', ariaPressed: 'true', statusText: 'Listening...' });
+    expect(h.states[0]).toMatchObject({
+      state: 'listening',
+      enabled: true,
+      status: 'Listening...',
+      error: null,
+    });
+    expect(describeVoiceLoopState(h.states[0])).toEqual({
+      label: 'Hands-free on',
+      ariaPressed: 'true',
+      statusText: 'Listening...',
+    });
     const firstListen = h.listens[0];
     firstListen.callbacks.onFinal('  open settings  ');
     expect(h.sendInstruction).toHaveBeenCalledWith('open settings');
@@ -110,7 +136,11 @@ describe('hands-free voice loop', () => {
     h.loop.onRunFinished('Second answer');
     h.speaks[1].callbacks.onError(new Error('voice glitch'));
     expect(h.loop.getState()).toBe(VOICE_LOOP_STATES.PAUSED);
-    expect(h.loop.getSnapshot()).toMatchObject({ state: 'paused', enabled: false, error: 'voice glitch' });
+    expect(h.loop.getSnapshot()).toMatchObject({
+      state: 'paused',
+      enabled: false,
+      error: 'voice glitch',
+    });
     expect(h.listenOnce).toHaveBeenCalledTimes(2);
   });
   it('stops immediately on unavailable TTS or recognition errors', async () => {
@@ -118,12 +148,16 @@ describe('hands-free voice loop', () => {
     await ttsUnavailable.loop.toggleHandsFree();
     ttsUnavailable.listens[0].callbacks.onFinal('hello');
     ttsUnavailable.loop.onRunFinished('Answer');
-    ttsUnavailable.speaks[0].callbacks.onError(Object.assign(new Error('Text-to-speech is not available'), { code: 'unavailable' }));
+    ttsUnavailable.speaks[0].callbacks.onError(
+      Object.assign(new Error('Text-to-speech is not available'), { code: 'unavailable' })
+    );
     expect(ttsUnavailable.loop.getState()).toBe(VOICE_LOOP_STATES.PAUSED);
     expect(ttsUnavailable.listenOnce).toHaveBeenCalledTimes(1);
     const recognition = createHarness();
     await recognition.loop.toggleHandsFree();
-    recognition.listens[0].callbacks.onError(Object.assign(new Error('Speech recognition is not supported'), { code: 'unsupported' }));
+    recognition.listens[0].callbacks.onError(
+      Object.assign(new Error('Speech recognition is not supported'), { code: 'unsupported' })
+    );
     expect(recognition.loop.getState()).toBe(VOICE_LOOP_STATES.PAUSED);
     expect(recognition.loop.getSnapshot().error).toContain('not supported');
     const noSpeech = createHarness();
@@ -194,6 +228,10 @@ describe('hands-free voice loop', () => {
     await h.loop.toggleHandsFree();
     expect(store.handsFreeVoiceEnabled).toBe(false);
     expect(h.loop.getState()).toBe(VOICE_LOOP_STATES.IDLE);
-    expect(describeVoiceLoopState(h.loop.getSnapshot())).toEqual({ label: 'Hands-free off', ariaPressed: 'false', statusText: 'Hands-free off' });
+    expect(describeVoiceLoopState(h.loop.getSnapshot())).toEqual({
+      label: 'Hands-free off',
+      ariaPressed: 'false',
+      statusText: 'Hands-free off',
+    });
   });
 });

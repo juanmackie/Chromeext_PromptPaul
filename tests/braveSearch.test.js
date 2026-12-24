@@ -20,19 +20,38 @@ afterEach(() => {
   global.fetch = originalFetch;
 });
 function mockFetch(status, body = '') {
-  global.fetch = async () => ({ ok: status >= 200 && status < 300, status, text: async () => body, json: async () => JSON.parse(body) });
+  global.fetch = async () => ({
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => body,
+    json: async () => JSON.parse(body),
+  });
 }
 function mockFetchWithData(data) {
-  global.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify(data), json: async () => data });
+  global.fetch = async () => ({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify(data),
+    json: async () => data,
+  });
 }
 describe('executeBraveSearch input validation', () => {
   it('rejects missing or oversized queries, missing keys, and invalid freshness', async () => {
-    for (const query of [null, undefined, '', '   ', 'a'.repeat(MAX_QUERY_LENGTH + 1), Array.from({ length: MAX_QUERY_WORDS + 1 }, () => 'word').join(' ')]) {
+    for (const query of [
+      null,
+      undefined,
+      '',
+      '   ',
+      'a'.repeat(MAX_QUERY_LENGTH + 1),
+      Array.from({ length: MAX_QUERY_WORDS + 1 }, () => 'word').join(' '),
+    ]) {
       await expect(executeBraveSearch(query, 'key')).rejects.toThrow(BraveSearchError);
     }
     await expect(executeBraveSearch('test', '')).rejects.toThrow(BraveSearchError);
     await expect(executeBraveSearch('test', null)).rejects.toThrow(BraveSearchError);
-    await expect(executeBraveSearch('test', 'key', { freshness: 'invalid' })).rejects.toThrow(BraveSearchError);
+    await expect(executeBraveSearch('test', 'key', { freshness: 'invalid' })).rejects.toThrow(
+      BraveSearchError
+    );
     expect(Freshness.WEEK).toBe('pw');
   });
 });
@@ -48,30 +67,45 @@ describe('executeBraveSearch HTTP error mapping', () => {
   });
   it('keeps a 400 response a safe bad-request error unless the plan is restricted', async () => {
     mockFetch(400, '{"error":"unsupported parameter"}');
-    await expect(executeBraveSearch('test', 'key')).rejects.toMatchObject({ code: 'BAD_REQUEST', status: 400, cause: '{"error":"unsupported parameter"}' });
+    await expect(executeBraveSearch('test', 'key')).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+      status: 400,
+      cause: '{"error":"unsupported parameter"}',
+    });
     mockFetch(400, '{"reason":"query text too long for this plan"}');
-    await expect(executeBraveSearch('test', 'key')).rejects.toMatchObject({ userMessage: expect.stringContaining('Reason: query text too long for this plan') });
+    await expect(executeBraveSearch('test', 'key')).rejects.toMatchObject({
+      userMessage: expect.stringContaining('Reason: query text too long for this plan'),
+    });
     mockFetch(400, '');
-    await expect(executeBraveSearch('test', 'key')).rejects.toMatchObject({ userMessage: 'Brave Search rejected the request. Try a shorter query or check the search settings.' });
+    await expect(executeBraveSearch('test', 'key')).rejects.toMatchObject({
+      userMessage:
+        'Brave Search rejected the request. Try a shorter query or check the search settings.',
+    });
   });
   it('surfaces a plan restriction with a remediation message', async () => {
-    const body = '{"error":{"code":"OPTION_NOT_IN_PLAN","detail":"LLM Context is not included in this plan"}}';
+    const body =
+      '{"error":{"code":"OPTION_NOT_IN_PLAN","detail":"LLM Context is not included in this plan"}}';
     expect(isPlanRestricted(body)).toBe(true);
     expect(isPlanRestricted('{"error":"unsupported parameter"}')).toBe(false);
     expect(isPlanRestricted('not json at all')).toBe(false);
     mockFetch(400, body);
     await expect(executeBraveSearch('test', 'key')).rejects.toMatchObject({
       code: 'PLAN_RESTRICTED',
-      userMessage: 'Your Brave Search API plan does not include LLM Context. Use a Brave API key with LLM Context access in Options.',
+      userMessage:
+        'Your Brave Search API plan does not include LLM Context. Use a Brave API key with LLM Context access in Options.',
     });
   });
   it('redacts credential-shaped error detail and never emits [object Object]', () => {
-    expect(extractBraveErrorReason('{"message":"bad token=supersecretvalue here"}')).not.toMatch(/supersecretvalue/);
+    expect(extractBraveErrorReason('{"message":"bad token=supersecretvalue here"}')).not.toMatch(
+      /supersecretvalue/
+    );
     expect(extractBraveErrorReason('')).toBe('');
     for (const body of ['{"error":{}}', '{"errors":[{"detail":"x"}]}', '{']) {
       expect(extractBraveErrorReason(body)).not.toContain('[object Object]');
     }
-    const nested = extractBraveErrorReason('{"error":{"code":"OPTION_NOT_IN_PLAN","detail":"LLM Context is not included in this plan"}}');
+    const nested = extractBraveErrorReason(
+      '{"error":{"code":"OPTION_NOT_IN_PLAN","detail":"LLM Context is not included in this plan"}}'
+    );
     expect(nested).toContain('LLM Context is not included in this plan');
     expect(nested.length).toBeLessThanOrEqual(300);
   });
@@ -85,11 +119,15 @@ describe('executeBraveSearch HTTP error mapping', () => {
     global.fetch = async () => {
       throw new DOMException('The operation was aborted', 'AbortError');
     };
-    await expect(executeBraveSearch('test', 'key', { signal: controller.signal })).rejects.toThrow(/cancelled/);
+    await expect(executeBraveSearch('test', 'key', { signal: controller.signal })).rejects.toThrow(
+      /cancelled/
+    );
   });
 });
 describe('executeBraveSearch request contract', () => {
-  const grounding = { grounding: { generic: [{ url: 'https://example.com', title: 'Example', snippets: ['A'] }] } };
+  const grounding = {
+    grounding: { generic: [{ url: 'https://example.com', title: 'Example', snippets: ['A'] }] },
+  };
   it('uses only documented LLM Context query parameters', async () => {
     let request;
     global.fetch = async (url, init) => {
@@ -130,7 +168,11 @@ describe('executeBraveSearch response parsing', () => {
     mockFetchWithData({
       grounding: {
         generic: [
-          { url: 'https://example.com/page-1', title: 'Example Page 1', snippets: ['First snippet.', 'Second snippet.'] },
+          {
+            url: 'https://example.com/page-1',
+            title: 'Example Page 1',
+            snippets: ['First snippet.', 'Second snippet.'],
+          },
           { url: 'javascript:void(0)', title: 'Bad', snippets: ['bad'] },
           { url: 'ftp://example.com', title: 'FTP', snippets: ['bad'] },
         ],
@@ -139,19 +181,48 @@ describe('executeBraveSearch response parsing', () => {
     const result = await executeBraveSearch('test query', 'valid-key');
     expect(result.query).toBe('test query');
     expect(result.retrievedAt).toBeTruthy();
-    expect(result.sources).toEqual([{ id: 'src-1', title: 'Example Page 1', url: 'https://example.com/page-1', snippets: ['First snippet.', 'Second snippet.'] }]);
+    expect(result.sources).toEqual([
+      {
+        id: 'src-1',
+        title: 'Example Page 1',
+        url: 'https://example.com/page-1',
+        snippets: ['First snippet.', 'Second snippet.'],
+      },
+    ]);
   });
   it('caps snippets, source entries, and the total byte budget', async () => {
-    mockFetchWithData({ grounding: { generic: [{ url: 'https://example.com', title: 'E', snippets: Array.from({ length: 10 }, (_, index) => `snippet ${index}`) }] } });
+    mockFetchWithData({
+      grounding: {
+        generic: [
+          {
+            url: 'https://example.com',
+            title: 'E',
+            snippets: Array.from({ length: 10 }, (_, index) => `snippet ${index}`),
+          },
+        ],
+      },
+    });
     const capped = await executeBraveSearch('test', 'key');
     expect(capped.sources[0].snippets).toHaveLength(5);
     mockFetchWithData({
-      grounding: { generic: Array.from({ length: 20 }, (_, index) => ({ url: `https://example.com/page-${index}`, title: `Page ${index}`, snippets: [`snippet ${index}`] })) },
+      grounding: {
+        generic: Array.from({ length: 20 }, (_, index) => ({
+          url: `https://example.com/page-${index}`,
+          title: `Page ${index}`,
+          snippets: [`snippet ${index}`],
+        })),
+      },
     });
     const many = await executeBraveSearch('test', 'key');
     expect(many.sources.length).toBeLessThanOrEqual(MAX_NORMALIZED_SOURCES);
     mockFetchWithData({
-      grounding: { generic: Array.from({ length: 10 }, (_, index) => ({ url: `https://example.com/${index}`, title: `Page ${index}`, snippets: ['x'.repeat(6000)] })) },
+      grounding: {
+        generic: Array.from({ length: 10 }, (_, index) => ({
+          url: `https://example.com/${index}`,
+          title: `Page ${index}`,
+          snippets: ['x'.repeat(6000)],
+        })),
+      },
     });
     const oversized = await executeBraveSearch('test', 'key');
     expect(oversized.sources.length).toBeGreaterThan(0);
@@ -163,7 +234,10 @@ describe('executeBraveSearch response parsing', () => {
     mockFetchWithData({ grounding: null });
     await expect(executeBraveSearch('test', 'key')).rejects.toThrow(/unexpected/);
     mockFetchWithData({ grounding: { generic: [] } });
-    await expect(executeBraveSearch('test', 'key')).rejects.toMatchObject({ code: 'NO_RESULTS', userMessage: 'Web search returned no usable sources.' });
+    await expect(executeBraveSearch('test', 'key')).rejects.toMatchObject({
+      code: 'NO_RESULTS',
+      userMessage: 'Web search returned no usable sources.',
+    });
   });
   it('strips empty snippets when the response has none', async () => {
     mockFetchWithData({

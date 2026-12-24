@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { parseCommand, detectSkillIntent, resolveSkillName, formatSkillsList, buildSlashCandidates, filterSlashCandidates } from '../src/chat/ChatSkills.js';
+import {
+  parseCommand,
+  detectSkillIntent,
+  resolveSkillName,
+  formatSkillsList,
+  buildSlashCandidates,
+  filterSlashCandidates,
+} from '../src/chat/ChatSkills.js';
 const mockSkills = [
   { name: 'humanizer', description: 'Makes text natural', userInvocable: true },
   { name: 'summarizer', description: 'Summarizes text', userInvocable: true },
@@ -9,9 +16,15 @@ describe('parseCommand', () => {
   it.each([
     ['hello world', { type: null, body: 'hello world' }],
     ['/skills', { type: 'skills', skillName: null }],
-    ['/skill humanizer rewrite this', { type: 'skill', skillName: 'humanizer', body: 'rewrite this' }],
+    [
+      '/skill humanizer rewrite this',
+      { type: 'skill', skillName: 'humanizer', body: 'rewrite this' },
+    ],
     ['/skill humanizer', { type: 'skill', skillName: 'humanizer', body: '' }],
-    ['/humanizer make it natural', { type: 'skill', skillName: 'humanizer', body: 'make it natural' }],
+    [
+      '/humanizer make it natural',
+      { type: 'skill', skillName: 'humanizer', body: 'make it natural' },
+    ],
     ['/HUMANIZER test', { type: 'skill', skillName: 'humanizer' }],
     ['/humanizr rewrite this', { type: 'skill', skillName: 'humanizer' }],
     ['/skill humaniser rewrite this', { type: 'skill', skillName: 'humanizer' }],
@@ -21,7 +34,11 @@ describe('parseCommand', () => {
     expect(parseCommand(input, mockSkills)).toMatchObject(expected);
   });
   it('matches skill names while ignoring hyphens', () => {
-    expect(parseCommand('/humanizer test', [{ name: 'human-izer', description: 'test', userInvocable: true }])).toMatchObject({ type: 'skill', skillName: 'human-izer' });
+    expect(
+      parseCommand('/humanizer test', [
+        { name: 'human-izer', description: 'test', userInvocable: true },
+      ])
+    ).toMatchObject({ type: 'skill', skillName: 'human-izer' });
   });
 });
 describe('detectSkillIntent', () => {
@@ -49,7 +66,12 @@ describe('detectSkillIntent', () => {
     expect(detectSkillIntent(message, skills)).toBeNull();
   });
   it('does not silently pick between two skills with the same identity', () => {
-    expect(detectSkillIntent('please use humanizer to rewrite this', [{ name: 'human-izer' }, { name: 'humanizer' }])).toBeNull();
+    expect(
+      detectSkillIntent('please use humanizer to rewrite this', [
+        { name: 'human-izer' },
+        { name: 'humanizer' },
+      ])
+    ).toBeNull();
   });
 });
 describe('resolveSkillName', () => {
@@ -95,10 +117,8 @@ describe('formatSkillsList', () => {
   });
   it('lists available skills and provided commands', () => {
     const result = formatSkillsList(mockSkills, [{ name: 'humanizer', description: 'Humanize' }]);
-    expect(result).toContain('Available skills');
-    expect(result).toContain('humanizer');
-    expect(result).toContain('Commands');
-    expect(result).toContain('/humanizer');
+    for (const candidate of ['Available skills', 'humanizer']) expect(result).toContain(candidate);
+    for (const expected2 of ['Commands', '/humanizer']) expect(result).toContain(expected2);
   });
 });
 describe('slash candidates', () => {
@@ -107,7 +127,12 @@ describe('slash candidates', () => {
       { name: 'skills', description: 'List' },
       { name: 'humanizer', description: 'Humanize' },
     ]);
-    expect(result[0]).toEqual({ name: 'skills', label: '/skills', description: 'List available skills', kind: 'builtin' });
+    expect(result[0]).toEqual({
+      name: 'skills',
+      label: '/skills',
+      description: 'List available skills',
+      kind: 'builtin',
+    });
     expect(result.filter((candidate) => candidate.name === 'skills')).toHaveLength(1);
     expect(result[1].name).toBe('humanizer');
   });
@@ -125,8 +150,13 @@ describe('slash candidates', () => {
       { name: 'weather-guide', label: '/weather-guide', description: 'Weather', kind: 'skill' },
     ];
     expect(filterSlashCandidates('', candidates)).toEqual(candidates);
-    expect(filterSlashCandidates('HUM', candidates).map((c) => c.name)).toEqual(['humanizer', 'some-humility']);
-    expect(filterSlashCandidates('weatherguide', candidates).map((c) => c.name)).toEqual(['weather-guide']);
+    expect(filterSlashCandidates('HUM', candidates).map((c) => c.name)).toEqual([
+      'humanizer',
+      'some-humility',
+    ]);
+    expect(filterSlashCandidates('weatherguide', candidates).map((c) => c.name)).toEqual([
+      'weather-guide',
+    ]);
     expect(filterSlashCandidates('zzz', candidates)).toEqual([]);
   });
 });

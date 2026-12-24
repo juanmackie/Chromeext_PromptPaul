@@ -45,8 +45,16 @@ describe('validation helpers', () => {
       expect(normalizeToolDefinition({ name: reserved, description: 'x' }).valid).toBe(false);
     }
     expect(normalizeToolDefinition({ name: 'bad name', description: 'x' }).valid).toBe(false);
-    expect(normalizeToolDefinition({ name: 'lookup', description: 'x', endpointUrl: 'javascript:alert(1)' }).valid).toBe(false);
-    expect(normalizeToolDefinition({ name: 'lookup', description: 'x', httpMethod: 'CONNECT' }).valid).toBe(false);
+    expect(
+      normalizeToolDefinition({
+        name: 'lookup',
+        description: 'x',
+        endpointUrl: 'javascript:alert(1)',
+      }).valid
+    ).toBe(false);
+    expect(
+      normalizeToolDefinition({ name: 'lookup', description: 'x', httpMethod: 'CONNECT' }).valid
+    ).toBe(false);
   });
   it('normalizes automatic and explicit methods', () => {
     expect(normalizeToolHttpMethod('')).toBe('');
@@ -59,15 +67,36 @@ describe('validation helpers', () => {
     expect(formatToolRequestError(502)).not.toContain('https://');
   });
   it('allows incomplete profiles for setup but rejects unsafe endpoints', () => {
-    expect(normalizeProfileRecord({ id: 'default', name: 'Default', llmEndpoint: 'https://api.example.com/chat', apiKey: '', modelName: 'model' }).valid).toBe(true);
-    expect(normalizeProfileRecord({ id: 'default', name: 'Default', llmEndpoint: 'file:///tmp/key' }).valid).toBe(false);
+    expect(
+      normalizeProfileRecord({
+        id: 'default',
+        name: 'Default',
+        llmEndpoint: 'https://api.example.com/chat',
+        apiKey: '',
+        modelName: 'model',
+      }).valid
+    ).toBe(true);
+    expect(
+      normalizeProfileRecord({ id: 'default', name: 'Default', llmEndpoint: 'file:///tmp/key' })
+        .valid
+    ).toBe(false);
   });
   it('filters unknown backup keys and validates nested profiles/tools', () => {
     const result = normalizeBackupPayload({
       local: {
-        profiles: [{ id: 'default', name: 'Default', llmEndpoint: 'https://api.example.com/chat', apiKey: 'demo', modelName: 'model' }],
+        profiles: [
+          {
+            id: 'default',
+            name: 'Default',
+            llmEndpoint: 'https://api.example.com/chat',
+            apiKey: 'demo',
+            modelName: 'model',
+          },
+        ],
         braveSearchApiKey: 'secret',
-        promptPaulTools: [{ name: 'lookup', description: 'Lookup', endpointUrl: 'https://example.com/tool' }],
+        promptPaulTools: [
+          { name: 'lookup', description: 'Lookup', endpointUrl: 'https://example.com/tool' },
+        ],
         unknownInjectedKey: 'ignored',
       },
       sync: { darkTheme: true },
@@ -107,7 +136,9 @@ describe('validation helpers', () => {
     expect(BACKUP_LOCAL_KEYS).toContain('notchEnabled');
     expect(BACKUP_LOCAL_KEYS).toContain('notchPosition');
     expect(BACKUP_LOCAL_KEYS).toContain('notchPlacement');
-    const result = normalizeBackupPayload({ local: { notchEnabled: true, notchPosition: 72.5, notchPlacement: 'right' } });
+    const result = normalizeBackupPayload({
+      local: { notchEnabled: true, notchPosition: 72.5, notchPlacement: 'right' },
+    });
     expect(result.valid).toBe(true);
     expect(result.value.local.notchEnabled).toBe(true);
     expect(result.value.local.notchPosition).toBe(72.5);
@@ -122,7 +153,11 @@ describe('validation helpers', () => {
     expect(result.warnings).toEqual(["Skipped unsupported local key 'pageActionsEnabled'."]);
   });
   it('rejects malformed backup records before storage writes', () => {
-    const result = normalizeBackupPayload({ local: { promptPaulTools: [{ name: 'lookup', description: 'Lookup', endpointUrl: 'file:///bad' }] } });
+    const result = normalizeBackupPayload({
+      local: {
+        promptPaulTools: [{ name: 'lookup', description: 'Lookup', endpointUrl: 'file:///bad' }],
+      },
+    });
     expect(result.valid).toBe(false);
   });
   it('does not retain API credentials or endpoints on Codex profiles', () => {
@@ -135,17 +170,35 @@ describe('validation helpers', () => {
       modelName: 'gpt-5.4',
       reasoningLevel: 'high',
     });
-    expect(result.value).toMatchObject({ provider: 'codex', llmEndpoint: '', apiKey: '', reasoningLevel: 'high' });
+    expect(result.value).toMatchObject({
+      provider: 'codex',
+      llmEndpoint: '',
+      apiKey: '',
+      reasoningLevel: 'high',
+    });
   });
   it('migrates a legacy Hermes endpoint into the dedicated field', () => {
-    const result = normalizeProfileRecord({ id: 'hermes', name: 'Hermes', provider: 'hermes', llmEndpoint: 'https://100.126.237.111:30433', hermesEndpoint: '', modelName: '' });
+    const result = normalizeProfileRecord({
+      id: 'hermes',
+      name: 'Hermes',
+      provider: 'hermes',
+      llmEndpoint: 'https://100.126.237.111:30433',
+      hermesEndpoint: '',
+      modelName: '',
+    });
     expect(result).toMatchObject({ valid: true });
-    expect(result.value).toMatchObject({ provider: 'hermes', hermesEndpoint: 'https://100.126.237.111:30433', llmEndpoint: '' });
+    expect(result.value).toMatchObject({
+      provider: 'hermes',
+      hermesEndpoint: 'https://100.126.237.111:30433',
+      llmEndpoint: '',
+    });
   });
 });
 describe('backup pinned quick actions (P1-03)', () => {
   it('round-trips a populated pin list of string instruction IDs', () => {
-    const result = normalizeBackupPayload({ local: { pinnedQuickActions: ['instruction_123', 'instruction_456'] } });
+    const result = normalizeBackupPayload({
+      local: { pinnedQuickActions: ['instruction_123', 'instruction_456'] },
+    });
     expect(result.valid).toBe(true);
     expect(result.value.local.pinnedQuickActions).toEqual(['instruction_123', 'instruction_456']);
   });
@@ -165,10 +218,21 @@ describe('backup pinned quick actions (P1-03)', () => {
   it('round-trips profiles, instructions, skills, tools, pins, and theme together', () => {
     const result = normalizeBackupPayload({
       local: {
-        profiles: [{ id: 'default', name: 'Default', provider: 'api', llmEndpoint: 'https://api.example.com/chat', apiKey: 'secret-key', modelName: 'openrouter/free' }],
+        profiles: [
+          {
+            id: 'default',
+            name: 'Default',
+            provider: 'api',
+            llmEndpoint: 'https://api.example.com/chat',
+            apiKey: 'secret-key',
+            modelName: 'openrouter/free',
+          },
+        ],
         instructions: [{ id: 'instruction_123', title: 'Summary', text: 'Summarize this.' }],
         customSkills: [{ id: 'skill_1', name: 'writer' }],
-        promptPaulTools: [{ name: 'lookup', description: 'Lookup', endpointUrl: 'https://example.com/tool' }],
+        promptPaulTools: [
+          { name: 'lookup', description: 'Lookup', endpointUrl: 'https://example.com/tool' },
+        ],
         pinnedQuickActions: ['instruction_123'],
         customSiteSuggestions: [{ url: 'https://example.com', label: 'Example' }],
       },
@@ -185,7 +249,10 @@ describe('backup pinned quick actions (P1-03)', () => {
   });
   it('restores a boundary file (exactly MAX_BACKUP_ARRAY_ITEMS records) fully', () => {
     // A file at exactly the import bound (500) must restore without dropping records.
-    const records = Array.from({ length: 500 }, (_, i) => ({ id: `skill_${i}`, name: `writer_${i}` }));
+    const records = Array.from({ length: 500 }, (_, i) => ({
+      id: `skill_${i}`,
+      name: `writer_${i}`,
+    }));
     const result = normalizeBackupPayload({ local: { customSkills: records } });
     expect(result.valid).toBe(true);
     expect(result.value.local.customSkills).toHaveLength(500);
@@ -193,8 +260,17 @@ describe('backup pinned quick actions (P1-03)', () => {
   it('rejects restore inputs exceeding the bounded record count (P2-07)', () => {
     // Profiles and tools must share the same bound as per-type import rejects
     // so full restore (write-back) cannot inject more records than import accepts.
-    const manyProfiles = Array.from({ length: 501 }, (_, i) => ({ id: `profile_${i}`, name: `Profile ${i}`, provider: 'api' }));
-    const manyTools = Array.from({ length: 501 }, (_, i) => ({ name: `tool_${i}`, description: `Tool ${i}`, endpointUrl: 'https://example.com/tool', httpMethod: 'POST' }));
+    const manyProfiles = Array.from({ length: 501 }, (_, i) => ({
+      id: `profile_${i}`,
+      name: `Profile ${i}`,
+      provider: 'api',
+    }));
+    const manyTools = Array.from({ length: 501 }, (_, i) => ({
+      name: `tool_${i}`,
+      description: `Tool ${i}`,
+      endpointUrl: 'https://example.com/tool',
+      httpMethod: 'POST',
+    }));
     expect(normalizeBackupPayload({ local: { profiles: manyProfiles } }).valid).toBe(false);
     expect(normalizeBackupPayload({ local: { promptPaulTools: manyTools } }).valid).toBe(false);
   });
@@ -206,9 +282,10 @@ describe('untrusted content sanitization', () => {
   });
   it('escapes all HTML when DOMPurify is unavailable', () => {
     globalThis.DOMPurify = undefined;
-    const result = sanitizeHtml('<img src="x" onerror="alert(1)"><a href="javascript:alert(2)">x</a>');
-    expect(result).toContain('&lt;img');
-    expect(result).toContain('&lt;a href=');
+    const result = sanitizeHtml(
+      '<img src="x" onerror="alert(1)"><a href="javascript:alert(2)">x</a>'
+    );
+    for (const expected3 of ['&lt;img', '&lt;a href=']) expect(result).toContain(expected3);
     expect(result).not.toContain('<img');
     expect(result).toContain('javascript:alert(2)');
   });

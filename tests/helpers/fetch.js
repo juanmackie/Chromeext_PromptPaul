@@ -39,7 +39,10 @@ export function sseEventsFetchResponse(events, options = {}) {
   );
 }
 export function openAiStreamResponse(content, { usage, finishReason = 'stop' } = {}) {
-  const payload = { choices: [{ delta: { content }, finish_reason: finishReason }], ...(usage ? { usage } : {}) };
+  const payload = {
+    choices: [{ delta: { content }, finish_reason: finishReason }],
+    ...(usage ? { usage } : {}),
+  };
   return sseFetchResponse(payload);
 }
 export function failingFetchStream() {

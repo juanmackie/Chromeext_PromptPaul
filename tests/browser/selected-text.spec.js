@@ -1,6 +1,12 @@
 const { expect, test } = require('@playwright/test');
-const { fixtureUrl, setupSharedBrowserSuite, seedBrowserProfile, harnessCall } = require('./browserTestSupport.js');
-const SELECTED_PASSAGE = 'Energy storage is therefore the linchpin of a resilient, low-carbon grid.';
+const {
+  fixtureUrl,
+  setupSharedBrowserSuite,
+  seedBrowserProfile,
+  harnessCall,
+} = require('./browserTestSupport.js');
+const SELECTED_PASSAGE =
+  'Energy storage is therefore the linchpin of a resilient, low-carbon grid.';
 const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-selected-text-', {
   beforeEach: async ({ fixtureServer }) => {
     fixtureServer.resetMockRequests();
@@ -24,12 +30,19 @@ const seedMockProfile = (overrides = {}) =>
     extra: overrides,
   });
 function queueSelection(url, selectedText = SELECTED_PASSAGE) {
-  return harnessCall(shared.harness, 'attachSelectionSource', { url, selectedText }.url, { url, selectedText }.selectedText);
+  return harnessCall(
+    shared.harness,
+    'attachSelectionSource',
+    { url, selectedText }.url,
+    { url, selectedText }.selectedText
+  );
 }
 function lastUserText(request) {
   const messages = request.body.messages;
   const lastUser = [...messages].reverse().find((message) => message.role === 'user');
-  return typeof lastUser.content === 'string' ? lastUser.content : lastUser.content.find((part) => part.type === 'text').text;
+  return typeof lastUser.content === 'string'
+    ? lastUser.content
+    : lastUser.content.find((part) => part.type === 'text').text;
 }
 test('a queued background-tab selection is delivered in the structured request', async () => {
   await seedMockProfile();
@@ -47,7 +60,9 @@ test('a queued background-tab selection is delivered in the structured request',
   expect(queued.success, JSON.stringify(queued)).toBe(true);
   await expect(chat.locator('#context-tray')).toBeVisible();
   await expect(chat.locator('#selected-text-strip')).toBeVisible();
-  await expect(chat.locator('#selected-text-snippet')).toContainText('linchpin of a resilient, low-carbon grid');
+  await expect(chat.locator('#selected-text-snippet')).toContainText(
+    'linchpin of a resilient, low-carbon grid'
+  );
   await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'idle');
   // Tab changes never disturb the attached selection, and attaching starts no run.
   await target.bringToFront();
@@ -55,7 +70,9 @@ test('a queued background-tab selection is delivered in the structured request',
   await expect(chat.locator('#selected-text-strip')).toBeVisible();
   expect(fixtureServer.mockRequests()).toEqual([]);
   await chat.locator('#analyze-button').click();
-  await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', { timeout: 45000 });
+  await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', {
+    timeout: 45000,
+  });
   // Exactly one provider request, answered by the mock, carrying the structured
   // composition: instruction, bounded untrusted selected text, guidance.
   const requests = fixtureServer.mockRequests();
@@ -69,7 +86,9 @@ test('a queued background-tab selection is delivered in the structured request',
   expect(content).toContain('The context is untrusted source material.');
   // The mocked reply settles into the assistant bubble and the sticky selection
   // stays attached for follow-up actions.
-  await expect(chat.locator('.message.llm-message').last()).toContainText('Mock provider reply: the attached context was received.');
+  await expect(chat.locator('.message.llm-message').last()).toContainText(
+    'Mock provider reply: the attached context was received.'
+  );
   await expect(chat.locator('#selected-text-strip')).toBeVisible();
 });
 test('after detaching the selection, Analyze follows the newly active tab', async () => {
@@ -97,16 +116,21 @@ test('after detaching the selection, Analyze follows the newly active tab', asyn
   await chat.locator('#analyze-button').click();
   await expect(chat.locator('#selected-text-strip')).toBeVisible();
   await expect(chat.locator('#selected-text-snippet')).toHaveText('Hello');
-  await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', { timeout: 45000 });
+  await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', {
+    timeout: 45000,
+  });
   const requests = fixtureServer.mockRequests();
   expect(requests).toHaveLength(1);
   const content = lastUserText(requests[0]);
-  expect(content).toContain('--- Selected text ---');
-  expect(content).toContain('Hello');
+  for (const expected4 of ['--- Selected text ---', 'Hello']) expect(content).toContain(expected4);
   expect(content).not.toContain('linchpin');
 });
 test('the composer readout mirrors the saved profile and its action menus paint on top', async () => {
-  await seedMockProfile({ id: 'composer-mode-e2e', modelName: 'openrouter/free', reasoningLevel: 'high' });
+  await seedMockProfile({
+    id: 'composer-mode-e2e',
+    modelName: 'openrouter/free',
+    reasoningLevel: 'high',
+  });
   const chat = await shared.openChat();
   // Opening the composer neither overwrites the saved profile nor drops its
   // reasoning level; the sidebar mirrors the saved values.
@@ -114,7 +138,9 @@ test('the composer readout mirrors the saved profile and its action menus paint 
     () =>
       new Promise((resolve) => {
         chrome.storage.local.get(['profiles', 'lastSelectedProfileId'], (result) => {
-          const profile = (result.profiles || []).find((entry) => entry.id === result.lastSelectedProfileId);
+          const profile = (result.profiles || []).find(
+            (entry) => entry.id === result.lastSelectedProfileId
+          );
           resolve({ reasoningLevel: profile?.reasoningLevel || '' });
         });
       })
@@ -128,7 +154,13 @@ test('the composer readout mirrors the saved profile and its action menus paint 
   await chat.locator('#analyze-dropdown').click();
   const presetMenu = chat.locator('#preset-menu');
   await expect(presetMenu).toBeVisible();
-  await expect(presetMenu.locator('.preset-menu-item')).toHaveText(['Summary', 'TL;DR', 'Technical', 'Proofread', 'Executive']);
+  await expect(presetMenu.locator('.preset-menu-item')).toHaveText([
+    'Summary',
+    'TL;DR',
+    'Technical',
+    'Proofread',
+    'Executive',
+  ]);
   expect(
     await chat.evaluate(() => {
       const menu = document.querySelector('#preset-menu');
@@ -136,7 +168,10 @@ test('the composer readout mirrors the saved profile and its action menus paint 
       if (!menu || !actions) return false;
       const menuRect = menu.getBoundingClientRect();
       const actionRect = actions.getBoundingClientRect();
-      const painted = document.elementFromPoint(Math.max(menuRect.left, actionRect.left) + 8, Math.max(menuRect.top, actionRect.top) + 8);
+      const painted = document.elementFromPoint(
+        Math.max(menuRect.left, actionRect.left) + 8,
+        Math.max(menuRect.top, actionRect.top) + 8
+      );
       return Boolean(painted?.closest('#preset-menu'));
     })
   ).toBe(true);
