@@ -20,12 +20,10 @@ function sleepWithSignal(ms, signal) {
 export class HermesExecutionMethods {
   _getHermesProfile(config) {
     return {
-      ...{ id: String(config?.profileId || '').trim() },
-      ...{ hermesEndpoint: String(config?.hermesEndpoint || config?.llmEndpoint || '').trim() },
-      ...{
-        hermesProfile: String(config?.hermesProfile || '').trim(),
-        hermesRemoteConfirmed: config?.hermesRemoteConfirmed === true,
-      },
+      id: String(config?.profileId || '').trim(),
+      hermesEndpoint: String(config?.hermesEndpoint || config?.llmEndpoint || '').trim(),
+      hermesProfile: String(config?.hermesProfile || '').trim(),
+      hermesRemoteConfirmed: config?.hermesRemoteConfirmed === true,
     };
   }
   _getHermesTurn(run) {
@@ -127,7 +125,8 @@ export class HermesExecutionMethods {
     const instructions = this._buildHermesInstructions(run);
     const clientTools = this._buildActPageTools(run);
     const payload = (sid) => ({
-      ...{ input: turn.input, conversationHistory: turn.conversationHistory },
+      input: turn.input,
+      conversationHistory: turn.conversationHistory,
       sessionId: sid,
       instructions,
       model: String(run.config.modelName || '').trim(),
@@ -226,7 +225,8 @@ export class HermesExecutionMethods {
     if (!id || !name) throw new Error('Hermes returned an invalid client-tool request.');
     const eventTool = { id, type: 'client_tool', function: { name } };
     this._emitEvent(run.id, {
-      ...{ type: 'tool_start', capability: 'hermes_client' },
+      type: 'tool_start',
+      capability: 'hermes_client',
       toolCall: eventTool,
     });
     run.hermes.clientToolResults ||= new Map();
@@ -259,10 +259,11 @@ export class HermesExecutionMethods {
       );
     }
     this._emitEvent(run.id, {
-      ...{ type: 'tool_complete', capability: 'hermes_client' },
+      type: 'tool_complete',
+      capability: 'hermes_client',
       toolCall: eventTool,
       result: {
-        ...{ success: result?.success === true },
+        success: result?.success === true,
         summary: String(
           result?.result?.message || result?.result?.error || 'Client tool completed.'
         ).slice(0, 240),
@@ -287,7 +288,8 @@ export class HermesExecutionMethods {
     );
     run.hermes.pendingApproval = null;
     this._emitEvent(runId, {
-      ...{ type: 'hermes_approval_updated', approvalId: pending.approvalId },
+      type: 'hermes_approval_updated',
+      approvalId: pending.approvalId,
       choice,
     });
     return true;

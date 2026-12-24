@@ -7,8 +7,10 @@ const TAB_LIMIT_MESSAGE = `A run may own at most ${ACT_TAB_CAPS.maxOwnedTabs} ta
 function safeTab(tab) {
   if (!tab?.id) return null;
   return {
-    ...{ tabId: tab.id, title: String(tab.title || '').slice(0, 160) },
-    ...{ url: sanitizePageActionUrl(tab.url || ''), active: Boolean(tab.active) },
+    tabId: tab.id,
+    title: String(tab.title || '').slice(0, 160),
+    url: sanitizePageActionUrl(tab.url || ''),
+    active: Boolean(tab.active),
   };
 }
 function destination(url, withPath) {
@@ -45,11 +47,14 @@ export class PageTabController {
     const source = Number(sourceTabId);
     const errand = options?.errand === true;
     this.runs.set(String(runId), {
-      ...{ sourceTabId: source, targetTabId: errand ? null : source },
+      sourceTabId: source,
+      targetTabId: errand ? null : source,
       ownedTabIds: errand ? new Set() : new Set([source]),
       tabStates: errand ? new Map() : new Map([[source, { status: 'unknown', failures: 0 }]]),
       errand,
-      ...{ errandTargetTabId: null, tabGroupId: null, grouping: Promise.resolve() },
+      errandTargetTabId: null,
+      tabGroupId: null,
+      grouping: Promise.resolve(),
     });
   }
   disposeRun(runId) {
@@ -128,7 +133,8 @@ export class PageTabController {
         tabError = { code: error?.code || 'PAGE_TAB_UNAVAILABLE', message: error?.message };
         const current = state.tabStates.get(tabId) || { failures: 0 };
         state.tabStates.set(tabId, {
-          ...{ status: 'unavailable', failures: Number(current.failures || 0) + 1 },
+          status: 'unavailable',
+          failures: Number(current.failures || 0) + 1,
           code: tabError.code,
         });
       }
@@ -145,7 +151,10 @@ export class PageTabController {
       tab = null;
     }
     return {
-      ...{ tab: safeTab(tab), openedTabId: tabId, targetTabId: state.targetTabId, ready },
+      tab: safeTab(tab),
+      openedTabId: tabId,
+      targetTabId: state.targetTabId,
+      ready,
       reused: true,
       ...(navigated ? { navigated: true } : {}),
       ...(tabError ? { tabError } : {}),
@@ -226,8 +235,11 @@ export class PageTabController {
       /* ignore */
     }
     return {
-      ...{ errand: true, tab: safeTab(settled), openedTabId: tab.id },
-      ...{ targetTabId: tab.id, ready: true },
+      errand: true,
+      tab: safeTab(settled),
+      openedTabId: tab.id,
+      targetTabId: tab.id,
+      ready: true,
     };
   }
   async _listTabs(state) {
@@ -301,7 +313,10 @@ export class PageTabController {
       /* ignore */
     }
     return {
-      ...{ tab: safeTab(settled), openedTabId: tab.id, targetTabId: state.targetTabId, ready },
+      tab: safeTab(settled),
+      openedTabId: tab.id,
+      targetTabId: state.targetTabId,
+      ready,
       ...(tabError ? { tabError } : {}),
     };
   }
@@ -316,7 +331,8 @@ export class PageTabController {
       /* ignore */
     }
     return {
-      ...{ targetTabId: state.targetTabId, ready },
+      targetTabId: state.targetTabId,
+      ready,
       ...(tab ? { tab } : {}),
       ...(tabError ? { tabError } : {}),
     };
@@ -365,7 +381,8 @@ export class PageTabController {
       return { tabId: id, nextTargetTabId: state.targetTabId || null, available: false };
     const previous = state.tabStates.get(id) || { failures: 0 };
     state.tabStates.set(id, {
-      ...{ status: 'unavailable', failures: Number(previous.failures || 0) + 1 },
+      status: 'unavailable',
+      failures: Number(previous.failures || 0) + 1,
       code: failure.code || 'PAGE_TAB_UNAVAILABLE',
     });
     const next =

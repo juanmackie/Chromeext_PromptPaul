@@ -1,4 +1,12 @@
-/** @fileoverview RunOrchestrator host: run registry, lifecycle composition, and capability wiring. Responsibilities live in installed mixins: RunLifecycle (start/teardown), RunMetrics (events/journal, budget/timing/recovery), ToolRuntime (tools, tools list, conversation helpers, prompts), TurnExecution (provider turns/finalize and procedure replay), and provider Execution/Codex/Hermes adapters. ActExecution installs the Act capability's methods onto the same host. @module RunOrchestrator */
+/**
+ * @fileoverview RunOrchestrator host: run registry, lifecycle composition, and capability wiring.
+ * Responsibilities live in installed mixins: RunLifecycle (start/teardown), RunMetrics
+ * (events/journal, budget/timing/recovery), ToolRuntime (tools, tools list, conversation
+ * helpers, prompts), TurnExecution (provider turns/finalize and procedure replay), and provider
+ * Execution/Codex/Hermes adapters. ActExecution installs the Act capability's methods onto the
+ * same host.
+ * @module RunOrchestrator
+ */
 import { normalizePageActionSitePolicies } from '../utils/pageActionSitePolicies.js';
 import { installActExecutionMethods } from '../act/index.js';
 import { createRunBudgetConfig } from './RunMetrics.js';
@@ -21,25 +29,24 @@ function unavailable(message, code) {
 class RunOrchestrator {
   constructor(skillManager, options = {}) {
     Object.assign(this, {
-      ...{ skillManager, userToolExecutor: options.userToolExecutor },
-      ...{ webSearchStatusProvider: options.webSearchStatusProvider },
-      ...{ webSearchPageReader: options.webSearchPageReader },
-      ...{ pageScreenshotCapture: options.pageScreenshotCapture || null },
-      ...{ memoryStore: options.memoryStore || null },
-      ...{ recentWorkLoader: fnOrNull(options.recentWorkLoader) },
-      ...{ recentWorkEnabledProvider: fnOrNull(options.recentWorkEnabledProvider) },
-      ...{ pageActionStrictModeProvider: options.pageActionStrictModeProvider },
-      ...{ pageActionSitePolicyProvider: options.pageActionSitePolicyProvider },
-      ...{ pageActionAvailabilityProvider: options.pageActionAvailabilityProvider },
-      ...{ pageActionDocumentProvider: options.pageActionDocumentProvider },
-      ...{
-        pageTabExecutor: options.pageTabExecutor,
-        pageTabRunRegistrar: options.pageTabRunRegistrar,
-      },
-      ...{ pageTabRunDisposer: options.pageTabRunDisposer },
-      ...{ pageActionTabFailureHandler: options.pageActionTabFailureHandler },
-      ...{ pageActionActivityHandler: options.pageActionActivityHandler },
-      ...{ actRunOutcomeTracker: fnOrNull(options.actRunOutcomeTracker) },
+      skillManager,
+      userToolExecutor: options.userToolExecutor,
+      webSearchStatusProvider: options.webSearchStatusProvider,
+      webSearchPageReader: options.webSearchPageReader,
+      pageScreenshotCapture: options.pageScreenshotCapture || null,
+      memoryStore: options.memoryStore || null,
+      recentWorkLoader: fnOrNull(options.recentWorkLoader),
+      recentWorkEnabledProvider: fnOrNull(options.recentWorkEnabledProvider),
+      pageActionStrictModeProvider: options.pageActionStrictModeProvider,
+      pageActionSitePolicyProvider: options.pageActionSitePolicyProvider,
+      pageActionAvailabilityProvider: options.pageActionAvailabilityProvider,
+      pageActionDocumentProvider: options.pageActionDocumentProvider,
+      pageTabExecutor: options.pageTabExecutor,
+      pageTabRunRegistrar: options.pageTabRunRegistrar,
+      pageTabRunDisposer: options.pageTabRunDisposer,
+      pageActionTabFailureHandler: options.pageActionTabFailureHandler,
+      pageActionActivityHandler: options.pageActionActivityHandler,
+      actRunOutcomeTracker: fnOrNull(options.actRunOutcomeTracker),
       pageActionExecutor:
         options.pageActionExecutor ||
         unavailable(
@@ -52,13 +59,16 @@ class RunOrchestrator {
           'Web search is not configured in the background worker.',
           'WEB_SEARCH_UNAVAILABLE'
         ),
-      ...{ codexAuthProvider: options.codexAuthProvider },
-      ...{ hermesTransport: options.hermesTransport || null },
-      ...{ hermesClientToolsProvider: options.hermesClientToolsProvider },
-      ...{ runResilience: createRunBudgetConfig(options) },
-      ...{ activeRuns: new Map(), hermesProfileRuns: new Map() },
-      ...{ toolExecutions: new Set(), toolImplementations: new Map() },
-      ...{ runJournal: new RunJournal(), streamEventBuffers: new Map() },
+      codexAuthProvider: options.codexAuthProvider,
+      hermesTransport: options.hermesTransport || null,
+      hermesClientToolsProvider: options.hermesClientToolsProvider,
+      runResilience: createRunBudgetConfig(options),
+      activeRuns: new Map(),
+      hermesProfileRuns: new Map(),
+      toolExecutions: new Set(),
+      toolImplementations: new Map(),
+      runJournal: new RunJournal(),
+      streamEventBuffers: new Map(),
     });
     this._registerBuiltInTools();
   }

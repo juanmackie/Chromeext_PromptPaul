@@ -114,7 +114,7 @@ export function normalizeHermesEvent(event) {
     const raw = p?.arguments ?? p?.args ?? {};
     const args = typeof raw === 'string' ? raw : JSON.stringify(raw);
     return {
-      ...{ type: 'hermes_client_tool_call' },
+      type: 'hermes_client_tool_call',
       toolCall: { id: id(), type: 'function', function: { name: name(), arguments: args || '{}' } },
     };
   }
@@ -122,7 +122,8 @@ export function normalizeHermesEvent(event) {
     const toolCall = { id: id(), type: 'server_tool', function: { name: name('Hermes tool') } };
     if (type === 'tool.started') return { type: 'tool_start', capability: 'hermes', toolCall };
     return {
-      ...{ type: 'tool_complete', capability: 'hermes' },
+      type: 'tool_complete',
+      capability: 'hermes',
       toolCall,
       result: { success: p?.success !== false, summary: asString(p?.summary) },
     };
@@ -132,20 +133,22 @@ export function normalizeHermesEvent(event) {
       ? p.choices.filter((c) => HERMES_APPROVAL_CHOICES.includes(c))
       : [];
     return {
-      ...{ type: 'hermes_approval_required', approvalId: approvalId() },
+      type: 'hermes_approval_required',
+      approvalId: approvalId(),
       summary: asString(p?.summary || p?.description || 'Hermes requires approval.'),
       choices: choices.length > 0 ? choices : [...HERMES_APPROVAL_CHOICES],
     };
   }
   if (type === 'approval.responded')
     return {
-      ...{ type: 'hermes_approval_updated', approvalId: approvalId() },
+      type: 'hermes_approval_updated',
+      approvalId: approvalId(),
       choice: asString(p?.choice),
     };
   if (!type.startsWith('run.')) return null;
   const localStatus = mapHermesRemoteRunStatus(type.slice(4));
   if (!localStatus) return null;
-  const terminal = { ...{ type: 'hermes_terminal', status: localStatus } };
+  const terminal = { type: 'hermes_terminal', status: localStatus };
   if (localStatus === 'complete') {
     if (p?.output !== undefined) terminal.output = p.output;
     if (p?.usage !== undefined) terminal.usage = p.usage;
@@ -327,7 +330,8 @@ export class HermesTransport {
     if (!sid) return false;
     const res = await this._requestWithTimeout({
       profile,
-      ...{ route: `/api/sessions/${encodeURIComponent(sid)}`, method: 'PATCH' },
+      route: `/api/sessions/${encodeURIComponent(sid)}`,
+      method: 'PATCH',
       body: { end_reason: 'new_conversation' },
     });
     if (res.ok) return true;
@@ -438,7 +442,9 @@ export class HermesTransport {
     try {
       const res = await this._request({
         profile,
-        ...{ route: `/v1/runs/${encodeURIComponent(runId)}/stop`, method: 'POST', body: {} },
+        route: `/v1/runs/${encodeURIComponent(runId)}/stop`,
+        method: 'POST',
+        body: {},
         sessionKey,
         signal: timeout.signal,
       });

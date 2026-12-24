@@ -1,4 +1,8 @@
-/** @fileoverview Provider turn execution, tool-call finalization, continuations, terminal text response. @module TurnExecution */
+/**
+ * @fileoverview Provider turn execution, tool-call finalization, continuations, terminal text
+ * response.
+ * @module TurnExecution
+ */
 import { resolveUserInstruction } from '../prompts.js';
 import { claimAutoReadUrls } from '../reach/index.js';
 import { createThinkParser } from '../utils/inlineReasoning.js';
@@ -11,7 +15,9 @@ import { isPageActionName, isPageActionReadOnly } from '../utils/pageActionPolic
 import { P } from './RunConstants.js';
 import { withServiceWorkerKeepAlive } from './ServiceWorkerKeepAlive.js';
 const REFRESH_REQUIRED_MESSAGE =
-  'Only one state-changing page action can run from a provider turn. The previous action may have changed the page and returned the current snapshot. Use that snapshotId and its indices for your next action; do not repeat the previous action.';
+  'Only one state-changing page action can run from a provider turn. The previous action may ' +
+  'have changed the page and returned the current snapshot. Use that snapshotId and its indices ' +
+  'for your next action; do not repeat the previous action.';
 function pageActionResult(run, result) {
   return run.config?.evalTaskMode === 'mind2web'
     ? actionResult1.serializeMind2WebPageActionResult(result)
@@ -25,8 +31,11 @@ function refreshRequiredResult() {
 }
 function traceAction(run, toolCall, actionResult, extra = {}) {
   recordEvalTrace(run.id, {
-    ...{ kind: 'action', prompt: run.objective, llmResponse: run.accumulatedText },
-    ...{ action: toolCall, actionResult },
+    kind: 'action',
+    prompt: run.objective,
+    llmResponse: run.accumulatedText,
+    action: toolCall,
+    actionResult,
     ...extra,
   });
 }
@@ -59,7 +68,9 @@ export class TurnExecutionMethods {
     run.status = 'streaming';
     recordEvalTrace(runId, { kind: 'llm_turn_started', prompt: run.objective });
     recordDevDiagnostic('run_execution_started', {
-      ...{ runId, provider: run.config.provider, internalContinuation },
+      runId,
+      provider: run.config.provider,
+      internalContinuation,
       messageCount: Array.isArray(requestConfig?.messages) ? requestConfig.messages.length : 0,
     });
     Object.assign(
@@ -100,8 +111,11 @@ export class TurnExecutionMethods {
     }
     const providerTurnStartedAt = Date.now();
     recordDevDiagnostic('provider_turn_started', {
-      ...{ runId, provider: run.config.provider, model: run.config.model },
-      ...{ apiCallCount: run.resilience.apiCallCount, wrapUp: run.resilience.wrapUp },
+      runId,
+      provider: run.config.provider,
+      model: run.config.model,
+      apiCallCount: run.resilience.apiCallCount,
+      wrapUp: run.resilience.wrapUp,
     });
     try {
       if (
@@ -113,10 +127,9 @@ export class TurnExecutionMethods {
       if (run.config.provider === 'hermes') {
         await this._withProviderTiming(run, () => this._executeHermes(run));
         recordDevDiagnostic('provider_turn_completed', {
-          ...{
-            runId,
-            ...{ provider: run.config.provider, durationMs: Date.now() - providerTurnStartedAt },
-          },
+          runId,
+          provider: run.config.provider,
+          durationMs: Date.now() - providerTurnStartedAt,
         });
         return;
       }
@@ -125,7 +138,8 @@ export class TurnExecutionMethods {
       }
       if (run.pageActions?.enabled && !run.pageActions.initialObservationCompleted) {
         const toolCall = {
-          ...{ id: `${run.id}-initial-page-state`, type: 'function' },
+          id: `${run.id}-initial-page-state`,
+          type: 'function',
           function: { name: 'page_get_state', arguments: '{}' },
         };
         const result = await this.executeTool(run.id, toolCall);
@@ -133,8 +147,10 @@ export class TurnExecutionMethods {
         appendSyntheticToolTurn(run, toolCall, pageActionResult(run, result));
         run.pageActions.initialObservationCompleted = true;
         recordEvalTrace(run.id, {
-          ...{ kind: 'action', prompt: run.objective },
-          ...{ action: toolCall, actionResult: result },
+          kind: 'action',
+          prompt: run.objective,
+          action: toolCall,
+          actionResult: result,
         });
         this._emitEvent(run.id, { type: 'tool_complete', toolCall, result });
       }
@@ -142,7 +158,8 @@ export class TurnExecutionMethods {
         const instruction = resolveUserInstruction(run.config, run.conversationHistory);
         for (const url of claimAutoReadUrls(run, instruction)) {
           const toolCall = {
-            ...{ id: `${run.id}-auto-read-${run.reach.reads}`, type: 'function' },
+            id: `${run.id}-auto-read-${run.reach.reads}`,
+            type: 'function',
             function: { name: 'read_url', arguments: JSON.stringify({ url }) },
           };
           const result = await this.executeTool(run.id, toolCall);
@@ -163,9 +180,10 @@ export class TurnExecutionMethods {
       });
       run.resilience.providerRetries = 0;
       recordDevDiagnostic('provider_turn_completed', {
-        ...{ runId, provider: run.config.provider },
-        ...{ durationMs: Date.now() - providerTurnStartedAt },
-        ...{ apiCallCount: run.resilience.apiCallCount },
+        runId,
+        provider: run.config.provider,
+        durationMs: Date.now() - providerTurnStartedAt,
+        apiCallCount: run.resilience.apiCallCount,
       });
       run._webSearchMetadata = this._getWebSearchMetadata(run);
     } catch (error) {
@@ -182,8 +200,10 @@ export class TurnExecutionMethods {
         return;
       }
       recordDevDiagnostic('run_execution_error', {
-        ...{ runId, provider: run.config.provider },
-        ...{ error: finalError, durationMs: Date.now() - executionStartedAt },
+        runId,
+        provider: run.config.provider,
+        error: finalError,
+        durationMs: Date.now() - executionStartedAt,
       });
       if (run.timing) run.timing.failures += 1;
       const errorMessage = finalError.name
@@ -191,7 +211,8 @@ export class TurnExecutionMethods {
         : finalError.message || finalError;
       console.error('[Orchestrator] Execute error:', errorMessage);
       this._terminateRun(runId, {
-        ...{ type: 'error', error: finalError.message || String(finalError) },
+        type: 'error',
+        error: finalError.message || String(finalError),
         errorCode: finalError.code || null,
       });
       throw finalError;
@@ -219,7 +240,8 @@ export class TurnExecutionMethods {
         ? [run.activeToolCall]
         : [];
     recordEvalTrace(run.id, {
-      ...{ kind: 'provider_turn_summary', providerCallIndex: run.evalProviderCallCount },
+      kind: 'provider_turn_summary',
+      providerCallIndex: run.evalProviderCallCount,
       toolNames: toolCalls.map((toolCall) => toolCall.function?.name || 'unknown'),
     });
     if (toolCalls.length === 0) return;
@@ -229,7 +251,9 @@ export class TurnExecutionMethods {
       return this._finishAtRunLimit(run);
     }
     const assistantMessage = {
-      ...{ role: 'assistant', content: run.accumulatedText || null, tool_calls: toolCalls },
+      role: 'assistant',
+      content: run.accumulatedText || null,
+      tool_calls: toolCalls,
     };
     if (run.thinkingBlock?.thinking && run.thinkingBlock?.signature)
       assistantMessage._anthropicThinking = run.thinkingBlock;
@@ -251,7 +275,9 @@ export class TurnExecutionMethods {
       if (pageMutationDelivered && stateChangingPageTool) {
         const result = refreshRequiredResult();
         run.conversationHistory.push({
-          ...{ role: 'tool', tool_call_id: toolCall.id, name: toolName },
+          role: 'tool',
+          tool_call_id: toolCall.id,
+          name: toolName,
           content: pageActionResult(run, result),
         });
         traceAction(run, toolCall, result);
@@ -281,7 +307,9 @@ export class TurnExecutionMethods {
         if (run.toolChoiceState?.forcedUserTool === toolCall.function.name)
           run.toolChoiceState.forcedUserToolSatisfied = true;
         run.conversationHistory.push({
-          ...{ role: 'tool', tool_call_id: toolCall.id, name: toolCall.function.name },
+          role: 'tool',
+          tool_call_id: toolCall.id,
+          name: toolCall.function.name,
           content: toolCall.function.name.startsWith('page_')
             ? pageActionResult(run, result)
             : typeof result === 'string'
@@ -297,7 +325,9 @@ export class TurnExecutionMethods {
         )
           return;
         run.conversationHistory.push({
-          ...{ role: 'tool', tool_call_id: toolCall.id, name: toolCall.function.name },
+          role: 'tool',
+          tool_call_id: toolCall.id,
+          name: toolCall.function.name,
           content: `Error: ${error.message}`,
         });
         traceAction(
@@ -350,7 +380,9 @@ export class TurnExecutionMethods {
       Array.isArray(quota.done) &&
       Number.isFinite(Number(quota.target));
     const quotaNudge = quotaPending
-      ? ` The task counts ${quota.target} items and only ${act.countActQuotaDone(quota)} are recorded done: for each finished item call page_record_note with its item label and done status.`
+      ? ' The task counts ' +
+        `${quota.target} items and only ${act.countActQuotaDone(quota)} are recorded done: ` +
+        'for each finished item call page_record_note with its item label and done status.'
       : '';
     run.conversationHistory.push({
       role: 'user',
@@ -380,7 +412,8 @@ export class TurnExecutionMethods {
     else if (pageActions.siteBlocked) skipReason = 'site_blocked';
     else if (run.resilience?.wrapUp) skipReason = 'run_wrap_up';
     recordEvalTrace(run?.id, {
-      ...{ kind: 'mind2web_recovery', eventType: skipReason || 'retry_started' },
+      kind: 'mind2web_recovery',
+      eventType: skipReason || 'retry_started',
     });
     if (skipReason) return false;
     pageActions.mind2webActionRetryUsed = true;
@@ -389,10 +422,13 @@ export class TurnExecutionMethods {
     run.conversationHistory.push({
       role: 'user',
       content:
-        'Your last response did not propose a page action. Use the current snapshot to call exactly one available page action now: page_click, page_input, or page_select. Do not answer with text.',
+        'Your last response did not propose a page action. Use the current snapshot to call exactly ' +
+        'one available page action now: page_click, page_input, or page_select. Do not answer with ' +
+        'text.',
     });
     this._emitEvent(run.id, {
-      ...{ type: 'continuation_start', reason: 'mind2web_action_missing' },
+      type: 'continuation_start',
+      reason: 'mind2web_action_missing',
       message: 'Requesting the missing next page action.',
     });
     await this.execute(run.id, { continueConversation: true }, true);
@@ -439,7 +475,9 @@ export class TurnExecutionMethods {
     if (run.accumulatedText.trim())
       run.conversationHistory.push({ role: 'assistant', content: run.accumulatedText });
     recordEvalTrace(run.id, {
-      ...{ kind: 'llm_response', prompt: run.objective, llmResponse: run.accumulatedText },
+      kind: 'llm_response',
+      prompt: run.objective,
+      llmResponse: run.accumulatedText,
     });
     const event = { type: 'complete', content: run.accumulatedText };
     const completion = this._getCompletionMetadata(run);
@@ -467,7 +505,8 @@ export class TurnExecutionMethods {
     let summary;
     try {
       summary = await act.replayActProcedure({
-        ...{ procedure: parsed.procedure, values: run.config?.actProcedureValues || {} },
+        procedure: parsed.procedure,
+        values: run.config?.actProcedureValues || {},
         signal: run.abortController.signal,
         deps: {
           getState: () => this._getProcedurePageState(run),
@@ -484,12 +523,16 @@ export class TurnExecutionMethods {
       run.pageActions.procedureCompleted = true;
       this._terminateRun(run.id, {
         type: 'complete',
-        content: `The verified fast path completed all ${summary.totalSteps} steps in ${Math.max(0, Math.round(summary.durationMs))} ms with no model calls. Review the page, or ask for a change.`,
+        content:
+          `The verified fast path completed all ${summary.totalSteps} steps in ` +
+          `${Math.max(0, Math.round(summary.durationMs))} ms with no model calls. ` +
+          'Review the page, or ask for a change.',
       });
       return true;
     }
     run.conversationHistory.push({
-      ...{ role: 'user', content: this._procedureHandoffMessage(summary) },
+      role: 'user',
+      content: this._procedureHandoffMessage(summary),
     });
     return false;
   }
@@ -497,7 +540,8 @@ export class TurnExecutionMethods {
     const sequence = (run.pageActions.procedureCallSequence || 0) + 1;
     run.pageActions.procedureCallSequence = sequence;
     const result = await this.executeTool(run.id, {
-      ...{ id: `${run.id}-procedure-state-${sequence}`, type: 'function' },
+      id: `${run.id}-procedure-state-${sequence}`,
+      type: 'function',
       function: { name: 'page_get_state', arguments: '{}' },
     });
     const snapshot = result?.result?.snapshot;
@@ -509,7 +553,8 @@ export class TurnExecutionMethods {
     }
     return {
       origin,
-      ...{ url: snapshot?.url || '', snapshotId: snapshot?.snapshotId || '' },
+      url: snapshot?.url || '',
+      snapshotId: snapshot?.snapshotId || '',
       elements: Array.isArray(snapshot?.elements) ? snapshot.elements : [],
     };
   }
@@ -522,12 +567,14 @@ export class TurnExecutionMethods {
     const sequence = (run.pageActions.procedureCallSequence || 0) + 1;
     run.pageActions.procedureCallSequence = sequence;
     const result = await this.executeTool(run.id, {
-      ...{ id: `${run.id}-procedure-step-${sequence}`, type: 'function' },
+      id: `${run.id}-procedure-step-${sequence}`,
+      type: 'function',
       function: { name: action.tool, arguments: JSON.stringify(args) },
     });
     const inner = result?.result || {};
     return {
-      ...{ disposition: inner.actionReceipt?.disposition, receipt: inner.actionReceipt || null },
+      disposition: inner.actionReceipt?.disposition,
+      receipt: inner.actionReceipt || null,
       url: typeof inner.url === 'string' ? inner.url : null,
       error: typeof inner.error === 'string' ? inner.error : null,
     };
@@ -540,9 +587,11 @@ export class TurnExecutionMethods {
       )
       .join('\n');
     return [
-      `The verified fast path stopped at step ${summary?.failedStepIndex} (${summary?.reason}). ${summary?.completedSteps} of ${summary?.totalSteps} steps completed.`,
+      `The verified fast path stopped at step ${summary?.failedStepIndex} (${summary?.reason}). ` +
+        `${summary?.completedSteps} of ${summary?.totalSteps} steps completed.`,
       summary?.uncertain
-        ? 'The last action may have landed but was not verified. Inspect the page before acting, and do not repeat it blindly.'
+        ? 'The last action may have landed but was not verified. Inspect the page before acting, ' +
+          'and do not repeat it blindly.'
         : 'Inspect the current page before acting.',
       remaining ? `Remaining steps:\n${remaining}` : '',
       'Continue the task from the current page state. Do not repeat completed steps.',

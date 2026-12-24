@@ -17,7 +17,7 @@ export function buildPageTaskProgressEvent(run) {
       if (goal?.status === 'completed') status = 'completed';
       else if (goal?.status === 'skipped') status = 'blocked';
       else if (index === ci || goal?.status === 'in_progress') status = 'current';
-      steps.push({ ...{ index }, label: cap(goal?.description, STEP_CAP), status });
+      steps.push({ index, label: cap(goal?.description, STEP_CAP), status });
     });
     const cur = planner.subGoals[planner.currentSubGoalIndex];
     currentStep = cur ? cap(cur.description, STEP_CAP) : null;
@@ -38,7 +38,7 @@ export function buildPageTaskProgressEvent(run) {
   const title = String(pa?.currentTabTitle || '').trim();
   const origin = String(pa?.currentTabOrigin || '').trim();
   if (title) target = { label: title.slice(0, TARGET_CAP) };
-  else if (origin) target = { ...{ label: origin.slice(0, TARGET_CAP) }, origin: true };
+  else if (origin) target = { label: origin.slice(0, TARGET_CAP), origin: true };
   let receipt = null;
   const lastReceipt = pa?.lastActionReceipt;
   if (
@@ -47,7 +47,7 @@ export function buildPageTaskProgressEvent(run) {
     PAGE_ACTION_RECEIPT_DISPOSITIONS.has(lastReceipt.disposition)
   )
     receipt = {
-      ...{ disposition: lastReceipt.disposition },
+      disposition: lastReceipt.disposition,
       actionName: String(pa.currentActivityAction).slice(0, 64),
     };
   const taskComplete = pa?.actOutcome
@@ -66,27 +66,33 @@ export function buildPageTaskProgressEvent(run) {
     else if (step.status === 'blocked' || step.status === 'skipped') blockedSteps += 1;
     else remainingSteps += 1;
   const outcome = {
-    ...{ status: String(run.status || 'running').slice(0, 24), waiting: waiting || null },
-    ...{ taskComplete, hasMission: Boolean(pa?.missionAvailable) },
-    ...{
-      unverified: disposition === 'delivered_unverified' || disposition === 'in_flight',
-      notDelivered: disposition === 'not_delivered',
-    },
-    ...{ verified: disposition === 'delivered_verified', declined: Boolean(pa?.lastDeniedAction) },
-    ...{
-      completedSteps: Math.min(completedSteps, MAX_STEPS),
-      blockedSteps: Math.min(blockedSteps, MAX_STEPS),
-      remainingSteps: Math.min(remainingSteps, MAX_STEPS),
-    },
+    status: String(run.status || 'running').slice(0, 24),
+    waiting: waiting || null,
+    taskComplete,
+    hasMission: Boolean(pa?.missionAvailable),
+    unverified: disposition === 'delivered_unverified' || disposition === 'in_flight',
+    notDelivered: disposition === 'not_delivered',
+    verified: disposition === 'delivered_verified',
+    declined: Boolean(pa?.lastDeniedAction),
+    completedSteps: Math.min(completedSteps, MAX_STEPS),
+    blockedSteps: Math.min(blockedSteps, MAX_STEPS),
+    remainingSteps: Math.min(remainingSteps, MAX_STEPS),
   };
   return {
-    ...{ type: 'page_task_progress', status: run.status || 'running', hasPlanner: plannerActive },
+    type: 'page_task_progress',
+    status: run.status || 'running',
+    hasPlanner: plannerActive,
     ...(pa?.errand === true ? { errand: true } : {}),
     steps,
     currentStep,
     currentAction: pa?.currentActivityAction ? String(pa.currentActivityAction).slice(0, 64) : null,
     title: pa?.currentActionTitle ? String(pa.currentActionTitle).slice(0, 80) : null,
-    ...{ target, waiting, waitingRequestId, receipt, taskComplete, outcome },
+    target,
+    waiting,
+    waitingRequestId,
+    receipt,
+    taskComplete,
+    outcome,
     ...(pa?.actOutcome ? { actOutcome: pa.actOutcome } : {}),
   };
 }

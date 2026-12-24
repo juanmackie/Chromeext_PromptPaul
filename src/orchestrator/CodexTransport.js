@@ -21,7 +21,8 @@ export function buildCodexInput(messages = []) {
     if (!message || typeof message !== 'object' || message.role === 'system') continue;
     if (message.role === 'tool') {
       input.push({
-        ...{ type: 'function_call_output', call_id: message.tool_call_id },
+        type: 'function_call_output',
+        call_id: message.tool_call_id,
         output: String(message.content || ''),
       });
       continue;
@@ -29,7 +30,9 @@ export function buildCodexInput(messages = []) {
     if (message.role === 'assistant' && Array.isArray(message.tool_calls)) {
       for (const toolCall of message.tool_calls)
         input.push({
-          ...{ type: 'function_call', call_id: toolCall.id, name: toolCall.function?.name },
+          type: 'function_call',
+          call_id: toolCall.id,
+          name: toolCall.function?.name,
           arguments: String(toolCall.function?.arguments || '{}'),
         });
       const text = toResponsesContent(message.content, 'assistant');
@@ -43,7 +46,8 @@ export function buildCodexInput(messages = []) {
 }
 export function buildCodexTools(tools = []) {
   return tools.map((tool) => ({
-    ...{ type: 'function', name: tool.function?.name },
+    type: 'function',
+    name: tool.function?.name,
     description: tool.function?.description || '',
     parameters: tool.function?.parameters || { type: 'object', properties: {} },
   }));
@@ -51,7 +55,10 @@ export function buildCodexTools(tools = []) {
 export function buildCodexRequest(options) {
   const { modelName, systemPrompt, messages, tools, toolChoice, reasoningLevel } = options;
   const body = {
-    ...{ model: modelName, instructions: systemPrompt, store: false, stream: true },
+    model: modelName,
+    instructions: systemPrompt,
+    store: false,
+    stream: true,
     input: buildCodexInput(messages),
   };
   if (reasoningLevel) body.reasoning = { effort: reasoningLevel };
@@ -70,9 +77,13 @@ export function createCodexHeaders({ accessToken, accountId, sessionId }) {
     /* ignore */
   }
   const headers = {
-    ...{ 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-    ...{ 'OpenAI-Beta': 'codex-1', originator: 'prompt_paul', version: clientVersion },
-    ...{ 'User-Agent': 'PromptPaul/6.1', 'session-id': sessionId },
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${accessToken}`,
+    'OpenAI-Beta': 'codex-1',
+    originator: 'prompt_paul',
+    version: clientVersion,
+    'User-Agent': 'PromptPaul/6.1',
+    'session-id': sessionId,
   };
   if (accountId) headers['ChatGPT-Account-ID'] = accountId;
   return headers;
@@ -90,8 +101,10 @@ export async function* streamCodexResponse({
   const requestTimeout = rr.createTimeoutSignal(signal, timeoutMs);
   try {
     const response = await fetchImpl(endpoint, {
-      ...{ method: 'POST', headers: createCodexHeaders({ accessToken, accountId, sessionId }) },
-      ...{ body: JSON.stringify(body), signal: requestTimeout.signal },
+      method: 'POST',
+      headers: createCodexHeaders({ accessToken, accountId, sessionId }),
+      body: JSON.stringify(body),
+      signal: requestTimeout.signal,
     });
     if (!response.ok) {
       const error = new Error(
@@ -119,7 +132,10 @@ export async function* streamCodexResponse({
   }
 }
 const DRY_RUN_RECOVERY_PROMPT =
-  'Your previous output was a tool-call markup, but no tools are available now. Do not emit tool calls or markup. Give the user a concise natural-language final answer. The requested page change was not performed because the evaluation dry-run intercepted it; state that clearly and summarize only facts from the inspected page.';
+  'Your previous output was a tool-call markup, but no tools are available now. Do not emit ' +
+  'tool calls or markup. Give the user a concise natural-language final answer. The requested ' +
+  'page change was not performed because the evaluation dry-run intercepted it; state that ' +
+  'clearly and summarize only facts from the inspected page.';
 export class CodexExecutionMethods {
   async _executeCodex(run, tools, { allowRecovery = true, recovery = false } = {}) {
     if (!this.codexAuthProvider)
@@ -132,14 +148,19 @@ export class CodexExecutionMethods {
     const systemPrompt = this._buildSystemPrompt(run, this.skillManager.getEligibleSnapshot());
     this._compactProviderHistory(run);
     const body = buildCodexRequest({
-      ...{ modelName: cfg.modelName, systemPrompt, messages: run.conversationHistory },
-      ...{ tools, toolChoice: this._getEffectiveToolChoice(run) },
+      modelName: cfg.modelName,
+      systemPrompt,
+      messages: run.conversationHistory,
+      tools,
+      toolChoice: this._getEffectiveToolChoice(run),
       reasoningLevel: cfg.reasoningLevel,
     });
     try {
       let firstEventRecorded = false;
       for await (const event of streamCodexResponse({
-        ...{ accessToken: auth.accessToken, accountId: auth.accountId, sessionId: run.id },
+        accessToken: auth.accessToken,
+        accountId: auth.accountId,
+        sessionId: run.id,
         body,
         signal: run.abortController.signal,
         timeoutMs: rr.getProviderTimeoutMs(cfg.modelName, this.runResilience.requestTimeoutMs),

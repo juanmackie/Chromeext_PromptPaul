@@ -1,4 +1,8 @@
-/** @fileoverview Run completion metadata, bounded timing/usage accounting, output safety, empty-response recovery predicates, and provider budget limits. @module RunMetrics */
+/**
+ * @fileoverview Run completion metadata, bounded timing/usage accounting, output safety,
+ * empty-response recovery predicates, and provider budget limits.
+ * @module RunMetrics
+ */
 import { modelSupportsReasoning } from '../utils/profileRouting.js';
 import { createThinkParser } from '../utils/inlineReasoning.js';
 import { firstUsageAmount, normalizeUsageCurrency } from '../utils/usageAmount.js';
@@ -22,8 +26,11 @@ export class RunMetricsMethods {
     const successful = extractionOutcomes.filter((o) => o?.status === 'success').length;
     const partial = extractedPages.length > 0 && extractedPages.length < P.MAX_READABLE_PAGES;
     return {
-      ...{ enabled: true, attempts, sources },
-      ...{ extractedPages, extractionOutcomes },
+      enabled: true,
+      attempts,
+      sources,
+      extractedPages,
+      extractionOutcomes,
       extraction: { successful, partial, totalPages: extractedPages.length },
     };
   }
@@ -56,8 +63,10 @@ export class RunMetricsMethods {
   }
   _getCompletionMetadata(run) {
     return {
-      ...{ provider: run.completionProvider || null, reason: run.completionReason || null },
-      ...{ usage: run.completionUsage || null, hasReasoning: Boolean(run.hasReasoning) },
+      provider: run.completionProvider || null,
+      reason: run.completionReason || null,
+      usage: run.completionUsage || null,
+      hasReasoning: Boolean(run.hasReasoning),
       exhausted: Boolean(!run.accumulatedText.trim() && run.tokenLimitReached),
       recovered: Boolean(run.recoverySucceeded),
     };
@@ -66,7 +75,10 @@ export class RunMetricsMethods {
     if (run.recoveryAttempted || run.accumulatedText.trim() || hasActiveToolCall(run)) return false;
     const resilience = run.resilience;
     if (!resilience) return run.hasReasoning;
-    const signature = `${run.config?.provider || run.completionProvider || ''}|${run.config?.modelName || ''}|${run.completionReason || ''}`;
+    const signature =
+      `${run.config?.provider || run.completionProvider || ''}|` +
+      `${run.config?.modelName || ''}|` +
+      `${run.completionReason || ''}`;
     resilience.emptyStreak =
       resilience.emptySignature === signature ? resilience.emptyStreak + 1 : 1;
     resilience.emptySignature = signature;
@@ -214,16 +226,17 @@ export class RunMetricsMethods {
     const firstToken = raw == null || raw === '' ? NaN : Number(raw);
     const firstTokenMs = Number.isFinite(firstToken) ? Math.max(0, Math.round(firstToken)) : null;
     return {
-      ...{ totalMs: Math.max(0, Date.now() - startedAt), providerMs: toMs(timing.providerMs) },
-      ...{ toolMs: toMs(timing.toolMs), firstTokenMs },
-      ...{
-        providerCalls: Math.max(
-          0,
-          toCount(run?.resilience?.apiCallCount),
-          toCount(timing.providerCalls)
-        ),
-      },
-      ...{ toolCalls: toCount(timing.toolCalls), retries: toCount(timing.retries) },
+      totalMs: Math.max(0, Date.now() - startedAt),
+      providerMs: toMs(timing.providerMs),
+      toolMs: toMs(timing.toolMs),
+      firstTokenMs,
+      providerCalls: Math.max(
+        0,
+        toCount(run?.resilience?.apiCallCount),
+        toCount(timing.providerCalls)
+      ),
+      toolCalls: toCount(timing.toolCalls),
+      retries: toCount(timing.retries),
       failures: toCount(timing.failures),
     };
   }
@@ -253,7 +266,10 @@ export class RunMetricsMethods {
     run.resilience.providerRetries += 1;
     if (run.timing) run.timing.retries = toCount(run.timing.retries) + 1;
     await waitForRetry(attempt, {
-      ...{ baseMs: 250, maxMs: 4_000, jitter: 0.2, signal: run.abortController.signal },
+      baseMs: 250,
+      maxMs: 4_000,
+      jitter: 0.2,
+      signal: run.abortController.signal,
     });
     return this.activeRuns.has(run.id);
   }
@@ -300,7 +316,8 @@ export class RunMetricsMethods {
     const run = this.activeRuns.get(runId);
     const enrichedEvent = {
       ...event,
-      ...{ sequence: run ? (run.eventSequence += 1) : undefined, timestamp: Date.now() },
+      sequence: run ? (run.eventSequence += 1) : undefined,
+      timestamp: Date.now(),
     };
     if (run) {
       run.journalUpdatedAt = enrichedEvent.timestamp;
@@ -321,7 +338,8 @@ export class RunMetricsMethods {
         .sendMessage({
           action: 'orchestratorEvent',
           runId,
-          ...{ sourceTabId: run?.sourceTabId || null, event: enrichedEvent },
+          sourceTabId: run?.sourceTabId || null,
+          event: enrichedEvent,
         })
         .catch((err) => {
           console.warn(`[RunOrchestrator] Emit failed for run ${runId}:`, err.message);
@@ -353,18 +371,26 @@ const clamp = (v, fallback, min, max) => {
 export function createRunBudgetConfig(o = {}) {
   const d = rr.RUN_RESILIENCE_DEFAULTS;
   return {
-    ...{ maxIterations: clamp(o.maxIterations, d.maxIterations, 1, 1_000) },
-    ...{ runBudgetMs: clamp(o.runBudgetMs, d.runBudgetMs, 30_000, 24 * 60 * 60 * 1_000) },
-    ...{ maxProviderRetries: clamp(o.maxProviderRetries, d.maxProviderRetries, 0, 5) },
-    ...{ requestTimeoutMs: clamp(o.requestTimeoutMs, d.requestTimeoutMs, 1_000, 30 * 60 * 1_000) },
+    maxIterations: clamp(o.maxIterations, d.maxIterations, 1, 1_000),
+    runBudgetMs: clamp(o.runBudgetMs, d.runBudgetMs, 30_000, 24 * 60 * 60 * 1_000),
+    maxProviderRetries: clamp(o.maxProviderRetries, d.maxProviderRetries, 0, 5),
+    requestTimeoutMs: clamp(o.requestTimeoutMs, d.requestTimeoutMs, 1_000, 30 * 60 * 1_000),
   };
 }
 export function createRunBudgetState(config, now = Date.now()) {
   return {
-    ...{ apiCallCount: 0, maxIterations: config.maxIterations, runBudgetMs: config.runBudgetMs },
-    ...{ deadlineAt: now + config.runBudgetMs, graceCall: false, wrapUp: false },
-    ...{ wrapUpNotice: false, providerRetries: 0, contextRecoveryAttempted: false },
-    ...{ contextCompactions: 0, emptySignature: '', emptyStreak: 0 },
+    apiCallCount: 0,
+    maxIterations: config.maxIterations,
+    runBudgetMs: config.runBudgetMs,
+    deadlineAt: now + config.runBudgetMs,
+    graceCall: false,
+    wrapUp: false,
+    wrapUpNotice: false,
+    providerRetries: 0,
+    contextRecoveryAttempted: false,
+    contextCompactions: 0,
+    emptySignature: '',
+    emptyStreak: 0,
   };
 }
 export function claimProviderCall(state, startedAt, now = Date.now()) {

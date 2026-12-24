@@ -4,12 +4,28 @@ import { getPageActionSiteOrigin } from '../utils/pageActionSitePolicies.js';
 import { redactProviderErrorMessage } from '../utils/runResilience.js';
 export const RUN_JOURNAL_STORAGE_KEY = 'promptPaulRunJournalsV1';
 export const RUN_JOURNAL_CAPS = Object.freeze({
-  ...{ maxEvents: 128, maxBytes: 512 * 1024, maxRuns: 24, coalesceMs: 25 },
+  maxEvents: 128,
+  maxBytes: 512 * 1024,
+  maxRuns: 24,
+  coalesceMs: 25,
 });
-const EVENT_KEYS =
-  'state,action,code,message,summary,risk,confirmationId,approved,approveAll,timedOut,actions,limit,toolName,requestId,approvalId'.split(
-    ','
-  );
+const EVENT_KEYS = [
+  'state',
+  'action',
+  'code',
+  'message',
+  'summary',
+  'risk',
+  'confirmationId',
+  'approved',
+  'approveAll',
+  'timedOut',
+  'actions',
+  'limit',
+  'toolName',
+  'requestId',
+  'approvalId',
+];
 const capText = (value, max) => String(value || '').slice(0, max);
 const capTrim = (value, max) =>
   String(value || '')
@@ -35,7 +51,7 @@ export class RunJournal {
     const o = event.actOutcome;
     if (o && ['done', 'blocked', 'failed'].includes(o.status))
       safe.actOutcome = {
-        ...{ status: o.status },
+        status: o.status,
         reason: ACT_OUTCOME_REASONS.includes(o.reason) ? o.reason : null,
       };
     for (const key of EVENT_KEYS)
@@ -67,11 +83,9 @@ export class RunJournal {
           .map((option) => (typeof option === 'string' ? option.slice(0, 120) : option));
       if (event.activeTab)
         safe.activeTab = {
-          ...{ tabId: Number.isInteger(event.activeTab.tabId) ? event.activeTab.tabId : null },
-          ...{
-            title: capTrim(event.activeTab.title, 120),
-            origin: capTrim(event.activeTab.origin, 160),
-          },
+          tabId: Number.isInteger(event.activeTab.tabId) ? event.activeTab.tabId : null,
+          title: capTrim(event.activeTab.title, 120),
+          origin: capTrim(event.activeTab.origin, 160),
         };
     }
     if (event.type === 'page_task_progress') {
@@ -85,7 +99,7 @@ export class RunJournal {
       if (typeof event.title === 'string') safe.title = event.title.slice(0, 80);
       if (event.target?.label)
         safe.target = {
-          ...{ label: capText(event.target.label, 160) },
+          label: capText(event.target.label, 160),
           origin: Boolean(event.target.origin),
         };
       if (event.waiting) safe.waiting = String(event.waiting).slice(0, 16);
@@ -93,7 +107,7 @@ export class RunJournal {
         safe.waitingRequestId = String(event.waitingRequestId).slice(0, 64);
       if (event.receipt?.disposition)
         safe.receipt = {
-          ...{ disposition: String(event.receipt.disposition).slice(0, 32) },
+          disposition: String(event.receipt.disposition).slice(0, 32),
           actionName: capText(event.receipt.actionName, 64),
         };
       if (event.outcome && typeof event.outcome === 'object') {
@@ -137,36 +151,30 @@ export class RunJournal {
       objective: String(run.objective || '').slice(0, 4_000),
       resilience: res
         ? {
-            ...{
-              apiCallCount: Number(res.apiCallCount || 0),
-              maxIterations: Number(res.maxIterations || 0),
-              runBudgetMs: Number(res.runBudgetMs || 0),
-            },
-            ...{ wrapUp: Boolean(res.wrapUp) },
-            ...{
-              contextCompactions: Number(res.contextCompactions || 0),
-              approvalWaitExtensions: Number(res.approvalWaitExtensions || 0),
-            },
+            apiCallCount: Number(res.apiCallCount || 0),
+            maxIterations: Number(res.maxIterations || 0),
+            runBudgetMs: Number(res.runBudgetMs || 0),
+            wrapUp: Boolean(res.wrapUp),
+            contextCompactions: Number(res.contextCompactions || 0),
+            approvalWaitExtensions: Number(res.approvalWaitExtensions || 0),
           }
         : null,
       pageActions: pa
         ? {
-            ...{ enabled: Boolean(pa.enabled), errand: pa.errand === true },
-            ...{ actions: Number(pa.actions || 0), budgets: { ...(pa.budgets || {}) } },
-            ...{
-              noteCount: Array.isArray(pa.notes) ? pa.notes.length : 0,
-              documentUrl: pa.documentUrl || null,
-              fingerprint: pa.snapshot?.fingerprint || null,
-              loopWarnings: Number(pa.loopWarnings || 0),
-            },
-            ...{
-              lastDeniedAction: pa.lastDeniedAction
-                ? { action: capText(pa.lastDeniedAction.action, 64) }
-                : null,
-              currentActionTitle: pa.currentActionTitle
-                ? String(pa.currentActionTitle).slice(0, 80)
-                : null,
-            },
+            enabled: Boolean(pa.enabled),
+            errand: pa.errand === true,
+            actions: Number(pa.actions || 0),
+            budgets: { ...(pa.budgets || {}) },
+            noteCount: Array.isArray(pa.notes) ? pa.notes.length : 0,
+            documentUrl: pa.documentUrl || null,
+            fingerprint: pa.snapshot?.fingerprint || null,
+            loopWarnings: Number(pa.loopWarnings || 0),
+            lastDeniedAction: pa.lastDeniedAction
+              ? { action: capText(pa.lastDeniedAction.action, 64) }
+              : null,
+            currentActionTitle: pa.currentActionTitle
+              ? String(pa.currentActionTitle).slice(0, 80)
+              : null,
             recovery: rec
               ? {
                   actionName: capText(rec.actionName, 64),

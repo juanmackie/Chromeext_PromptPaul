@@ -1,4 +1,7 @@
-/** @fileoverview Tool dispatch (built-in tools, page/action capability bridges, bounded results). @module ToolRuntime */
+/**
+ * @fileoverview Tool dispatch (built-in tools, page/action capability bridges, bounded results).
+ * @module ToolRuntime
+ */
 import * as act from '../act/index.js';
 import * as context1 from '../context/index.js';
 import { executeRemember, getRememberTool } from '../memory/index.js';
@@ -10,9 +13,16 @@ import { MAX_TOOL_ARGUMENTS_BYTES, normalizeToolDefinition } from '../utils/vali
 import { extractGroundingPages } from '../utils/webFetchGrounding.js';
 import * as vision from '../vision/index.js';
 const ok = (result) => ({ success: true, result });
-const SIMPLE_ROUTES = JSON.parse(
-  '{"read_url":"_toolReadUrl","look_at_page":"_toolLookAtPage","remember":"_toolRemember","recent_work":"_toolRecentWork","web_search":"_toolWebSearch","page_update_plan":"_toolUpdatePlan","page_record_note":"_toolRecordNote"}'
-);
+const SIMPLE_ROUTES = {
+  read_url: '_toolReadUrl',
+  look_at_page: '_toolLookAtPage',
+  remember: '_toolRemember',
+  recent_work: '_toolRecentWork',
+  web_search: '_toolWebSearch',
+  page_update_plan: '_toolUpdatePlan',
+  page_record_note: '_toolRecordNote',
+};
+
 function toolRouteMethod(name) {
   if (SIMPLE_ROUTES[name]) return SIMPLE_ROUTES[name];
   if (policy.isPageActionName(name)) return '_toolPageAction';
@@ -20,26 +30,77 @@ function toolRouteMethod(name) {
   if (policy.isPageUserInputActionName(name)) return '_toolPageUserInput';
   return policy.isPageManualInterventionActionName(name) ? '_toolPageManualIntervention' : null;
 }
+
 function toolChoiceState(run) {
   return (
     run.toolChoiceState || {
-      ...{ original: normalizeToolChoice(run.config.tool_choice), forcedUserTool: null },
+      original: normalizeToolChoice(run.config.tool_choice),
+      forcedUserTool: null,
       forcedUserToolSatisfied: true,
     }
   );
 }
+
 const textEncoder = new TextEncoder();
-const RESERVED_MODEL_TOOLS = new Set(
-  'page_record_note,page_update_plan,web_search,read_url,look_at_page,remember,recent_work'.split(
-    ','
-  )
+
+const RESERVED_MODEL_TOOLS = new Set([
+  'page_record_note',
+  'page_update_plan',
+  'web_search',
+  'read_url',
+  'look_at_page',
+  'remember',
+  'recent_work',
+]);
+
+function fnTool(name, description, properties = {}, required = []) {
+  return {
+    type: 'function',
+    function: {
+      name,
+      description,
+      parameters: { type: 'object', properties, required },
+    },
+  };
+}
+
+const SEARCH_TOOL = fnTool(
+  'web_search',
+  'Search the web for current or verifiable information. Use ONLY when freshness, ' +
+    'verification, or external evidence would materially improve the quality of your ' +
+    'answer: for example current events, prices, availability, schedules, weather, ' +
+    'versions, policies, or fact-checking a specific claim you are unsure about. Do NOT ' +
+    'use it for rewriting, proofreading, translating, summarizing, brainstorming, ' +
+    'casual conversation, stable general knowledge, or coding fully answerable from the ' +
+    'supplied context. Provide a focused factual query (1–400 characters). You may only ' +
+    'call this tool once per response.',
+  {
+    query: {
+      type: 'string',
+      description: 'A focused factual search query. Maximum 400 characters and 50 words.',
+    },
+    freshness: {
+      type: 'string',
+      enum: ['pd', 'pw', 'pm', 'py'],
+      description:
+        'Optional recency filter: pd (past day), pw (past week), pm (past month), py (past ' +
+        'year).',
+    },
+  },
+  ['query']
 );
-const SEARCH_TOOL = JSON.parse(
-  '{"type":"function","function":{"name":"web_search","description":"Search the web for current or verifiable information. Use ONLY when freshness, verification, or external evidence would materially improve the quality of your answer: for example current events, prices, availability, schedules, weather, versions, policies, or fact-checking a specific claim you are unsure about. Do NOT use it for rewriting, proofreading, translating, summarizing, brainstorming, casual conversation, stable general knowledge, or coding fully answerable from the supplied context. Provide a focused factual query (1–400 characters). You may only call this tool once per response.","parameters":{"type":"object","properties":{"query":{"type":"string","description":"A focused factual search query. Maximum 400 characters and 50 words."},"freshness":{"type":"string","enum":["pd","pw","pm","py"],"description":"Optional recency filter: pd (past day), pw (past week), pm (past month), py (past year)."}},"required":["query"]}}}'
-);
-const SKILL_LOADER_TOOLS = JSON.parse(
-  '[{"type":"function","function":{"name":"skills_list","description":"List available skills with names and descriptions.","parameters":{"type":"object","properties":{},"required":[]}}},{"type":"function","function":{"name":"skill_view","description":"Load full instructions for a specific skill by name.","parameters":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}}}]'
-);
+
+const SKILL_LOADER_TOOLS = [
+  fnTool('skills_list', 'List available skills with names and descriptions.'),
+  fnTool(
+    'skill_view',
+    'Load full instructions for a specific skill by name.',
+    {
+      name: { type: 'string' },
+    },
+    ['name']
+  ),
+];
 const inspectionOnly = (tools) => tools.filter((tool) => tool.function?.name === 'page_get_state');
 export class ToolRuntimeMethods {
   async executeTool(runId, toolCall) {
@@ -59,7 +120,8 @@ export class ToolRuntimeMethods {
       recordDevDiagnostic('tool_dispatch_started', {
         ...base,
         name,
-        ...{ provider: run?.config?.provider, pageActions: Boolean(run?.pageActions?.enabled) },
+        provider: run?.config?.provider,
+        pageActions: Boolean(run?.pageActions?.enabled),
       });
       if (
         run?.pageActions?.evalDryRunMutationIntercepted &&
@@ -68,9 +130,12 @@ export class ToolRuntimeMethods {
         return ok({
           error: 'EVAL_DRY_RUN_ACTION_BLOCKED',
           message:
-            'The evaluation dry-run already intercepted this proposed change. No page change occurred. Do not retry or claim it was performed; inspect once if needed, then report that it was not performed.',
+            'The evaluation dry-run already intercepted this proposed change. No page change ' +
+            'occurred. Do not retry or claim it was performed; inspect once if needed, then ' +
+            'report that it was not performed.',
           actionReceipt: {
-            ...{ disposition: 'not_delivered', evidence: { kind: 'dry_run_intercepted' } },
+            disposition: 'not_delivered',
+            evidence: { kind: 'dry_run_intercepted' },
           },
         });
       const route = toolRouteMethod(name);
@@ -84,7 +149,9 @@ export class ToolRuntimeMethods {
         console.warn(`[Orchestrator] Unknown tool/skill name: '${name}'`);
         return ok({
           error: 'UNKNOWN_CAPABILITY',
-          message: `'${name}' is not a registered tool or skill. Check the available tools in the system prompt and the available skills listed there.`,
+          message:
+            `'${name}' is not a registered tool or skill. Check the available tools in the system ` +
+            'prompt and the available skills listed there.',
           availableTools: Array.from(this.toolImplementations.keys()),
           availableSkills: this.skillManager
             ? (await this.skillManager.getSkillNames()).map(String)
@@ -105,7 +172,8 @@ export class ToolRuntimeMethods {
         result: {
           type: Array.isArray(result) ? 'array' : typeof result,
           keys: result && typeof result === 'object' ? Object.keys(result).slice(0, 40) : [],
-          ...{ error: result?.error, code: result?.code },
+          error: result?.error,
+          code: result?.code,
         },
         durationMs: elapsed,
       });
@@ -169,7 +237,8 @@ export class ToolRuntimeMethods {
     const args = this._parseToolArguments(toolCall.function.arguments);
     return await context1.runRecentWorkQuery(run, args, {
       loadEntries: context1.recentWorkAvailable(run) ? this.recentWorkLoader : null,
-      ...{ isEnabled: this.recentWorkEnabledProvider || undefined, now: Date.now },
+      isEnabled: this.recentWorkEnabledProvider || undefined,
+      now: Date.now,
     });
   }
   async _toolWebSearch(runId, run, name, toolCall) {
@@ -182,7 +251,8 @@ export class ToolRuntimeMethods {
       return ok({
         error: 'WEB_SEARCH_ALREADY_USED',
         message:
-          'Web search has already been used for this response. Continue with the existing result without searching again.',
+          'Web search has already been used for this response. Continue with the existing result ' +
+          'without searching again.',
       });
     const args = this._parseToolArguments(toolCall.function.arguments);
     const query = String(args.query || '').trim();
@@ -194,7 +264,8 @@ export class ToolRuntimeMethods {
       throw new DOMException('The run was aborted.', 'AbortError');
     try {
       const result = await this.braveSearchExecutor(query, {
-        ...{ freshness: args.freshness, signal: run.abortController.signal },
+        freshness: args.freshness,
+        signal: run.abortController.signal,
       });
       if (!this.activeRuns.has(runId) || run.abortController.signal.aborted)
         throw new DOMException('The run was aborted.', 'AbortError');
@@ -284,7 +355,8 @@ export class ToolRuntimeMethods {
     );
     this._emitPageTaskProgress(run);
     return ok({
-      ...{ recorded: true, noteCount: recorded.count },
+      recorded: true,
+      noteCount: recorded.count,
       quotaProgress: recorded.quotaItem?.added
         ? `${recorded.quotaItem.count}/${run.pageActions.planner?.quota?.target || 0}`
         : undefined,
@@ -453,20 +525,24 @@ export class ToolRuntimeMethods {
       (await this.skillManager.getSkillsList()).map((s) => s.name);
     if (!name)
       return {
-        ...{ success: false, error: 'Missing required parameter "name".' },
+        success: false,
+        error: 'Missing required parameter "name".',
         availableSkills: await availableSkills(),
       };
     const skillData = await this.skillManager.getSkillContent(name);
     if (!skillData)
       return {
-        ...{ success: false, error: `Skill '${name}' not found.` },
+        success: false,
+        error: `Skill '${name}' not found.`,
         availableSkills: await availableSkills(),
       };
     return {
-      ...{ success: true, skill: skillData },
+      success: true,
+      skill: skillData,
       metadata: { loaded: true, type: skillData.type, timestamp: new Date().toISOString() },
       reminder:
-        'Skills are reference instructions, not callable tools. Proceed with your own tools and knowledge using this guidance.',
+        'Skills are reference instructions, not callable tools. Proceed with your own tools and ' +
+        'knowledge using this guidance.',
     };
   }
   _recordLoadedSkill(run, toolCall, result) {

@@ -1,4 +1,8 @@
-/** @fileoverview OpenAI-compatible and Anthropic API provider execution: request bodies, streams, and delta processing. @module ApiProviderExecution */
+/**
+ * @fileoverview OpenAI-compatible and Anthropic API provider execution: request bodies, streams,
+ * and delta processing.
+ * @module ApiProviderExecution
+ */
 import { recordEvalTrace } from '../utils/evalTrace.js';
 import { createThinkParser } from '../utils/inlineReasoning.js';
 import { modelSupportsReasoning } from '../utils/profileRouting.js';
@@ -60,8 +64,10 @@ export class ApiProviderExecutionMethods {
     );
     let payload = JSON.stringify(body);
     recordEvalTrace(run.id, {
-      ...{ kind: 'provider_request', providerCallIndex: timing.providerCallIndex },
-      ...{ messageCount: messages.length, payloadChars: payload.length },
+      kind: 'provider_request',
+      providerCallIndex: timing.providerCallIndex,
+      messageCount: messages.length,
+      payloadChars: payload.length,
       toolCount: Array.isArray(body.tools) ? body.tools.length : 0,
       temperature: body.temperature,
       providerMessages: messages.length > 6 ? [messages[0], ...messages.slice(-5)] : messages,
@@ -81,7 +87,8 @@ export class ApiProviderExecutionMethods {
         response = await fetch(llmEndpoint, {
           method: 'POST',
           headers,
-          ...{ body: payload, signal: requestTimeout.signal },
+          body: payload,
+          signal: requestTimeout.signal,
         });
       } catch (error) {
         requestTimeout.cleanup();
@@ -190,7 +197,8 @@ export class ApiProviderExecutionMethods {
       const toolCall = run.activeToolCalls.get(index);
       if (!toolCall) {
         const created = {
-          ...{ id: tc.id, type: 'function' },
+          id: tc.id,
+          type: 'function',
           function: {
             name: tc.function?.name || '',
             arguments: this._normalizeToolArguments(tc.function?.arguments),
@@ -240,13 +248,16 @@ export class ApiProviderExecutionMethods {
         const content = [];
         if (msg._anthropicThinking?.signature)
           content.push({
-            ...{ type: 'thinking', thinking: msg._anthropicThinking.thinking },
+            type: 'thinking',
+            thinking: msg._anthropicThinking.thinking,
             signature: msg._anthropicThinking.signature,
           });
         if (msg.content) content.push({ type: 'text', text: msg.content });
         content.push(
           ...msg.tool_calls.map((toolCall) => ({
-            ...{ type: 'tool_use', id: toolCall.id, name: toolCall.function?.name },
+            type: 'tool_use',
+            id: toolCall.id,
+            name: toolCall.function?.name,
             input: this._parseJsonArguments(toolCall.function?.arguments),
           }))
         );
@@ -267,7 +278,8 @@ export class ApiProviderExecutionMethods {
       max_tokens: reasoningEnabled
         ? THINKING_BUDGET_TOKENS + FINAL_OUTPUT_TOKENS
         : FINAL_OUTPUT_TOKENS,
-      ...{ stream: true, messages: this._buildAnthropicMessages(run) },
+      stream: true,
+      messages: this._buildAnthropicMessages(run),
     };
     const effectiveToolChoice = this._getEffectiveToolChoice(run);
     const forcingTool = effectiveToolChoice !== 'auto' && effectiveToolChoice !== 'none';
@@ -277,7 +289,8 @@ export class ApiProviderExecutionMethods {
     body.system = this._buildSystemPrompt(run, eligibleSkills);
     if (effectiveToolChoice !== 'none' && tools.length > 0) {
       body.tools = tools.map((t) => ({
-        ...{ name: t.function.name, description: t.function.description },
+        name: t.function.name,
+        description: t.function.description,
         input_schema: t.function.parameters,
       }));
       body.tool_choice =
@@ -296,7 +309,8 @@ export class ApiProviderExecutionMethods {
           'x-api-key': apiKey,
           'anthropic-version': '2023-06-01',
         },
-        ...{ body: JSON.stringify(body), signal: run.abortController.signal },
+        body: JSON.stringify(body),
+        signal: run.abortController.signal,
       });
     } catch (error) {
       timing.trace('request_failed', {
@@ -313,7 +327,8 @@ export class ApiProviderExecutionMethods {
     }
     try {
       for await (const data of provider1.streamSseData(response, {
-        ...{ trimLine: true, onFirstChunk: () => timing.trace('first_stream_chunk') },
+        trimLine: true,
+        onFirstChunk: () => timing.trace('first_stream_chunk'),
       }))
         try {
           await this._processAnthropicEvent(run, JSON.parse(data));
@@ -369,7 +384,8 @@ export class ApiProviderExecutionMethods {
       initialInput != null &&
       !(typeof initialInput === 'object' && Object.keys(initialInput).length === 0);
     run.activeToolCall = {
-      ...{ id: contentBlock.id, type: 'function' },
+      id: contentBlock.id,
+      type: 'function',
       function: {
         name: contentBlock.name,
         arguments: hasInitialInput ? this._normalizeToolArguments(initialInput) : '',

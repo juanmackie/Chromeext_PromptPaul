@@ -1,4 +1,9 @@
-/** @fileoverview Shared provider execution mechanics: method installation, evaluation-trace timing, bounded SSE line decoding, tool-start events, and the common post-stream finalize/recovery tail. @module ProviderSupport */
+/**
+ * @fileoverview Shared provider execution mechanics: method installation, evaluation-trace
+ * timing, bounded SSE line decoding, tool-start events, and the common post-stream
+ * finalize/recovery tail.
+ * @module ProviderSupport
+ */
 import { appendBoundedSseBuffer as appendSse } from '../utils/streamSafety.js';
 import { recordEvalTrace } from '../utils/evalTrace.js';
 export function installMethods(target, source) {
@@ -11,14 +16,17 @@ export function startProviderTiming(run, provider = null) {
   const providerCallIndex = (run.evalProviderCallCount = (run.evalProviderCallCount || 0) + 1);
   const started = Date.now();
   recordEvalTrace(run.id, {
-    ...{ kind: 'provider_timing', eventType: 'request_started' },
+    kind: 'provider_timing',
+    eventType: 'request_started',
     providerCallIndex,
   });
   return {
     providerCallIndex,
     trace: (eventType, extra = {}) =>
       recordEvalTrace(run.id, {
-        ...{ kind: 'provider_timing', eventType, providerCallIndex },
+        kind: 'provider_timing',
+        eventType,
+        providerCallIndex,
         durationMs: Date.now() - started,
         ...extra,
       }),

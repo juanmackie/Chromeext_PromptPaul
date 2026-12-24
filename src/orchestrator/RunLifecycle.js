@@ -1,4 +1,7 @@
-/** @fileoverview Run start validation/state creation, checkpoint carry-forward, terminal teardown. @module RunLifecycle */
+/**
+ * @fileoverview Run start validation/state creation, checkpoint carry-forward, terminal teardown.
+ * @module RunLifecycle
+ */
 import { resolveUserInstruction } from '../prompts.js';
 import { normalizePageActionHttpUrl } from '../utils/pageDom.js';
 import * as policy1 from '../utils/pageActionPolicy.js';
@@ -11,18 +14,70 @@ import { recordEvalTrace } from '../utils/evalTrace.js';
 import * as act from '../act/index.js';
 import { createRunBudgetState } from './RunMetrics.js';
 import { P } from './RunConstants.js';
-const RUN_DEFAULTS = JSON.parse(
-  '{"accumulatedText":"","activeToolCall":null,"hasReasoning":false,"completionReason":null,"completionUsage":null,"completionUsageTraced":false,"completionProvider":null,"tokenLimitReached":false,"recoveryAttempted":false,"recoverySucceeded":false,"executeInProgress":false,"status":"ready"}'
-);
-const TIMING_DEFAULTS = JSON.parse(
-  '{"providerCalls":0,"toolCalls":0,"firstTokenMs":null,"retries":0,"failures":0}'
-);
-const PAGE_DEFAULTS = JSON.parse(
-  '{"privateDestinationBlocked":false,"sessionApproval":false,"planner":null,"lastActionReceipt":null,"reverifiedAfterUnverified":false,"freshActionSnapshotAfterUnverified":false,"currentActivityAction":null,"currentActionTitle":null,"lastDeniedAction":null,"lastDecisionOutcome":null,"lastBlockReason":null,"confirmationTimedOut":false,"currentTabTitle":"","currentTabOrigin":"","repeatedActionCount":0,"identicalObservationStreak":0,"lastObservedFingerprint":"","noProgressMutationCount":0,"occludedTargetKey":"","occludedRepeatCount":0,"scrollStalled":false,"scrollStallLocationKey":"","unopenedSearchCount":0,"evalDryRunMutationIntercepted":false,"evalDryRunFinalInspectionComplete":false,"loopWarnings":0,"finalVerificationCompleted":false,"finalVerificationRequested":false,"pageMutationOccurred":false,"pendingConfirmation":null,"pendingUserInput":null,"pendingManualIntervention":null,"procedureCompleted":false,"procedureAttempted":false}'
-);
-const HERMES_DEFAULTS = JSON.parse(
-  '{"remoteRunId":null,"sessionId":null,"sessionKey":"","stopRequested":false,"pendingApproval":null}'
-);
+const RUN_DEFAULTS = {
+  accumulatedText: '',
+  activeToolCall: null,
+  hasReasoning: false,
+  completionReason: null,
+  completionUsage: null,
+  completionUsageTraced: false,
+  completionProvider: null,
+  tokenLimitReached: false,
+  recoveryAttempted: false,
+  recoverySucceeded: false,
+  executeInProgress: false,
+  status: 'ready',
+};
+const TIMING_DEFAULTS = {
+  providerCalls: 0,
+  toolCalls: 0,
+  firstTokenMs: null,
+  retries: 0,
+  failures: 0,
+};
+const PAGE_DEFAULTS = {
+  privateDestinationBlocked: false,
+  sessionApproval: false,
+  planner: null,
+  lastActionReceipt: null,
+  reverifiedAfterUnverified: false,
+  freshActionSnapshotAfterUnverified: false,
+  currentActivityAction: null,
+  currentActionTitle: null,
+  lastDeniedAction: null,
+  lastDecisionOutcome: null,
+  lastBlockReason: null,
+  confirmationTimedOut: false,
+  currentTabTitle: '',
+  currentTabOrigin: '',
+  repeatedActionCount: 0,
+  identicalObservationStreak: 0,
+  lastObservedFingerprint: '',
+  noProgressMutationCount: 0,
+  occludedTargetKey: '',
+  occludedRepeatCount: 0,
+  scrollStalled: false,
+  scrollStallLocationKey: '',
+  unopenedSearchCount: 0,
+  evalDryRunMutationIntercepted: false,
+  evalDryRunFinalInspectionComplete: false,
+  loopWarnings: 0,
+  finalVerificationCompleted: false,
+  finalVerificationRequested: false,
+  pageMutationOccurred: false,
+  pendingConfirmation: null,
+  pendingUserInput: null,
+  pendingManualIntervention: null,
+  procedureCompleted: false,
+  procedureAttempted: false,
+};
+const HERMES_DEFAULTS = {
+  remoteRunId: null,
+  sessionId: null,
+  sessionKey: '',
+  stopRequested: false,
+  pendingApproval: null,
+};
 const GOAL_STATUSES = ['pending', 'in_progress', 'completed', 'skipped'];
 const PROC_VALUE_KEY = /^[a-z][a-z0-9_]*$/;
 const capText = (value, max) => String(value || '').slice(0, max);
@@ -32,12 +87,10 @@ function restoredBudget(value, cap) {
 function normEvidence(evidence) {
   if (!evidence || typeof evidence !== 'object') return null;
   return {
-    ...{ subGoalIndex: Number.isInteger(evidence.subGoalIndex) ? evidence.subGoalIndex : null },
-    ...{
-      disposition: capText(evidence.disposition, 32),
-      actionName: capText(evidence.actionName, 64),
-      evidenceKind: capText(evidence.evidenceKind, 64),
-    },
+    subGoalIndex: Number.isInteger(evidence.subGoalIndex) ? evidence.subGoalIndex : null,
+    disposition: capText(evidence.disposition, 32),
+    actionName: capText(evidence.actionName, 64),
+    evidenceKind: capText(evidence.evidenceKind, 64),
     receiptId: Number(evidence.receiptId) || null,
   };
 }
@@ -113,11 +166,10 @@ export class RunLifecycleMethods {
           else if (status === 'blocked') status = 'skipped';
           if (!GOAL_STATUSES.includes(status)) status = 'pending';
           return {
-            ...{ description: capText(goal?.description, 200), status },
-            ...{
-              blockReason: capText(goal?.blockReason, 200),
-              attemptCount: Math.max(0, Math.floor(Number(goal?.attempts) || 0)),
-            },
+            description: capText(goal?.description, 200),
+            status,
+            blockReason: capText(goal?.blockReason, 200),
+            attemptCount: Math.max(0, Math.floor(Number(goal?.attempts) || 0)),
             completionEvidence: normEvidence(goal?.completionEvidence),
           };
         })
@@ -130,14 +182,16 @@ export class RunLifecycleMethods {
           if (index === activeIndex) goal.status = 'in_progress';
         });
         Object.assign(planner, {
-          ...{ active: true, subGoals: goals, currentSubGoalIndex: activeIndex },
-          ...{
-            replanCount: Math.min(
-              5,
-              Math.max(0, Math.floor(Number(checkpoint.planner.replanCount) || 0))
-            ),
-          },
-          ...{ evidenceVersion: 0, lastUpdateEvidenceVersion: 0, completedAt: null },
+          active: true,
+          subGoals: goals,
+          currentSubGoalIndex: activeIndex,
+          replanCount: Math.min(
+            5,
+            Math.max(0, Math.floor(Number(checkpoint.planner.replanCount) || 0))
+          ),
+          evidenceVersion: 0,
+          lastUpdateEvidenceVersion: 0,
+          completedAt: null,
         });
       }
     }
@@ -162,11 +216,19 @@ export class RunLifecycleMethods {
     };
     pa.actions = Object.values(pa.budgets).reduce((total, count) => total + count, 0);
     Object.assign(pa, {
-      ...{ sessionApproval: false, siteBlocked: false, privateDestinationBlocked: false },
-      ...{ snapshot: null, documentUrl: null, elementIndexDocumentUrl: null },
-      ...{ lastActionHash: '', lastActionReceipt: null, reverifiedAfterUnverified: false },
-      ...{ freshActionSnapshotAfterUnverified: false, finalVerificationCompleted: false },
-      ...{ finalVerificationRequested: false, pageMutationOccurred: false },
+      sessionApproval: false,
+      siteBlocked: false,
+      privateDestinationBlocked: false,
+      snapshot: null,
+      documentUrl: null,
+      elementIndexDocumentUrl: null,
+      lastActionHash: '',
+      lastActionReceipt: null,
+      reverifiedAfterUnverified: false,
+      freshActionSnapshotAfterUnverified: false,
+      finalVerificationCompleted: false,
+      finalVerificationRequested: false,
+      pageMutationOccurred: false,
       trustedSourceUrl: normalizePageActionHttpUrl(run.config?.sourceTabOrigin) || null,
       elementIndex: new Map(),
     });
@@ -175,19 +237,19 @@ export class RunLifecycleMethods {
       ['in_flight', 'delivered_unverified'].includes(checkpoint.receipt?.disposition);
     pa.recoveryCheckpoint = uncertainDelivery
       ? {
-          ...{ actionName: capText(checkpoint.actionName, 64) },
-          ...{ toolCallId: capText(checkpoint.toolCallId, 128) },
-          ...{
-            evidence: 'unknown_delivery_after_restart_or_task_change',
-            savedAt: Number(checkpoint.savedAt) || null,
-          },
+          actionName: capText(checkpoint.actionName, 64),
+          toolCallId: capText(checkpoint.toolCallId, 128),
+          evidence: 'unknown_delivery_after_restart_or_task_change',
+          savedAt: Number(checkpoint.savedAt) || null,
         }
       : null;
     await checkpoints.savePageActionCheckpoint({
       ...checkpoint,
       runId: run.id,
       instruction: this._getPageActionInstruction(run) || checkpoint.instruction,
-      ...{ status: 'in_flight', outcome: null, savedAt: Date.now() },
+      status: 'in_flight',
+      outcome: null,
+      savedAt: Date.now(),
     });
     if (checkpoint.runId && checkpoint.runId !== run.id)
       try {
@@ -255,44 +317,67 @@ export class RunLifecycleMethods {
         ? await this._resolveErrandTargetUrl(config, sitePolicies.value)
         : '';
     const runState = {
-      ...{ id: runId, ownerToken: typeof ownerToken === 'string' ? ownerToken : '' },
+      id: runId,
+      ownerToken: typeof ownerToken === 'string' ? ownerToken : '',
       config,
-      ...{ sourceTabId: config.sourceTabId || null, conversationHistory: config.messages || [] },
+      sourceTabId: config.sourceTabId || null,
+      conversationHistory: config.messages || [],
       ...RUN_DEFAULTS,
       timing: {
-        ...{ startedAt: Date.now(), providerMs: 0, toolMs: 0 },
+        startedAt: Date.now(),
+        providerMs: 0,
+        toolMs: 0,
         ...TIMING_DEFAULTS,
       },
       webSearch: { enabled: Boolean(config.webSearch), attempts: 0, sources: [], outcome: 'idle' },
       pageActions: {
-        ...{ enabled: pageActionsEnabled, strictMode: strictPageActions },
-        ...{ errand: Boolean(errandRequested && pageActionsEnabled) },
-        ...{ sitePolicies: sitePolicies.value, siteBlocked: false },
+        enabled: pageActionsEnabled,
+        strictMode: strictPageActions,
+        errand: Boolean(errandRequested && pageActionsEnabled),
+        sitePolicies: sitePolicies.value,
+        siteBlocked: false,
         ...PAGE_DEFAULTS,
-        ...{ memory: act.createActWorkingMemory(), actions: 0 },
-        ...{ budgets: { observation: 0, navigation: 0, mutation: 0 } },
-        ...{ budgetWarnings: new Set(), notes: [], lastActionHash: '' },
-        ...{ noProgressScrollKeys: new Map(), noProgressScrollStateKey: '' },
-        ...{ noProgressScrollCount: 0, scrollPositionVisits: new Map() },
-        ...{ scrollStallRejectedCalls: 0, repeatedQueryCounts: new Map() },
-        ...{ snapshot: null, elementIndex: new Map(), elementIndexDocumentUrl: null },
-        ...{ unavailableTabs: new Set(), navigationPending: false, documentUrl: null },
+        memory: act.createActWorkingMemory(),
+        actions: 0,
+        budgets: { observation: 0, navigation: 0, mutation: 0 },
+        budgetWarnings: new Set(),
+        notes: [],
+        lastActionHash: '',
+        noProgressScrollKeys: new Map(),
+        noProgressScrollStateKey: '',
+        noProgressScrollCount: 0,
+        scrollPositionVisits: new Map(),
+        scrollStallRejectedCalls: 0,
+        repeatedQueryCounts: new Map(),
+        snapshot: null,
+        elementIndex: new Map(),
+        elementIndexDocumentUrl: null,
+        unavailableTabs: new Set(),
+        navigationPending: false,
+        documentUrl: null,
         trustedSourceUrl:
           errandTargetUrl || normalizePageActionHttpUrl(config.sourceTabOrigin) || null,
         targetTabId: errandRequested ? null : config.sourceTabId || null,
-        ...{ allowedOrigins: new Set(), procedureSteps: [], procedureOverflow: false },
+        allowedOrigins: new Set(),
+        procedureSteps: [],
+        procedureOverflow: false,
       },
       hermes: {
         ...HERMES_DEFAULTS,
-        ...{ clientToolsEnabled: hermesClientToolsEnabled, clientToolResults: new Map() },
+        clientToolsEnabled: hermesClientToolsEnabled,
+        clientToolResults: new Map(),
       },
       toolChoiceState: {
         original: normalizedToolChoice,
         forcedUserTool,
         forcedUserToolSatisfied: !forcedUserTool,
       },
-      ...{ loadedSkills: new Set(), toolCallIterations: 0, eventSequence: 0, eventJournal: [] },
-      ...{ startedAt: Date.now(), journalUpdatedAt: Date.now() },
+      loadedSkills: new Set(),
+      toolCallIterations: 0,
+      eventSequence: 0,
+      eventJournal: [],
+      startedAt: Date.now(),
+      journalUpdatedAt: Date.now(),
       objective: String(
         config.messages?.find?.((message) => message?.role === 'user')?.content || ''
       ).slice(0, 4_000),
@@ -342,10 +427,16 @@ export class RunLifecycleMethods {
       }
     const pa = runState.pageActions;
     recordDevDiagnostic('run_started', {
-      ...{ runId, provider: config.provider, model: config.model, profileId: config.profileId },
-      ...{ sourceTabId: runState.sourceTabId, pageActions: pa.enabled },
-      ...{ strictPageActions: pa.strictMode, errand: pa.errand },
-      ...{ webSearch: runState.webSearch.enabled, resumed: Boolean(resumeCheckpoint) },
+      runId,
+      provider: config.provider,
+      model: config.model,
+      profileId: config.profileId,
+      sourceTabId: runState.sourceTabId,
+      pageActions: pa.enabled,
+      strictPageActions: pa.strictMode,
+      errand: pa.errand,
+      webSearch: runState.webSearch.enabled,
+      resumed: Boolean(resumeCheckpoint),
     });
     this._registerConfiguredTools(runState);
     this._persistRunJournal(runState, true);
@@ -377,7 +468,7 @@ export class RunLifecycleMethods {
         pa.procedureSteps?.length
       ) {
         const compiled = act.compileActProcedure({
-          ...{ actOutcome: event.actOutcome },
+          actOutcome: event.actOutcome,
           origin: run.config?.sourceTabOrigin || pa.trustedSourceUrl || pa.documentUrl,
           receipts: pa.procedureSteps,
         });
@@ -392,18 +483,17 @@ export class RunLifecycleMethods {
         try {
           const b = pa.budgets || {};
           this.actRunOutcomeTracker({
-            ...{ outcome: pa.actOutcome?.status || null },
-            ...{ reason: pa.actOutcome ? pa.actOutcome.reason : null },
-            ...{
-              steps: pa.actions || 0,
-              durationMs: Date.now() - (Number(run.startedAt) || Date.now()),
-            },
-            ...{
-              ...{ observation: b.observation || 0, navigation: b.navigation || 0 },
-              mutation: b.mutation || 0,
-            },
-            ...{ loopWarnings: pa.loopWarnings || 0, replanCount: pl?.replanCount || 0 },
-            ...{ startedAt: run.startedAt, model: run.config?.modelName || '' },
+            outcome: pa.actOutcome?.status || null,
+            reason: pa.actOutcome ? pa.actOutcome.reason : null,
+            steps: pa.actions || 0,
+            durationMs: Date.now() - (Number(run.startedAt) || Date.now()),
+            observation: b.observation || 0,
+            navigation: b.navigation || 0,
+            mutation: b.mutation || 0,
+            loopWarnings: pa.loopWarnings || 0,
+            replanCount: pl?.replanCount || 0,
+            startedAt: run.startedAt,
+            model: run.config?.modelName || '',
           });
         } catch (_) {
           /* ignore */
@@ -422,51 +512,46 @@ export class RunLifecycleMethods {
     if (abortSignal) run.abortController.abort();
     const diagnostics = run.config?.evalTaskId
       ? {
-          ...{ siteBlocked: Boolean(pa?.siteBlocked), plannerActive: Boolean(pl?.active) },
-          ...{
-            plannerStepCount: pl?.subGoals?.length || 0,
-            quotaComplete: act.isActQuotaComplete(pl),
-          },
-          ...{
-            plannerStatuses: (pl?.subGoals || []).map((g) => String(g.status || '').slice(0, 16)),
-          },
-          ...{
-            finalVerificationCompleted: Boolean(pa?.finalVerificationCompleted),
-            hasSnapshot: Boolean(pa?.snapshot),
-          },
-          ...{
-            lastActionReceipt: pa?.lastActionReceipt?.disposition || null,
-            reverifiedAfterUnverified: Boolean(pa?.reverifiedAfterUnverified),
-          },
-          ...{
-            lastBlockReason: pa?.lastBlockReason || null,
-            lastDecisionOutcome: pa?.lastDecisionOutcome || null,
-          },
-          ...{
-            pendingConfirmation: Boolean(pa?.pendingConfirmation),
-            pendingUserInput: Boolean(pa?.pendingUserInput),
-          },
-          ...{
-            pendingManualIntervention: Boolean(pa?.pendingManualIntervention),
-            wrapUp: Boolean(res?.wrapUp),
-          },
+          siteBlocked: Boolean(pa?.siteBlocked),
+          plannerActive: Boolean(pl?.active),
+          plannerStepCount: pl?.subGoals?.length || 0,
+          quotaComplete: act.isActQuotaComplete(pl),
+          plannerStatuses: (pl?.subGoals || []).map((g) => String(g.status || '').slice(0, 16)),
+          finalVerificationCompleted: Boolean(pa?.finalVerificationCompleted),
+          hasSnapshot: Boolean(pa?.snapshot),
+          lastActionReceipt: pa?.lastActionReceipt?.disposition || null,
+          reverifiedAfterUnverified: Boolean(pa?.reverifiedAfterUnverified),
+          lastBlockReason: pa?.lastBlockReason || null,
+          lastDecisionOutcome: pa?.lastDecisionOutcome || null,
+          pendingConfirmation: Boolean(pa?.pendingConfirmation),
+          pendingUserInput: Boolean(pa?.pendingUserInput),
+          pendingManualIntervention: Boolean(pa?.pendingManualIntervention),
+          wrapUp: Boolean(res?.wrapUp),
         }
       : null;
     recordEvalTrace(runId, {
-      ...{ kind: 'terminal', prompt: run.objective, terminalType: event.type },
-      ...{ actOutcome: event.actOutcome, actDiagnostics: diagnostics, llmResponse: event.content },
-      ...{ error: event.error, errorCode: event.errorCode || null },
+      kind: 'terminal',
+      prompt: run.objective,
+      terminalType: event.type,
+      actOutcome: event.actOutcome,
+      actDiagnostics: diagnostics,
+      llmResponse: event.content,
+      error: event.error,
+      errorCode: event.errorCode || null,
     });
     recordDevDiagnostic('run_terminated', {
-      ...{ runId, status: event.type, error: event.error, provider: run.config?.provider },
-      ...{ durationMs: Math.max(0, Date.now() - Number(run.startedAt || Date.now())) },
+      runId,
+      status: event.type,
+      error: event.error,
+      provider: run.config?.provider,
+      durationMs: Math.max(0, Date.now() - Number(run.startedAt || Date.now())),
       pageActions: pa?.enabled
-        ? { ...{ actions: pa.actions, budgets: pa.budgets }, loopWarnings: pa.loopWarnings }
+        ? { actions: pa.actions, budgets: pa.budgets, loopWarnings: pa.loopWarnings }
         : null,
       resilience: res
         ? {
-            ...{ apiCallCount: res.apiCallCount },
-            ...{ contextCompactions: res.contextCompactions },
+            apiCallCount: res.apiCallCount,
+            contextCompactions: res.contextCompactions,
             providerRetries: res.providerRetries,
           }
         : null,
