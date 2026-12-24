@@ -1,122 +1,106 @@
-/**
- * @fileoverview Custom instruction editing, search, pinning, and import/export.
- * @module OptionsInstructions
- */
-import {
-  MAX_IMPORT_FILE_BYTES,
-  MAX_IMPORTED_RECORDS,
-  MAX_INSTRUCTION_CONTENT_CHARS,
-  MAX_INSTRUCTION_NAME_CHARS,
-  MAX_INSTRUCTION_TAG_CHARS,
-} from './OptionsLimits.js';
+/** @fileoverview Custom instruction editing, search, pinning, and import/export. @module OptionsInstructions */
+import * as limits from './OptionsLimits.js';
 import { escapeHtml } from '../utils/domSanitizer.js';
 import { createUniqueId, hashString } from '../utils/ids.js';
-
-function normalizeInstructionId(value, fallback) {
+import * as dom from './OptionsDom.js';
+const FIELDS = {
+  name: { id: 'instructionName' },
+  content: { id: 'instructionContent' },
+  tags: { id: 'instructionTags' },
+  id: { id: 'instructionId', trim: false },
+  toolChoice: { id: 'instructionToolChoice' },
+  modalityText: { id: 'modalityText', checkbox: true, fallback: true },
+  modalityImage: { id: 'modalityImage', checkbox: true },
+  modalityVideo: { id: 'modalityVideo', checkbox: true },
+  modalityAudio: { id: 'modalityAudio', checkbox: true },
+};
+const MAX_RECORDS = limits.MAX_IMPORTED_RECORDS;
+const MAX_NAME = limits.MAX_INSTRUCTION_NAME_CHARS;
+const MAX_CONTENT = limits.MAX_INSTRUCTION_CONTENT_CHARS;
+const MAX_TAG = limits.MAX_INSTRUCTION_TAG_CHARS;
+const MODALITIES = ['text', 'image', 'video', 'audio'];
+const ALLOWED_MODALITIES = new Set(MODALITIES);
+const modalityField = (name) => `modality${name[0].toUpperCase()}${name.slice(1)}`;
+const clip = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+const trimTag = (tag) =>
+  String(tag || '')
+    .trim()
+    .slice(0, 40);
+const normalizeInstructionId = (value, fallback) => {
   const cleaned = String(value || '')
     .trim()
     .slice(0, 256)
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 80);
-  return cleaned || fallback;
-}
-
+    .toLowerCase();
+  return (
+    cleaned
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 80) || fallback
+  );
+};
 function parseTags(value) {
-  if (Array.isArray(value)) {
-    return value
-      .slice(0, 64)
-      .map((tag) =>
-        String(tag || '')
-          .trim()
-          .slice(0, 40)
-      )
-      .filter(Boolean);
-  }
+  if (Array.isArray(value)) return value.slice(0, 64).map(trimTag).filter(Boolean);
   return String(value || '')
-    .slice(0, MAX_INSTRUCTION_TAG_CHARS)
+    .slice(0, MAX_TAG)
     .split(/[,;\n|]+/g)
     .map((tag) => tag.trim())
     .filter(Boolean);
 }
-
 export function normalizeInstructionTags(value) {
   const seen = new Set();
   const tags = [];
-  for (const tag of parseTags(value)) {
-    const normalized = tag.replace(/\s+/g, ' ');
-    if (!normalized) continue;
-    const key = normalized.toLowerCase();
-    if (seen.has(key)) continue;
+  for (const raw of parseTags(value)) {
+    const tag = raw.replace(/\s+/g, ' ');
+    const key = tag.toLowerCase();
+    if (!tag || seen.has(key) || tags.length === 12) continue;
     seen.add(key);
-    tags.push(normalized.slice(0, 40));
-    if (tags.length >= 12) break;
+    tags.push(tag.slice(0, 40));
   }
   return tags;
 }
-
 export function normalizeInstructionRecord(instruction) {
   if (!instruction || typeof instruction !== 'object') return null;
   const name = String(instruction.name || '').trim();
   const content = String(instruction.content || '').trim();
-  if (
-    !name ||
-    !content ||
-    name.length > MAX_INSTRUCTION_NAME_CHARS ||
-    content.length > MAX_INSTRUCTION_CONTENT_CHARS
-  ) {
-    return null;
-  }
-  const tags = normalizeInstructionTags(instruction.tags || []);
-  const allowedModalities = new Set(['text', 'image', 'video', 'audio']);
-  const modalities = Array.isArray(instruction.modalities)
-    ? [...new Set(instruction.modalities.slice(0, 16).map((value) => String(value).trim()))].filter(
-        (value) => allowedModalities.has(value)
-      )
+  if (!name || !content || name.length > MAX_NAME || content.length > MAX_CONTENT) return null;
+  const rawMods = Array.isArray(instruction.modalities)
+    ? instruction.modalities.slice(0, 16).map((v) => String(v).trim())
     : [];
-  const normalizedToolChoice = Array.isArray(instruction.tool_choice)
-    ? instruction.tool_choice
+  const modalities = [...new Set(rawMods.filter((v) => ALLOWED_MODALITIES.has(v)))];
+  const rawChoice = instruction.tool_choice;
+  const arrayChoice = Array.isArray(rawChoice)
+    ? rawChoice
         .slice(0, 16)
-        .map((value) => String(value).trim().slice(0, 64))
+        .map((v) => String(v).trim().slice(0, 64))
         .filter(Boolean)
-        .slice(0, 16)
-    : typeof instruction.tool_choice === 'string'
-      ? instruction.tool_choice.trim().slice(0, 64)
-      : '';
+    : null;
+  const toolChoice =
+    arrayChoice || (typeof rawChoice === 'string' ? rawChoice.trim().slice(0, 64) : '');
   const createdAt =
-    typeof instruction.createdAt === 'string' && instruction.createdAt.trim()
-      ? instruction.createdAt.trim().slice(0, 128)
-      : typeof instruction.lastUpdated === 'string' && instruction.lastUpdated.trim()
-        ? instruction.lastUpdated.trim().slice(0, 128)
-        : new Date().toISOString();
-  const lastUpdated =
-    typeof instruction.lastUpdated === 'string' && instruction.lastUpdated.trim()
-      ? instruction.lastUpdated.trim().slice(0, 128)
-      : createdAt;
+    clip(instruction.createdAt, 128) ||
+    clip(instruction.lastUpdated, 128) ||
+    new Date().toISOString();
   const fallbackId = `inst_${hashString(`${name}\n${content}\n${createdAt}`)}`;
   return {
     id: normalizeInstructionId(instruction.id, fallbackId),
     name,
     content,
-    tags,
-    tool_choice: normalizedToolChoice || 'none',
-    modalities: modalities.length > 0 ? modalities : ['text'],
+    tags: normalizeInstructionTags(instruction.tags || []),
+    tool_choice: toolChoice || 'none',
+    modalities: modalities.length ? modalities : ['text'],
     createdAt,
-    lastUpdated,
+    lastUpdated: clip(instruction.lastUpdated, 128) || createdAt,
   };
 }
-
 function formatToolChoiceDisplay(toolChoice) {
   if (!toolChoice) return 'None';
-  if (Array.isArray(toolChoice)) {
-    if (toolChoice.length === 0 || toolChoice.includes('none')) return 'None';
-    if (toolChoice.includes('auto')) return 'Auto';
-    return toolChoice.join(', ');
-  }
-  return String(toolChoice).charAt(0).toUpperCase() + String(toolChoice).slice(1);
+  if (!Array.isArray(toolChoice))
+    return String(toolChoice).charAt(0).toUpperCase() + String(toolChoice).slice(1);
+  if (!toolChoice.length || toolChoice.includes('none')) return 'None';
+  return toolChoice.includes('auto') ? 'Auto' : toolChoice.join(', ');
 }
-
+const toolChoiceFieldValue = (toolChoice) =>
+  Array.isArray(toolChoice) ? toolChoice.join(', ') : toolChoice || 'none';
 export function getInstructionSearchTerms(query) {
   return String(query || '')
     .trim()
@@ -124,468 +108,247 @@ export function getInstructionSearchTerms(query) {
     .split(/\s+/)
     .filter(Boolean);
 }
-
 export function matchesInstructionSearch(instruction, queryTerms) {
   if (queryTerms.length === 0) return true;
+  const tags = (instruction.tags || []).join(' ');
   const haystack = [
     instruction.name,
     instruction.content,
     formatToolChoiceDisplay(instruction.tool_choice),
-    (instruction.tags || []).join(' '),
+    tags,
   ]
     .join(' ')
     .toLowerCase();
   return queryTerms.every((term) => haystack.includes(term));
 }
-
-export function setupInstructionHandlers({
-  showStatus,
-  setChromeStorage,
-  showConfirmModal,
-  populateToolDropdown,
-}) {
-  const saveInstructionBtn = document.getElementById('saveInstruction');
-  const clearFormBtn = document.getElementById('clearForm');
-  const instructionSearchInput = document.getElementById('instructionSearch');
-  const instructionsCount = document.getElementById('instructionsCount');
-
-  let currentInstructions = [];
-  let currentPinnedQuickActions = new Set();
-  let instructionSearchQuery = '';
-
-  function renderTagChips(tags) {
-    if (!tags || tags.length === 0) {
-      return '<span class="instruction-tag-chip" style="opacity: 0.72;">No tags</span>';
-    }
-    return tags
-      .map((tag) => `<span class="instruction-tag-chip">${escapeHtml(tag)}</span>`)
-      .join('');
-  }
-
-  function updateInstructionsCount(visibleCount, totalCount) {
-    if (!instructionsCount) return;
-    instructionsCount.textContent =
-      visibleCount === totalCount
-        ? `${totalCount} instruction${totalCount === 1 ? '' : 's'}`
-        : `${visibleCount} of ${totalCount} instructions`;
-  }
-
+function renderTagChips(tags) {
+  if (!tags?.length)
+    return '<span class="instruction-tag-chip" style="opacity: 0.72;">No tags</span>';
+  return tags.map((tag) => `<span class="instruction-tag-chip">${escapeHtml(tag)}</span>`).join('');
+}
+export function setupInstructionHandlers() {
+  const saveBtn = document.getElementById('saveInstruction');
+  const clearBtn = document.getElementById('clearForm');
+  const searchInput = document.getElementById('instructionSearch');
+  const countEl = document.getElementById('instructionsCount');
+  const tableBody = document.querySelector('#instructionsTable tbody');
+  let instructions = [];
+  let pinned = new Set();
+  let searchQuery = '';
   function renderInstructions() {
-    const tableBody = document.querySelector('#instructionsTable tbody');
-    if (!tableBody) return;
-
-    const queryTerms = getInstructionSearchTerms(instructionSearchQuery);
-    const visibleInstructions = currentInstructions
-      .filter((instruction) => matchesInstructionSearch(instruction, queryTerms))
+    const terms = getInstructionSearchTerms(searchQuery);
+    const visible = instructions
+      .filter((item) => matchesInstructionSearch(item, terms))
       .sort((a, b) => {
-        const aPinned = currentPinnedQuickActions.has(a.id);
-        const bPinned = currentPinnedQuickActions.has(b.id);
-        if (aPinned !== bPinned) return aPinned ? -1 : 1;
-        return (a.name || '').localeCompare(b.name || '');
+        const aPinned = pinned.has(a.id);
+        const bPinned = pinned.has(b.id);
+        return aPinned !== bPinned
+          ? aPinned
+            ? -1
+            : 1
+          : (a.name || '').localeCompare(b.name || '');
       });
-
-    tableBody.innerHTML = '';
-
-    if (visibleInstructions.length === 0) {
-      const emptyRow = document.createElement('tr');
-      emptyRow.innerHTML = `
-        <td colspan="6" style="text-align:center;color:var(--ext-muted-foreground);padding:1.5rem;">
-          ${currentInstructions.length === 0 ? 'No instructions yet.' : 'No instructions match your search.'}
-        </td>
-      `;
-      tableBody.appendChild(emptyRow);
-      updateInstructionsCount(0, currentInstructions.length);
-      return;
+    const count =
+      visible.length === instructions.length
+        ? `${instructions.length} instruction${instructions.length === 1 ? '' : 's'}`
+        : `${visible.length} of ${instructions.length} instructions`;
+    if (countEl) countEl.textContent = count;
+    tableBody.innerHTML = visible.length
+      ? visible
+          .map((inst) => {
+            const isPinned = pinned.has(inst.id);
+            return `<tr><td data-label="Name">${escapeHtml(inst.name)}</td><td data-label="Tags"><div class="instruction-tags-cell">${renderTagChips(inst.tags || [])}</div></td><td data-label="Content">${escapeHtml(inst.content)}</td><td data-label="Tool Choice">${escapeHtml(formatToolChoiceDisplay(inst.tool_choice))}</td><td data-label="Pin"><button class="pin-btn${isPinned ? ' pinned' : ''}" data-id="${escapeHtml(inst.id)}" title="${isPinned ? 'Unpin from Quick Actions' : 'Pin to Quick Actions'}"><span class="material-symbols-outlined">${isPinned ? 'keep_off' : 'push_pin'}</span></button></td><td data-label="Actions"><div class="instruction-actions"><button class="edit-btn" data-id="${escapeHtml(inst.id)}">Edit</button><button class="improve-btn" data-id="${escapeHtml(inst.id)}">Improve</button><button class="delete-btn" data-id="${escapeHtml(inst.id)}">Delete</button></div></td></tr>`;
+          })
+          .join('')
+      : `<tr><td colspan="6" style="text-align:center;color:var(--ext-muted-foreground);padding:1.5rem;">${instructions.length === 0 ? 'No instructions yet.' : 'No instructions match your search.'}</td></tr>`;
+  }
+  const fillForm = (inst) => {
+    const modalities = inst.modalities || ['text'];
+    const values = {
+      name: inst.name,
+      content: inst.content,
+      tags: (inst.tags || []).join(', '),
+      id: inst.id,
+      toolChoice: toolChoiceFieldValue(inst.tool_choice),
+    };
+    for (const name of MODALITIES) values[modalityField(name)] = modalities.includes(name);
+    dom.writeFormFields(FIELDS, values);
+  };
+  async function improveInstruction(inst) {
+    dom.showStatus('Improving instruction...');
+    try {
+      const response = await new Promise((resolve) =>
+        chrome.runtime.sendMessage({ action: 'improveInstruction', prompt: inst.content }, resolve)
+      );
+      if (!response || response.success !== true || typeof response.content !== 'string') {
+        const message =
+          response?.capability === 'unsupported'
+            ? response.error || 'Improve Instruction is not supported for this profile.'
+            : response?.error || 'Improve request failed.';
+        dom.showError('Failed to improve instruction: ' + message);
+        return;
+      }
+      dom.writeFormFields(FIELDS, {
+        name: inst.name,
+        content: response.content.trim(),
+        tags: (inst.tags || []).join(', '),
+        id: inst.id,
+      });
+      dom.showStatus('Instruction improved. Review and save.');
+    } catch (error) {
+      console.error('Error improving instruction:', error);
+      dom.showError('Failed to improve instruction: ' + error.message);
     }
-
-    visibleInstructions.forEach((instruction) => {
-      const row = document.createElement('tr');
-      const toolChoiceDisplay = formatToolChoiceDisplay(instruction.tool_choice);
-      const tagsHtml = renderTagChips(instruction.tags || []);
-      row.innerHTML = `
-        <td data-label="Name">${escapeHtml(instruction.name)}</td>
-        <td data-label="Tags"><div class="instruction-tags-cell">${tagsHtml}</div></td>
-        <td data-label="Content">${escapeHtml(instruction.content)}</td>
-        <td data-label="Tool Choice">${escapeHtml(toolChoiceDisplay)}</td>
-        <td data-label="Pin"><button class="pin-btn${currentPinnedQuickActions.has(instruction.id) ? ' pinned' : ''}" data-id="${escapeHtml(instruction.id)}" title="${currentPinnedQuickActions.has(instruction.id) ? 'Unpin from Quick Actions' : 'Pin to Quick Actions'}"><span class="material-symbols-outlined">${currentPinnedQuickActions.has(instruction.id) ? 'keep_off' : 'push_pin'}</span></button></td>
-        <td data-label="Actions">
-          <div class="instruction-actions">
-            <button class="edit-btn" data-id="${escapeHtml(instruction.id)}">Edit</button>
-            <button class="improve-btn" data-id="${escapeHtml(instruction.id)}">Improve</button>
-            <button class="delete-btn" data-id="${escapeHtml(instruction.id)}">Delete</button>
-          </div>
-        </td>
-      `;
-      tableBody.appendChild(row);
-    });
-
-    updateInstructionsCount(visibleInstructions.length, currentInstructions.length);
-
-    document.querySelectorAll('.pin-btn').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        const button = e.currentTarget;
-        const instructionId = button.dataset.id;
-        chrome.storage.local.get(['pinnedQuickActions'], (result) => {
-          let pinnedQuickActions = result.pinnedQuickActions || [];
-          const isPinned = pinnedQuickActions.includes(instructionId);
-
-          if (isPinned) {
-            pinnedQuickActions = pinnedQuickActions.filter((id) => id !== instructionId);
-            showStatus('Instruction unpinned from Quick Actions.');
-          } else {
-            pinnedQuickActions.push(instructionId);
-            showStatus('Instruction pinned to Quick Actions.');
-          }
-
-          chrome.storage.local.set({ pinnedQuickActions }, () => {
-            currentPinnedQuickActions = new Set(pinnedQuickActions);
-            renderInstructions();
-          });
+  }
+  tableBody?.addEventListener('click', (event) => {
+    const button = event.target.closest?.('button');
+    if (!button) return;
+    const id = button.dataset.id;
+    if (button.classList.contains('pin-btn')) {
+      chrome.storage.local.get(['pinnedQuickActions'], (result) => {
+        let list = result.pinnedQuickActions || [];
+        if (list.includes(id)) {
+          list = list.filter((item) => item !== id);
+          dom.showStatus('Instruction unpinned from Quick Actions.');
+        } else {
+          list.push(id);
+          dom.showStatus('Instruction pinned to Quick Actions.');
+        }
+        chrome.storage.local.set({ pinnedQuickActions: list }, () => {
+          pinned = new Set(list);
+          renderInstructions();
         });
       });
-    });
-
-    document.querySelectorAll('.edit-btn').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        const instructionId = e.currentTarget.dataset.id;
-        const instruction = currentInstructions.find((item) => item.id === instructionId);
-        if (instruction) {
-          document.getElementById('instructionName').value = instruction.name;
-          document.getElementById('instructionContent').value = instruction.content;
-          document.getElementById('instructionTags').value = (instruction.tags || []).join(', ');
-          document.getElementById('instructionId').value = instruction.id;
-
-          const toolChoiceInput = document.getElementById('instructionToolChoice');
-          if (toolChoiceInput) {
-            if (Array.isArray(instruction.tool_choice)) {
-              toolChoiceInput.value = instruction.tool_choice.join(', ');
-            } else if (instruction.tool_choice) {
-              toolChoiceInput.value = instruction.tool_choice;
-            } else {
-              toolChoiceInput.value = 'none';
-            }
-          }
-
-          const modalities = instruction.modalities || ['text'];
-          document.getElementById('modalityText').checked = modalities.includes('text');
-          document.getElementById('modalityImage').checked = modalities.includes('image');
-          document.getElementById('modalityVideo').checked = modalities.includes('video');
-          document.getElementById('modalityAudio').checked = modalities.includes('audio');
-        }
-      });
-    });
-
-    document.querySelectorAll('.delete-btn').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        const instructionId = e.currentTarget.dataset.id;
-        if (confirm('Are you sure you want to delete this instruction?')) {
-          chrome.storage.local.get(['instructions'], (result) => {
-            let instructions = result.instructions || [];
-            instructions = instructions.filter((item) => item.id !== instructionId);
-            chrome.storage.local.set({ instructions }, () => {
-              showStatus('Instruction deleted.');
-              refreshInstructions();
-              if (document.getElementById('instructionId').value === instructionId) {
-                clearForm();
-              }
-            });
-          });
-        }
-      });
-    });
-
-    document.querySelectorAll('.improve-btn').forEach((btn) => {
-      btn.addEventListener('click', async (e) => {
-        const instructionId = e.currentTarget.dataset.id;
-        const instruction = currentInstructions.find((item) => item.id === instructionId);
-        if (instruction) {
-          showStatus('Improving instruction...', false, true);
-          try {
-            // P2-06: route the improvement through the background worker so the
-            // request is provider-aware, bounded, and keeps credentials
-            // background-owned. API profiles get a working flow; Codex/Hermes
-            // receive an explicit capability message. On any failure the editor
-            // is left untouched so the original instruction stays intact.
-            const response = await new Promise((resolve) => {
-              chrome.runtime.sendMessage(
-                { action: 'improveInstruction', prompt: instruction.content },
-                resolve
-              );
-            });
-            if (!response || response.success !== true || typeof response.content !== 'string') {
-              const message =
-                response && response.capability === 'unsupported'
-                  ? response.error || 'Improve Instruction is not supported for this profile.'
-                  : (response && response.error) || 'Improve request failed.';
-              showStatus('Failed to improve instruction: ' + message, true);
-              return;
-            }
-
-            document.getElementById('instructionName').value = instruction.name;
-            document.getElementById('instructionContent').value = response.content.trim();
-            document.getElementById('instructionTags').value = (instruction.tags || []).join(', ');
-            document.getElementById('instructionId').value = instruction.id;
-
-            showStatus('Instruction improved. Review and save.', false, true);
-          } catch (error) {
-            console.error('Error improving instruction:', error);
-            showStatus('Failed to improve instruction: ' + error.message, true);
-          }
-        }
-      });
-    });
-  }
-
+      return;
+    }
+    const inst = instructions.find((item) => item.id === id);
+    if (button.classList.contains('edit-btn')) {
+      if (inst) fillForm(inst);
+    } else if (button.classList.contains('delete-btn')) {
+      if (!confirm('Are you sure you want to delete this instruction?')) return;
+      void (async () => {
+        const next = (await dom.loadRecords('instructions')).filter((item) => item.id !== id);
+        chrome.storage.local.set({ instructions: next }, () => {
+          dom.showStatus('Instruction deleted.');
+          refreshInstructions();
+          if (document.getElementById('instructionId').value === id) clearForm();
+        });
+      })();
+    } else if (button.classList.contains('improve-btn') && inst) void improveInstruction(inst);
+  });
   function refreshInstructions() {
-    chrome.storage.local.get(['instructions', 'pinnedQuickActions'], (result) => {
-      currentInstructions = (result.instructions || [])
-        .map(normalizeInstructionRecord)
-        .filter(Boolean);
-      currentPinnedQuickActions = new Set(result.pinnedQuickActions || []);
+    dom.getLocal(['instructions', 'pinnedQuickActions']).then((result) => {
+      instructions = (result.instructions || []).map(normalizeInstructionRecord).filter(Boolean);
+      pinned = new Set(result.pinnedQuickActions || []);
       renderInstructions();
     });
   }
-
-  // Save instruction handler
-  if (saveInstructionBtn) {
-    saveInstructionBtn.addEventListener('click', () => {
-      const instructionName = document.getElementById('instructionName').value.trim();
-      const instructionContent = document.getElementById('instructionContent').value.trim();
-      const instructionTags = document.getElementById('instructionTags').value.trim();
-      const instructionId = document.getElementById('instructionId').value;
-      const toolChoiceInput = document.getElementById('instructionToolChoice');
-      const toolChoiceValue = toolChoiceInput.value.trim();
-      const tags = normalizeInstructionTags(instructionTags);
-
-      // Get selected modalities
-      const modalities = [];
-      if (document.getElementById('modalityText').checked) modalities.push('text');
-      if (document.getElementById('modalityImage').checked) modalities.push('image');
-      if (document.getElementById('modalityVideo').checked) modalities.push('video');
-      if (document.getElementById('modalityAudio').checked) modalities.push('audio');
-
-      if (!instructionName || !instructionContent) {
-        showStatus('Instruction name and content are required.', true);
-        return;
-      }
-      if (
-        instructionName.length > MAX_INSTRUCTION_NAME_CHARS ||
-        instructionContent.length > MAX_INSTRUCTION_CONTENT_CHARS
-      ) {
-        showStatus(
-          `Instruction name must be ${MAX_INSTRUCTION_NAME_CHARS} characters or less and content must be ${MAX_INSTRUCTION_CONTENT_CHARS} characters or less.`,
-          true
-        );
-        return;
-      }
-
-      chrome.storage.local.get(['instructions'], (result) => {
-        const existingInstructions = (Array.isArray(result.instructions) ? result.instructions : [])
-          .map(normalizeInstructionRecord)
-          .filter(Boolean)
-          .slice(0, MAX_IMPORTED_RECORDS);
-        const now = new Date().toISOString();
-        const existingInstruction = existingInstructions.find((inst) => inst.id === instructionId);
-        const savedInstruction = normalizeInstructionRecord({
-          id: instructionId || createUniqueId('inst'),
-          name: instructionName,
-          content: instructionContent,
-          tags,
-          tool_choice: toolChoiceValue || 'none',
-          modalities,
-          createdAt: existingInstruction?.createdAt || now,
-          lastUpdated: now,
-        });
-        if (!savedInstruction) {
-          showStatus('Instruction could not be saved.', true);
-          return;
-        }
-
-        const instructions = instructionId
-          ? existingInstructions.map((inst) =>
-              inst.id === instructionId ? savedInstruction : inst
-            )
-          : [...existingInstructions, savedInstruction].slice(0, MAX_IMPORTED_RECORDS);
-        setChromeStorage(chrome.storage.local, { instructions })
-          .then(() => {
-            showStatus(instructionId ? 'Instruction updated.' : 'Instruction added.');
-            refreshInstructions();
-            resetInstructionForm();
-          })
-          .catch((error) => {
-            showStatus(`Instruction could not be saved: ${error.message}`, true);
-          });
-      });
+  saveBtn?.addEventListener('click', async () => {
+    const fields = dom.readFormFields(FIELDS);
+    const modalities = MODALITIES.filter((name) => fields[modalityField(name)]);
+    if (!fields.name || !fields.content)
+      return dom.showError('Instruction name and content are required.');
+    if (fields.name.length > MAX_NAME || fields.content.length > MAX_CONTENT) {
+      return dom.showError(
+        `Instruction name must be ${MAX_NAME} characters or less and content must be ${MAX_CONTENT} characters or less.`
+      );
+    }
+    const existing = await dom.loadRecords('instructions', MAX_RECORDS, normalizeInstructionRecord);
+    const now = new Date().toISOString();
+    const prior = existing.find((inst) => inst.id === fields.id);
+    const saved = normalizeInstructionRecord({
+      ...fields,
+      id: fields.id || createUniqueId('inst'),
+      tool_choice: fields.toolChoice || 'none',
+      modalities,
+      createdAt: prior?.createdAt || now,
+      lastUpdated: now,
     });
-  }
-
-  // Clear form handler
-  if (clearFormBtn) {
-    clearFormBtn.addEventListener('click', clearForm);
-  }
-
-  function resetInstructionForm() {
-    document.getElementById('instructionName').value = '';
-    document.getElementById('instructionContent').value = '';
-    document.getElementById('instructionTags').value = '';
-    document.getElementById('instructionId').value = '';
-    document.getElementById('instructionToolChoice').value = '';
-
-    // Reset modality checkboxes - Text checked by default, others unchecked
-    document.getElementById('modalityText').checked = true;
-    document.getElementById('modalityImage').checked = false;
-    document.getElementById('modalityVideo').checked = false;
-    document.getElementById('modalityAudio').checked = false;
-  }
+    if (!saved) return dom.showError('Instruction could not be saved.');
+    const next = fields.id
+      ? existing.map((inst) => (inst.id === fields.id ? saved : inst))
+      : [...existing, saved].slice(0, MAX_RECORDS);
+    dom
+      .setLocal({ instructions: next })
+      .then(() => {
+        dom.showStatus(fields.id ? 'Instruction updated.' : 'Instruction added.');
+        refreshInstructions();
+        dom.resetFormFields(FIELDS);
+      })
+      .catch((error) => dom.showError(`Instruction could not be saved: ${error.message}`));
+  });
   async function clearForm() {
-    // Check if form has any content that would be lost
-    const name = document.getElementById('instructionName').value;
-    const content = document.getElementById('instructionContent').value;
-    const hasContent = name.trim() !== '' || content.trim() !== '';
-
-    // Only confirm if there's actual content to clear
-    if (hasContent) {
-      const confirmed = await showConfirmModal(
+    const { name, content } = dom.readFormFields(FIELDS);
+    if (name !== '' || content !== '') {
+      const confirmed = await dom.showConfirmModal(
         'Clear the form? Unsaved changes will be lost.',
         'Clear Form',
         'Clear'
       );
-      if (!confirmed) {
-        return; // User cancelled
-      }
+      if (!confirmed) return;
     }
-
-    resetInstructionForm();
-
-    showStatus('Form cleared.');
+    dom.resetFormFields(FIELDS);
+    dom.showStatus('Form cleared.');
   }
-
-  // Export instructions handler
-  document.getElementById('exportInstructions').addEventListener('click', () => {
-    chrome.storage.local.get(['instructions'], (result) => {
-      const instructions = result.instructions || [];
-      const exportData = {
-        version: 1, // Versioning for future compatibility
-        instructions: instructions,
-      };
-      const dataStr =
-        'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(exportData, null, 2));
-      const downloadAnchorNode = document.createElement('a');
-      downloadAnchorNode.setAttribute('href', dataStr);
-      downloadAnchorNode.setAttribute('download', 'prompt_paul_instructions.json');
-      document.body.appendChild(downloadAnchorNode); // Required for Firefox
-      downloadAnchorNode.click();
-      downloadAnchorNode.remove();
-    });
-  });
-
-  // Import instructions handler
-  document.getElementById('importInstructions').addEventListener('click', () => {
-    document.getElementById('importFile').click(); // Trigger the hidden file input
-  });
-
+  clearBtn?.addEventListener('click', clearForm);
+  document.getElementById('exportInstructions').addEventListener('click', () =>
+    dom.exportStorageJson('instructions', 'prompt_paul_instructions.json', (instructions) => ({
+      version: 1,
+      instructions,
+    }))
+  );
+  document
+    .getElementById('importInstructions')
+    .addEventListener('click', () => document.getElementById('importFile').click());
   document.getElementById('importFile').addEventListener('change', (event) => {
     const file = event.target.files[0];
-    if (!file) {
-      return;
-    }
-    if (file.size > MAX_IMPORT_FILE_BYTES) {
-      showStatus('Instruction import file is too large.', true);
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const importData = JSON.parse(e.target.result);
-        if (importData.version === 1 && Array.isArray(importData.instructions)) {
-          if (importData.instructions.length > MAX_IMPORTED_RECORDS) {
-            showStatus(`Import contains more than ${MAX_IMPORTED_RECORDS} instructions.`, true);
-            return;
-          }
-          // Simple merge strategy: add new instructions, update existing by ID
-          chrome.storage.local.get(['instructions'], (result) => {
-            const existingInstructions = (
-              Array.isArray(result.instructions) ? result.instructions : []
-            )
-              .map(normalizeInstructionRecord)
-              .filter(Boolean)
-              .slice(0, MAX_IMPORTED_RECORDS);
-            const importedInstructions = importData.instructions
-              .map(normalizeInstructionRecord)
-              .filter(Boolean);
-
-            importedInstructions.forEach((importedInst) => {
-              const existingIndex = existingInstructions.findIndex(
-                (inst) => inst.id === importedInst.id
-              );
-              if (existingIndex > -1) {
-                // Update existing instruction
-                existingInstructions[existingIndex] = {
-                  ...importedInst,
-                  createdAt:
-                    existingInstructions[existingIndex].createdAt || importedInst.createdAt,
-                  lastUpdated: new Date().toISOString(),
-                };
-              } else {
-                // Add new instruction
-                existingInstructions.push({
-                  ...importedInst,
-                  id: importedInst.id || createUniqueId('inst'),
-                  createdAt: importedInst.createdAt || new Date().toISOString(),
-                  lastUpdated: new Date().toISOString(),
-                });
-              }
+    if (!file) return;
+    dom.importStorageJson(file, {
+      sizeError: 'Instruction import file is too large.',
+      storageKey: 'instructions',
+      recordsKey: 'instructions',
+      prepare: (records) => records.map(normalizeInstructionRecord).filter(Boolean),
+      merge: (existing, incoming) => {
+        for (const inst of incoming) {
+          const index = existing.findIndex((item) => item.id === inst.id);
+          const now = new Date().toISOString();
+          if (index > -1)
+            existing[index] = {
+              ...inst,
+              createdAt: existing[index].createdAt || inst.createdAt,
+              lastUpdated: now,
+            };
+          else
+            existing.push({
+              ...inst,
+              id: inst.id || createUniqueId('inst'),
+              createdAt: inst.createdAt || now,
+              lastUpdated: now,
             });
-
-            chrome.storage.local.set(
-              { instructions: existingInstructions.slice(0, MAX_IMPORTED_RECORDS) },
-              () => {
-                showStatus('Instructions imported successfully.');
-                refreshInstructions();
-              }
-            );
-          });
-        } else {
-          showStatus('Invalid import file format.', true);
         }
-      } catch (error) {
-        console.error('Error importing instructions:', error);
-        showStatus('Error reading or parsing import file.', true);
-      }
-    };
-    reader.readAsText(file);
+        return existing;
+      },
+      afterImport: refreshInstructions,
+    });
   });
-
-  // Initial load of instructions and tools
   refreshInstructions();
-  populateToolDropdown(); // Populate tool dropdown on load
-
-  if (instructionSearchInput) {
-    instructionSearchInput.addEventListener('input', (event) => {
-      instructionSearchQuery = event.target.value || '';
+  dom.populateToolDropdown();
+  searchInput?.addEventListener('input', (event) => {
+    searchQuery = event.target.value || '';
+    renderInstructions();
+  });
+  searchInput?.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && searchInput.value) {
+      searchInput.value = '';
+      searchQuery = '';
       renderInstructions();
-    });
-
-    instructionSearchInput.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && instructionSearchInput.value) {
-        instructionSearchInput.value = '';
-        instructionSearchQuery = '';
-        renderInstructions();
-        event.preventDefault();
-      }
-    });
-  }
-
-  document.addEventListener('keydown', (event) => {
-    const isSearchShortcut = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k';
-    if (!isSearchShortcut) return;
-    event.preventDefault();
-    if (instructionSearchInput) {
-      instructionSearchInput.focus();
-      instructionSearchInput.select();
+      event.preventDefault();
     }
   });
-
-  window.setupInstructionHandlers = setupInstructionHandlers;
-  window.loadInstructions = refreshInstructions;
+  document.addEventListener('keydown', (event) => {
+    if (!((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k')) return;
+    event.preventDefault();
+    searchInput?.focus();
+    searchInput?.select();
+  });
 }
