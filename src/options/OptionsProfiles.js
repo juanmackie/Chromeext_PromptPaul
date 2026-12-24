@@ -1,26 +1,73 @@
-/**
- * @fileoverview Profile record writes bounded by the persisted record limit.
- * @module OptionsProfiles
- */
-
+/** @fileoverview Profile record helpers: bounded writes and Codex profile persistence shared by the Options connection and profile UI modules. @module OptionsProfiles */
 import { MAX_IMPORTED_RECORDS } from './OptionsLimits.js';
-
-/**
- * Upsert one profile without exceeding the persisted record cap. A profile
- * that the cap would cut is reported as not stored, so a caller never selects
- * an id that was silently dropped.
- * @param {Array} profiles - Existing profile records.
- * @param {Object} profile - Profile to add or replace by id.
- * @param {number} [maxRecords] - Persisted record limit.
- * @returns {{ok: boolean, profiles: Array}} Whether the profile survived the cap.
- */
+import { DEFAULT_CODEX_REASONING_LEVEL, STARTER_SYSTEM_PROMPT } from './OptionsDefaults.js';
+import * as dom from './OptionsDom.js';
 export function prepareProfileWrite(profiles, profile, maxRecords = MAX_IMPORTED_RECORDS) {
   const list = Array.isArray(profiles) ? profiles : [];
   const index = list.findIndex((entry) => entry.id === profile?.id);
-  const uncapped =
-    index === -1
-      ? [...list, profile]
-      : list.map((entry, entryIndex) => (entryIndex === index ? profile : entry));
-  const capped = uncapped.slice(0, maxRecords);
+  const next =
+    index === -1 ? [...list, profile] : list.map((entry, i) => (i === index ? profile : entry));
+  const capped = next.slice(0, maxRecords);
   return { ok: capped.some((entry) => entry.id === profile?.id), profiles: capped };
+}
+export function providerLabel(provider) {
+  return (
+    { api: 'API connection', codex: 'ChatGPT subscription', hermes: 'Hermes gateway' }[provider] ||
+    'Connection'
+  );
+}
+export const getStoredProfiles = async () => (await dom.getLocal(['profiles'])).profiles || [];
+export async function resolveCodexProfileId() {
+  const profiles = await getStoredProfiles();
+  const existing = profiles.find((profile) => profile.provider === 'codex');
+  if (existing) return existing.id;
+  let profileId = 'codex';
+  while (profiles.some((profile) => profile.id === profileId)) {
+    profileId = `codex_${Date.now()}`;
+  }
+  return profileId;
+}
+export async function ensureCodexProfile(profileId) {
+  const profiles = await getStoredProfiles();
+  let profile = profiles.find((entry) => entry.id === profileId);
+  if (!profile) {
+    profile = {
+      id: profileId,
+      name: 'Codex',
+      provider: 'codex',
+      llmEndpoint: '',
+      apiKey: '',
+      modelName: '',
+      reasoningLevel: DEFAULT_CODEX_REASONING_LEVEL,
+      systemPrompt: STARTER_SYSTEM_PROMPT,
+      lastUpdated: new Date().toLocaleString(),
+    };
+    profiles.push(profile);
+  } else {
+    Object.assign(profile, {
+      provider: 'codex',
+      name: 'Codex',
+      llmEndpoint: '',
+      apiKey: '',
+      reasoningLevel: profile.reasoningLevel || DEFAULT_CODEX_REASONING_LEVEL,
+      lastUpdated: new Date().toLocaleString(),
+    });
+  }
+  const prepared = prepareProfileWrite(profiles, profile);
+  if (!prepared.ok) {
+    throw new Error(
+      `Profile limit (${MAX_IMPORTED_RECORDS}) reached. Delete an unused profile before connecting Codex.`
+    );
+  }
+  await dom.setLocal({ profiles: prepared.profiles, lastSelectedProfileId: profileId });
+  return profile;
+}
+export async function persistProfileModelSettings(profileId, modelName, reasoningLevel) {
+  const profiles = await getStoredProfiles();
+  const profile = profiles.find((entry) => entry.id === profileId);
+  if (!profile) return;
+  profile.modelName = modelName;
+  if (reasoningLevel) profile.reasoningLevel = reasoningLevel;
+  profile.lastUpdated = new Date().toLocaleString();
+  await dom.setLocal({ profiles }).catch(() => {});
 }
