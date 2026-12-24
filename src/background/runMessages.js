@@ -1,493 +1,372 @@
-/**
- * @fileoverview Runtime message handling for run lifecycle and tool access.
- * @module runMessages
- */
-
+/** @fileoverview Runtime message handling for run lifecycle, tool access, and Act mission control. @module runMessages */
 import {
   GENERIC_ACT_CONTINUATION_INSTRUCTION,
   resolveResumeInstruction,
   safeTabOrigin,
 } from '../utils/pageActionCheckpoint.js';
-
-// One background owner per mission handoff: a second panel resuming the
-// same checkpoint while the first resume is in flight is rejected instead
-// of starting a duplicate run for the same mission.
-const actResumeInFlight = new Set();
-
-// Upper bound for a user-edited instruction that starts a corrected Act task.
-const MAX_ACT_CORRECTION_INSTRUCTION_CHARS = 4_000;
-
-/**
- * Pick the tab an Act run should use: the requested tab when it still exists,
- * otherwise the page open in the panel's browser window.
- * @param {object} dependencies - { chrome, resolvePanelTabId }
- * @param {object} sender
- * @param {number|string|null} preferredTabId
- * @returns {Promise<number|null>}
- */
+import {
+  actionDispatcher,
+  extensionOnly,
+  failureResponse,
+  reply,
+  replyFailure,
+  replyFalse,
+  respondAsync,
+} from './messageUtils.js';
+const inFlight = new Set();
+const MAX_CORRECTION_CHARS = 4_000;
+const EXPIRED_INPUT =
+  'This question is no longer waiting for an answer (it timed out or the run ended). Send a new message to continue.';
+const fail = (message) => {
+  throw new Error(message);
+};
+const reject = (dependencies, sendResponse, error) =>
+  dependencies.rejectUnauthorizedMessage(sendResponse, error);
+const readTab = (chrome, tabId) =>
+  Promise.resolve()
+    .then(() => chrome.tabs.get(tabId))
+    .catch(() => null);
 async function resolveActSourceTab({ chrome, resolvePanelTabId }, sender, preferredTabId) {
   const tabId = Number(preferredTabId) || null;
-  if (tabId != null) {
-    try {
-      await chrome.tabs.get(tabId);
-      return tabId;
-    } catch (_) {
-      // The saved tab is gone (for example after a browser restart).
-    }
-  }
+  if (tabId != null && (await readTab(chrome, tabId))) return tabId;
   return resolvePanelTabId(sender?.tab?.id ?? null, { rejectUnsupportedActive: true });
 }
-
-/** Bounded origin of a resolved Act source tab, or null when unavailable. */
 async function resolveTabOrigin(chrome, tabId) {
-  if (!Number.isInteger(tabId) || typeof chrome?.tabs?.get !== 'function') return null;
+  if (!Number.isInteger(tabId)) return null;
+  const tab = await readTab(chrome, tabId);
+  return (tab && safeTabOrigin(tab.url)) || null;
+}
+const describeTab = (tab, fallbackId = null) => ({
+  id: Number(tab?.id ?? fallbackId) || null,
+  title: String(tab?.title || '').slice(0, 120),
+  url: String(tab?.url || '').slice(0, 200),
+});
+const destError = (checkpointRunId, reason, savedTab, proposedTab) => {
+  const error = new Error(
+    reason === 'changed'
+      ? 'The saved page now shows a different site. Choose where to continue this Act task.'
+      : 'The original page for this Act task is no longer open. Choose where to continue it.'
+  );
+  error.destinationChoice = {
+    missionRunId: checkpointRunId,
+    reason,
+    savedTab,
+    proposedTab: proposedTab ? describeTab(proposedTab) : null,
+  };
+  return error;
+};
+async function resolveSourceTab(d, sender, request, checkpoint, checkpointRunId) {
+  const savedTabId = Number(checkpoint.sourceTabId) || null;
+  const confirmedTabId = Number(request.confirmedSourceTabId) || null;
+  const askDestination = async (reason, savedTab) => {
+    const proposedId = await d.resolvePanelTabId(sender?.tab?.id ?? null, {
+      rejectUnsupportedActive: true,
+    });
+    const proposedTab = proposedId != null ? await readTab(d.chrome, proposedId) : null;
+    return destError(checkpointRunId, reason, savedTab, proposedTab);
+  };
+  if (confirmedTabId != null) {
+    if (!(await readTab(d.chrome, confirmedTabId)))
+      fail('The chosen page is no longer open. Open it and resume again.');
+    return confirmedTabId;
+  }
+  if (savedTabId == null) return resolveActSourceTab(d, sender, null);
+  const savedTab = await readTab(d.chrome, savedTabId);
+  if (!savedTab) throw await askDestination('missing', describeTab(null, savedTabId));
+  const expectedOrigin = checkpoint.sourceTabOrigin || null;
+  const savedOrigin = safeTabOrigin(savedTab.url);
+  if (expectedOrigin && savedOrigin && savedOrigin !== expectedOrigin)
+    throw await askDestination('changed', describeTab(savedTab));
+  return savedTabId;
+}
+async function notifyHermesStart(provider, trackFeatureUsed) {
+  if (provider !== 'hermes') return;
   try {
-    return safeTabOrigin((await chrome.tabs.get(tabId))?.url) || null;
+    await trackFeatureUsed?.('hermes');
   } catch (_) {
-    return null;
+    /* best effort */
   }
 }
-
-/** Route run lifecycle messages using injected platform and authorization dependencies. */
-export function handleRunMessage(request, sender, dependencies) {
-  const {
-    chrome,
-    clearPageActionCheckpoint,
-    extensionPageSender,
-    getPageActionCheckpoint,
-    getRunJournalStorageKey,
-    hermesSessionResetLock,
-    isAuthorizedRunRequest,
-    randomId,
-    rejectUnauthorizedMessage,
-    resolvePanelTabId,
-    resolveStoredRunConfig,
-    runOrchestrator,
-    sendResponse,
-    trackFeatureUsed = () => Promise.resolve(),
-    logger = console,
-  } = dependencies;
-
-  if (request.action === 'startRun') {
-    if (!extensionPageSender) {
-      sendResponse({ error: 'Runs must start from a Prompt Paul page.' });
-      return true;
-    }
-
-    const config = request.config || {};
-    const ownerToken = randomId();
-    Promise.resolve()
-      .then(async () => {
-        const effectiveConfig = await resolveStoredRunConfig(config);
-        if (
-          effectiveConfig.provider === 'hermes' &&
-          hermesSessionResetLock.isLocked(effectiveConfig.profileId)
-        ) {
-          throw new Error('Hermes New chat is still resetting the previous session.');
-        }
-        if (effectiveConfig.pageActions || effectiveConfig.errand) {
-          effectiveConfig.sourceTabId = await resolveActSourceTab(
-            { chrome, resolvePanelTabId },
-            sender,
-            effectiveConfig.sourceTabId
-          );
-          if (effectiveConfig.sourceTabId == null) {
-            throw new Error('Act needs an active web page. Open a web page and try again.');
-          }
-          effectiveConfig.sourceTabOrigin = await resolveTabOrigin(
-            chrome,
-            effectiveConfig.sourceTabId
-          );
-        }
-        if (effectiveConfig.provider === 'hermes') effectiveConfig.webSearch = false;
-        const runId = await runOrchestrator.startRun(effectiveConfig, ownerToken);
-        if (effectiveConfig.provider === 'hermes') {
-          try {
-            await trackFeatureUsed('hermes');
-          } catch (_) {
-            // Capability telemetry is best-effort and cannot fail a run.
-          }
-        }
-        return runId;
-      })
-      .then((runId) =>
-        sendResponse({
-          runId,
-          ownerToken,
-          sourceTabId: runOrchestrator.getRun(runId)?.sourceTabId ?? null,
-        })
-      )
-      .catch((error) => sendResponse({ error: error.message }));
-    return true;
+async function startResumedRun(d, opts) {
+  const { checkpoint, instruction, sourceTabId, sourceTabOrigin, actCheckpoint, clearWarning } =
+    opts;
+  const effectiveConfig = await d.resolveStoredRunConfig({
+    ...{ profileId: checkpoint.profileId, pageActions: true, pageActionsMultiTab: true },
+    ...{ sourceTabId, sourceTabOrigin, tool_choice: 'auto', webSearch: false },
+    ...{ userInstruction: instruction, actCheckpoint },
+    messages: [{ role: 'user', content: instruction }],
+  });
+  const ownerToken = d.randomId();
+  const runId = await d.runOrchestrator.startRun(effectiveConfig, ownerToken);
+  await notifyHermesStart(effectiveConfig.provider, d.trackFeatureUsed);
+  try {
+    await d.clearPageActionCheckpoint(opts.checkpointRunId);
+  } catch (error) {
+    (d.logger || console).warn?.(`[RunMessages] ${clearWarning}: ${error.message}`);
   }
-
-  if (request.action === 'resumeActRun') {
-    if (!extensionPageSender) {
-      return rejectUnauthorizedMessage(sendResponse, 'Act resume must come from Prompt Paul.');
-    }
-    const checkpointRunId = String(request.checkpointRunId || '').trim();
-    if (checkpointRunId && actResumeInFlight.has(checkpointRunId)) {
-      sendResponse({
-        success: false,
-        error: `Act mission ${checkpointRunId} is already being resumed.`,
-      });
-      return true;
-    }
-    if (checkpointRunId) actResumeInFlight.add(checkpointRunId);
-    Promise.resolve()
-      .then(async () => {
-        const checkpoint = await getPageActionCheckpoint(checkpointRunId);
-        if (!checkpoint) throw new Error('The Act mission is no longer available.');
-        if (!checkpoint.profileId) {
-          throw new Error('The Act mission is missing its saved connection.');
-        }
-        // A mission whose run is still live (e.g. a mid-run paused snapshot)
-        // must not be resumed as a second concurrent run.
-        if (runOrchestrator?.activeRuns?.has(checkpointRunId)) {
-          throw new Error('This Act mission is already running.');
-        }
-        // Bind the resumed run to the mission's exact saved page. When that
-        // tab is gone or now shows a different origin, never silently retarget
-        // the panel's active tab: ask the user to choose the destination.
-        // Only legacy records without a saved tab fall back to the open page.
-        // The run always inspects fresh.
-        const savedTabId = Number(checkpoint.sourceTabId) || null;
-        const confirmedTabId = Number(request.confirmedSourceTabId) || null;
-        const readTab = async (tabId) => {
-          try {
-            return await chrome.tabs.get(tabId);
-          } catch (_) {
-            return null;
-          }
-        };
-        const describeTab = (tab, fallbackId = null) => ({
-          id: Number(tab?.id ?? fallbackId) || null,
-          title: String(tab?.title || '').slice(0, 120),
-          url: String(tab?.url || '').slice(0, 200),
-        });
-        const requireDestinationChoice = (reason, savedTab, proposedTab) => {
-          const error = new Error(
-            reason === 'changed'
-              ? 'The saved page now shows a different site. Choose where to continue this Act task.'
-              : 'The original page for this Act task is no longer open. Choose where to continue it.'
-          );
-          error.destinationChoice = {
-            missionRunId: checkpointRunId,
-            reason,
-            savedTab,
-            proposedTab,
-          };
-          throw error;
-        };
-        // Every branch below either assigns it or throws.
-        let sourceTabId;
-        if (confirmedTabId != null) {
-          const confirmed = await readTab(confirmedTabId);
-          if (!confirmed) {
-            throw new Error('The chosen page is no longer open. Open it and resume again.');
-          }
-          sourceTabId = confirmedTabId;
-        } else if (savedTabId != null) {
-          const savedTab = await readTab(savedTabId);
-          if (!savedTab) {
-            const proposedId = await resolvePanelTabId(sender?.tab?.id ?? null, {
-              rejectUnsupportedActive: true,
-            });
-            const proposed = proposedId != null ? await readTab(proposedId) : null;
-            requireDestinationChoice(
-              'missing',
-              describeTab(null, savedTabId),
-              proposed ? describeTab(proposed) : null
-            );
-          }
-          const expectedOrigin = checkpoint.sourceTabOrigin || null;
-          const savedOrigin = safeTabOrigin(savedTab.url);
-          if (expectedOrigin && savedOrigin && savedOrigin !== expectedOrigin) {
-            const proposedId = await resolvePanelTabId(sender?.tab?.id ?? null, {
-              rejectUnsupportedActive: true,
-            });
-            const proposed = proposedId != null ? await readTab(proposedId) : null;
-            requireDestinationChoice(
-              'changed',
-              describeTab(savedTab),
-              proposed ? describeTab(proposed) : null
-            );
-          }
-          sourceTabId = savedTabId;
-        } else {
-          sourceTabId = await resolveActSourceTab({ chrome, resolvePanelTabId }, sender, null);
-        }
-        if (sourceTabId == null) {
-          throw new Error(
-            'Act needs an active web page. Open the page you were working on and try again.'
-          );
-        }
-        // A destination the user chose becomes the identity later resumes
-        // compare against.
-        if (confirmedTabId != null) {
-          const resolvedOrigin = safeTabOrigin((await readTab(sourceTabId))?.url);
-          if (resolvedOrigin) checkpoint.sourceTabOrigin = resolvedOrigin;
-        }
-        const sourceTabOrigin =
-          checkpoint.sourceTabOrigin || (await resolveTabOrigin(chrome, sourceTabId)) || '';
-        const instruction =
-          resolveResumeInstruction(checkpoint.instruction) || GENERIC_ACT_CONTINUATION_INSTRUCTION;
-        const effectiveConfig = await resolveStoredRunConfig({
-          profileId: checkpoint.profileId,
-          pageActions: true,
-          pageActionsMultiTab: true,
-          sourceTabId,
-          sourceTabOrigin,
-          tool_choice: 'auto',
-          webSearch: false,
-          userInstruction: instruction,
-          messages: [{ role: 'user', content: instruction }],
-          actCheckpoint: checkpoint,
-        });
-        const ownerToken = randomId();
-        const runId = await runOrchestrator.startRun(effectiveConfig, ownerToken);
-        if (effectiveConfig.provider === 'hermes') {
-          try {
-            await trackFeatureUsed('hermes');
-          } catch (_) {
-            // Capability telemetry is best-effort and cannot fail a resumed run.
-          }
-        }
-        // The successor record is already durable (startRun awaited it) and
-        // the orchestrator cleared the predecessor itself. A failed clear here
-        // can only leave a duplicate mission, so it must never turn a started
-        // run into a reported failure.
-        try {
-          await clearPageActionCheckpoint(checkpointRunId);
-        } catch (error) {
-          logger.warn?.(`[RunMessages] Could not clear resumed Act mission: ${error.message}`);
-        }
-        return {
-          runId,
-          ownerToken,
-          sourceTabId: runOrchestrator.getRun(runId)?.sourceTabId ?? null,
-        };
-      })
-      .then((result) => sendResponse({ success: true, resumed: true, ...result }))
-      .catch((error) =>
-        sendResponse({
-          success: false,
-          error: error.message,
-          ...(error.destinationChoice
+  return { runId, ownerToken, sourceTabId: d.runOrchestrator.getRun(runId)?.sourceTabId ?? null };
+}
+function guardResume(send, checkpointRunId, noun) {
+  if (!checkpointRunId || !inFlight.has(checkpointRunId)) return false;
+  return reply(send, {
+    success: false,
+    error: `${noun} ${checkpointRunId} is already being resumed.`,
+  });
+}
+function startResume(send, checkpointRunId, prepare) {
+  Promise.resolve()
+    .then(prepare)
+    .then((result) => send({ success: true, resumed: true, ...result }))
+    .catch((error) =>
+      send(
+        failureResponse(
+          error,
+          error.destinationChoice
             ? { requiresDestinationChoice: true, ...error.destinationChoice }
-            : {}),
+            : {}
+        )
+      )
+    )
+    .finally(() => checkpointRunId && inFlight.delete(checkpointRunId));
+}
+function resolveWait(request, sender, dependencies, config) {
+  const { isAuthorizedRunRequest, runOrchestrator, sendResponse: send } = dependencies;
+  if (!runOrchestrator.activeRuns.has(request.runId))
+    return replyFailure(send, config.expiredMessage, { expired: true });
+  if (!isAuthorizedRunRequest(request, sender))
+    return replyFailure(send, config.unauthorizedMessage);
+  const run = runOrchestrator.activeRuns.get(request.runId);
+  if (run.sourceTabId == null || request.sourceTabId !== run.sourceTabId)
+    return replyFailure(send, config.mismatchMessage);
+  return config.resolve(request)
+    ? reply(send, { success: true })
+    : replyFailure(send, config.expiredMessage, { expired: true });
+}
+async function prepareStartRun(d, sender, config, ownerToken) {
+  const effectiveConfig = await d.resolveStoredRunConfig(config);
+  if (
+    effectiveConfig.provider === 'hermes' &&
+    d.hermesSessionResetLock.isLocked(effectiveConfig.profileId)
+  )
+    fail('Hermes New chat is still resetting the previous session.');
+  if (effectiveConfig.pageActions || effectiveConfig.errand) {
+    effectiveConfig.sourceTabId = await resolveActSourceTab(
+      { chrome: d.chrome, resolvePanelTabId: d.resolvePanelTabId },
+      sender,
+      effectiveConfig.sourceTabId
+    );
+    if (effectiveConfig.sourceTabId == null)
+      fail('Act needs an active web page. Open a web page and try again.');
+    effectiveConfig.sourceTabOrigin = await resolveTabOrigin(d.chrome, effectiveConfig.sourceTabId);
+  }
+  if (effectiveConfig.provider === 'hermes') effectiveConfig.webSearch = false;
+  const runId = await d.runOrchestrator.startRun(effectiveConfig, ownerToken);
+  await notifyHermesStart(effectiveConfig.provider, d.trackFeatureUsed);
+  return runId;
+}
+async function resumeMission(d, sender, request, checkpointRunId) {
+  const checkpoint = await d.getPageActionCheckpoint(checkpointRunId);
+  if (!checkpoint) fail('The Act mission is no longer available.');
+  if (!checkpoint.profileId) fail('The Act mission is missing its saved connection.');
+  if (d.runOrchestrator?.activeRuns?.has(checkpointRunId))
+    fail('This Act mission is already running.');
+  const sourceTabId = await resolveSourceTab(d, sender, request, checkpoint, checkpointRunId);
+  if (sourceTabId == null)
+    fail('Act needs an active web page. Open the page you were working on and try again.');
+  const confirmedTabId = Number(request.confirmedSourceTabId);
+  if (Number.isInteger(confirmedTabId)) {
+    const resolvedOrigin = safeTabOrigin((await readTab(d.chrome, sourceTabId))?.url);
+    if (resolvedOrigin) checkpoint.sourceTabOrigin = resolvedOrigin;
+  }
+  const sourceTabOrigin =
+    checkpoint.sourceTabOrigin || (await resolveTabOrigin(d.chrome, sourceTabId)) || '';
+  const instruction =
+    resolveResumeInstruction(checkpoint.instruction) || GENERIC_ACT_CONTINUATION_INSTRUCTION;
+  return startResumedRun(d, {
+    checkpoint,
+    checkpointRunId,
+    instruction,
+    sourceTabId,
+    sourceTabOrigin,
+    actCheckpoint: checkpoint,
+    clearWarning: 'Could not clear resumed Act mission',
+  });
+}
+async function correctMission(d, request, checkpointRunId, instruction) {
+  const checkpoint = await d.getPageActionCheckpoint(checkpointRunId);
+  if (!checkpoint)
+    fail('The paused Act task is no longer available. Send a new message to continue.');
+  if (d.runOrchestrator?.activeRuns?.has(checkpointRunId))
+    fail('This Act task is still running. Stop it before changing the task.');
+  if (!checkpoint.profileId)
+    fail('The paused Act task is missing its saved connection. Send a new message to continue.');
+  const savedTabId = checkpoint.sourceTabId;
+  if (!Number.isInteger(savedTabId))
+    fail(
+      'The paused Act task has no saved page. Return to the page and send the changed instruction again.'
+    );
+  const tab = await readTab(d.chrome, savedTabId);
+  if (!tab)
+    fail(
+      'The saved page for this Act task is no longer open. Reopen it and send the changed instruction again.'
+    );
+  const expectedOrigin = checkpoint.sourceTabOrigin || null;
+  const currentOrigin = safeTabOrigin(tab.url);
+  if (!expectedOrigin || !currentOrigin)
+    fail(
+      'The saved page could not be verified. Return to the original page and send the changed instruction again.'
+    );
+  if (currentOrigin !== expectedOrigin)
+    fail(
+      'The saved page now shows a different site. Return to the original page and send the changed instruction again.'
+    );
+  return startResumedRun(d, {
+    checkpoint,
+    checkpointRunId,
+    instruction,
+    sourceTabId: savedTabId,
+    sourceTabOrigin: currentOrigin,
+    actCheckpoint: { ...checkpoint, planner: null },
+    clearWarning: 'Could not clear corrected Act task',
+  });
+}
+async function approveSite(d, request, decisionRun, pending) {
+  const current = await d.pageActionDocumentProvider(
+    decisionRun.pageActions.targetTabId ||
+      (decisionRun.pageActions.errand ? null : decisionRun.sourceTabId)
+  );
+  if (d.getPageActionSiteOrigin(current?.url) !== pending.documentOrigin)
+    throw new Error('The target site changed. Re-inspect before approving a site policy.');
+  await d.pageActionSitePolicyStore.update(pending.siteOrigin, 'allow_low_risk');
+  if (decisionRun.pageActions.pendingConfirmation !== pending)
+    return replyFailure(
+      d.sendResponse,
+      'The approval expired. The site policy was saved, but no action was approved.',
+      { expired: true }
+    );
+  decisionRun.pageActions.sitePolicies = {
+    ...decisionRun.pageActions.sitePolicies,
+    [pending.siteOrigin]: 'allow_low_risk',
+  };
+  const accepted = d.runOrchestrator.resolvePageActionDecision(
+    request.runId,
+    request.confirmationId,
+    true,
+    false
+  );
+  return accepted
+    ? reply(d.sendResponse, { success: true })
+    : replyFailure(d.sendResponse, 'The approval is no longer waiting.', { expired: true });
+}
+async function modelSupport(d) {
+  const { profiles, lastSelectedProfileId } = await d.chrome.storage.local.get([
+    'profiles',
+    'lastSelectedProfileId',
+  ]);
+  const saved = Array.isArray(profiles) ? profiles : [];
+  const profile = d.resolvePreferredProfile({
+    selectedProfile: saved.find((entry) => entry.id === lastSelectedProfileId),
+    defaultProfile: saved.find((entry) => entry.id === 'default') || saved[0],
+  });
+  return {
+    ...{ success: true, supportsTools: d.getProfileToolSupport(profile) },
+    modelName: String(profile?.modelName || '').slice(0, 256),
+  };
+}
+const runHandlers = {
+  startRun(request, sender, d) {
+    if (!d.extensionPageSender)
+      return reply(d.sendResponse, { error: 'Runs must start from a Prompt Paul page.' });
+    const ownerToken = d.randomId();
+    prepareStartRun(d, sender, request.config || {}, ownerToken)
+      .then((runId) =>
+        d.sendResponse({
+          ...{ runId, ownerToken },
+          sourceTabId: d.runOrchestrator.getRun(runId)?.sourceTabId ?? null,
         })
       )
-      .finally(() => {
-        if (checkpointRunId) actResumeInFlight.delete(checkpointRunId);
-      });
+      .catch((error) => d.sendResponse({ error: error.message }));
     return true;
-  }
-
-  if (request.action === 'resumeActCorrection') {
-    if (!extensionPageSender) {
-      return rejectUnauthorizedMessage(
-        sendResponse,
-        'Act task correction must come from Prompt Paul.'
-      );
+  },
+  resumeActRun: extensionOnly((request, sender, d) => {
+    const send = d.sendResponse;
+    const checkpointRunId = String(request.checkpointRunId || '').trim();
+    if (checkpointRunId) {
+      if (guardResume(send, checkpointRunId, 'Act mission')) return true;
+      inFlight.add(checkpointRunId);
     }
+    startResume(send, checkpointRunId, () => resumeMission(d, sender, request, checkpointRunId));
+    return true;
+  }, 'Act resume must come from Prompt Paul.'),
+  resumeActCorrection: extensionOnly((request, sender, d) => {
+    const send = d.sendResponse;
     const checkpointRunId =
       typeof request.checkpointRunId === 'string' ? request.checkpointRunId.trim() : '';
     const instruction = typeof request.instruction === 'string' ? request.instruction.trim() : '';
-    if (!checkpointRunId) {
-      sendResponse({ success: false, error: 'A checkpoint run id is required.' });
-      return true;
-    }
-    if (!instruction) {
-      sendResponse({
-        success: false,
-        error: 'Enter the changed instruction to continue the Act task.',
-      });
-      return true;
-    }
-    if (instruction.length > MAX_ACT_CORRECTION_INSTRUCTION_CHARS) {
-      sendResponse({
-        success: false,
-        error: `The changed instruction must be ${MAX_ACT_CORRECTION_INSTRUCTION_CHARS} characters or fewer.`,
-      });
-      return true;
-    }
-    if (actResumeInFlight.has(checkpointRunId)) {
-      sendResponse({
-        success: false,
-        error: `Act task ${checkpointRunId} is already being resumed.`,
-      });
-      return true;
-    }
-    actResumeInFlight.add(checkpointRunId);
-    Promise.resolve()
-      .then(async () => {
-        const checkpoint = await getPageActionCheckpoint(checkpointRunId);
-        if (!checkpoint) {
-          throw new Error(
-            'The paused Act task is no longer available. Send a new message to continue.'
-          );
-        }
-        // A paused checkpoint whose run is still live must not be resumed as
-        // a second concurrent run. Stop it before changing the task.
-        if (runOrchestrator?.activeRuns?.has(checkpointRunId)) {
-          throw new Error('This Act task is still running. Stop it before changing the task.');
-        }
-        if (!checkpoint.profileId) {
-          throw new Error(
-            'The paused Act task is missing its saved connection. Send a new message to continue.'
-          );
-        }
-        // Bind the corrected task to the paused task's exact saved page. When
-        // that tab is gone or now shows a different site, never silently
-        // retarget the panel's active tab: leave the task stopped and let the
-        // user return to the page and retry.
-        const savedTabId = checkpoint.sourceTabId;
-        if (!Number.isInteger(savedTabId)) {
-          throw new Error(
-            'The paused Act task has no saved page. Return to the page and send the changed instruction again.'
-          );
-        }
-        let tab;
-        try {
-          tab = await chrome.tabs.get(savedTabId);
-        } catch (_) {
-          // The saved tab is gone (for example after a browser restart).
-        }
-        if (!tab) {
-          throw new Error(
-            'The saved page for this Act task is no longer open. Reopen it and send the changed instruction again.'
-          );
-        }
-        const expectedOrigin = checkpoint.sourceTabOrigin || null;
-        const currentOrigin = safeTabOrigin(tab.url);
-        if (!expectedOrigin || !currentOrigin) {
-          throw new Error(
-            'The saved page could not be verified. Return to the original page and send the changed instruction again.'
-          );
-        }
-        if (currentOrigin !== expectedOrigin) {
-          throw new Error(
-            'The saved page now shows a different site. Return to the original page and send the changed instruction again.'
-          );
-        }
-        const effectiveConfig = await resolveStoredRunConfig({
-          profileId: checkpoint.profileId,
-          pageActions: true,
-          pageActionsMultiTab: true,
-          sourceTabId: savedTabId,
-          // The origin checks above proved both values non-empty and equal.
-          sourceTabOrigin: currentOrigin,
-          tool_choice: 'auto',
-          webSearch: false,
-          userInstruction: instruction,
-          messages: [{ role: 'user', content: instruction }],
-          actCheckpoint: { ...checkpoint, planner: null },
-        });
-        const ownerToken = randomId();
-        const runId = await runOrchestrator.startRun(effectiveConfig, ownerToken);
-        if (effectiveConfig.provider === 'hermes') {
-          try {
-            await trackFeatureUsed('hermes');
-          } catch (_) {
-            // Capability telemetry is best-effort and cannot fail a corrected run.
-          }
-        }
-        // The successor record is already durable (startRun awaited it) and
-        // the orchestrator cleared the predecessor itself. A failed clear here
-        // can only leave a duplicate mission, so it must never turn a started
-        // run into a reported failure.
-        try {
-          await clearPageActionCheckpoint(checkpointRunId);
-        } catch (error) {
-          logger.warn?.(`[RunMessages] Could not clear corrected Act task: ${error.message}`);
-        }
-        return {
-          runId,
-          ownerToken,
-          sourceTabId: runOrchestrator.getRun(runId)?.sourceTabId ?? null,
-        };
-      })
-      .then((result) => sendResponse({ success: true, resumed: true, ...result }))
-      .catch((error) => sendResponse({ success: false, error: error.message }))
-      .finally(() => {
-        actResumeInFlight.delete(checkpointRunId);
-      });
+    if (!checkpointRunId) return replyFailure(send, 'A checkpoint run id is required.');
+    if (!instruction)
+      return replyFailure(send, 'Enter the changed instruction to continue the Act task.');
+    if (instruction.length > MAX_CORRECTION_CHARS)
+      return replyFailure(
+        send,
+        `The changed instruction must be ${MAX_CORRECTION_CHARS} characters or fewer.`
+      );
+    if (guardResume(send, checkpointRunId, 'Act task')) return true;
+    inFlight.add(checkpointRunId);
+    startResume(send, checkpointRunId, () =>
+      correctMission(d, request, checkpointRunId, instruction)
+    );
     return true;
-  }
-
-  if (request.action === 'executeRun') {
+  }, 'Act task correction must come from Prompt Paul.'),
+  executeRun(request, sender, d) {
+    const { isAuthorizedRunRequest, logger, runOrchestrator } = d;
+    const send = d.sendResponse;
     const { runId, requestConfig } = request;
-    if (!isAuthorizedRunRequest(request, sender)) {
-      return rejectUnauthorizedMessage(sendResponse, 'Run execution is not authorized.');
-    }
-    // A run can span many model turns, approvals, navigations, and tab
-    // recoveries. Do not hold the runtime message channel open for that whole
-    // lifetime: Chrome may close a long-lived channel when the side panel or
-    // service-worker event is recycled, even though the run is still active.
-    // Terminal state is delivered through orchestratorEvent and persisted in
-    // the run journal; this response only acknowledges that execution was
-    // accepted by the worker.
-    if (!runOrchestrator.getRun(runId)) {
-      sendResponse({ error: `Run ${runId} not found` });
-      return false;
-    }
-    if (!requestConfig || typeof requestConfig !== 'object') {
-      sendResponse({ error: 'A valid run configuration is required.' });
-      return false;
-    }
+    if (!isAuthorizedRunRequest(request, sender))
+      return reject(d, send, 'Run execution is not authorized.');
+    if (!runOrchestrator.getRun(runId))
+      return replyFalse(send, { error: `Run ${runId} not found` });
+    if (!requestConfig || typeof requestConfig !== 'object')
+      return replyFalse(send, { error: 'A valid run configuration is required.' });
     void runOrchestrator.execute(runId, requestConfig).catch((error) => {
-      logger.error('Background: Run execution failed after acknowledgement:', error);
+      (logger || console).error('Background: Run execution failed after acknowledgement:', error);
     });
-    sendResponse({ success: true, accepted: true });
-    return false;
-  }
-
-  if (request.action === 'executeTool') {
-    const { runId, toolCall } = request;
-    if (!isAuthorizedRunRequest(request, sender)) {
-      return rejectUnauthorizedMessage(sendResponse, 'Tool execution is not authorized.');
-    }
-    runOrchestrator
-      .executeTool(runId, toolCall)
-      .then((result) => {
-        sendResponse(result);
-      })
-      .catch((error) => {
-        sendResponse({ error: error.message, code: String(error.code || '').slice(0, 80) });
-      });
-    return true;
-  }
-
-  if (request.action === 'hermesApprovalDecision') {
-    if (!isAuthorizedRunRequest(request, sender)) {
-      sendResponse({ success: false, error: 'Hermes approval is not authorized.' });
-      return true;
-    }
+    return replyFalse(send, { success: true, accepted: true });
+  },
+  executeTool(request, sender, d) {
+    if (!d.isAuthorizedRunRequest(request, sender))
+      return reject(d, d.sendResponse, 'Tool execution is not authorized.');
+    return respondAsync(
+      d.sendResponse,
+      d.runOrchestrator.executeTool(request.runId, request.toolCall),
+      (result) => result,
+      (error) => ({ error: error.message, code: String(error.code || '').slice(0, 80) })
+    );
+  },
+  hermesApprovalDecision(request, sender, d) {
+    const { isAuthorizedRunRequest, runOrchestrator } = d;
+    const send = d.sendResponse;
+    if (!isAuthorizedRunRequest(request, sender))
+      return replyFailure(send, 'Hermes approval is not authorized.');
     const run = runOrchestrator.activeRuns.get(request.runId);
     if (
       !run ||
       run.config?.provider !== 'hermes' ||
       (run.sourceTabId != null && request.sourceTabId !== run.sourceTabId)
-    ) {
-      sendResponse({ success: false, error: 'Hermes run was not found.' });
-      return true;
-    }
-    runOrchestrator
-      .resolveHermesApproval(request.runId, request.approvalId, request.choice)
-      .then((success) => sendResponse({ success }))
-      .catch((error) => sendResponse({ success: false, error: error.message }));
-    return true;
-  }
-
-  if (request.action === 'getRunJournal') {
-    if (!extensionPageSender) {
-      sendResponse({
-        success: false,
-        error: 'Run journals are available only to Prompt Paul pages.',
-      });
-      return true;
-    }
+    )
+      return replyFailure(send, 'Hermes run was not found.');
+    return respondAsync(
+      send,
+      runOrchestrator.resolveHermesApproval(request.runId, request.approvalId, request.choice),
+      (success) => ({ success }),
+      (error) => ({ success: false, error: error.message })
+    );
+  },
+  getRunJournal(request, sender, d) {
+    const { chrome, extensionPageSender, getRunJournalStorageKey, runOrchestrator } = d;
+    const send = d.sendResponse;
+    if (!extensionPageSender)
+      return replyFailure(send, 'Run journals are available only to Prompt Paul pages.');
     const key = getRunJournalStorageKey();
     chrome.storage.session
       .get([key])
@@ -495,24 +374,133 @@ export function handleRunMessage(request, sender, dependencies) {
         const journals = result?.[key] || {};
         const requested = request.runId ? journals[request.runId] : null;
         const activeRun = request.runId ? runOrchestrator.getRun(request.runId) : null;
-        sendResponse({
+        send({
           success: true,
           journal: activeRun ? runOrchestrator.getRunJournal(request.runId) : requested || null,
           active: Boolean(activeRun),
           ...(activeRun?.ownerToken ? { ownerToken: activeRun.ownerToken } : {}),
         });
       })
-      .catch((error) => sendResponse({ success: false, error: error.message }));
+      .catch((error) => send({ success: false, error: error.message }));
     return true;
-  }
-
-  if (request.action === 'getTools') {
-    if (!extensionPageSender) {
-      return rejectUnauthorizedMessage(sendResponse);
+  },
+  getTools: extensionOnly((request, sender, d) =>
+    reply(d.sendResponse, { tools: d.runOrchestrator.getToolImplementations() })
+  ),
+};
+const actHandlers = {
+  getActModelSupport: extensionOnly(
+    (request, sender, d) =>
+      respondAsync(
+        d.sendResponse,
+        modelSupport(d),
+        (result) => result,
+        () => ({ success: false, error: 'Model support status is unavailable.' })
+      ),
+    'Model support status requires a Prompt Paul extension page.'
+  ),
+  setPageActionSitePolicy: extensionOnly(
+    (request, sender, d) =>
+      respondAsync(
+        d.sendResponse,
+        d.pageActionSitePolicyStore.update(request.origin, request.policy),
+        (policies) => ({ success: true, policies })
+      ),
+    'Site policy changes require a Prompt Paul extension page.'
+  ),
+  pageActionDecision(request, sender, d) {
+    const send = d.sendResponse;
+    const decisionRun = d.runOrchestrator.activeRuns.get(request.runId);
+    if (!d.extensionPageSender)
+      return replyFailure(send, 'Approval decisions must come from the Prompt Paul extension.');
+    if (!decisionRun)
+      return replyFailure(
+        send,
+        'This approval is no longer waiting (the run ended, timed out, or was stopped). Send a new message to continue.',
+        { expired: true }
+      );
+    if (!d.isAuthorizedRunRequest(request, sender))
+      return replyFailure(
+        send,
+        'This approval could not be verified for the current run. Reload Prompt Paul and try again.'
+      );
+    const senderTabId = request.sourceTabId ?? sender?.tab?.id;
+    if (decisionRun.sourceTabId == null || senderTabId !== decisionRun.sourceTabId)
+      return replyFailure(send, 'Approval decision does not match the run source tab.');
+    if (request.allowSite === true && request.approved === true) {
+      const pending = decisionRun.pageActions?.pendingConfirmation;
+      if (!pending || pending.id !== request.confirmationId || !pending.siteOrigin)
+        return replyFailure(send, 'The site approval is no longer waiting.', { expired: true });
+      void approveSite(d, request, decisionRun, pending).catch((error) =>
+        replyFailure(send, error)
+      );
+      return true;
     }
-    sendResponse({ tools: runOrchestrator.getToolImplementations() });
-    return true;
-  }
-
-  return null;
-}
+    const accepted = d.runOrchestrator.resolvePageActionDecision(
+      request.runId,
+      request.confirmationId,
+      request.approved === true,
+      request.approveAll === true
+    );
+    if (accepted) return reply(send, { success: true });
+    return replyFailure(
+      send,
+      'This approval is no longer waiting (it was already answered or timed out).',
+      { expired: true }
+    );
+  },
+  pageUserInputResponse(request, sender, d) {
+    return resolveWait(request, sender, d, {
+      ...{
+        expiredMessage: EXPIRED_INPUT,
+        unauthorizedMessage: 'User input response is not authorized.',
+      },
+      mismatchMessage: 'User input response does not match the run.',
+      resolve: (req) =>
+        d.runOrchestrator.resolvePageUserInput(req.runId, req.requestId, req.answer),
+    });
+  },
+  pageManualInterventionResume(request, sender, d) {
+    return resolveWait(request, sender, d, {
+      ...{ expiredMessage: 'This step is no longer waiting (it timed out or the run ended).' },
+      ...{ unauthorizedMessage: 'Manual-intervention response is not authorized.' },
+      mismatchMessage: 'Manual-intervention response does not match the run.',
+      resolve: (req) =>
+        d.runOrchestrator.resolvePageManualIntervention(
+          req.runId,
+          req.requestId,
+          req.resume === undefined ? true : req.resume === true
+        ),
+    });
+  },
+  abortRun(request, sender, d) {
+    const { isAuthorizedRunRequest, runOrchestrator } = d;
+    const send = d.sendResponse;
+    if (!isAuthorizedRunRequest(request, sender))
+      return reject(d, send, 'Run abort is not authorized.');
+    return respondAsync(
+      send,
+      runOrchestrator.abort(request.runId),
+      (success) => ({ success: success !== false }),
+      (error) => ({ success: false, error: error.message })
+    );
+  },
+  pauseActRunForChange: extensionOnly((request, sender, d) => {
+    const { isAuthorizedRunRequest, runOrchestrator } = d;
+    const send = d.sendResponse;
+    if (!runOrchestrator.activeRuns?.has(request.runId))
+      return replyFailure(send, 'This Act task is no longer running.', { expired: true });
+    if (!isAuthorizedRunRequest(request, sender))
+      return replyFailure(send, 'Act task change is not authorized.');
+    return respondAsync(
+      send,
+      runOrchestrator.pauseActRunForChange(request.runId),
+      (result) => result,
+      (error) => ({ success: false, error: error.message })
+    );
+  }, 'Act task changes must come from Prompt Paul.'),
+};
+export const runActionHandlers = runHandlers;
+export const pageActionActionHandlers = actHandlers;
+export const handleRunMessage = actionDispatcher(runHandlers);
+export const handlePageActionMessage = actionDispatcher(actHandlers);
