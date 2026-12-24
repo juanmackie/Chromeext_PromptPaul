@@ -1,343 +1,134 @@
-/* Unified Extension Theme System */
-/* This file contains all theme variables and should be imported first in all HTML files */
-
-/*
- * Brand source: the Prompt Paul website stylesheet
- * (Static-Sites/promptpaul.juanmackie.com/assets/css/site.css). The website
- * is read-only for this alignment: copy values from it, never edit it to
- * match the extension. Site values are used verbatim where an extension
- * token exists; extension-only derivations (hover bright, chart tints,
- * semantic success/warning hues) are noted at their declaration. See
- * docs/BRAND.md for the mapping and the rules for keeping it current.
- */
-
 @font-face {
   font-family: 'Plus Jakarta Sans';
   src: url('fonts/plus-jakarta-sans.woff2') format('woff2');
   font-weight: 200 800;
   font-display: swap;
 }
-
+@font-face {
+  font-family: 'Material Symbols Outlined';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('libs/material-symbols-outlined.woff2') format('woff2');
+}
+.material-symbols-outlined {
+  font-family: 'Material Symbols Outlined';
+  font-weight: normal;
+  font-style: normal;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  direction: ltr;
+  font-feature-settings: 'liga';
+  -webkit-font-smoothing: antialiased;
+}
 :root {
-  color-scheme: light;
-
-  /* Core Colors - Light Theme (website --background/--foreground/--card/--primary/--muted/--border) */
-  --ext-background: #fcfbf7;
-  --ext-foreground: #111933;
-  --ext-card: #ffffff;
-  --ext-card-foreground: #111933;
-  --ext-popover: #ffffff;
-  --ext-popover-foreground: #111933;
-  --ext-primary: #2249e9;
-  /* Website primary-button depth color (its hard underside shadow). */
-  --ext-primary-deep: #142d97;
-  /* Extension-only hover tint between website --primary and --edge;
-     keeps white text at 5.7:1. The website signals hover by lifting. */
-  --ext-primary-bright: #3555ee;
-  --ext-primary-foreground: #ffffff;
-  /* Website has no secondary fill; its ink --outline is the secondary
-     surface and its single blue --primary is the accent. */
-  --ext-secondary: #151f3c;
-  --ext-secondary-foreground: #ffffff;
-  --ext-muted: #edf1ff;
-  --ext-muted-foreground: #4f576e;
-  --ext-accent: #2249e9;
-  --ext-accent-foreground: #ffffff;
-  --ext-destructive: #dc2626;
-  --ext-destructive-foreground: #ffffff;
-  --ext-border: #dce0ec;
-  --ext-input: #edf1ff;
-  --ext-ring: #2249e9;
-  --ext-outline: #151f3c;
-  --ext-edge: #c3ceff;
+  color-scheme: light dark;
+  --ext-background: light-dark(#fcfbf7, #10152a);
+  --ext-foreground: light-dark(#111933, #f6f7ff);
+  --ext-card: light-dark(#ffffff, #191f36);
+  --ext-card-foreground: light-dark(#111933, #f6f7ff);
+  --ext-popover: light-dark(#ffffff, #191f36);
+  --ext-popover-foreground: light-dark(#111933, #f6f7ff);
+  --ext-primary: light-dark(#2249e9, #a4b8ff);
+  --ext-primary-deep: light-dark(#142d97, #97aafa);
+  --ext-primary-bright: light-dark(#3555ee, #c3ceff);
+  --ext-primary-foreground: light-dark(#ffffff, #10152a);
+  --ext-secondary: light-dark(#151f3c, #38498e);
+  --ext-muted: light-dark(#edf1ff, #252f52);
+  --ext-muted-foreground: light-dark(#4f576e, #c2cae0);
+  --ext-accent: var(--ext-primary);
+  --ext-destructive: light-dark(#dc2626, #f87171);
+  --ext-destructive-foreground: light-dark(#ffffff, #10152a);
+  --ext-border: light-dark(#dce0ec, #364160);
+  --ext-input: light-dark(#edf1ff, #252f52);
+  --ext-ring: var(--ext-primary);
+  --ext-outline: light-dark(#151f3c, #97aafa);
+  --ext-edge: light-dark(#c3ceff, #38498e);
   --ext-highlight: #ffe68c;
-  --ext-shadow-color: #c3ceff;
-
-  /* Chart Colors - tints between website --primary, --edge, and --muted */
-  --ext-chart-1: #2249e9;
-  --ext-chart-2: #3555ee;
-  --ext-chart-3: color-mix(in srgb, var(--ext-primary) 55%, var(--ext-card));
-  --ext-chart-4: #c3ceff;
-  --ext-chart-5: #edf1ff;
-
-  /* Feedback Colors - Semantic Run/Feedback States (extension-only hues;
-     the website defines none, so they keep their functional meanings) */
-  --ext-success: #16a34a;
-  --ext-success-deep: #15803d;
-  --ext-success-bright: #22c55e;
-  --ext-success-foreground: #ffffff;
-  --ext-success-muted: #dcfce7;
-  --ext-warning: #d97706;
-  --ext-warning-deep: #b45309;
-  --ext-warning-bright: #f59e0b;
-  --ext-warning-foreground: #111933;
-  --ext-warning-muted: #fef3c7;
-  /* Info follows the website primary instead of introducing a second blue. */
-  --ext-info: #2249e9;
-  --ext-info-deep: #142d97;
-  --ext-info-bright: #3555ee;
-  --ext-info-foreground: #ffffff;
-  --ext-info-muted: #edf1ff;
-  --ext-running: #2249e9;
-  --ext-running-muted: #edf1ff;
-
-  /* Sidebar Colors */
-  --ext-sidebar: #fcfbf7;
-  --ext-sidebar-foreground: #111933;
-  --ext-sidebar-primary: #2249e9;
-  --ext-sidebar-primary-foreground: #ffffff;
-  --ext-sidebar-accent: #2249e9;
-  --ext-sidebar-accent-foreground: #ffffff;
-  --ext-sidebar-border: #dce0ec;
-  --ext-sidebar-ring: #2249e9;
-
-  /* Legacy AI-energy token names, remapped to the website blues so existing
-     consumers stay on-brand without a rename. */
-  --ext-ai-cyan: var(--ext-primary-bright);
-  --ext-ai-violet: var(--ext-primary-deep);
-  --ext-ai-haze: color-mix(in srgb, var(--ext-primary) 7%, transparent);
+  --ext-chart-1: light-dark(#2249e9, #a4b8ff);
+  --ext-chart-2: light-dark(#3555ee, color-mix(in srgb, #a4b8ff 65%, #f6f7ff));
+  --ext-chart-3: light-dark(color-mix(in srgb, #2249e9 55%, #ffffff), #97aafa);
+  --ext-chart-4: var(--ext-edge);
+  --ext-chart-5: var(--ext-muted);
+  --ext-success: light-dark(#16a34a, #4ade80);
+  --ext-success-deep: light-dark(#15803d, #22c55e);
+  --ext-success-foreground: light-dark(#ffffff, #10152a);
+  --ext-success-muted: light-dark(#dcfce7, #14532d);
+  --ext-warning: light-dark(#d97706, #fbbf24);
+  --ext-warning-deep: light-dark(#b45309, #f59e0b);
+  --ext-warning-foreground: light-dark(#111933, #10152a);
+  --ext-warning-muted: light-dark(#fef3c7, #78350f);
+  --ext-info: var(--ext-primary);
+  --ext-info-deep: var(--ext-primary-deep);
+  --ext-info-foreground: var(--ext-primary-foreground);
+  --ext-info-muted: var(--ext-muted);
+  --ext-running: var(--ext-primary);
+  --ext-running-muted: var(--ext-muted);
+  --ext-sidebar: var(--ext-background);
+  --ext-sidebar-foreground: var(--ext-foreground);
+  --ext-sidebar-primary: var(--ext-primary);
+  --ext-sidebar-accent: var(--ext-primary);
+  --ext-sidebar-accent-foreground: var(--ext-primary-foreground);
+  --ext-sidebar-border: var(--ext-border);
   --ext-ai-shadow: color-mix(in srgb, var(--ext-primary) 16%, transparent);
-
-  /* The website uses no gradients; these legacy tokens are flat fills. */
   --ext-gradient-ai: var(--ext-primary);
   --ext-gradient-ai-soft: rgb(0 0 0 / 0);
   --ext-gradient-header: var(--ext-primary);
-  --ext-gradient-focus: var(--ext-primary);
   --ext-gradient-sharp: var(--ext-primary-deep);
-
-  /* Radius - website card radius 1.2rem, small marks 0.65rem, answer 1rem,
-     sheet 1.5rem, and pill buttons/chips. */
   --ext-radius: 1.2rem;
   --ext-radius-sm: 0.65rem;
   --ext-radius-md: 1rem;
   --ext-radius-lg: 1.2rem;
   --ext-radius-xl: 1.5rem;
   --ext-radius-interactive: 999px;
-
-  /* Shadows - website soft diffuse levels; hover/active reuse its
-     primary-button hard underside in --ext-edge. */
   --ext-shadow-sm: 0 3px 8px #23316206;
   --ext-shadow: 0 5px 18px #29386809;
   --ext-shadow-md: 0 5px 18px #29386809;
   --ext-shadow-lg: 0 10px 36px #29386812;
-  --ext-shadow-xl: 0 10px 36px #29386812;
   --ext-shadow-hover: 0 6px 0 var(--ext-edge);
   --ext-shadow-active: 0 2px 0 var(--ext-edge);
-
-  /* Typography - website: Plus Jakarta Sans for body and display alike,
-     450 body weight with tight heading tracking (set on elements). */
   --ext-font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --ext-font-display: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  /* Code text: one stack for macOS, Windows, and Linux instead of the
-     platform's bare `monospace` default (Menlo / Consolas / DejaVu). */
   --ext-font-mono:
     ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono',
     monospace;
   --ext-font-size-xs: 0.75rem;
   --ext-font-size-sm: 0.875rem;
-  --ext-font-size-base: 1rem;
-  --ext-font-size-lg: 1.125rem;
-  --ext-font-size-xl: 1.25rem;
-  --ext-font-size-2xl: 1.5rem;
-  /* Zero body tracking so narrow Plus Jakarta Sans glyphs stay readable on
-     every rasterizer; headings apply their own tight tracking. */
   --ext-letter-spacing: 0;
-  /* Widen Plus Jakarta Sans's narrow 0.17em space glyph across platforms. */
   --ext-word-spacing: 0.04em;
-  --ext-code-color: var(--ext-primary-deep);
+  --ext-code-color: light-dark(#142d97, #c3ceff);
   --ext-select-chevron: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%234f576e' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
-
-  /* Transitions - website button/card easing durations */
   --ext-transition: all 180ms ease;
   --ext-transition-fast: all 140ms ease;
-  --ext-transition-slow: all 300ms ease;
-
-  /* Z-Index Scale */
   --ext-z-dropdown: 1000;
-  --ext-z-overlay: 1040;
   --ext-z-modal: 1050;
   --ext-z-popover: 1060;
   --ext-z-tooltip: 1070;
   --ext-z-toast: 1080;
-
-  /* Focus Ring - website 3px primary ring, offset by the background gap */
   --ext-focus-ring: 0 0 0 2px var(--ext-background), 0 0 0 5px var(--ext-primary);
-
-  /* RGB triplets Bootstrap composes with alpha; cannot reference the hex
-     tokens above, so they are repeated per theme. */
   --bs-primary-rgb: 34, 73, 233;
   --bs-body-color-rgb: 17, 25, 51;
   --bs-secondary-rgb: 79, 87, 110;
 }
-
-/* Dark Theme (website [data-theme='dark'] values verbatim) */
-:root[data-theme='dark'],
-:root[data-bs-theme='dark'],
-body.dark-theme {
+:is(:root[data-theme='dark'], :root[data-bs-theme='dark'], body.dark-theme) {
   color-scheme: dark;
-
-  --ext-background: #10152a;
-  --ext-foreground: #f6f7ff;
-  --ext-card: #191f36;
-  --ext-card-foreground: #f6f7ff;
-  --ext-popover: #191f36;
-  --ext-popover-foreground: #f6f7ff;
-  --ext-primary: #a4b8ff;
-  --ext-primary-deep: #97aafa;
-  --ext-primary-bright: #c3ceff;
-  --ext-primary-foreground: #10152a;
-  --ext-secondary: #38498e;
-  --ext-secondary-foreground: #ffffff;
-  --ext-muted: #252f52;
-  --ext-muted-foreground: #c2cae0;
-  --ext-accent: #a4b8ff;
-  --ext-accent-foreground: #10152a;
-  --ext-destructive: #f87171;
-  --ext-destructive-foreground: #10152a;
-  --ext-border: #364160;
-  --ext-input: #252f52;
-  --ext-ring: #a4b8ff;
-  --ext-outline: #97aafa;
-  --ext-edge: #38498e;
-  --ext-highlight: #ffe68c;
-  --ext-shadow-color: #38498e;
-
-  --ext-chart-1: #a4b8ff;
-  --ext-chart-2: color-mix(in srgb, var(--ext-primary) 65%, var(--ext-foreground));
-  --ext-chart-3: #97aafa;
-  --ext-chart-4: #38498e;
-  --ext-chart-5: #252f52;
-
-  --ext-success: #4ade80;
-  --ext-success-deep: #22c55e;
-  --ext-success-bright: #86efac;
-  --ext-success-foreground: #10152a;
-  --ext-success-muted: #14532d;
-  --ext-warning: #fbbf24;
-  --ext-warning-deep: #f59e0b;
-  --ext-warning-bright: #fcd34d;
-  --ext-warning-foreground: #10152a;
-  --ext-warning-muted: #78350f;
-  --ext-info: #a4b8ff;
-  --ext-info-deep: #97aafa;
-  --ext-info-bright: #c3ceff;
-  --ext-info-foreground: #10152a;
-  --ext-info-muted: #252f52;
-  --ext-running: #a4b8ff;
-  --ext-running-muted: #252f52;
-
-  --ext-sidebar: #10152a;
-  --ext-sidebar-foreground: #f6f7ff;
-  --ext-sidebar-primary: #a4b8ff;
-  --ext-sidebar-primary-foreground: #10152a;
-  --ext-sidebar-accent: #a4b8ff;
-  --ext-sidebar-accent-foreground: #10152a;
-  --ext-sidebar-border: #364160;
-  --ext-sidebar-ring: #a4b8ff;
-
   --bs-primary-rgb: 164, 184, 255;
   --bs-body-color-rgb: 246, 247, 255;
   --bs-secondary-rgb: 194, 202, 224;
-  --ext-code-color: var(--ext-primary-bright);
-  --bs-body-color: var(--ext-foreground);
-  --bs-body-bg: var(--ext-background);
-  --bs-emphasis-color: var(--ext-foreground);
-  --bs-secondary-color: var(--ext-muted-foreground);
-  --bs-secondary-text-emphasis: var(--ext-muted-foreground);
-  --bs-tertiary-color: var(--ext-muted-foreground);
-  --bs-secondary-bg: var(--ext-muted);
-  --bs-tertiary-bg: var(--ext-card);
-  --bs-border-color: var(--ext-border);
   --bs-border-color-translucent: rgb(194 202 224 / 0.22);
   --ext-select-chevron: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23c2cae0' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
 }
-
-/* System Preference Detection (pre-JS fallback; keep in sync with the
-   dark block above - themeUtils sets data-theme once it runs) */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    color-scheme: dark;
-    --ext-background: #10152a;
-    --ext-foreground: #f6f7ff;
-    --ext-card: #191f36;
-    --ext-card-foreground: #f6f7ff;
-    --ext-popover: #191f36;
-    --ext-popover-foreground: #f6f7ff;
-    --ext-primary: #a4b8ff;
-    --ext-primary-deep: #97aafa;
-    --ext-primary-bright: #c3ceff;
-    --ext-primary-foreground: #10152a;
-    --ext-secondary: #38498e;
-    --ext-secondary-foreground: #ffffff;
-    --ext-muted: #252f52;
-    --ext-muted-foreground: #c2cae0;
-    --ext-accent: #a4b8ff;
-    --ext-accent-foreground: #10152a;
-    --ext-destructive: #f87171;
-    --ext-destructive-foreground: #10152a;
-    --ext-border: #364160;
-    --ext-input: #252f52;
-    --ext-ring: #a4b8ff;
-    --ext-outline: #97aafa;
-    --ext-edge: #38498e;
-    --ext-highlight: #ffe68c;
-    --ext-shadow-color: #38498e;
-    --ext-chart-1: #a4b8ff;
-    --ext-chart-2: color-mix(in srgb, var(--ext-primary) 65%, var(--ext-foreground));
-    --ext-chart-3: #97aafa;
-    --ext-chart-4: #38498e;
-    --ext-chart-5: #252f52;
-    --ext-success: #4ade80;
-    --ext-success-deep: #22c55e;
-    --ext-success-bright: #86efac;
-    --ext-success-foreground: #10152a;
-    --ext-success-muted: #14532d;
-    --ext-warning: #fbbf24;
-    --ext-warning-deep: #f59e0b;
-    --ext-warning-bright: #fcd34d;
-    --ext-warning-foreground: #10152a;
-    --ext-warning-muted: #78350f;
-    --ext-info: #a4b8ff;
-    --ext-info-deep: #97aafa;
-    --ext-info-bright: #c3ceff;
-    --ext-info-foreground: #10152a;
-    --ext-info-muted: #252f52;
-    --ext-running: #a4b8ff;
-    --ext-running-muted: #252f52;
-    --ext-sidebar: #10152a;
-    --ext-sidebar-foreground: #f6f7ff;
-    --ext-sidebar-primary: #a4b8ff;
-    --ext-sidebar-primary-foreground: #10152a;
-    --ext-sidebar-accent: #a4b8ff;
-    --ext-sidebar-accent-foreground: #10152a;
-    --ext-sidebar-border: #364160;
-    --ext-sidebar-ring: #a4b8ff;
-    --bs-primary-rgb: 164, 184, 255;
-    --bs-body-color-rgb: 246, 247, 255;
-    --bs-secondary-rgb: 194, 202, 224;
-    --ext-code-color: var(--ext-primary-bright);
-    --bs-body-color: var(--ext-foreground);
-    --bs-body-bg: var(--ext-background);
-    --bs-emphasis-color: var(--ext-foreground);
-    --bs-secondary-color: var(--ext-muted-foreground);
-    --bs-secondary-text-emphasis: var(--ext-muted-foreground);
-    --bs-tertiary-color: var(--ext-muted-foreground);
-    --bs-secondary-bg: var(--ext-muted);
-    --bs-tertiary-bg: var(--ext-card);
-    --bs-border-color: var(--ext-border);
-    --bs-border-color-translucent: rgb(194 202 224 / 0.22);
-    --ext-select-chevron: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23c2cae0' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
-  }
+:root[data-theme='light'] {
+  color-scheme: light;
 }
-
-/* ── Bootstrap 5.3 CSS Variable Overrides ── */
-/* Defined once against the --ext-* tokens so both themes follow the brand
-   values above; only the RGB triplets repeat per theme (see :root). */
-
+body.dark-theme ::selection {
+  background: var(--ext-primary);
+  color: var(--ext-primary-foreground);
+}
 :root {
   --bs-primary: var(--ext-primary);
-  --bs-primary-deep: var(--ext-primary-deep);
-  --bs-primary-bright: var(--ext-primary-bright);
   --bs-body-bg: var(--ext-background);
   --bs-body-color: var(--ext-foreground);
   --bs-body-font-family: var(--ext-font-family);
@@ -357,7 +148,6 @@ body.dark-theme {
   --bs-card-border-radius: var(--ext-radius-lg);
   --bs-link-color: var(--ext-primary);
   --bs-link-hover-color: var(--ext-primary-bright);
-  --bs-link-decoration: none;
   --bs-secondary-color: var(--ext-muted-foreground);
   --bs-secondary-text-emphasis: var(--ext-muted-foreground);
   --bs-tertiary-color: var(--ext-muted-foreground);
@@ -367,7 +157,6 @@ body.dark-theme {
   --bs-card-border-color: var(--ext-border);
   --bs-card-cap-bg: var(--ext-muted);
   --bs-card-cap-color: var(--ext-card-foreground);
-  --bs-card-box-shadow: var(--ext-shadow);
   --bs-dropdown-bg: var(--ext-popover);
   --bs-dropdown-color: var(--ext-popover-foreground);
   --bs-dropdown-border-color: var(--ext-border);
@@ -385,14 +174,6 @@ body.dark-theme {
   --bs-btn-active-border-color: var(--ext-primary-deep);
   --bs-btn-disabled-opacity: 0.45;
   --bs-btn-box-shadow: var(--ext-shadow-sm);
-  --bs-form-control-bg: var(--ext-input);
-  --bs-form-control-color: var(--ext-foreground);
-  --bs-form-control-border-color: var(--ext-border);
-  --bs-form-control-focus-border-color: var(--ext-primary);
-  --bs-form-control-focus-box-shadow: var(--ext-focus-ring);
-  --bs-form-check-input-border-color: var(--ext-border);
-  --bs-form-check-input-checked-bg: var(--ext-primary);
-  --bs-form-check-input-checked-border-color: var(--ext-primary);
   --bs-modal-bg: var(--ext-popover);
   --bs-modal-border-color: var(--ext-border);
   --bs-modal-color: var(--ext-popover-foreground);
@@ -413,20 +194,13 @@ body.dark-theme {
   --bs-progress-bg: var(--ext-muted);
   --bs-progress-bar-bg: var(--ext-primary);
   --bs-progress-border-radius: var(--ext-radius-interactive);
-  --bs-close-color: var(--ext-foreground);
   --bs-alert-bg: var(--ext-card);
   --bs-alert-color: var(--ext-foreground);
   --bs-alert-border-color: var(--ext-border);
   --bs-list-group-bg: var(--ext-card);
   --bs-list-group-color: var(--ext-foreground);
   --bs-list-group-border-color: var(--ext-border);
-  --bs-list-group-hover-bg: var(--ext-primary);
-  --bs-list-group-hover-color: var(--ext-primary-foreground);
 }
-
-/* Bootstrap variant classes set their own --bs-btn-* vars on the element,
-   so the :root mapping above does not reach them; pin the brand variants
-   and pill radius used by the extension pages to the same tokens. */
 .btn {
   --bs-btn-font-family: var(--ext-font-family);
   --bs-btn-font-size: var(--ext-font-size-sm);
@@ -441,7 +215,6 @@ body.dark-theme {
   line-height: 1.35;
   transition: var(--ext-transition-fast);
 }
-
 .btn-sm {
   --bs-btn-font-size: 0.8125rem;
   --bs-btn-padding-x: 0.75rem;
@@ -449,11 +222,9 @@ body.dark-theme {
   --bs-btn-border-radius: var(--ext-radius-interactive);
   gap: 0.3rem;
 }
-
 .btn .material-symbols-outlined {
   line-height: 1;
 }
-
 .btn-primary {
   --bs-btn-bg: var(--ext-primary);
   --bs-btn-border-color: var(--ext-primary-deep);
@@ -469,17 +240,14 @@ body.dark-theme {
   --bs-btn-disabled-color: var(--ext-primary-foreground);
   box-shadow: 0 3px 0 var(--ext-primary-deep);
 }
-
 .btn-primary:hover:not(:disabled) {
   transform: translateY(-2px);
   box-shadow: 0 5px 0 var(--ext-primary-deep);
 }
-
 .btn-primary:active:not(:disabled) {
   transform: translateY(1px);
   box-shadow: 0 1px 0 var(--ext-primary-deep);
 }
-
 .btn-outline-primary {
   --bs-btn-color: var(--ext-primary);
   --bs-btn-border-color: var(--ext-primary);
@@ -492,7 +260,6 @@ body.dark-theme {
   --bs-btn-disabled-color: var(--ext-primary);
   --bs-btn-disabled-border-color: var(--ext-primary);
 }
-
 .btn-outline-secondary {
   --bs-btn-color: var(--ext-foreground);
   --bs-btn-border-color: var(--ext-border);
@@ -503,7 +270,6 @@ body.dark-theme {
   --bs-btn-active-border-color: var(--ext-primary);
   --bs-btn-active-color: var(--ext-foreground);
 }
-
 .btn-outline-danger {
   --bs-btn-color: var(--ext-destructive);
   --bs-btn-border-color: var(--ext-destructive);
@@ -516,22 +282,16 @@ body.dark-theme {
   --bs-btn-disabled-color: var(--ext-destructive);
   --bs-btn-disabled-border-color: var(--ext-destructive);
 }
-
 .btn-link {
   text-decoration: none;
   box-shadow: none;
 }
-
 .btn-link:hover {
   text-decoration: underline;
   transform: none;
   box-shadow: none;
 }
-
-/* Bootstrap 5.3 ignores --bs-form-control-* variables; bind controls directly
-   to extension tokens so inputs and selects look identical across sections and themes. */
-.form-control,
-.form-select {
+:is(.form-control, .form-select) {
   font-family: var(--ext-font-family);
   font-size: var(--ext-font-size-sm);
   line-height: 1.5;
@@ -541,84 +301,61 @@ body.dark-theme {
   border-radius: var(--ext-radius-sm);
   transition: var(--ext-transition-fast);
 }
-
 .form-control::placeholder {
   color: var(--ext-muted-foreground);
   opacity: 0.78;
 }
-
-.form-control:hover:not(:disabled),
-.form-select:hover:not(:disabled) {
+:is(.form-control, .form-select):hover:not(:disabled) {
   border-color: var(--ext-primary-bright);
 }
-
-.form-control:focus,
-.form-select:focus {
+:is(.form-control, .form-select):focus {
   color: var(--ext-foreground);
   background-color: var(--ext-card);
   border-color: var(--ext-primary);
   box-shadow: var(--ext-focus-ring);
 }
-
-.form-control:disabled,
-.form-select:disabled {
+:is(.form-control, .form-select):disabled {
   background-color: var(--ext-muted);
   color: var(--ext-muted-foreground);
   opacity: 0.75;
 }
-
 .form-select {
   --bs-form-select-bg-img: var(--ext-select-chevron);
   background-image: var(--ext-select-chevron);
 }
-
 .form-check-input {
   background-color: var(--ext-card);
   border-color: var(--ext-border);
 }
-
 .form-check-input:checked {
   background-color: var(--ext-primary);
   border-color: var(--ext-primary);
 }
-
 .form-check-input:focus {
   border-color: var(--ext-primary);
   box-shadow: var(--ext-focus-ring);
 }
-
-.input-group > .form-control,
-.input-group > .form-select,
-.input-group > .btn {
+.input-group > :is(.form-control, .form-select, .btn) {
   border-radius: var(--ext-radius-sm);
 }
-
 .input-group > :not(:first-child) {
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
 }
-
 .input-group > :not(:last-child) {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
 }
-
-.input-group > .btn {
-  transform: none;
-  box-shadow: none;
-}
-
+.input-group > .btn,
 .input-group > .btn:hover:not(:disabled) {
   transform: none;
   box-shadow: none;
 }
-
 .alert-primary {
   --bs-alert-bg: var(--ext-muted);
   --bs-alert-color: var(--ext-foreground);
   --bs-alert-border-color: var(--ext-border);
 }
-
 code {
   font-family: var(--ext-font-mono);
   font-size: 0.85em;
@@ -627,26 +364,17 @@ code {
   padding: 0.08rem 0.3rem;
   border-radius: 0.35rem;
 }
-
 pre code {
   background-color: transparent;
   padding: 0;
   color: inherit;
 }
-
-/* Base Styles */
 * {
   box-sizing: border-box;
 }
-
-/* Pin the rem base. Bootstrap utilities and the type scale are rem-based,
-   while page widths are in px, so an unpinned root lets the browser's
-   default font size (per platform and user setting) compress the layout
-   without shrinking the column. Page zoom still scales everything. */
 html {
   font-size: 16px;
 }
-
 body {
   font-family: var(--ext-font-family);
   font-size: 14px;
@@ -654,9 +382,6 @@ body {
   font-variant-numeric: tabular-nums;
   letter-spacing: var(--ext-letter-spacing);
   word-spacing: var(--ext-word-spacing);
-  /* Keep glyph advances unrounded. FreeType on Linux hints and rounds them
-     while DirectWrite and CoreText do not, which collapses narrow spaces
-     (Plus Jakarta Sans's space is 0.17em) and merges words on Linux. */
   text-rendering: geometricPrecision;
   background-color: var(--ext-background);
   color: var(--ext-foreground);
@@ -664,114 +389,14 @@ body {
   padding: 0;
   transition: var(--ext-transition);
 }
-
-/* Global Focus Styles */
 :focus-visible {
   outline: none;
   box-shadow: var(--ext-focus-ring);
 }
-
 :focus:not(:focus-visible) {
   outline: none;
   box-shadow: none;
 }
-
-/* Utility Classes */
-.ext-bg-background {
-  background-color: var(--ext-background);
-}
-.ext-bg-card {
-  background-color: var(--ext-card);
-}
-.ext-bg-primary {
-  background-color: var(--ext-primary);
-}
-.ext-bg-secondary {
-  background-color: var(--ext-secondary);
-}
-.ext-bg-muted {
-  background-color: var(--ext-muted);
-}
-.ext-bg-accent {
-  background-color: var(--ext-accent);
-}
-.ext-bg-destructive {
-  background-color: var(--ext-destructive);
-}
-
-.ext-text-foreground {
-  color: var(--ext-foreground);
-}
 .ext-text-primary {
   color: var(--ext-primary);
-}
-.ext-text-secondary {
-  color: var(--ext-secondary);
-}
-.ext-text-muted {
-  color: var(--ext-muted-foreground);
-}
-.ext-text-accent {
-  color: var(--ext-accent);
-}
-.ext-text-destructive {
-  color: var(--ext-destructive);
-}
-
-.ext-border {
-  border: 1px solid var(--ext-border);
-}
-.ext-border-primary {
-  border: 1px solid var(--ext-primary);
-}
-.ext-border-secondary {
-  border: 1px solid var(--ext-secondary);
-}
-.ext-border-muted {
-  border: 1px solid var(--ext-muted);
-}
-.ext-border-destructive {
-  border: 1px solid var(--ext-destructive);
-}
-
-.ext-rounded {
-  border-radius: var(--ext-radius);
-}
-.ext-rounded-sm {
-  border-radius: var(--ext-radius-sm);
-}
-.ext-rounded-md {
-  border-radius: var(--ext-radius-md);
-}
-.ext-rounded-lg {
-  border-radius: var(--ext-radius-lg);
-}
-.ext-rounded-xl {
-  border-radius: var(--ext-radius-xl);
-}
-
-.ext-shadow-sm {
-  box-shadow: var(--ext-shadow-sm);
-}
-.ext-shadow {
-  box-shadow: var(--ext-shadow);
-}
-.ext-shadow-md {
-  box-shadow: var(--ext-shadow-md);
-}
-.ext-shadow-lg {
-  box-shadow: var(--ext-shadow-lg);
-}
-.ext-shadow-xl {
-  box-shadow: var(--ext-shadow-xl);
-}
-
-.ext-transition {
-  transition: var(--ext-transition);
-}
-.ext-transition-fast {
-  transition: var(--ext-transition-fast);
-}
-.ext-transition-slow {
-  transition: var(--ext-transition-slow);
 }

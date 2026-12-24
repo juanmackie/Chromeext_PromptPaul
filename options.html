@@ -13,7 +13,7 @@
   </head>
   <body>
     <a href="#llmEndpoint" class="visually-hidden-focusable">Skip to settings</a>
-    <div class="container py-4" style="max-width: 960px">
+    <div class="container py-4">
       <div class="text-center mb-4">
         <span class="material-symbols-outlined text-primary" style="font-size: 2.25rem"
           >auto_awesome</span
@@ -25,14 +25,10 @@
           Highlight text. Ask Paul — right in your current tab.
         </p>
       </div>
-
-      <!-- Unsaved-changes banner (visible only when the form is dirty) -->
       <div id="unsaved-banner" class="ext-run-banner mb-3" hidden role="status" aria-live="polite">
         <span class="ext-run-indicator" aria-hidden="true"></span>
         <span>You have unsaved changes. Save each section before leaving.</span>
       </div>
-
-      <!-- Settings tabs -->
       <div class="ext-tablist" role="tablist" aria-label="Settings sections">
         <button
           type="button"
@@ -83,14 +79,12 @@
           Data &amp; Privacy
         </button>
       </div>
-
       <div
         id="panel-connection"
         class="ext-tabpanel"
         role="tabpanel"
         aria-labelledby="tab-connection"
       >
-        <!-- Chat-led setup banner -->
         <section class="card mb-4 p-4 ext-section" data-section="setup">
           <div class="d-flex align-items-center gap-2 mb-3">
             <span class="material-symbols-outlined text-primary">rocket_launch</span>
@@ -139,33 +133,24 @@
             </button>
           </div>
         </section>
-
-        <!-- Connection Section -->
         <section class="card mb-4 p-4" id="connection">
           <div class="d-flex align-items-center gap-2 mb-0">
             <span class="material-symbols-outlined text-primary">link</span>
             <h2 class="fs-5 fw-semibold mb-0">Connection</h2>
           </div>
-          <hr
-            class="my-3"
-            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-          />
-
+          <hr class="my-3" />
           <p class="text-secondary-emphasis small">
             Choose a saved connection profile, then adjust only the settings needed by that
             provider. Credentials stay in Chrome storage and are sent only when you use the
             connection.
           </p>
-
           <form id="optionsForm">
             <div class="profile-selector-bar mb-3">
               <div class="d-flex align-items-start justify-content-between gap-3 flex-wrap">
                 <div class="flex-grow-1">
                   <label for="profileSelect" class="form-label mb-1">Connection profile</label>
                   <div class="d-flex align-items-center gap-2 flex-wrap">
-                    <select id="profileSelect" class="form-select profile-select">
-                      <!-- Options will be populated by JavaScript -->
-                    </select>
+                    <select id="profileSelect" class="form-select profile-select"></select>
                     <span id="profileProviderBadge" class="ext-badge ext-badge--info"
                       >API connection</span
                     >
@@ -194,7 +179,6 @@
                 </div>
               </div>
             </div>
-
             <div class="mb-3">
               <label for="providerSelect" class="form-label">Connection type</label>
               <select id="providerSelect" class="form-select">
@@ -207,7 +191,6 @@
                 another.
               </div>
             </div>
-
             <div
               id="codexConnectionPanel"
               class="alert alert-primary d-none"
@@ -234,7 +217,6 @@
               </div>
               <div id="codexDeviceCode" class="small mt-2 d-none"></div>
             </div>
-
             <div id="apiConnectionFields">
               <div class="mb-3">
                 <label for="llmEndpoint" class="form-label">
@@ -245,7 +227,7 @@
                     data-tooltip="The API endpoint URL for your language model service. Must be a valid HTTP(S) URL."
                     aria-label="Help"
                   >
-                    <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                    <span class="material-symbols-outlined">help</span>
                   </button>
                 </label>
                 <input
@@ -256,7 +238,6 @@
                 />
                 <div class="invalid-feedback" id="llmEndpointError"></div>
               </div>
-
               <div class="mb-3">
                 <label for="apiKey" class="form-label">
                   <span id="apiKeyLabelText">API Key</span>
@@ -266,20 +247,16 @@
                     data-tooltip="Your API key for authentication. Keep this secure and never share it publicly."
                     aria-label="Help"
                   >
-                    <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                    <span class="material-symbols-outlined">help</span>
                   </button>
                 </label>
                 <div class="input-group">
                   <input type="password" id="apiKey" class="form-control" placeholder="sk-..." />
                   <button type="button" class="btn btn-outline-secondary" id="apiKeyToggle">
-                    <span class="material-symbols-outlined" style="font-size: 1.25rem"
-                      >visibility</span
-                    >
+                    <span class="material-symbols-outlined">visibility</span>
                   </button>
                   <button type="button" class="btn btn-outline-secondary" id="apiKeyCopy">
-                    <span class="material-symbols-outlined" style="font-size: 1.25rem"
-                      >content_copy</span
-                    >
+                    <span class="material-symbols-outlined">content_copy</span>
                   </button>
                 </div>
                 <div class="invalid-feedback" id="apiKeyError"></div>
@@ -288,7 +265,6 @@
                 </div>
               </div>
             </div>
-
             <div id="hermesConnectionPanel" class="alert alert-warning d-none" role="region">
               <strong>Hermes Agent gateway</strong>
               <p class="small mb-2">
@@ -324,7 +300,6 @@
                 <code>run_client_tools</code> before Prompt Paul can act in Gmail or other pages.
               </div>
             </div>
-
             <div id="providerModelControls" class="row g-3">
               <div class="col-md-4">
                 <label for="modelName" class="form-label">
@@ -335,7 +310,7 @@
                     data-tooltip="Choose a model or enter a custom one. Different models have varying capabilities and context limits."
                     aria-label="Help"
                   >
-                    <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                    <span class="material-symbols-outlined">help</span>
                   </button>
                 </label>
                 <div class="input-group">
@@ -363,7 +338,7 @@
                     data-tooltip="Controls the reasoning effort used by the selected Codex model. Available levels depend on the model."
                     aria-label="Help"
                   >
-                    <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                    <span class="material-symbols-outlined">help</span>
                   </button>
                 </label>
                 <select id="reasoningLevel" class="form-select">
@@ -371,7 +346,6 @@
                 </select>
               </div>
             </div>
-
             <details class="options-disclosure mt-3">
               <summary>Response defaults</summary>
               <div class="row g-3 pt-3">
@@ -398,7 +372,7 @@
                       data-tooltip="Sets the AI's behavior and personality. This message is sent with every request to establish context."
                       aria-label="Help"
                     >
-                      <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                      <span class="material-symbols-outlined">help</span>
                     </button>
                   </label>
                   <select id="promptTemplate" class="form-select mb-2">
@@ -420,7 +394,6 @@
                 </div>
               </div>
             </details>
-
             <details class="options-disclosure mt-2">
               <summary>Appearance</summary>
               <div class="pt-3">
@@ -435,27 +408,21 @@
                 </div>
               </div>
             </details>
-
             <div class="mt-3">
               <button type="submit" id="save" class="btn btn-primary">
-                <span class="material-symbols-outlined me-1" style="font-size: 1.25rem">save</span>
+                <span class="material-symbols-outlined me-1">save</span>
                 Save Settings
               </button>
             </div>
           </form>
         </section>
-
-        <!-- Web Search Grounding Section -->
         <section class="card mb-4 p-4">
           <div class="d-flex align-items-center gap-2 mb-0">
             <span class="material-symbols-outlined text-primary">travel_explore</span>
             <h2 class="fs-5 fw-semibold mb-0">Web Search Grounding</h2>
             <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
           </div>
-          <hr
-            class="my-3"
-            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-          />
+          <hr class="my-3" />
           <p class="text-secondary-emphasis small">
             Enable the sidebar <strong>Web</strong> toggle to let the LLM search the web before
             answering. Grounding results are returned as source-cited reference material. Choose a
@@ -477,7 +444,6 @@
             is stored in Chrome storage and never included in LLM request payloads, logs, or
             analytics.
           </p>
-
           <div class="mb-3" id="searchProviderGroup">
             <label class="form-label">Search provider</label>
             <div class="d-flex gap-4 flex-wrap">
@@ -508,7 +474,6 @@
               Exa is keyless and free; when it returns nothing, the query falls back to Parallel.
             </div>
           </div>
-
           <div class="mb-3" id="exaKeyGroup">
             <label for="exaSearchApiKey" class="form-label">
               Exa API Key (optional)
@@ -518,7 +483,7 @@
                 data-tooltip="Optional. The keyless Exa free tier works without a key; a key lifts its rate limits. Get one at dashboard.exa.ai/api-keys"
                 aria-label="Help"
               >
-                <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                <span class="material-symbols-outlined">help</span>
               </button>
             </label>
             <div class="input-group">
@@ -530,10 +495,10 @@
                 autocomplete="off"
               />
               <button type="button" class="btn btn-outline-secondary" id="exaSearchKeyToggle">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">visibility</span>
+                <span class="material-symbols-outlined">visibility</span>
               </button>
               <button type="button" class="btn btn-outline-danger" id="exaSearchKeyRemove">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">delete</span>
+                <span class="material-symbols-outlined">delete</span>
               </button>
             </div>
             <div class="invalid-feedback" id="exaSearchApiKeyError"></div>
@@ -552,7 +517,7 @@
                 data-tooltip="Paste your Brave Search API key. Get one at api-dashboard.search.brave.com/app/keys"
                 aria-label="Help"
               >
-                <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                <span class="material-symbols-outlined">help</span>
               </button>
             </label>
             <div class="input-group">
@@ -564,10 +529,10 @@
                 autocomplete="off"
               />
               <button type="button" class="btn btn-outline-secondary" id="braveSearchKeyToggle">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">visibility</span>
+                <span class="material-symbols-outlined">visibility</span>
               </button>
               <button type="button" class="btn btn-outline-danger" id="braveSearchKeyRemove">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem">delete</span>
+                <span class="material-symbols-outlined">delete</span>
               </button>
             </div>
             <div class="invalid-feedback" id="braveSearchApiKeyError"></div>
@@ -616,7 +581,6 @@
         </section>
       </div>
       <div id="panel-act" class="ext-tabpanel" role="tabpanel" aria-labelledby="tab-act" hidden>
-        <!-- Current-page actions Section -->
         <section class="card mb-4 p-4">
           <div class="d-flex align-items-center gap-2 mb-0">
             <span class="material-symbols-outlined text-primary">touch_app</span>
@@ -625,10 +589,7 @@
             </h2>
             <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
           </div>
-          <hr
-            class="my-3"
-            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-          />
+          <hr class="my-3" />
           <p class="text-secondary-emphasis small">
             Turn on <strong>Act</strong> in the side panel to let Prompt Paul inspect and operate
             semantic controls on the current tab. Page text is treated as untrusted data. Act does
@@ -653,7 +614,7 @@
           </div>
           <div class="d-flex gap-2 flex-wrap align-items-center">
             <button type="button" id="savePageActions" class="btn btn-primary">
-              <span class="material-symbols-outlined me-1" style="font-size: 1.25rem">save</span>
+              <span class="material-symbols-outlined me-1">save</span>
               Save Page Action Settings
             </button>
             <span id="pageActionsSaveStatus" class="small text-secondary-emphasis"></span>
@@ -687,18 +648,13 @@
             <button type="submit" class="btn btn-outline-primary">Save site policy</button>
           </form>
         </section>
-
-        <!-- Top Notch Section -->
         <section class="card mb-4 p-4">
           <div class="d-flex align-items-center gap-2 mb-0">
             <span class="material-symbols-outlined text-primary">dock_to_left</span>
             <h2 class="fs-5 fw-semibold mb-0">Top Notch</h2>
             <span class="ext-badge section-capability-badge">Optional</span>
           </div>
-          <hr
-            class="my-3"
-            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-          />
+          <hr class="my-3" />
           <p class="text-secondary-emphasis small">
             Show a compact Prompt Paul notch at the top of supported web pages. It stays out of the
             page layout and provides quick access to chat, page summaries, selected-text actions,
@@ -727,7 +683,7 @@
           </div>
           <div class="d-flex gap-2 flex-wrap align-items-center">
             <button type="button" id="saveNotch" class="btn btn-primary">
-              <span class="material-symbols-outlined me-1" style="font-size: 1.25rem">save</span>
+              <span class="material-symbols-outlined me-1">save</span>
               Save Notch Settings
             </button>
             <span
@@ -745,7 +701,6 @@
         aria-labelledby="tab-prompts"
         hidden
       >
-        <!-- Instructions Section -->
         <section class="card mb-4 p-4">
           <div
             class="d-flex align-items-center gap-2 mb-0"
@@ -759,10 +714,7 @@
             <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
             <span class="material-symbols-outlined collapsible-icon">expand_less</span>
           </div>
-          <hr
-            class="my-3"
-            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-          />
+          <hr class="my-3" />
           <div class="collapse show" id="instructionsCollapse">
             <div id="instructions-list">
               <div class="d-flex justify-content-between align-items-end gap-3 mb-2 flex-wrap">
@@ -796,16 +748,11 @@
                       <th style="width: 28%" class="text-end">Actions</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    <!-- Instructions will be populated here by options.js -->
-                  </tbody>
+                  <tbody></tbody>
                 </table>
               </div>
-              <div id="instructions-cards" class="d-block d-md-none">
-                <!-- Cards will be populated by JavaScript on mobile -->
-              </div>
+              <div id="instructions-cards" class="d-block d-md-none"></div>
             </div>
-
             <div class="mt-3 pt-3 border-top">
               <h3 class="fs-6 fw-semibold">Add/Edit Instruction</h3>
               <div class="mb-3">
@@ -841,14 +788,12 @@
                 <select id="instructionToolChoice" class="form-select">
                   <option value="none">None</option>
                   <option value="auto">Auto</option>
-                  <!-- Tools will be populated here by options.js -->
                 </select>
                 <div class="form-text">
                   Select a tool choice for the instruction. "None" prevents tool use, "Auto" allows
                   any available tool.
                 </div>
               </div>
-
               <div class="mb-3">
                 <label class="form-label">Available Modalities</label>
                 <div class="modality-checkboxes">
@@ -892,36 +837,31 @@
               <input type="hidden" id="instructionId" />
               <div class="d-flex gap-2">
                 <button type="button" id="saveInstruction" class="btn btn-primary">
-                  <span class="material-symbols-outlined" style="font-size: 1.25rem">save</span>
+                  <span class="material-symbols-outlined">save</span>
                   Save Instruction
                 </button>
                 <button type="button" id="clearForm" class="btn btn-outline-secondary">
-                  <span class="material-symbols-outlined" style="font-size: 1.25rem"
-                    >clear_all</span
-                  >
+                  <span class="material-symbols-outlined">clear_all</span>
                   Clear Form
                 </button>
               </div>
             </div>
-
             <div class="mt-3 pt-3 border-top">
               <h3 class="fs-6 fw-semibold">Import/Export Instructions</h3>
               <div class="d-flex gap-2">
                 <button type="button" id="exportInstructions" class="btn btn-outline-primary">
-                  <span class="material-symbols-outlined" style="font-size: 1.25rem">upload</span>
+                  <span class="material-symbols-outlined">upload</span>
                   Export Instructions
                 </button>
                 <input type="file" id="importFile" accept=".json" class="d-none" />
                 <button type="button" id="importInstructions" class="btn btn-outline-primary">
-                  <span class="material-symbols-outlined" style="font-size: 1.25rem">download</span>
+                  <span class="material-symbols-outlined">download</span>
                   Import Instructions
                 </button>
               </div>
             </div>
           </div>
         </section>
-
-        <!-- Skills Section -->
         <section class="card mb-4 p-4">
           <div
             class="d-flex align-items-center gap-2 mb-0"
@@ -935,21 +875,15 @@
             <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
             <span class="material-symbols-outlined collapsible-icon">expand_more</span>
           </div>
-          <hr
-            class="my-3"
-            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-          />
+          <hr class="my-3" />
           <div class="collapse" id="skillsCollapse">
             <p class="text-secondary-emphasis small">
               Manage skills that provide specialized AI capabilities. Skills are loaded on demand
               and can be invoked via slash commands.
             </p>
-
             <div class="skill-help-box border p-3 mb-3">
               <h3 class="fs-6 fw-semibold">
-                <span class="material-symbols-outlined align-middle" style="font-size: 1.25rem"
-                  >help_outline</span
-                >
+                <span class="material-symbols-outlined align-middle">help_outline</span>
                 How to Use Skills
               </h3>
               <div class="mb-3">
@@ -1021,7 +955,6 @@
                 are compatible with OpenClaw-style metadata.
               </p>
             </div>
-
             <div id="skills-list" class="mb-3">
               <div class="table-responsive">
                 <table id="skillsTable" class="table table-hover align-middle">
@@ -1033,21 +966,14 @@
                       <th>Actions</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    <!-- Skills will be populated here by options.js -->
-                  </tbody>
+                  <tbody></tbody>
                 </table>
               </div>
-              <div id="skills-cards" class="d-block d-md-none">
-                <!-- Cards will be populated by JavaScript on mobile -->
-              </div>
+              <div id="skills-cards" class="d-block d-md-none"></div>
             </div>
-
             <div class="mb-3">
               <h3 class="fs-6 fw-semibold">
-                <span class="material-symbols-outlined align-middle" style="font-size: 1.25rem"
-                  >cloud_download</span
-                >
+                <span class="material-symbols-outlined align-middle">cloud_download</span>
                 Import from skills.sh
               </h3>
               <p class="small">
@@ -1062,19 +988,16 @@
                   placeholder="https://skills.sh/owner/repo/skill-name"
                 />
                 <button type="button" id="importSkillsShBtn" class="btn btn-primary">
-                  <span class="material-symbols-outlined" style="font-size: 1.25rem">add</span>
+                  <span class="material-symbols-outlined">add</span>
                   Import
                 </button>
               </div>
               <div id="skillsShStatus" class="form-text"></div>
               <button type="button" id="findSkillsShBtn" class="btn btn-outline-primary w-100 mt-2">
-                <span class="material-symbols-outlined" style="font-size: 1.25rem"
-                  >travel_explore</span
-                >
+                <span class="material-symbols-outlined">travel_explore</span>
                 Find Skills on skills.sh
               </button>
             </div>
-
             <div class="mt-3 pt-3 border-top">
               <h3 class="fs-6 fw-semibold">Add/Edit Skill</h3>
               <div class="mb-3">
@@ -1086,7 +1009,7 @@
                     data-tooltip="Unique identifier for the skill. Lowercase letters, numbers, and hyphens only. No spaces. This becomes the /command-name in chat."
                     aria-label="Help"
                   >
-                    <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                    <span class="material-symbols-outlined">help</span>
                   </button>
                 </label>
                 <input
@@ -1108,7 +1031,7 @@
                     data-tooltip="Brief description of what the skill does. This is shown to users in /skills list and helps the AI understand when to use this skill."
                     aria-label="Help"
                   >
-                    <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                    <span class="material-symbols-outlined">help</span>
                   </button>
                 </label>
                 <textarea
@@ -1128,7 +1051,7 @@
                     data-tooltip="Detailed instructions for the AI on how to use this skill. Write in Markdown format."
                     aria-label="Help"
                   >
-                    <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                    <span class="material-symbols-outlined">help</span>
                   </button>
                 </label>
                 <textarea
@@ -1136,15 +1059,12 @@
                   class="form-control"
                   rows="10"
                   placeholder="# Your Skill Name
-
 ## Purpose
 What this skill does and when to use it.
-
 ## Guidelines
 1. Step-by-step instructions
 2. Best practices
 3. Output format requirements
-
 ## Examples
 **Input:** Example input here
 **Output:** Expected output here"
@@ -1160,7 +1080,7 @@ What this skill does and when to use it.
                     data-tooltip='OpenClaw-compatible metadata as JSON object. Example: {"prompt-paul-tags": "coding, python", "openclaw": {"requires": {"bins": ["python"]}}}.'
                     aria-label="Help"
                   >
-                    <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                    <span class="material-symbols-outlined">help</span>
                   </button>
                 </label>
                 <textarea
@@ -1188,7 +1108,7 @@ What this skill does and when to use it.
                         data-tooltip="When checked, creates a shortcut command /skillname for quick access."
                         aria-label="Help"
                       >
-                        <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                        <span class="material-symbols-outlined">help</span>
                       </button>
                     </label>
                   </div>
@@ -1209,7 +1129,7 @@ What this skill does and when to use it.
                         data-tooltip="When checked, the skill won't be suggested to the AI automatically."
                         aria-label="Help"
                       >
-                        <span class="material-symbols-outlined" style="font-size: 1rem">help</span>
+                        <span class="material-symbols-outlined">help</span>
                       </button>
                     </label>
                   </div>
@@ -1236,36 +1156,31 @@ What this skill does and when to use it.
               <input type="hidden" id="skillId" />
               <div class="d-flex gap-2">
                 <button type="button" id="saveSkill" class="btn btn-primary">
-                  <span class="material-symbols-outlined" style="font-size: 1.25rem">save</span>
+                  <span class="material-symbols-outlined">save</span>
                   Save Skill
                 </button>
                 <button type="button" id="clearSkillForm" class="btn btn-outline-secondary">
-                  <span class="material-symbols-outlined" style="font-size: 1.25rem"
-                    >clear_all</span
-                  >
+                  <span class="material-symbols-outlined">clear_all</span>
                   Clear Form
                 </button>
               </div>
             </div>
-
             <div class="mt-3 pt-3 border-top">
               <h3 class="fs-6 fw-semibold">Import/Export Skills</h3>
               <div class="d-flex gap-2">
                 <button type="button" id="exportSkills" class="btn btn-outline-primary">
-                  <span class="material-symbols-outlined" style="font-size: 1.25rem">upload</span>
+                  <span class="material-symbols-outlined">upload</span>
                   Export Skills
                 </button>
                 <input type="file" id="importSkillsFile" accept=".json" class="d-none" />
                 <button type="button" id="importSkills" class="btn btn-outline-primary">
-                  <span class="material-symbols-outlined" style="font-size: 1.25rem">download</span>
+                  <span class="material-symbols-outlined">download</span>
                   Import Skills
                 </button>
               </div>
             </div>
           </div>
         </section>
-
-        <!-- Tools Section -->
         <section class="card mb-4 p-4">
           <div
             class="d-flex align-items-center gap-2 mb-0"
@@ -1279,16 +1194,12 @@ What this skill does and when to use it.
             <span class="ext-badge section-capability-badge" data-capability-badge>Capability</span>
             <span class="material-symbols-outlined collapsible-icon">expand_more</span>
           </div>
-          <hr
-            class="my-3"
-            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-          />
+          <hr class="my-3" />
           <div class="collapse" id="toolsCollapse">
             <p class="text-secondary-emphasis small">
               Define tools (functions) that the AI can call. Parameters should be defined using JSON
               Schema.
             </p>
-
             <div id="tools-list" class="mb-3">
               <div class="table-responsive">
                 <table id="toolsTable" class="table table-hover align-middle">
@@ -1300,16 +1211,11 @@ What this skill does and when to use it.
                       <th style="width: 25%" class="text-center">Actions</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    <!-- Tools will be populated here -->
-                  </tbody>
+                  <tbody></tbody>
                 </table>
               </div>
-              <div id="tools-cards" class="d-block d-md-none">
-                <!-- Cards will be populated by JavaScript on mobile -->
-              </div>
+              <div id="tools-cards" class="d-block d-md-none"></div>
             </div>
-
             <div class="mt-3 pt-3 border-top">
               <h3 class="fs-6 fw-semibold">Add/Edit Tool</h3>
               <div class="mb-3">
@@ -1378,28 +1284,25 @@ What this skill does and when to use it.
               <input type="hidden" id="toolId" />
               <div class="d-flex gap-2">
                 <button type="button" id="saveTool" class="btn btn-primary">
-                  <span class="material-symbols-outlined" style="font-size: 1.25rem">save</span>
+                  <span class="material-symbols-outlined">save</span>
                   Save Tool
                 </button>
                 <button type="button" id="clearToolForm" class="btn btn-outline-secondary">
-                  <span class="material-symbols-outlined" style="font-size: 1.25rem"
-                    >clear_all</span
-                  >
+                  <span class="material-symbols-outlined">clear_all</span>
                   Clear Form
                 </button>
               </div>
             </div>
-
             <div class="mt-3 pt-3 border-top">
               <h3 class="fs-6 fw-semibold">Import/Export Tools</h3>
               <div class="d-flex gap-2">
                 <button type="button" id="exportTools" class="btn btn-outline-primary">
-                  <span class="material-symbols-outlined" style="font-size: 1.25rem">upload</span>
+                  <span class="material-symbols-outlined">upload</span>
                   Export Tools
                 </button>
                 <input type="file" id="importToolsFile" accept=".json" class="d-none" />
                 <button type="button" id="importTools" class="btn btn-outline-primary">
-                  <span class="material-symbols-outlined" style="font-size: 1.25rem">download</span>
+                  <span class="material-symbols-outlined">download</span>
                   Import Tools
                 </button>
               </div>
@@ -1408,17 +1311,12 @@ What this skill does and when to use it.
         </section>
       </div>
       <div id="panel-data" class="ext-tabpanel" role="tabpanel" aria-labelledby="tab-data" hidden>
-        <!-- Privacy Section -->
         <section class="card mb-4 p-4">
           <div class="d-flex align-items-center gap-2 mb-0">
             <span class="material-symbols-outlined text-primary">shield_person</span>
             <h2 class="fs-5 fw-semibold mb-0">Privacy</h2>
           </div>
-          <hr
-            class="my-3"
-            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-          />
-
+          <hr class="my-3" />
           <div class="form-check form-switch mb-3">
             <input class="form-check-input" type="checkbox" id="analyticsConsentToggle" />
             <label class="form-check-label" for="analyticsConsentToggle">
@@ -1430,7 +1328,6 @@ What this skill does and when to use it.
             used, plus a rotating pseudonymous instance ID. No page URLs, titles, content, prompts,
             keys, or credentials are sent. You can disable analytics anytime.
           </div>
-
           <div class="form-check form-switch mb-3">
             <input class="form-check-input" type="checkbox" id="actAnalyticsConsentToggle" />
             <label class="form-check-label" for="actAnalyticsConsentToggle">
@@ -1454,10 +1351,9 @@ What this skill does and when to use it.
             Keeps the mic button visible in chat. Turning this off prevents new microphone requests
             until you enable it again.
           </div>
-
           <div class="d-flex align-items-center gap-2">
             <button type="button" id="testMicPermissionBtn" class="btn btn-outline-primary">
-              <span class="material-symbols-outlined" style="font-size: 1.25rem">mic</span>
+              <span class="material-symbols-outlined">mic</span>
               Test Microphone Access
             </button>
             <span id="micPermissionStatus" class="text-secondary small">Not tested</span>
@@ -1468,49 +1364,34 @@ What this skill does and when to use it.
           </div>
           <div class="d-flex align-items-center gap-2 mt-3">
             <button type="button" id="savePrivacy" class="btn btn-primary">
-              <span class="material-symbols-outlined me-1" style="font-size: 1.25rem">save</span>
+              <span class="material-symbols-outlined me-1">save</span>
               Save Privacy Settings
             </button>
             <span id="privacySaveStatus" class="text-secondary small" aria-live="polite"></span>
           </div>
         </section>
-
-        <!-- Saved Memory Section -->
         <section class="card mb-4 p-4">
           <div class="d-flex align-items-center gap-2 mb-0">
             <span class="material-symbols-outlined text-primary">psychology</span>
             <h2 class="fs-5 fw-semibold mb-0">Saved Memory</h2>
           </div>
-          <hr
-            class="my-3"
-            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-          />
+          <hr class="my-3" />
           <div id="memoryManager"></div>
         </section>
-
-        <!-- Recent Work Context Section -->
         <section class="card mb-4 p-4">
           <div class="d-flex align-items-center gap-2 mb-0">
             <span class="material-symbols-outlined text-primary">history</span>
             <h2 class="fs-5 fw-semibold mb-0">Recent Work Context</h2>
           </div>
-          <hr
-            class="my-3"
-            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-          />
+          <hr class="my-3" />
           <div id="recentWorkManager"></div>
         </section>
-
-        <!-- Full Backup & Restore Section -->
         <section class="card mb-4 p-4">
           <div class="d-flex align-items-center gap-2 mb-0">
             <span class="material-symbols-outlined text-primary">settings_backup_restore</span>
             <h2 class="fs-5 fw-semibold mb-0">Full Backup &amp; Restore</h2>
           </div>
-          <hr
-            class="my-3"
-            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-          />
+          <hr class="my-3" />
           <p class="text-secondary-emphasis small">
             Export or import supported extension data (profiles, skills, tools, instructions, and
             settings) in a single file.
@@ -1519,26 +1400,22 @@ What this skill does and when to use it.
           </p>
           <div class="d-flex gap-2">
             <button type="button" id="exportAllData" class="btn btn-primary">
-              <span class="material-symbols-outlined" style="font-size: 1.25rem">backup</span>
+              <span class="material-symbols-outlined">backup</span>
               Export All Data
             </button>
             <button type="button" id="importAllDataBtn" class="btn btn-outline-primary">
-              <span class="material-symbols-outlined" style="font-size: 1.25rem">restore</span>
+              <span class="material-symbols-outlined">restore</span>
               Import All Data
             </button>
             <input type="file" id="importAllFile" accept=".json" class="d-none" />
           </div>
         </section>
-        <!-- About Section -->
         <section class="card mb-4 p-4">
           <div class="d-flex align-items-center gap-2 mb-0">
             <span class="material-symbols-outlined text-primary">info</span>
             <h2 class="fs-5 fw-semibold mb-0">About</h2>
           </div>
-          <hr
-            class="my-3"
-            style="height: 2px; background: var(--ext-primary); border: none; opacity: 1"
-          />
+          <hr class="my-3" />
           <div class="mb-2">
             <strong>API Endpoint:</strong>
             <span id="currentEndpoint" class="text-secondary">Not set</span>
@@ -1566,7 +1443,6 @@ What this skill does and when to use it.
         </section>
       </div>
     </div>
-
     <div class="options-utility-links text-center small mb-2">
       <button type="button" id="revertDefaultsButton" class="btn btn-link btn-sm text-danger">
         Reset API defaults
@@ -1576,7 +1452,6 @@ What this skill does and when to use it.
       <span aria-hidden="true">·</span>
       <a href="https://ko-fi.com/N4N3184MUV" target="_blank">Buy me a coffee</a>
     </div>
-
     <footer class="text-center text-secondary small py-3">
       Made with &#10084; by
       <a
@@ -1586,15 +1461,11 @@ What this skill does and when to use it.
         >Juan</a
       >
     </footer>
-
-    <!-- Bootstrap Toast (replaces custom .status) -->
     <div class="toast-container position-fixed bottom-0 end-0 p-3">
       <div id="statusToast" class="toast" role="alert" aria-live="assertive" aria-atomic="true">
         <div class="toast-body" id="statusToastMessage"></div>
       </div>
     </div>
-
-    <!-- Confirmation Modal (replaces custom .profile-name-dialog) -->
     <div class="modal fade" id="confirmModal" tabindex="-1" aria-hidden="true">
       <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
@@ -1622,7 +1493,6 @@ What this skill does and when to use it.
         </div>
       </div>
     </div>
-
     <script src="libs/bootstrap.bundle.min.js"></script>
     <script type="module" src="input-controls.js"></script>
     <script type="module" src="options.js"></script>
