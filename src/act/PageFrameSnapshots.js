@@ -2,16 +2,10 @@
  * @fileoverview Merges bounded frame snapshots and routes merged indices back to their source frame.
  * @module PageFrameSnapshots
  */
-
 import { ACT_PAGE_DOM_CAPS } from './ActLimits.js';
-
-/**
- * Create run-scoped storage for merged frame snapshots and their local routes.
- * @returns {{ merge: Function, resolveRoute: Function, mapFindTextIndices: Function, deleteRun: Function }}
- */
+// prettier-ignore
 export const createPageFrameSnapshots = () => {
   const snapshotsByRun = new Map();
-
   const merge = (runId, frameSnapshots, omittedFrameCount = 0) => {
     const topFrame = frameSnapshots.find((frame) => frame.isTop) || frameSnapshots[0];
     if (!topFrame?.snapshot) return null;
@@ -29,8 +23,6 @@ export const createPageFrameSnapshots = () => {
     for (const [frameIndex, frame] of frameSnapshots.entries()) {
       const local = frame.snapshot;
       if (!local) continue;
-      // Frame-local IDs can differ from the merged positional indices, so
-      // remap both rendered markers and action routes from the same source.
       const markerRemap = new Map();
       for (const element of Array.isArray(local.elements) ? local.elements : []) {
         if (elements.length >= ACT_PAGE_DOM_CAPS.maxElements) break;
@@ -57,7 +49,6 @@ export const createPageFrameSnapshots = () => {
         };
       }
       if (frame.isTop) topFrameRemap = markerRemap;
-      // Rewrite only record markers; bracketed prose and control text stay intact.
       const frameContent = String(local.content || '')
         .split('\n')
         .map((line) =>
@@ -67,22 +58,15 @@ export const createPageFrameSnapshots = () => {
           })
         )
         .join('\n');
-      addContentPart(
-        `Frame ${frameIndex + 1} — ${frame.isTop ? 'main page' : frame.origin}\n${frameContent}`
-      );
+      addContentPart(`Frame ${frameIndex + 1} — ${frame.isTop ? 'main page' : frame.origin}\n${frameContent}`);
     }
     if (omittedFrameCount > 0) {
-      addContentPart(
-        `${omittedFrameCount} embedded frame${omittedFrameCount === 1 ? '' : 's'} omitted by safety policy.`
-      );
+      addContentPart(`${omittedFrameCount} embedded frame${omittedFrameCount === 1 ? '' : 's'} omitted by safety policy.`);
     }
     let content = '';
     for (const part of contentParts) {
       const separator = content ? '\n\n' : '';
-      content += `${separator}${part}`.slice(
-        0,
-        Math.max(0, ACT_PAGE_DOM_CAPS.maxOutlineChars - content.length)
-      );
+      content += `${separator}${part}`.slice(0, Math.max(0, ACT_PAGE_DOM_CAPS.maxOutlineChars - content.length));
       if (content.length >= ACT_PAGE_DOM_CAPS.maxOutlineChars) break;
     }
     const focusedFrame = frameSnapshots.find((frame) => frame.snapshot?.focusedElement);
@@ -105,9 +89,7 @@ export const createPageFrameSnapshots = () => {
       ? topFrame.snapshot.regions
           .map((region) => ({
             ...region,
-            indices: (Array.isArray(region?.indices) ? region.indices : [])
-              .map((value) => topFrameRemap?.get(Number(value)))
-              .filter((value) => Number.isInteger(value)),
+            indices: (Array.isArray(region?.indices) ? region.indices : []).map((value) => topFrameRemap?.get(Number(value))).filter((value) => Number.isInteger(value)),
           }))
           .filter((region) => region.indices.length > 0)
       : [];
@@ -116,28 +98,19 @@ export const createPageFrameSnapshots = () => {
       snapshotId,
       content,
       elements,
-      ...(focusedElement ? { focusedElement } : { focusedElement: undefined }),
+      focusedElement,
       regions: mergedRegions,
-      truncated:
-        contentPartsChars > content.length || elements.length >= ACT_PAGE_DOM_CAPS.maxElements,
+      truncated: contentPartsChars > content.length || elements.length >= ACT_PAGE_DOM_CAPS.maxElements,
     };
     snapshotsByRun.set(runId, { snapshotId, routes });
     return merged;
   };
-
   const resolveRoute = (runId, args = {}) => {
     const frameMap = snapshotsByRun.get(runId);
     const isCurrentSnapshot = args.snapshotId === frameMap?.snapshotId;
-    const route = !isCurrentSnapshot
-      ? null
-      : Number.isInteger(args.index)
-        ? frameMap.routes[args.index] || null
-        : args.focused === true
-          ? frameMap.routes.focused || null
-          : null;
+    const route = !isCurrentSnapshot ? null : Number.isInteger(args.index) ? frameMap.routes[args.index] || null : args.focused === true ? frameMap.routes.focused || null : null;
     return { isCurrentSnapshot, route };
   };
-
   const mapFindTextIndices = (runId, result) => {
     if (!result || typeof result !== 'object') return result;
     const map = snapshotsByRun.get(runId);
@@ -165,16 +138,12 @@ export const createPageFrameSnapshots = () => {
       ...(sourceIndices.length
         ? {
             message: mappedIndices.length
-              ? String(result.message || '').replace(
-                  /Matching control indices: [^.]+/,
-                  `Matching control indices: ${mappedIndices.join(', ')}`
-                )
+              ? String(result.message || '').replace(/Matching control indices: [^.]+/, `Matching control indices: ${mappedIndices.join(', ')}`)
               : 'Found page text, but no matching control index is available in the current merged snapshot. Inspect the page again before acting.',
           }
         : {}),
     };
   };
-
   return {
     merge,
     resolveRoute,

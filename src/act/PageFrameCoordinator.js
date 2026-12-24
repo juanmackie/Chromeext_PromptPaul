@@ -2,15 +2,10 @@
  * @fileoverview Coordinates safe frame discovery, snapshot collection, and run-local frame routing.
  * @module PageFrameCoordinator
  */
-
 import { ACT_FRAME_CAPS } from './ActLimits.js';
 import { isPrivateDestinationBlocked } from '../utils/pageActionPolicy.js';
 import { createPageFrameSnapshots } from './PageFrameSnapshots.js';
-
-/**
- * @param {object} adapters Browser and page-action operations supplied by the service worker.
- * @returns {object} Run-scoped frame coordination operations.
- */
+// prettier-ignore
 export const createPageFrameCoordinator = ({
   chrome,
   getCurrentPageSupport,
@@ -20,7 +15,6 @@ export const createPageFrameCoordinator = ({
   messageTimeoutMs,
 }) => {
   const snapshots = createPageFrameSnapshots();
-
   const getFrameDescriptors = async (tabId) => {
     try {
       const results = await chrome.scripting.executeScript({
@@ -48,9 +42,7 @@ export const createPageFrameCoordinator = ({
           }
           const paymentFrame =
             /stripe|paypal|adyen|braintree|checkout\.com|worldpay|squareup/i.test(hostname) ||
-            /payment|checkout|card|billing/i.test(
-              `${String(entry.result.title || '')} ${String(entry.result.frameTitle || '')} ${String(entry.result.frameName || '')}`
-            );
+            /payment|checkout|card|billing/i.test(`${String(entry.result.title || '')} ${String(entry.result.frameTitle || '')} ${String(entry.result.frameName || '')}`);
           return {
             frameId: entry.frameId,
             documentId: typeof entry.documentId === 'string' ? entry.documentId : '',
@@ -66,32 +58,23 @@ export const createPageFrameCoordinator = ({
       return [];
     }
   };
-
   const collectSnapshots = async ({ tabId, runId, blockedOrigins, signal, topResponse = null }) => {
     const allDescriptors = await getFrameDescriptors(tabId);
     const descriptors = allDescriptors.slice(0, ACT_FRAME_CAPS.maxFrames);
     const frames = [];
     let omittedFrameCount = Math.max(0, allDescriptors.length - descriptors.length);
-    const topOrigin =
-      getPageActionSiteOrigin(topResponse?.snapshot?.url || '') ||
-      descriptors.find((frame) => frame.isTop)?.origin ||
-      '';
+    const topOrigin = getPageActionSiteOrigin(topResponse?.snapshot?.url || '') || descriptors.find((frame) => frame.isTop)?.origin || '';
+    const isUnsafeFrame = (frame) =>
+      frame.restricted || frame.paymentFrame || blockedOrigins.includes(frame.origin) || (!frame.isTop && isPrivateDestinationBlocked(frame.origin, topOrigin));
     const eligibleFrames = descriptors.filter((frame) => {
-      if (
-        frame.restricted ||
-        frame.paymentFrame ||
-        blockedOrigins.includes(frame.origin) ||
-        (!frame.isTop && isPrivateDestinationBlocked(frame.origin, topOrigin))
-      ) {
+      if (isUnsafeFrame(frame)) {
         omittedFrameCount += 1;
         return false;
       }
       if (frame.isTop && topResponse?.snapshot) {
         if (getPageActionSiteOrigin(topResponse.snapshot.url || '') === frame.origin) {
           frames.push({ ...frame, snapshot: topResponse.snapshot });
-        } else {
-          omittedFrameCount += 1;
-        }
+        } else omittedFrameCount += 1;
         return false;
       }
       return true;
@@ -119,25 +102,12 @@ export const createPageFrameCoordinator = ({
         }
       })
     );
-    const missingBridges = childResponses.filter(
-      ({ error }) => error?.code === 'PAGE_ACTION_MESSAGE_FAILED'
-    );
+    const missingBridges = childResponses.filter(({ error }) => error?.code === 'PAGE_ACTION_MESSAGE_FAILED');
     if (missingBridges.length && !signal?.aborted) {
-      const currentFrames = new Map(
-        (await getFrameDescriptors(tabId)).map((frame) => [frame.frameId, frame])
-      );
+      const currentFrames = new Map((await getFrameDescriptors(tabId)).map((frame) => [frame.frameId, frame]));
       const recoverable = missingBridges.flatMap(({ frame }) => {
         const current = currentFrames.get(frame.frameId);
-        if (
-          !current ||
-          current.origin !== frame.origin ||
-          !current.documentId ||
-          current.restricted ||
-          current.paymentFrame ||
-          blockedOrigins.includes(current.origin) ||
-          (!current.isTop && isPrivateDestinationBlocked(current.origin, topOrigin))
-        )
-          return [];
+        if (!current || current.origin !== frame.origin || !current.documentId || isUnsafeFrame(current)) return [];
         return [current];
       });
       const injectedFrames = await injectPageActionFrameScriptsInFrames(tabId, recoverable);
@@ -162,11 +132,7 @@ export const createPageFrameCoordinator = ({
     }
     for (const { frame, response } of childResponses) {
       const responseOrigin = getPageActionSiteOrigin(response?.snapshot?.url || '');
-      if (
-        response?.snapshot &&
-        responseOrigin === frame.origin &&
-        !blockedOrigins.includes(responseOrigin)
-      ) {
+      if (response?.snapshot && responseOrigin === frame.origin && !blockedOrigins.includes(responseOrigin)) {
         frames.push({ ...frame, snapshot: response.snapshot });
       } else omittedFrameCount += 1;
     }
@@ -178,7 +144,6 @@ export const createPageFrameCoordinator = ({
     }
     return snapshots.merge(runId, frames, omittedFrameCount);
   };
-
   return {
     getFrameDescriptors,
     collectSnapshots,
