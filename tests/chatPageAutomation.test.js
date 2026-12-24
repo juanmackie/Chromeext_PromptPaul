@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   isPageActionsEnabled,
   setPageActionsEnabled,
@@ -10,40 +10,45 @@ import {
   updatePageTaskProgress,
   renderPageActionConfirmation,
 } from '../src/chat/ChatPageAutomation.js';
+import { FakeElement as DomElement } from './helpers/fakeDom.js';
+function installStorage() {
+  const sessionState = {};
+  const localState = {};
+  const requestedStorage = [];
+  const makeStorage = (state, area) => ({
+    get: (keys, callback) => {
+      requestedStorage.push({ area, operation: 'get', keys });
+      callback(
+        Object.fromEntries(
+          keys.map((key) => [key, state[key]]).filter(([, value]) => value !== undefined)
+        )
+      );
+    },
+    set: (updates, callback) => {
+      requestedStorage.push({ area, operation: 'set', updates });
+      Object.assign(state, updates);
+      callback?.();
+    },
+    remove: (keys, callback) => {
+      requestedStorage.push({ area, operation: 'remove', keys });
+      keys.forEach((key) => delete state[key]);
+      callback?.();
+    },
+  });
+  global.chrome = {
+    storage: {
+      session: makeStorage(sessionState, 'session'),
+      local: makeStorage(localState, 'local'),
+    },
+  };
+  return { sessionState, localState, requestedStorage };
+}
 describe('ChatPageAutomation Act permission', () => {
   let sessionState;
   let localState;
   let requestedStorage;
   beforeEach(() => {
-    sessionState = {};
-    localState = {};
-    requestedStorage = [];
-    const makeStorage = (state, area) => ({
-      get: (keys, callback) => {
-        requestedStorage.push({ area, operation: 'get', keys });
-        callback(
-          Object.fromEntries(
-            keys.map((key) => [key, state[key]]).filter(([, value]) => value !== undefined)
-          )
-        );
-      },
-      set: (updates, callback) => {
-        requestedStorage.push({ area, operation: 'set', updates });
-        Object.assign(state, updates);
-        callback?.();
-      },
-      remove: (keys, callback) => {
-        requestedStorage.push({ area, operation: 'remove', keys });
-        keys.forEach((key) => delete state[key]);
-        callback?.();
-      },
-    });
-    global.chrome = {
-      storage: {
-        session: makeStorage(sessionState, 'session'),
-        local: makeStorage(localState, 'local'),
-      },
-    };
+    ({ sessionState, localState, requestedStorage } = installStorage());
   });
   afterEach(() => {
     delete global.chrome;
@@ -83,13 +88,9 @@ describe('ChatPageAutomation Act permission', () => {
     const toggle = {
       dataset: {},
       disabled: false,
-      setAttribute(name, value) {
-        attributes[name] = value;
-      },
-      getAttribute(name) {
-        return attributes[name];
-      },
-      addEventListener() {},
+      setAttribute: (name, value) => (attributes[name] = value),
+      getAttribute: (name) => attributes[name],
+      addEventListener: () => {},
     };
     global.chrome.storage.onChanged = { addListener() {} };
     initPageActionsToggle(toggle);
@@ -108,29 +109,24 @@ describe('ChatPageAutomation Act permission', () => {
   });
 });
 describe('ChatPageAutomation run-card reuse', () => {
-  class CardElement {
+  class CardElement extends DomElement {
     constructor(tag) {
-      this.tagName = tag;
-      this.children = [];
+      super(tag);
+      this.className = '';
       this.dataset = {};
-      this.attributes = {};
       this.style = {};
-      this.hidden = false;
       this.parentElement = null;
       this.scrollHeight = 0;
       this.scrollTop = 0;
       this.clientHeight = 0;
-      this.textContent = '';
       this.querySelectorAllCalls = 0;
       this.listeners = {};
     }
     appendChild(child) {
+      child.parent = this;
       child.parentElement = this;
       this.children.push(child);
       return child;
-    }
-    append(...children) {
-      children.forEach((child) => this.appendChild(child));
     }
     removeChild(child) {
       const index = this.children.indexOf(child);
@@ -162,12 +158,6 @@ describe('ChatPageAutomation run-card reuse', () => {
       }
       return null;
     }
-    setAttribute(name, value) {
-      this.attributes[name] = value;
-    }
-    addEventListener(type, handler) {
-      (this.listeners[type] = this.listeners[type] || []).push(handler);
-    }
     click() {
       (this.listeners.click || []).forEach((handler) => handler());
     }
@@ -178,41 +168,60 @@ describe('ChatPageAutomation run-card reuse', () => {
       return this.children[0] || null;
     }
   }
+  function withCardDocument(run) {
+    const originalDocument = globalThis.document;
+    globalThis.document = {
+      createElement: (tag) => new CardElement(tag),
+      createTextNode: (text) => ({ textContent: text, parentElement: null }),
+    };
+    try {
+      run();
+    } finally {
+      if (originalDocument === undefined) delete globalThis.document;
+      else globalThis.document = originalDocument;
+    }
+  }
+  const outcomeText = (card) =>
+    (card.querySelector('.page-task-progress-outcome-body').children || [])
+      .map((child) => String(child.textContent || ''))
+      .join('');
+  const outcomeFor = (status) => ({
+    status: 'complete',
+    waiting: null,
+    taskComplete: status === 'done',
+    unverified: false,
+    notDelivered: false,
+    verified: status === 'done',
+    declined: false,
+    completedSteps: status === 'done' ? 1 : 0,
+    blockedSteps: 0,
+    remainingSteps: 0,
+  });
+  const expectControls = (card, hidden, stopDisabled, changeDisabled) => {
+    expect(card.querySelector('.page-task-progress-controls').hidden).toBe(hidden);
+    expect(card.querySelector('.page-task-progress-stop').disabled).toBe(stopDisabled);
+    expect(card.querySelector('.page-task-progress-change-task').disabled).toBe(changeDisabled);
+  };
   it('renders a clear bounded errand result summary for done, blocked, and failed outcomes', () => {
     withCardDocument(() => {
-      const cases = [
+      for (const [status, reason, expected] of [
         ['done', null, 'Errand result: done.'],
         ['blocked', 'site_blocked', 'Errand result: blocked — Site policy blocked work.'],
         ['failed', 'ambiguous', 'Errand result: failed — Completion not verified.'],
-      ];
-      for (const [status, reason, expected] of cases) {
-        const chatArea = new CardElement('main');
+      ]) {
         const card = updatePageTaskProgress(
-          chatArea,
+          new CardElement('main'),
           {
             runId: `errand-${status}`,
             status: 'complete',
             errand: true,
             taskComplete: status === 'done',
             actOutcome: { status, reason },
-            outcome: {
-              status: 'complete',
-              waiting: null,
-              taskComplete: status === 'done',
-              unverified: false,
-              notDelivered: false,
-              verified: status === 'done',
-              declined: false,
-              completedSteps: status === 'done' ? 1 : 0,
-              blockedSteps: 0,
-              remainingSteps: 0,
-            },
+            outcome: outcomeFor(status),
           },
           `errand-${status}`
         );
-        const body = card.querySelector('.page-task-progress-outcome-body');
-        const text = (body.children || []).map((child) => String(child.textContent || '')).join('');
-        expect(text).toContain(expected);
+        expect(outcomeText(card)).toContain(expected);
       }
     });
   });
@@ -250,13 +259,8 @@ describe('ChatPageAutomation run-card reuse', () => {
     });
   });
   it('reuses progress and activity cards without rescanning the transcript', () => {
-    const originalDocument = globalThis.document;
-    globalThis.document = {
-      createElement: (tag) => new CardElement(tag),
-      createTextNode: (text) => ({ textContent: text, parentElement: null }),
-    };
-    const chatArea = new CardElement('main');
-    try {
+    withCardDocument(() => {
+      const chatArea = new CardElement('main');
       const progress = { runId: 'run-cache', currentAction: 'page_get_state', sequence: 1 };
       updatePageTaskProgress(chatArea, progress);
       updatePageTaskProgress(chatArea, { ...progress, sequence: 2 });
@@ -267,24 +271,8 @@ describe('ChatPageAutomation run-card reuse', () => {
       expect(chatArea.children).toHaveLength(2);
       expect(chatArea.children[0].dataset.pageTaskProgress).toBe('true');
       expect(chatArea.children[1].dataset.pageActionActivity).toBe('true');
-    } finally {
-      if (originalDocument === undefined) delete globalThis.document;
-      else globalThis.document = originalDocument;
-    }
+    });
   });
-  function withCardDocument(run) {
-    const originalDocument = globalThis.document;
-    globalThis.document = {
-      createElement: (tag) => new CardElement(tag),
-      createTextNode: (text) => ({ textContent: text, parentElement: null }),
-    };
-    try {
-      run();
-    } finally {
-      if (originalDocument === undefined) delete globalThis.document;
-      else globalThis.document = originalDocument;
-    }
-  }
   it('shows Stop and Change task for a live progress event and calls each handler with the run id', () => {
     withCardDocument(() => {
       const chatArea = new CardElement('main');
@@ -336,36 +324,27 @@ describe('ChatPageAutomation run-card reuse', () => {
         'run-controls',
         handlers
       );
-      const controls = card.querySelector('.page-task-progress-controls');
-      const stop = card.querySelector('.page-task-progress-stop');
-      const changeTask = card.querySelector('.page-task-progress-change-task');
-      expect(controls.hidden).toBe(false);
+      expect(card.querySelector('.page-task-progress-controls').hidden).toBe(false);
       updatePageTaskProgress(
         chatArea,
         { runId: 'run-controls', status: 'aborted' },
         'run-controls',
         handlers
       );
-      expect(controls.hidden).toBe(true);
-      expect(stop.disabled).toBe(true);
-      expect(changeTask.disabled).toBe(true);
+      expectControls(card, true, true, true);
       const missingHandlers = updatePageTaskProgress(
         chatArea,
         { runId: 'run-no-handlers', status: 'running' },
         'run-no-handlers'
       );
-      expect(missingHandlers.querySelector('.page-task-progress-controls').hidden).toBe(true);
-      expect(missingHandlers.querySelector('.page-task-progress-stop').disabled).toBe(true);
-      expect(missingHandlers.querySelector('.page-task-progress-change-task').disabled).toBe(true);
+      expectControls(missingHandlers, true, true, true);
       const partial = updatePageTaskProgress(
         chatArea,
         { runId: 'run-partial', status: 'ready' },
         'run-partial',
         { onStop: vi.fn() }
       );
-      expect(partial.querySelector('.page-task-progress-controls').hidden).toBe(false);
-      expect(partial.querySelector('.page-task-progress-stop').disabled).toBe(false);
-      expect(partial.querySelector('.page-task-progress-change-task').disabled).toBe(true);
+      expectControls(partial, false, false, true);
     });
   });
 });
@@ -384,7 +363,7 @@ describe('ChatPageAutomation plain-language delivery mapping', () => {
   });
 });
 describe('ChatPageAutomation clarification card', () => {
-  class FakeElement {
+  class QuestionElement {
     constructor(tag) {
       this.tag = tag;
       this.className = '';
@@ -431,7 +410,7 @@ describe('ChatPageAutomation clarification card', () => {
     vi.useFakeTimers();
     sent = [];
     response = { success: true };
-    globalThis.document = { createElement: (tag) => new FakeElement(tag) };
+    globalThis.document = { createElement: (tag) => new QuestionElement(tag) };
     globalThis.chrome = {
       runtime: {
         sendMessage: async (message) => {
@@ -446,29 +425,28 @@ describe('ChatPageAutomation clarification card', () => {
     delete globalThis.document;
     delete globalThis.chrome;
   });
-  const findSubmit = (card) => {
-    const controls = card.children.find((child) => child.className.includes('controls'));
-    return controls.children.find((child) => child.textContent === 'Send');
-  };
-  const findInput = (card) => {
-    const controls = card.children.find((child) => child.className.includes('controls'));
-    return controls.children.find((child) => child.tag === 'input');
-  };
-  it('hides persistent and run-wide trust choices on a host-marked sensitive site', () => {
-    const chatArea = new FakeElement('div');
+  const findSubmit = (card) =>
+    card.children
+      .find((child) => child.className.includes('controls'))
+      .children.find((child) => child.textContent === 'Send');
+  const findInput = (card) =>
+    card.children
+      .find((child) => child.className.includes('controls'))
+      .children.find((child) => child.tag === 'input');
+  const renderConfirmation = (request) => {
+    const chatArea = new QuestionElement('div');
     chatArea.scrollHeight = 0;
     chatArea.scrollTop = 0;
     chatArea.clientHeight = 0;
-    const card = renderPageActionConfirmation(
-      chatArea,
-      {
-        confirmationId: 'sensitive-confirm',
-        action: 'Click Save',
-        siteOrigin: 'https://accounts.google.com',
-        siteTrustAllowed: false,
-      },
-      vi.fn()
-    );
+    return renderPageActionConfirmation(chatArea, request, vi.fn());
+  };
+  it('hides persistent and run-wide trust choices on a host-marked sensitive site', () => {
+    const card = renderConfirmation({
+      confirmationId: 'sensitive-confirm',
+      action: 'Click Save',
+      siteOrigin: 'https://accounts.google.com',
+      siteTrustAllowed: false,
+    });
     const controls = card.children.find((child) => child.className.includes('controls'));
     expect(
       controls.children.find((child) => child.textContent.includes('Always allow')).hidden
@@ -485,22 +463,18 @@ describe('ChatPageAutomation clarification card', () => {
     ).toBe(true);
   });
   it('focuses the approval card rather than approving by default', () => {
-    const chatArea = new FakeElement('div');
-    chatArea.scrollHeight = 0;
-    chatArea.scrollTop = 0;
-    chatArea.clientHeight = 0;
-    const card = renderPageActionConfirmation(
-      chatArea,
-      { confirmationId: 'confirm-1', action: 'Click Save', summary: 'Click Save' },
-      vi.fn()
-    );
+    const card = renderConfirmation({
+      confirmationId: 'confirm-1',
+      action: 'Click Save',
+      summary: 'Click Save',
+    });
     expect(globalThis.document.activeElement).toBe(card);
     expect(card.tabIndex).toBe(-1);
     expect(card.attributes['aria-label']).toContain('Click Save');
   });
   const render = (resolveAuth) =>
     handlePageUserInputRequest(
-      new FakeElement('div'),
+      new QuestionElement('div'),
       { type: 'page_user_input_request', requestId: 'input-1', question: 'Which one?' },
       'run-1',
       7,

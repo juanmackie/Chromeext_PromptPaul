@@ -15,16 +15,37 @@ import {
   handleSearchMessage,
   handleSkillMessage,
 } from '../src/background/index.js';
+const EXT = 'chrome-extension://prompt-paul';
+const eq = (actual, expected) => expect(actual).toBe(expected);
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const responded = (deps, payload) => expect(deps.sendResponse).toHaveBeenCalledWith(payload);
+const lastResponded = (deps, payload) =>
+  expect(deps.sendResponse).toHaveBeenLastCalledWith(payload);
+const rejectPlain = (sendResponse) => (sendResponse({ error: 'Unauthorized' }), false);
+const rejectArg = (sendResponse, error) => (sendResponse({ success: false, error }), false);
+const rejectHardcoded = (sendResponse) => (
+  sendResponse({ success: false, error: 'Unauthorized' }),
+  false
+);
+const rejectAllow = (sendResponse, error) => (sendResponse({ success: false, error }), true);
+async function accepted(handler, request, deps, sender = {}) {
+  const result = handler(request, sender, deps);
+  await tick();
+  return result;
+}
+const pageDeps = (overrides = {}) => ({
+  extensionPageSender: true,
+  rejectUnauthorizedMessage: rejectPlain,
+  sendResponse: vi.fn(),
+  ...overrides,
+});
 function dependencies(overrides = {}) {
   return {
-    extensionOrigin: 'chrome-extension://prompt-paul',
+    extensionOrigin: EXT,
     isExtensionSender: (sender, origin) => sender.origin === origin,
     isContentScriptSender: (sender) => sender.contentScript === true,
     requestMatchesSenderTab: (sender, tabId) => sender.tab?.id === tabId,
-    rejectUnauthorizedMessage: (sendResponse) => {
-      sendResponse({ error: 'Unauthorized' });
-      return false;
-    },
+    rejectUnauthorizedMessage: rejectPlain,
     recordRemoteDevDiagnostic: vi.fn(() => true),
     getDevDiagnosticsStatus: vi.fn(() => ({ enabled: true })),
     sendResponse: vi.fn(),
@@ -50,148 +71,117 @@ describe('background capability message handlers', () => {
     const deps = dependencies();
     const result = handleDevDiagnosticsMessage(
       { action: 'devDiagnostic', entry: { message: 'ok' } },
-      { origin: deps.extensionOrigin },
+      { origin: EXT },
       deps
     );
-    expect(result).toBe(false);
+    eq(result, false);
     expect(deps.recordRemoteDevDiagnostic).toHaveBeenCalledWith({ message: 'ok' });
-    expect(deps.sendResponse).toHaveBeenCalledWith({ success: true });
+    responded(deps, { success: true });
   });
   it('binds content-script diagnostics to their sender tab', () => {
     const sender = { contentScript: true, tab: { id: 7 } };
     const deps = dependencies();
     handleDevDiagnosticsMessage({ action: 'devDiagnostic', tabId: 8 }, sender, deps);
     expect(deps.recordRemoteDevDiagnostic).not.toHaveBeenCalled();
-    expect(deps.sendResponse).toHaveBeenCalledWith({ error: 'Unauthorized' });
+    responded(deps, { error: 'Unauthorized' });
   });
   it('returns null for messages owned by another capability', () => {
     const deps = dependencies();
-    expect(handleDevDiagnosticsMessage({ action: 'other' }, {}, deps)).toBeNull();
+    eq(handleDevDiagnosticsMessage({ action: 'other' }, {}, deps), null);
     expect(deps.sendResponse).not.toHaveBeenCalled();
   });
   it('requires an extension page before extracting active-tab content', () => {
-    const sendResponse = vi.fn();
     const executeTabContentExtraction = vi.fn();
     const deps = {
       chrome: { tabs: { query: vi.fn() } },
       extensionPageSender: false,
       executeTabContentExtraction,
-      rejectUnauthorizedMessage: (response, error) => {
-        response({ success: false, error });
-        return false;
-      },
-      sendResponse,
+      rejectUnauthorizedMessage: rejectArg,
+      sendResponse: vi.fn(),
     };
-    expect(handlePageContentMessage({ action: 'getLoadContent' }, {}, deps)).toBe(false);
+    eq(handlePageContentMessage({ action: 'getLoadContent' }, {}, deps), false);
     expect(executeTabContentExtraction).not.toHaveBeenCalled();
-    expect(sendResponse).toHaveBeenCalledWith({
+    responded(deps, {
       success: false,
       error: 'Page extraction must come from Prompt Paul.',
     });
   });
   it('returns built-in skill listings only to extension pages', () => {
-    const sendResponse = vi.fn();
     const skillManager = { getSkillsList: vi.fn(), getSlashCommands: vi.fn() };
-    const deps = {
-      extensionPageSender: true,
-      rejectUnauthorizedMessage: vi.fn(),
-      sendResponse,
-      skillManager,
-    };
-    expect(handleSkillMessage({ action: 'getSkills' }, {}, deps)).toBe(true);
+    const deps = pageDeps({ rejectUnauthorizedMessage: vi.fn(), skillManager });
+    eq(handleSkillMessage({ action: 'getSkills' }, {}, deps), true);
     expect(skillManager.getSkillsList).toHaveBeenCalledOnce();
     expect(skillManager.getSlashCommands).toHaveBeenCalledOnce();
-    expect(sendResponse).toHaveBeenCalledWith({ skills: undefined, slashCommands: undefined });
+    responded(deps, { skills: undefined, slashCommands: undefined });
   });
   it('saves a workflow skill for extension pages and refuses other senders', async () => {
-    const sendResponse = vi.fn();
     const skillManager = {
       saveCustomSkill: vi.fn(async () => ({ success: true, name: 'archive-builds' })),
     };
-    const deps = {
-      extensionPageSender: true,
-      rejectUnauthorizedMessage: vi.fn(),
-      sendResponse,
-      skillManager,
-    };
+    const deps = pageDeps({ skillManager });
     const skillMd = '---\nname: "archive-builds"\ndescription: "Archives builds."\n---\n\nArchive.';
-    expect(handleSkillMessage({ action: 'saveCustomSkill', skillMd }, {}, deps)).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    eq(await accepted(handleSkillMessage, { action: 'saveCustomSkill', skillMd }, deps), true);
     expect(skillManager.saveCustomSkill).toHaveBeenCalledWith(skillMd);
-    expect(sendResponse).toHaveBeenCalledWith({ success: true, name: 'archive-builds' });
-    const deniedResponse = vi.fn();
-    const denied = {
-      extensionPageSender: false,
-      rejectUnauthorizedMessage: (response) => {
-        response({ error: 'Unauthorized' });
-        return false;
-      },
-      sendResponse: deniedResponse,
-      skillManager,
-    };
-    expect(handleSkillMessage({ action: 'saveCustomSkill', skillMd }, {}, denied)).toBe(false);
+    responded(deps, { success: true, name: 'archive-builds' });
+    const denied = pageDeps({ extensionPageSender: false, skillManager });
+    eq(handleSkillMessage({ action: 'saveCustomSkill', skillMd }, {}, denied), false);
     expect(skillManager.saveCustomSkill).toHaveBeenCalledTimes(1);
-    expect(deniedResponse).toHaveBeenCalledWith({ error: 'Unauthorized' });
+    responded(denied, { error: 'Unauthorized' });
   });
   it('binds panel selection handoff to its sender tab', () => {
-    const sendResponse = vi.fn();
     const openPromptPaulForSelection = vi.fn();
     const deps = {
-      extensionOrigin: 'chrome-extension://prompt-paul',
+      extensionOrigin: EXT,
       extensionPageSender: false,
       isContentScriptSender: vi.fn(() => true),
       openPromptPaulForSelection,
-      rejectUnauthorizedMessage: (response, error) => {
-        response({ success: false, error });
-        return false;
-      },
+      rejectUnauthorizedMessage: rejectArg,
       requestMatchesSenderTab: vi.fn(() => false),
-      sendResponse,
+      sendResponse: vi.fn(),
     };
-    expect(
+    eq(
       handlePanelMessage(
         { action: 'openPromptPaulFromSelection', tabId: 8, selectedText: 'text' },
         { tab: { id: 7 } },
         deps
-      )
-    ).toBe(false);
+      ),
+      false
+    );
     expect(openPromptPaulForSelection).not.toHaveBeenCalled();
-    expect(sendResponse).toHaveBeenCalledWith({
-      success: false,
-      error: 'Selection handoff must come from its tab.',
-    });
+    responded(deps, { success: false, error: 'Selection handoff must come from its tab.' });
   });
   it('rejects external panel links without a browser tab', () => {
-    const sendResponse = vi.fn();
     const openChatWithContext = vi.fn();
-    expect(
+    const deps = { openChatWithContext, sendResponse: vi.fn() };
+    eq(
       handleExternalPanelMessage(
         { action: 'openChat', context: { selectedText: 'text' } },
         {},
-        { openChatWithContext, sendResponse }
-      )
-    ).toBe(false);
+        deps
+      ),
+      false
+    );
     expect(openChatWithContext).not.toHaveBeenCalled();
-    expect(sendResponse).toHaveBeenCalledWith({
+    responded(deps, {
       success: false,
       error: 'External chat links must come from a browser tab.',
     });
   });
   it('binds external panel links to the sending browser tab', () => {
-    const sendResponse = vi.fn();
     const openChatWithContext = vi.fn(() => Promise.resolve({ success: true }));
-    expect(
+    const deps = { openChatWithContext, sendResponse: vi.fn() };
+    eq(
       handleExternalPanelMessage(
         { action: 'openChat', context: { selectedText: 'text', tabId: 999 } },
         { tab: { id: 7 } },
-        { openChatWithContext, sendResponse }
-      )
-    ).toBe(true);
+        deps
+      ),
+      true
+    );
     expect(openChatWithContext).toHaveBeenCalledWith({ selectedText: 'text', tabId: 7 });
   });
   it('returns web-search readiness without exposing its stored key', () => {
-    const sendResponse = vi.fn();
-    const deps = {
+    const deps = pageDeps({
       chrome: {
         storage: {
           local: {
@@ -201,58 +191,40 @@ describe('background capability message handlers', () => {
           },
         },
       },
-      extensionPageSender: true,
       rejectUnauthorizedMessage: vi.fn(),
-      sendResponse,
-    };
-    expect(handleSearchMessage({ action: 'getWebSearchStatus' }, {}, deps)).toBe(true);
-    expect(sendResponse).toHaveBeenCalledWith({ configured: true, provider: 'brave' });
-    expect(JSON.stringify(sendResponse.mock.calls)).not.toContain('secret-value');
+    });
+    eq(handleSearchMessage({ action: 'getWebSearchStatus' }, {}, deps), true);
+    responded(deps, { configured: true, provider: 'brave' });
+    expect(JSON.stringify(deps.sendResponse.mock.calls)).not.toContain('secret-value');
   });
   it('returns diagnostics status only to an authorized sender', () => {
     const deps = dependencies();
     handleDevDiagnosticsMessage({ action: 'devDiagnosticsStatus' }, { contentScript: true }, deps);
     expect(deps.getDevDiagnosticsStatus).toHaveBeenCalledOnce();
-    expect(deps.sendResponse).toHaveBeenCalledWith({ enabled: true });
+    responded(deps, { enabled: true });
   });
   it('answers the Act glow lease only for the content script of the tracked tab', () => {
-    const isNotchActRunActive = vi.fn((runId, tabId) => runId === 'run-a' && tabId === 7);
-    const deps = dependencies({ isNotchActRunActive });
-    expect(
-      handleNotchMessage(
-        { action: 'notchActRunStateQuery', runId: 'run-a' },
-        { contentScript: true, tab: { id: 7 } },
-        deps
-      )
-    ).toBe(true);
-    expect(deps.sendResponse).toHaveBeenLastCalledWith({ active: true });
+    const deps = dependencies({
+      isNotchActRunActive: vi.fn((runId, tabId) => runId === 'run-a' && tabId === 7),
+    });
+    const query = (extra, sender) =>
+      handleNotchMessage({ action: 'notchActRunStateQuery', ...extra }, sender, deps);
+    eq(query({ runId: 'run-a' }, { contentScript: true, tab: { id: 7 } }), true);
+    lastResponded(deps, { active: true });
     // Another tab, an extension page, or a missing run id never learns state.
-    handleNotchMessage(
-      { action: 'notchActRunStateQuery', runId: 'run-a' },
-      { contentScript: true, tab: { id: 8 } },
-      deps
-    );
-    expect(deps.sendResponse).toHaveBeenLastCalledWith({ active: false });
-    handleNotchMessage(
-      { action: 'notchActRunStateQuery', runId: 'run-a' },
-      { origin: deps.extensionOrigin },
-      deps
-    );
-    expect(deps.sendResponse).toHaveBeenLastCalledWith({ active: false });
-    handleNotchMessage(
-      { action: 'notchActRunStateQuery' },
-      { contentScript: true, tab: { id: 7 } },
-      deps
-    );
-    expect(deps.sendResponse).toHaveBeenLastCalledWith({ active: false });
+    query({ runId: 'run-a' }, { contentScript: true, tab: { id: 8 } });
+    lastResponded(deps, { active: false });
+    query({ runId: 'run-a' }, { origin: EXT });
+    lastResponded(deps, { active: false });
+    query({}, { contentScript: true, tab: { id: 7 } });
+    lastResponded(deps, { active: false });
   });
   it('routes notch actions and reports capability errors', async () => {
     const handleNotchAction = vi.fn().mockRejectedValue(new Error('Notch unavailable'));
     const trackFeatureUsed = vi.fn(async () => {});
     const deps = dependencies({ handleNotchAction, trackFeatureUsed });
-    expect(handleNotchMessage({ action: 'notchAction' }, {}, deps)).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(deps.sendResponse).toHaveBeenCalledWith({ success: false, error: 'Notch unavailable' });
+    eq(await accepted(handleNotchMessage, { action: 'notchAction' }, deps), true);
+    responded(deps, { success: false, error: 'Notch unavailable' });
     expect(trackFeatureUsed).not.toHaveBeenCalled();
   });
   it('tracks a successful Notch action', async () => {
@@ -261,55 +233,45 @@ describe('background capability message handlers', () => {
       handleNotchAction: vi.fn(async () => ({ success: true })),
       trackFeatureUsed,
     });
-    handleNotchMessage({ action: 'notchAction' }, {}, deps);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    eq(await accepted(handleNotchMessage, { action: 'notchAction' }, deps), true);
     expect(trackFeatureUsed).toHaveBeenCalledExactlyOnceWith('notch');
-    expect(deps.sendResponse).toHaveBeenCalledWith({ success: true });
+    responded(deps, { success: true });
   });
   it('requires an extension page to improve instructions', async () => {
     const improveInstructionForProfile = vi.fn().mockResolvedValue('Improved');
     const deps = dependencies({ improveInstructionForProfile });
-    expect(
-      handleImproveInstructionMessage(
-        { action: 'improveInstruction', prompt: 'Make this clearer' },
-        { origin: deps.extensionOrigin },
-        deps
-      )
-    ).toBe(true);
-    await Promise.resolve();
+    const request = { action: 'improveInstruction', prompt: 'Make this clearer' };
+    eq(await accepted(handleImproveInstructionMessage, request, deps, { origin: EXT }), true);
     expect(improveInstructionForProfile).toHaveBeenCalledWith('Make this clearer');
-    expect(deps.sendResponse).toHaveBeenCalledWith({ success: true, content: 'Improved' });
+    responded(deps, { success: true, content: 'Improved' });
   });
   it('rejects over-limit instruction improvements before calling the provider', () => {
     const improveInstructionForProfile = vi.fn();
     const deps = dependencies({ improveInstructionForProfile });
-    expect(
-      handleImproveInstructionMessage(
-        { action: 'improveInstruction', prompt: 'x'.repeat(MAX_PROMPT_INSTRUCTION_CHARS + 1) },
-        { origin: deps.extensionOrigin },
-        deps
-      )
-    ).toBe(true);
+    const request = {
+      action: 'improveInstruction',
+      prompt: 'x'.repeat(MAX_PROMPT_INSTRUCTION_CHARS + 1),
+    };
+    eq(handleImproveInstructionMessage(request, { origin: EXT }, deps), true);
     expect(improveInstructionForProfile).not.toHaveBeenCalled();
-    expect(deps.sendResponse).toHaveBeenCalledWith({
+    responded(deps, {
       success: false,
       error: `Prompt must be ${MAX_PROMPT_INSTRUCTION_CHARS} characters or fewer.`,
     });
   });
   it('returns null when a message belongs to another capability', () => {
-    expect(handlePageActionMessage({ action: 'startRun' }, {}, {})).toBeNull();
+    eq(handlePageActionMessage({ action: 'startRun' }, {}, {}), null);
   });
   it('routes run execution through the authorized run handler', () => {
     const runOrchestrator = {
       getRun: vi.fn(() => ({ id: 'run-1' })),
       execute: vi.fn().mockResolvedValue(undefined),
     };
-    const sendResponse = vi.fn();
-    const deps = runDependencies({ runOrchestrator, sendResponse });
+    const deps = runDependencies({ runOrchestrator });
     const request = { action: 'executeRun', runId: 'run-1', requestConfig: { messages: [] } };
-    expect(handleRunMessage(request, {}, deps)).toBe(false);
+    eq(handleRunMessage(request, {}, deps), false);
     expect(runOrchestrator.execute).toHaveBeenCalledWith('run-1', request.requestConfig);
-    expect(sendResponse).toHaveBeenCalledWith({ success: true, accepted: true });
+    responded(deps, { success: true, accepted: true });
   });
   it('tracks Hermes only after a Hermes run starts successfully', async () => {
     const trackFeatureUsed = vi.fn(async () => {});
@@ -317,48 +279,33 @@ describe('background capability message handlers', () => {
       getRun: vi.fn(() => ({ sourceTabId: 7 })),
       startRun: vi.fn(async () => 'hermes-run-1'),
     };
-    const sendResponse = vi.fn();
     const deps = runDependencies({
       resolveStoredRunConfig: vi.fn(async () => ({ provider: 'hermes', profileId: 'hermes-1' })),
       runOrchestrator,
-      sendResponse,
       trackFeatureUsed,
     });
-    expect(handleRunMessage({ action: 'startRun', config: {} }, {}, deps)).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    eq(await accepted(handleRunMessage, { action: 'startRun', config: {} }, deps), true);
     expect(trackFeatureUsed).toHaveBeenCalledExactlyOnceWith('hermes');
     expect(runOrchestrator.startRun).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'hermes' }),
       'owner-1'
     );
-    expect(sendResponse).toHaveBeenCalledWith({
-      runId: 'hermes-run-1',
-      ownerToken: 'owner-1',
-      sourceTabId: 7,
-    });
+    responded(deps, { runId: 'hermes-run-1', ownerToken: 'owner-1', sourceTabId: 7 });
   });
   it('records the resolved Act source tab origin for startRun', async () => {
     const runOrchestrator = {
       getRun: vi.fn(() => ({ sourceTabId: 12 })),
       startRun: vi.fn(async () => 'run-1'),
     };
-    const sendResponse = vi.fn();
     const deps = runDependencies({
       chrome: chromeStub({
         tabsGet: async (tabId) => ({ id: tabId, url: 'https://saved.example/form' }),
       }),
       resolveStoredRunConfig: vi.fn(async (config) => ({ ...config, provider: 'api' })),
       runOrchestrator,
-      sendResponse,
     });
-    expect(
-      handleRunMessage(
-        { action: 'startRun', config: { pageActions: true, sourceTabId: 12 } },
-        {},
-        deps
-      )
-    ).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    const request = { action: 'startRun', config: { pageActions: true, sourceTabId: 12 } };
+    eq(await accepted(handleRunMessage, request, deps), true);
     expect(runOrchestrator.startRun).toHaveBeenCalledWith(
       expect.objectContaining({
         pageActions: true,
@@ -367,131 +314,106 @@ describe('background capability message handlers', () => {
       }),
       'owner-1'
     );
-    expect(sendResponse).toHaveBeenCalledWith({
-      runId: 'run-1',
-      ownerToken: 'owner-1',
-      sourceTabId: 12,
-    });
+    responded(deps, { runId: 'run-1', ownerToken: 'owner-1', sourceTabId: 12 });
   });
   it('rejects unauthorized run execution before accessing run state', () => {
     const runOrchestrator = { getRun: vi.fn(), execute: vi.fn() };
-    const sendResponse = vi.fn();
     const deps = runDependencies({
       isAuthorizedRunRequest: vi.fn(() => false),
-      rejectUnauthorizedMessage: (response, error) => {
-        response({ success: false, error });
-        return false;
-      },
+      rejectUnauthorizedMessage: rejectArg,
       runOrchestrator,
-      sendResponse,
     });
-    expect(handleRunMessage({ action: 'executeRun', runId: 'run-1' }, {}, deps)).toBe(false);
+    eq(handleRunMessage({ action: 'executeRun', runId: 'run-1' }, {}, deps), false);
     expect(runOrchestrator.getRun).not.toHaveBeenCalled();
-    expect(sendResponse).toHaveBeenCalledWith({
-      success: false,
-      error: 'Run execution is not authorized.',
-    });
+    responded(deps, { success: false, error: 'Run execution is not authorized.' });
   });
   it('returns null when a message belongs to a different capability', () => {
-    expect(handleRunMessage({ action: 'not-owned' }, {}, {})).toBeNull();
+    eq(handleRunMessage({ action: 'not-owned' }, {}, {}), null);
   });
   it('keeps provider account messages behind the extension-page boundary', () => {
-    const sendResponse = vi.fn();
     const setHermesCredential = vi.fn();
     const deps = providerDependencies({
       extensionPageSender: false,
-      rejectUnauthorizedMessage: (response) => {
-        response({ success: false, error: 'Unauthorized' });
-        return false;
-      },
-      sendResponse,
+      rejectUnauthorizedMessage: rejectHardcoded,
       setHermesCredential,
     });
-    expect(
-      handleProviderMessage({ action: 'hermesKeySet', profileId: 'p1', value: 'secret' }, {}, deps)
-    ).toBe(false);
+    eq(
+      handleProviderMessage({ action: 'hermesKeySet', profileId: 'p1', value: 'secret' }, {}, deps),
+      false
+    );
     expect(setHermesCredential).not.toHaveBeenCalled();
-    expect(sendResponse).toHaveBeenCalledWith({ success: false, error: 'Unauthorized' });
+    responded(deps, { success: false, error: 'Unauthorized' });
   });
   it('never returns a saved Hermes credential in the response', async () => {
-    const sendResponse = vi.fn();
     const setHermesCredential = vi.fn(async () => {});
-    const deps = providerDependencies({ sendResponse, setHermesCredential });
-    expect(
-      handleProviderMessage(
-        { action: 'hermesKeySet', profileId: 'p1', value: 'secret-value' },
-        {},
-        deps
-      )
-    ).toBe(true);
-    await Promise.resolve();
+    const deps = providerDependencies({ setHermesCredential });
+    const request = { action: 'hermesKeySet', profileId: 'p1', value: 'secret-value' };
+    eq(await accepted(handleProviderMessage, request, deps), true);
     expect(setHermesCredential).toHaveBeenCalledWith('p1', 'secret-value');
-    expect(sendResponse).toHaveBeenCalledWith({ success: true });
-    expect(JSON.stringify(sendResponse.mock.calls)).not.toContain('secret-value');
+    responded(deps, { success: true });
+    expect(JSON.stringify(deps.sendResponse.mock.calls)).not.toContain('secret-value');
   });
   it('does not store invalid Hermes credentials', () => {
-    const sendResponse = vi.fn();
     const setHermesCredential = vi.fn();
     const deps = providerDependencies({
-      sendResponse,
       setHermesCredential,
       validateHermesKey: vi.fn(() => ({ ok: false, error: 'Invalid key.' })),
     });
-    expect(
-      handleProviderMessage({ action: 'hermesKeySet', profileId: 'p1', value: 'bad key' }, {}, deps)
-    ).toBe(true);
-    expect(setHermesCredential).not.toHaveBeenCalled();
-    expect(sendResponse).toHaveBeenCalledWith({ success: false, error: 'Invalid key.' });
-  });
-  it('reports only whether a Hermes credential is configured', async () => {
-    const sendResponse = vi.fn();
-    const deps = providerDependencies({
-      getHermesCredential: vi.fn(async () => 'secret-value'),
-      sendResponse,
-    });
-    expect(handleProviderMessage({ action: 'hermesKeyStatus', profileId: 'p1' }, {}, deps)).toBe(
+    eq(
+      handleProviderMessage(
+        { action: 'hermesKeySet', profileId: 'p1', value: 'bad key' },
+        {},
+        deps
+      ),
       true
     );
-    await Promise.resolve();
-    expect(sendResponse).toHaveBeenCalledWith({ success: true, configured: true });
-    expect(JSON.stringify(sendResponse.mock.calls)).not.toContain('secret-value');
+    expect(setHermesCredential).not.toHaveBeenCalled();
+    responded(deps, { success: false, error: 'Invalid key.' });
+  });
+  it('reports only whether a Hermes credential is configured', async () => {
+    const deps = providerDependencies({ getHermesCredential: vi.fn(async () => 'secret-value') });
+    eq(
+      await accepted(handleProviderMessage, { action: 'hermesKeyStatus', profileId: 'p1' }, deps),
+      true
+    );
+    responded(deps, { success: true, configured: true });
+    expect(JSON.stringify(deps.sendResponse.mock.calls)).not.toContain('secret-value');
   });
   it('clears Hermes state through the provider handler on profile deletion', async () => {
     const chrome = { storage: { local: {} } };
     const removeProfileHermesState = vi.fn(async () => {});
     const deps = providerDependencies({ chrome, removeProfileHermesState });
-    expect(
-      handleProviderMessage({ action: 'hermesProfileDeleted', profileId: 'p1' }, {}, deps)
-    ).toBe(true);
-    await Promise.resolve();
+    eq(
+      await accepted(
+        handleProviderMessage,
+        { action: 'hermesProfileDeleted', profileId: 'p1' },
+        deps
+      ),
+      true
+    );
     expect(removeProfileHermesState).toHaveBeenCalledWith('p1', chrome);
   });
-  it('only returns Act model support to an extension page', async () => {
-    const sendResponse = vi.fn();
-    const deps = actDependencies({ extensionPageSender: false, sendResponse });
-    expect(handlePageActionMessage({ action: 'getActModelSupport' }, {}, deps)).toBe(true);
-    expect(sendResponse).toHaveBeenCalledWith({
+  it('only returns Act model support to an extension page', () => {
+    const deps = actDependencies({ extensionPageSender: false });
+    eq(handlePageActionMessage({ action: 'getActModelSupport' }, {}, deps), true);
+    responded(deps, {
       success: false,
       error: 'Model support status requires a Prompt Paul extension page.',
     });
   });
   it('binds page input answers to the active run source tab', () => {
-    const run = { sourceTabId: 7 };
-    const runOrchestrator = actRunOrchestrator(run);
-    const sendResponse = vi.fn();
-    const deps = actDependencies({ runOrchestrator, sendResponse });
-    expect(
+    const runOrchestrator = actRunOrchestrator({ sourceTabId: 7 });
+    const deps = actDependencies({ runOrchestrator });
+    eq(
       handlePageActionMessage(
         { action: 'pageUserInputResponse', runId: 'run-1', sourceTabId: 8 },
-        { origin: 'chrome-extension://prompt-paul' },
+        { origin: EXT },
         deps
-      )
-    ).toBe(true);
+      ),
+      true
+    );
     expect(runOrchestrator.resolvePageUserInput).not.toHaveBeenCalled();
-    expect(sendResponse).toHaveBeenCalledWith({
-      success: false,
-      error: 'User input response does not match the run.',
-    });
+    responded(deps, { success: false, error: 'User input response does not match the run.' });
   });
 });
 function actRunOrchestrator(run) {
@@ -517,10 +439,7 @@ function actDependencies(overrides = {}) {
     isAuthorizedRunRequest: vi.fn(() => true),
     pageActionDocumentProvider: vi.fn(),
     pageActionSitePolicyStore: { update: vi.fn(async () => ({})) },
-    rejectUnauthorizedMessage: (sendResponse, error) => {
-      sendResponse({ success: false, error });
-      return true;
-    },
+    rejectUnauthorizedMessage: rejectAllow,
     resolvePreferredProfile: vi.fn(() => null),
     runOrchestrator: actRunOrchestrator({ sourceTabId: 7 }),
     sendResponse: vi.fn(),
@@ -603,24 +522,18 @@ describe('Act mission resume', () => {
     checkpointRunId: 'mission-1',
     ...overrides,
   });
-  const flushTick = () => new Promise((resolve) => setTimeout(resolve, 0));
-  async function sendMission(deps, overrides = {}) {
-    const accepted = handleRunMessage(missionRequest(overrides), {}, deps);
-    await flushTick();
-    return accepted;
-  }
+  const sendMission = (deps, overrides = {}) =>
+    accepted(handleRunMessage, missionRequest(overrides), deps);
   it('resumes on the saved tab when it still exists', async () => {
     const deps = resumeDependencies();
-    expect(await sendMission(deps)).toBe(true);
+    eq(await sendMission(deps), true);
     expect(deps.chrome.tabs.get).toHaveBeenCalledWith(12);
     expect(deps.resolvePanelTabId).not.toHaveBeenCalled();
     expect(deps.resolveStoredRunConfig).toHaveBeenCalledWith(
       expect.objectContaining({ sourceTabId: 12 })
     );
     expect(deps.clearPageActionCheckpoint).toHaveBeenCalledWith('mission-1');
-    expect(deps.sendResponse).toHaveBeenCalledWith(
-      expect.objectContaining({ success: true, runId: 'new-run' })
-    );
+    responded(deps, expect.objectContaining({ success: true, runId: 'new-run' }));
   });
   it('resumes a redacted mission with the generic continuation, never the placeholder', async () => {
     const deps = resumeDependencies({
@@ -631,16 +544,14 @@ describe('Act mission resume', () => {
         instruction: '[Sensitive task detail omitted.]',
       })),
     });
-    expect(await sendMission(deps)).toBe(true);
+    eq(await sendMission(deps), true);
     expect(deps.resolveStoredRunConfig).toHaveBeenCalledWith(
       expect.objectContaining({
         userInstruction: GENERIC_ACT_CONTINUATION_INSTRUCTION,
         messages: [{ role: 'user', content: GENERIC_ACT_CONTINUATION_INSTRUCTION }],
       })
     );
-    expect(deps.sendResponse).toHaveBeenCalledWith(
-      expect.objectContaining({ success: true, runId: 'new-run' })
-    );
+    responded(deps, expect.objectContaining({ success: true, runId: 'new-run' }));
   });
   it('does not retarget to the open page when the saved tab is gone', async () => {
     const deps = resumeDependencies({
@@ -651,11 +562,9 @@ describe('Act mission resume', () => {
         getRun: vi.fn(() => ({ sourceTabId: 21 })),
       },
     });
-    expect(await sendMission(deps)).toBe(true);
-    // Finding 4: a mission with a saved tab must never silently bind to the
-    // panel's active tab. The proposed destination is shown and the user
-    // must choose before anything starts.
-    expect(deps.sendResponse).toHaveBeenCalledWith(
+    eq(await sendMission(deps), true);
+    responded(
+      deps,
       expect.objectContaining({
         success: false,
         requiresDestinationChoice: true,
@@ -674,14 +583,12 @@ describe('Act mission resume', () => {
       chrome: chromeStub({ tabsGet: missingSavedTab }),
       resolvePanelTabId: vi.fn(async () => 21),
     });
-    expect(await sendMission(deps, { confirmedSourceTabId: 21 })).toBe(true);
+    eq(await sendMission(deps, { confirmedSourceTabId: 21 }), true);
     expect(deps.resolveStoredRunConfig).toHaveBeenCalledWith(
       expect.objectContaining({ sourceTabId: 21 })
     );
     expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(1);
-    expect(deps.sendResponse).toHaveBeenCalledWith(
-      expect.objectContaining({ success: true, runId: 'new-run' })
-    );
+    responded(deps, expect.objectContaining({ success: true, runId: 'new-run' }));
   });
   it('asks before resuming when the saved page now shows a different origin', async () => {
     const deps = resumeDependencies({
@@ -701,8 +608,9 @@ describe('Act mission resume', () => {
       }),
       resolvePanelTabId: vi.fn(async () => 21),
     });
-    expect(await sendMission(deps)).toBe(true);
-    expect(deps.sendResponse).toHaveBeenCalledWith(
+    eq(await sendMission(deps), true);
+    responded(
+      deps,
       expect.objectContaining({
         success: false,
         requiresDestinationChoice: true,
@@ -730,15 +638,13 @@ describe('Act mission resume', () => {
         getRun: vi.fn(() => ({ sourceTabId: 21 })),
       },
     });
-    expect(await sendMission(deps)).toBe(true);
+    eq(await sendMission(deps), true);
     expect(deps.chrome.tabs.get).toHaveBeenCalledWith(21);
     expect(deps.resolvePanelTabId).toHaveBeenCalledWith(null, { rejectUnsupportedActive: true });
     expect(deps.resolveStoredRunConfig).toHaveBeenCalledWith(
       expect.objectContaining({ sourceTabId: 21, sourceTabOrigin: 'https://open.example' })
     );
-    expect(deps.sendResponse).toHaveBeenCalledWith(
-      expect.objectContaining({ success: true, runId: 'new-run-2' })
-    );
+    responded(deps, expect.objectContaining({ success: true, runId: 'new-run-2' }));
   });
   it('keeps the predecessor and reports failure when the resumed run cannot start', async () => {
     const deps = resumeDependencies({
@@ -749,53 +655,38 @@ describe('Act mission resume', () => {
         getRun: vi.fn(() => ({ sourceTabId: 12 })),
       },
     });
-    expect(await sendMission(deps)).toBe(true);
-    expect(deps.sendResponse).toHaveBeenCalledWith({
-      success: false,
-      error: 'checkpoint storage quota exceeded',
-    });
+    eq(await sendMission(deps), true);
+    responded(deps, { success: false, error: 'checkpoint storage quota exceeded' });
     expect(deps.clearPageActionCheckpoint).not.toHaveBeenCalled();
   });
   it('rejects a duplicate concurrent resume of the same mission', async () => {
-    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
     let resolveStartRun;
     const deps = resumeDependencies({
       runOrchestrator: {
-        startRun: vi.fn(
-          () =>
-            new Promise((resolve) => {
-              resolveStartRun = resolve;
-            })
-        ),
+        startRun: vi.fn(() => new Promise((resolve) => (resolveStartRun = resolve))),
         getRun: vi.fn(() => ({ sourceTabId: 12 })),
       },
     });
-    for (const expected of [true, true]) expect(await sendMission(deps)).toBe(expected);
-    expect(deps.sendResponse).toHaveBeenCalledWith(
+    for (const expected of [true, true]) eq(await sendMission(deps), expected);
+    responded(
+      deps,
       expect.objectContaining({
         success: false,
         error: expect.stringMatching(/already being resumed/),
       })
     );
-    await flush();
+    await tick();
     expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(1);
     resolveStartRun('new-run');
-    await flush();
-    expect(deps.sendResponse).toHaveBeenCalledWith(
-      expect.objectContaining({ success: true, runId: 'new-run' })
-    );
+    await tick();
+    responded(deps, expect.objectContaining({ success: true, runId: 'new-run' }));
     expect(deps.clearPageActionCheckpoint).toHaveBeenCalledTimes(1);
-    // The in-flight guard is released once the first resume settles. A
-    // different mission is used because the first checkpoint is cleared by
-    // the resume handoff and no longer exists in production.
-    expect(await sendMission(deps, { checkpointRunId: 'mission-2' })).toBe(true);
-    await flush();
+    eq(await sendMission(deps, { checkpointRunId: 'mission-2' }), true);
+    await tick();
     resolveStartRun('new-run-2');
-    await flush();
+    await tick();
     expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(2);
-    expect(deps.sendResponse).toHaveBeenCalledWith(
-      expect.objectContaining({ success: true, runId: 'new-run-2' })
-    );
+    responded(deps, expect.objectContaining({ success: true, runId: 'new-run-2' }));
   });
   it('reports success when only the predecessor clear fails after the run started', async () => {
     const deps = resumeDependencies({
@@ -804,11 +695,9 @@ describe('Act mission resume', () => {
       }),
       logger: { error: vi.fn(), warn: vi.fn() },
     });
-    expect(await sendMission(deps)).toBe(true);
+    eq(await sendMission(deps), true);
     expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(1);
-    expect(deps.sendResponse).toHaveBeenCalledWith(
-      expect.objectContaining({ success: true, runId: 'new-run' })
-    );
+    responded(deps, expect.objectContaining({ success: true, runId: 'new-run' }));
     expect(deps.logger.warn).toHaveBeenCalledWith(
       expect.stringMatching(/Could not clear resumed Act mission/)
     );
@@ -851,120 +740,102 @@ describe('Act task correction messages', () => {
     instruction: 'Find Brisbane only',
     ...overrides,
   });
-  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-  async function sendCorrection(deps, overrides = {}) {
-    const accepted = handleRunMessage(correctionRequest(overrides), {}, deps);
-    await flush();
-    return accepted;
-  }
-  function mockAt(deps, path) {
-    return path.split('.').reduce((value, key) => value[key], deps);
-  }
+  const sendCorrection = (deps, overrides = {}) =>
+    accepted(handleRunMessage, correctionRequest(overrides), deps);
+  const mockAt = (deps, path) => path.split('.').reduce((value, key) => value[key], deps);
   it('requires an extension page to pause a running Act task', () => {
-    const sendResponse = vi.fn();
     const runOrchestrator = actRunOrchestrator({ sourceTabId: 7 });
-    const deps = actDependencies({ extensionPageSender: false, runOrchestrator, sendResponse });
-    expect(
+    const deps = actDependencies({ extensionPageSender: false, runOrchestrator });
+    eq(
       handlePageActionMessage(
         { action: 'pauseActRunForChange', runId: 'run-1' },
-        { origin: 'chrome-extension://prompt-paul' },
+        { origin: EXT },
         deps
-      )
-    ).toBe(true);
+      ),
+      true
+    );
     expect(runOrchestrator.pauseActRunForChange).not.toHaveBeenCalled();
-    expect(sendResponse).toHaveBeenCalledWith({
-      success: false,
-      error: 'Act task changes must come from Prompt Paul.',
-    });
+    responded(deps, { success: false, error: 'Act task changes must come from Prompt Paul.' });
   });
   it('reports an expired Act task before authorizing or pausing a missing run', () => {
-    const sendResponse = vi.fn();
     const runOrchestrator = actRunOrchestrator({ sourceTabId: 7 });
     runOrchestrator.activeRuns.delete('run-1');
     const isAuthorizedRunRequest = vi.fn(() => true);
-    const deps = actDependencies({ runOrchestrator, sendResponse, isAuthorizedRunRequest });
-    expect(
+    const deps = actDependencies({ runOrchestrator, isAuthorizedRunRequest });
+    eq(
       handlePageActionMessage(
         { action: 'pauseActRunForChange', runId: 'run-1' },
-        { origin: 'chrome-extension://prompt-paul' },
+        { origin: EXT },
         deps
-      )
-    ).toBe(true);
+      ),
+      true
+    );
     expect(isAuthorizedRunRequest).not.toHaveBeenCalled();
     expect(runOrchestrator.pauseActRunForChange).not.toHaveBeenCalled();
-    expect(sendResponse).toHaveBeenCalledWith({
+    responded(deps, {
       success: false,
       expired: true,
       error: 'This Act task is no longer running.',
     });
   });
   it('rejects pauseActRunForChange when the sender does not own the run', () => {
-    const sendResponse = vi.fn();
     const runOrchestrator = actRunOrchestrator({ sourceTabId: 7 });
     const deps = actDependencies({
       isAuthorizedRunRequest: vi.fn(() => false),
       runOrchestrator,
-      sendResponse,
     });
-    expect(
+    eq(
       handlePageActionMessage(
         { action: 'pauseActRunForChange', runId: 'run-1', ownerToken: 'wrong' },
-        { origin: 'chrome-extension://prompt-paul' },
+        { origin: EXT },
         deps
-      )
-    ).toBe(true);
+      ),
+      true
+    );
     expect(runOrchestrator.pauseActRunForChange).not.toHaveBeenCalled();
-    expect(sendResponse).toHaveBeenCalledWith({
-      success: false,
-      error: 'Act task change is not authorized.',
-    });
+    responded(deps, { success: false, error: 'Act task change is not authorized.' });
   });
   it('pauses an authorized running Act task and returns its instruction', async () => {
-    const sendResponse = vi.fn();
     const runOrchestrator = actRunOrchestrator({ sourceTabId: 7 });
     const paused = { success: true, checkpointRunId: 'run-1', instruction: 'Archive Cedar only' };
     runOrchestrator.pauseActRunForChange.mockResolvedValue(paused);
-    const deps = actDependencies({ runOrchestrator, sendResponse });
-    expect(
-      handlePageActionMessage(
+    const deps = actDependencies({ runOrchestrator });
+    eq(
+      await accepted(
+        handlePageActionMessage,
         { action: 'pauseActRunForChange', runId: 'run-1', ownerToken: 'owner-1' },
-        { origin: 'chrome-extension://prompt-paul' },
-        deps
-      )
-    ).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+        deps,
+        { origin: EXT }
+      ),
+      true
+    );
     expect(runOrchestrator.pauseActRunForChange).toHaveBeenCalledWith('run-1');
-    expect(sendResponse).toHaveBeenCalledWith(paused);
+    responded(deps, paused);
   });
   it('reports pauseActRunForChange handler errors without throwing', async () => {
-    const sendResponse = vi.fn();
     const runOrchestrator = actRunOrchestrator({ sourceTabId: 7 });
     runOrchestrator.pauseActRunForChange.mockRejectedValue(new Error('pause failed'));
-    const deps = actDependencies({ runOrchestrator, sendResponse });
-    expect(
-      handlePageActionMessage(
+    const deps = actDependencies({ runOrchestrator });
+    eq(
+      await accepted(
+        handlePageActionMessage,
         { action: 'pauseActRunForChange', runId: 'run-1' },
-        { origin: 'chrome-extension://prompt-paul' },
-        deps
-      )
-    ).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(sendResponse).toHaveBeenCalledWith({ success: false, error: 'pause failed' });
+        deps,
+        { origin: EXT }
+      ),
+      true
+    );
+    responded(deps, { success: false, error: 'pause failed' });
   });
   it('requires an extension page to resume a corrected Act task', () => {
-    const sendResponse = vi.fn();
     const deps = correctionDependencies({
       extensionPageSender: false,
-      rejectUnauthorizedMessage: (response, error) => {
-        response({ success: false, error });
-        return true;
-      },
-      sendResponse,
+      rejectUnauthorizedMessage: rejectAllow,
     });
-    expect(handleRunMessage(correctionRequest(), {}, deps)).toBe(true);
+    eq(handleRunMessage(correctionRequest(), {}, deps), true);
     expect(deps.getPageActionCheckpoint).not.toHaveBeenCalled();
     expect(deps.runOrchestrator.startRun).not.toHaveBeenCalled();
-    expect(sendResponse).toHaveBeenCalledWith({
+    responded(deps, {
       success: false,
       error: 'Act task correction must come from Prompt Paul.',
     });
@@ -1006,17 +877,14 @@ describe('Act task correction messages', () => {
   ];
   it.each(invalidRequestCases)('%s', (name, inputs, makeRequest, error, perInputDeps) => {
     for (const input of inputs) {
-      const sendResponse = vi.fn();
-      const deps = correctionDependencies({ sendResponse });
-      expect(handleRunMessage(makeRequest(input), {}, deps)).toBe(true);
+      const deps = correctionDependencies();
+      eq(handleRunMessage(makeRequest(input), {}, deps), true);
       expect(deps.getPageActionCheckpoint).not.toHaveBeenCalled();
-      expect(sendResponse).toHaveBeenCalledWith({ success: false, error });
-      if (perInputDeps) {
-        expect(deps.runOrchestrator.startRun).not.toHaveBeenCalled();
-      }
+      responded(deps, { success: false, error });
+      if (perInputDeps) expect(deps.runOrchestrator.startRun).not.toHaveBeenCalled();
     }
-    const finalDeps = correctionDependencies({ sendResponse: vi.fn() });
-    expect(handleRunMessage(makeRequest(inputs[0]), {}, finalDeps)).toBe(true);
+    const finalDeps = correctionDependencies();
+    eq(handleRunMessage(makeRequest(inputs[0]), {}, finalDeps), true);
     expect(finalDeps.getPageActionCheckpoint).not.toHaveBeenCalled();
     expect(finalDeps.runOrchestrator.startRun).not.toHaveBeenCalled();
   });
@@ -1059,9 +927,7 @@ describe('Act task correction messages', () => {
     {
       name: 'rejects a corrected task when the saved tab is gone',
       overrides: {
-        chrome: chromeStub({
-          tabsGet: () => Promise.reject(new Error('No tab with id: 12')),
-        }),
+        chrome: chromeStub({ tabsGet: () => Promise.reject(new Error('No tab with id: 12')) }),
       },
       error:
         'The saved page for this Act task is no longer open. Reopen it and send the changed instruction again.',
@@ -1093,8 +959,8 @@ describe('Act task correction messages', () => {
   ];
   it.each(rejectedCheckpointCases)('$name', async ({ overrides, error, notCalled }) => {
     const deps = correctionDependencies(overrides);
-    expect(await sendCorrection(deps)).toBe(true);
-    expect(deps.sendResponse).toHaveBeenCalledWith({ success: false, error });
+    eq(await sendCorrection(deps), true);
+    responded(deps, { success: false, error });
     for (const path of notCalled) expect(mockAt(deps, path)).not.toHaveBeenCalled();
   });
   it('rejects a corrected task when the saved page origin cannot be verified', async () => {
@@ -1112,8 +978,8 @@ describe('Act task correction messages', () => {
         getPageActionCheckpoint: vi.fn(async () => scenario.checkpoint),
         ...(scenario.chrome ? { chrome: scenario.chrome } : {}),
       });
-      expect(await sendCorrection(deps)).toBe(true);
-      expect(deps.sendResponse).toHaveBeenCalledWith({
+      eq(await sendCorrection(deps), true);
+      responded(deps, {
         success: false,
         error:
           'The saved page could not be verified. Return to the original page and send the changed instruction again.',
@@ -1124,7 +990,7 @@ describe('Act task correction messages', () => {
   });
   it('starts a corrected successor with the saved profile, edited instruction and paused checkpoint', async () => {
     const deps = correctionDependencies();
-    expect(await sendCorrection(deps, { instruction: '  Find Brisbane only  ' })).toBe(true);
+    eq(await sendCorrection(deps, { instruction: '  Find Brisbane only  ' }), true);
     expect(deps.chrome.tabs.get).toHaveBeenCalledWith(12);
     expect(deps.resolveStoredRunConfig).toHaveBeenCalledWith({
       profileId: 'default',
@@ -1146,7 +1012,7 @@ describe('Act task correction messages', () => {
       }),
     });
     const configArg = deps.resolveStoredRunConfig.mock.calls[0][0];
-    expect(configArg.actCheckpoint.planner).toBeNull();
+    eq(configArg.actCheckpoint.planner, null);
     expect(deps.runOrchestrator.startRun).toHaveBeenCalledWith(
       expect.objectContaining({
         profileId: 'default',
@@ -1160,7 +1026,7 @@ describe('Act task correction messages', () => {
       'owner-1'
     );
     expect(deps.clearPageActionCheckpoint).toHaveBeenCalledWith('mission-1');
-    expect(deps.sendResponse).toHaveBeenCalledWith({
+    responded(deps, {
       success: true,
       resumed: true,
       runId: 'new-run',
@@ -1171,7 +1037,7 @@ describe('Act task correction messages', () => {
   it('accepts a corrected instruction at the 4000 character bound', async () => {
     const deps = correctionDependencies();
     const instruction = 'x'.repeat(4000);
-    expect(await sendCorrection(deps, { instruction: instruction })).toBe(true);
+    eq(await sendCorrection(deps, { instruction }), true);
     expect(deps.resolveStoredRunConfig).toHaveBeenCalledWith(
       expect.objectContaining({ messages: [{ role: 'user', content: instruction }] })
     );
@@ -1183,24 +1049,16 @@ describe('Act task correction messages', () => {
       resolveStoredRunConfig: vi.fn(async (config) => ({ ...config, provider: 'hermes' })),
       trackFeatureUsed,
     });
-    expect(await sendCorrection(deps)).toBe(true);
+    eq(await sendCorrection(deps), true);
     expect(trackFeatureUsed).toHaveBeenCalledExactlyOnceWith('hermes');
-    expect(deps.sendResponse).toHaveBeenCalledWith(
-      expect.objectContaining({ success: true, resumed: true, runId: 'new-run' })
-    );
+    responded(deps, expect.objectContaining({ success: true, resumed: true, runId: 'new-run' }));
   });
   it('rejects a duplicate concurrent correction resume of the same checkpoint', async () => {
-    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
     let resolveStartRun;
     const deps = correctionDependencies({
       runOrchestrator: {
         activeRuns: new Map(),
-        startRun: vi.fn(
-          () =>
-            new Promise((resolve) => {
-              resolveStartRun = resolve;
-            })
-        ),
+        startRun: vi.fn(() => new Promise((resolve) => (resolveStartRun = resolve))),
         getRun: vi.fn(() => ({ sourceTabId: 12 })),
       },
     });
@@ -1209,22 +1067,19 @@ describe('Act task correction messages', () => {
       checkpointRunId: 'mission-1',
       instruction: 'Find Brisbane only',
     };
-    expect(handleRunMessage(request, {}, deps)).toBe(true);
-    expect(handleRunMessage(request, {}, deps)).toBe(true);
-    expect(deps.sendResponse).toHaveBeenCalledWith({
+    eq(handleRunMessage(request, {}, deps), true);
+    eq(handleRunMessage(request, {}, deps), true);
+    responded(deps, {
       success: false,
       error: expect.stringMatching(/already being resumed/),
     });
-    await flush();
+    await tick();
     expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(1);
     resolveStartRun('new-run');
-    await flush();
-    expect(deps.sendResponse).toHaveBeenCalledWith(
-      expect.objectContaining({ success: true, resumed: true, runId: 'new-run' })
-    );
+    await tick();
+    responded(deps, expect.objectContaining({ success: true, resumed: true, runId: 'new-run' }));
   });
   it('releases the correction guard after a failed resume so the user can retry', async () => {
-    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
     const getPageActionCheckpoint = vi
       .fn()
       .mockResolvedValueOnce(null)
@@ -1235,18 +1090,16 @@ describe('Act task correction messages', () => {
       checkpointRunId: 'mission-1',
       instruction: 'Find Brisbane only',
     };
-    expect(handleRunMessage(request, {}, deps)).toBe(true);
-    await flush();
-    expect(deps.sendResponse).toHaveBeenCalledWith({
+    eq(handleRunMessage(request, {}, deps), true);
+    await tick();
+    responded(deps, {
       success: false,
       error: 'The paused Act task is no longer available. Send a new message to continue.',
     });
-    expect(handleRunMessage(request, {}, deps)).toBe(true);
-    await flush();
+    eq(handleRunMessage(request, {}, deps), true);
+    await tick();
     expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(1);
-    expect(deps.sendResponse).toHaveBeenCalledWith(
-      expect.objectContaining({ success: true, resumed: true })
-    );
+    responded(deps, expect.objectContaining({ success: true, resumed: true }));
   });
   it('reports success when only the corrected predecessor clear fails', async () => {
     const warn = vi.fn();
@@ -1256,11 +1109,9 @@ describe('Act task correction messages', () => {
       }),
       logger: { error: vi.fn(), warn },
     });
-    expect(await sendCorrection(deps)).toBe(true);
+    eq(await sendCorrection(deps), true);
     expect(deps.runOrchestrator.startRun).toHaveBeenCalledTimes(1);
-    expect(deps.sendResponse).toHaveBeenCalledWith(
-      expect.objectContaining({ success: true, resumed: true, runId: 'new-run' })
-    );
+    responded(deps, expect.objectContaining({ success: true, resumed: true, runId: 'new-run' }));
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/Could not clear corrected Act task/));
   });
 });
@@ -1274,10 +1125,8 @@ describe('side-panel connection verification', () => {
     };
   }
   it('verifies an API profile with a bounded model check and never returns the key', async () => {
-    const sendResponse = vi.fn();
     const fetchAvailableModels = vi.fn(async () => [{ id: 'fixture-model' }]);
     const deps = providerDependencies({
-      sendResponse,
       fetchAvailableModels,
       chrome: profilesChrome([
         {
@@ -1289,10 +1138,14 @@ describe('side-panel connection verification', () => {
         },
       ]),
     });
-    expect(
-      handleProviderMessage({ action: 'verifyProfileConnection', profileId: 'api-1' }, {}, deps)
-    ).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    eq(
+      await accepted(
+        handleProviderMessage,
+        { action: 'verifyProfileConnection', profileId: 'api-1' },
+        deps
+      ),
+      true
+    );
     expect(fetchAvailableModels).toHaveBeenCalledWith(
       expect.objectContaining({
         profile: expect.objectContaining({ id: 'api-1' }),
@@ -1300,7 +1153,7 @@ describe('side-panel connection verification', () => {
         timeoutMs: 12_000,
       })
     );
-    expect(sendResponse).toHaveBeenCalledWith({
+    responded(deps, {
       success: true,
       result: {
         connected: true,
@@ -1310,28 +1163,26 @@ describe('side-panel connection verification', () => {
         modelCount: 1,
       },
     });
-    expect(JSON.stringify(sendResponse.mock.calls)).not.toContain('secret-api-key');
+    expect(JSON.stringify(deps.sendResponse.mock.calls)).not.toContain('secret-api-key');
   });
   it('refuses to verify from a content script or an incomplete profile', async () => {
-    const sendResponse = vi.fn();
     const fetchAvailableModels = vi.fn();
     const rejected = providerDependencies({
       extensionPageSender: false,
-      sendResponse,
       fetchAvailableModels,
-      rejectUnauthorizedMessage: (response) => {
-        response({ success: false, error: 'Unauthorized' });
-        return false;
-      },
+      rejectUnauthorizedMessage: rejectHardcoded,
     });
-    expect(
-      handleProviderMessage({ action: 'verifyProfileConnection', profileId: 'api-1' }, {}, rejected)
-    ).toBe(false);
-    expect(sendResponse).toHaveBeenCalledWith({ success: false, error: 'Unauthorized' });
+    eq(
+      handleProviderMessage(
+        { action: 'verifyProfileConnection', profileId: 'api-1' },
+        {},
+        rejected
+      ),
+      false
+    );
+    responded(rejected, { success: false, error: 'Unauthorized' });
     expect(fetchAvailableModels).not.toHaveBeenCalled();
-    const missingKeyResponse = vi.fn();
     const deps = providerDependencies({
-      sendResponse: missingKeyResponse,
       fetchAvailableModels,
       chrome: profilesChrome([
         {
@@ -1343,18 +1194,21 @@ describe('side-panel connection verification', () => {
         },
       ]),
     });
-    expect(
-      handleProviderMessage({ action: 'verifyProfileConnection', profileId: 'api-1' }, {}, deps)
-    ).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    eq(
+      await accepted(
+        handleProviderMessage,
+        { action: 'verifyProfileConnection', profileId: 'api-1' },
+        deps
+      ),
+      true
+    );
     expect(fetchAvailableModels).not.toHaveBeenCalled();
-    expect(missingKeyResponse).toHaveBeenCalledWith({
+    responded(deps, {
       success: false,
       error: 'Save a complete API profile (endpoint, key, and model) before checking.',
     });
   });
   it('verifies Hermes and Codex connections through existing background routes', async () => {
-    const hermesResponse = vi.fn();
     const checkConnection = vi.fn(async () => ({
       capabilities: {
         features: { run_client_tools: true },
@@ -1363,7 +1217,6 @@ describe('side-panel connection verification', () => {
       healthWarning: null,
     }));
     const hermesDeps = providerDependencies({
-      sendResponse: hermesResponse,
       hermesTransport: { checkConnection },
       chrome: profilesChrome([
         {
@@ -1375,18 +1228,18 @@ describe('side-panel connection verification', () => {
         },
       ]),
     });
-    expect(
-      handleProviderMessage(
+    eq(
+      await accepted(
+        handleProviderMessage,
         { action: 'verifyProfileConnection', profileId: 'hermes-1' },
-        {},
         hermesDeps
-      )
-    ).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+      ),
+      true
+    );
     expect(checkConnection).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'hermes-1', hermesEndpoint: 'https://gateway.test' })
     );
-    expect(hermesResponse).toHaveBeenCalledWith({
+    responded(hermesDeps, {
       success: true,
       result: {
         connected: true,
@@ -1397,10 +1250,8 @@ describe('side-panel connection verification', () => {
         clientToolsAvailable: true,
       },
     });
-    const codexResponse = vi.fn();
     const fetchAvailableModels = vi.fn(async () => [{ id: 'gpt-5-codex' }]);
     const codexDeps = providerDependencies({
-      sendResponse: codexResponse,
       fetchAvailableModels,
       codexAuthManager: {
         getValidAuth: vi.fn(async () => ({ accessToken: 'token', accountId: 'acct' })),
@@ -1409,14 +1260,14 @@ describe('side-panel connection verification', () => {
         { id: 'codex-1', provider: 'codex', llmEndpoint: '', modelName: 'gpt-5-codex' },
       ]),
     });
-    expect(
-      handleProviderMessage(
+    eq(
+      await accepted(
+        handleProviderMessage,
         { action: 'verifyProfileConnection', profileId: 'codex-1' },
-        {},
         codexDeps
-      )
-    ).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+      ),
+      true
+    );
     expect(fetchAvailableModels).toHaveBeenCalledWith(
       expect.objectContaining({
         profile: expect.objectContaining({ id: 'codex-1' }),
@@ -1424,7 +1275,7 @@ describe('side-panel connection verification', () => {
         timeoutMs: 12_000,
       })
     );
-    expect(codexResponse).toHaveBeenCalledWith({
+    responded(codexDeps, {
       success: true,
       result: {
         connected: true,
@@ -1434,10 +1285,9 @@ describe('side-panel connection verification', () => {
         modelCount: 1,
       },
     });
-    expect(JSON.stringify(codexResponse.mock.calls)).not.toContain('token');
+    expect(JSON.stringify(codexDeps.sendResponse.mock.calls)).not.toContain('token');
   });
   it('opens Options with an allowlisted setup query for connection guidance', () => {
-    const sendResponse = vi.fn();
     const create = vi.fn();
     const deps = dependencies({
       chrome: {
@@ -1445,28 +1295,27 @@ describe('side-panel connection verification', () => {
         tabs: { create },
       },
       extensionPageSender: true,
-      sendResponse,
     });
-    expect(handlePanelMessage({ action: 'openOptionsPage', setup: 'codex' }, {}, deps)).toBe(true);
+    eq(handlePanelMessage({ action: 'openOptionsPage', setup: 'codex' }, {}, deps), true);
     expect(create).toHaveBeenCalledWith({
       url: 'chrome-extension://prompt-paul/options.html?setup=codex#connection',
     });
-    expect(sendResponse).toHaveBeenCalledWith({ success: true });
+    responded(deps, { success: true });
     create.mockClear();
-    expect(handlePanelMessage({ action: 'openOptionsPage', setup: 'javascript:' }, {}, deps)).toBe(
-      true
-    );
+    eq(handlePanelMessage({ action: 'openOptionsPage', setup: 'javascript:' }, {}, deps), true);
     expect(create).toHaveBeenCalledWith({ url: 'chrome-extension://prompt-paul/options.html' });
   });
 });
 describe('runtime message delivery classification', () => {
   it('only marks a missing receiver as definitely not delivered', () => {
-    expect(
-      isRuntimeMessageUndelivered('Could not establish connection. Receiving end does not exist.')
-    ).toBe(true);
-    expect(
-      isRuntimeMessageUndelivered('The message port closed before a response was received.')
-    ).toBe(false);
-    expect(isRuntimeMessageUndelivered(new Error('Unrelated failure'))).toBe(false);
+    eq(
+      isRuntimeMessageUndelivered('Could not establish connection. Receiving end does not exist.'),
+      true
+    );
+    eq(
+      isRuntimeMessageUndelivered('The message port closed before a response was received.'),
+      false
+    );
+    eq(isRuntimeMessageUndelivered(new Error('Unrelated failure')), false);
   });
 });

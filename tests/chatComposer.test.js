@@ -16,49 +16,27 @@ import {
 import { readCurrentPageSelection } from '../src/chat/ChatSelection.js';
 import { prepareLoadedPageContext } from '../src/chat/PageContext.js';
 import { RUN_STATES, getRunState, setRunState } from '../src/utils/runState.js';
-function makeElement(id, hidden = true) {
-  return { id, hidden, children: [] };
-}
-function makeTray(...items) {
-  return {
-    children: items,
-    appendChild(child) {
-      this.children.push(child);
-      return child;
-    },
-  };
-}
-function makeContainer(runState) {
-  return { dataset: { runState } };
-}
-function makeFakeDocument() {
-  const makeEl = () => {
-    const el = {
-      dataset: {},
-      children: [],
-      appendChild(child) {
-        this.children.push(child);
-        return child;
-      },
-      setAttribute() {},
-      addEventListener(type, fn) {
-        this.listeners = this.listeners || {};
-        (this.listeners[type] = this.listeners[type] || []).push(fn);
-      },
-    };
+import { FakeElement as DomElement } from './helpers/fakeDom.js';
+class ComposerElement extends DomElement {
+  constructor(tag) {
+    super(tag);
+    this.dataset = {};
+    this.className = '';
     let text = '';
-    Object.defineProperty(el, 'textContent', {
+    Object.defineProperty(this, 'textContent', {
       get: () => text,
       set: (value) => {
         text = String(value);
         // The real DOM replaces children when textContent is assigned.
-        if (text === '') el.children.length = 0;
+        if (text === '') this.children.length = 0;
       },
     });
-    return el;
-  };
-  return { createElement: (tag) => Object.assign(makeEl(), { tagName: tag }) };
+  }
 }
+const makeElement = (id, hidden = true) => ({ id, hidden, children: [] });
+const makeTray = (...items) => Object.assign(new DomElement('div'), { children: items });
+const makeContainer = (runState) => ({ dataset: { runState } });
+const makeFakeDocument = () => ({ createElement: (tag) => new ComposerElement(tag) });
 function withFakeDocument(fn) {
   const realDocument = globalThis.document;
   globalThis.document = makeFakeDocument();
@@ -68,26 +46,17 @@ function withFakeDocument(fn) {
     globalThis.document = realDocument;
   }
 }
+const makeRow = () => Object.assign(new ComposerElement('div'), { hidden: true, innerHTML: '' });
 function initController(options = {}) {
   return chatComposer.initComposer({
-    container: options.container ?? makeContainer('idle'),
-    tray: options.tray ?? makeTray(),
-    row:
-      'row' in options
-        ? options.row
-        : {
-            innerHTML: '',
-            hidden: true,
-            children: [],
-            appendChild(child) {
-              this.children.push(child);
-              return child;
-            },
-          },
-    chatArea: 'chatArea' in options ? options.chatArea : { querySelectorAll: () => [] },
-    inputField: options.inputField ?? null,
-    overflowMenu: options.overflowMenu ?? null,
-    handlers: options.handlers ?? {},
+    container: makeContainer('idle'),
+    tray: makeTray(),
+    row: makeRow(),
+    chatArea: { querySelectorAll: () => [] },
+    inputField: null,
+    overflowMenu: null,
+    handlers: {},
+    ...options,
   });
 }
 afterEach(() => {
@@ -133,11 +102,12 @@ describe('user request identity', () => {
   });
 });
 describe('composer actions', () => {
+  const labels = (actions) => actions.map((action) => action.label);
   it('offers text and page actions capped at four with the rest in overflow', () => {
-    const textLabels = getQuickActions({ hasSelectedText: true }).map((action) => action.label);
+    const textLabels = labels(getQuickActions({ hasSelectedText: true }));
     expect(textLabels).toContain('Analyze');
     expect(textLabels).not.toContain('TL;DR');
-    const pageLabels = getQuickActions({ hasPageContext: true }).map((action) => action.label);
+    const pageLabels = labels(getQuickActions({ hasPageContext: true }));
     expect(pageLabels).toContain('TL;DR');
     const both = { hasSelectedText: true, hasPageContext: true };
     const visible = getQuickActions(both);
@@ -148,21 +118,19 @@ describe('composer actions', () => {
   });
   it('shows starter actions only while no context is attached', () => {
     const empty = { hasSelectedText: false, hasPageContext: false, hasMedia: false };
-    expect(getContextActions(empty).map((a) => a.label)).toEqual(
+    expect(labels(getContextActions(empty))).toEqual(
       expect.arrayContaining(['Summarize page', 'Ask about page', 'Act on page'])
     );
     expect(getQuickActions(empty)).toHaveLength(3);
-    const withDocument = getContextActions({ hasDocument: true }).map((a) => a.label);
+    const withDocument = labels(getContextActions({ hasDocument: true }));
     expect(withDocument).not.toContain('Summarize page');
     expect(withDocument).toEqual(['Pin context']);
   });
   it('includes site suggestions only while page context is attached', () => {
     const site = [{ id: 'site:YouTube', label: 'YouTube', type: 'site', run: () => {} }];
-    expect(getContextActions({ hasPageContext: true }, site).map((a) => a.label)).toContain(
-      'YouTube'
-    );
+    expect(labels(getContextActions({ hasPageContext: true }, site))).toContain('YouTube');
     expect(
-      getContextActions({ hasSelectedText: true, hasPageContext: false }, site).map((a) => a.label)
+      labels(getContextActions({ hasSelectedText: true, hasPageContext: false }, site))
     ).not.toContain('YouTube');
   });
   it('puts the distinctive GitHub site action first in the visible row', () => {
@@ -171,9 +139,9 @@ describe('composer actions', () => {
       { id: 'site:Summarize page', label: 'Summarize page', type: 'site', primary: true },
       { id: 'site:Review risks', label: 'Review risks', type: 'site', primary: true },
     ];
-    const labels = getQuickActions({ hasPageContext: true }, githubSite).map((a) => a.label);
-    expect(labels[0]).toBe('Review risks');
-    expect(labels).toEqual(['Review risks', 'Summarize page', 'Technical', 'Pin context']);
+    const result = labels(getQuickActions({ hasPageContext: true }, githubSite));
+    expect(result[0]).toBe('Review risks');
+    expect(result).toEqual(['Review risks', 'Summarize page', 'Technical', 'Pin context']);
   });
   it('puts the distinctive YouTube site action first in the visible row', () => {
     const youtubeSite = [
@@ -181,9 +149,9 @@ describe('composer actions', () => {
       { id: 'site:Explain this moment', label: 'Explain this moment', type: 'site', primary: true },
       { id: 'site:Chapter notes', label: 'Chapter notes', type: 'site', primary: true },
     ];
-    const labels = getQuickActions({ hasPageContext: true }, youtubeSite).map((a) => a.label);
-    expect(labels[0]).toBe('Explain this moment');
-    expect(labels).toEqual([
+    const result = labels(getQuickActions({ hasPageContext: true }, youtubeSite));
+    expect(result[0]).toBe('Explain this moment');
+    expect(result).toEqual([
       'Explain this moment',
       'Chapter notes',
       'Summarize video',
@@ -206,11 +174,11 @@ describe('composer actions', () => {
     expect([...visible, ...overflow].map((a) => a.id).sort()).toEqual(all.map((a) => a.id).sort());
     expect(new Set([...visible, ...overflow].map((a) => a.id)).size).toBe(all.length);
     // Duplicate generic summaries leave the visible row only; they stay in overflow.
-    expect(visible.map((a) => a.label)).not.toContain('Summary');
-    expect(visible.map((a) => a.label)).not.toContain('TL;DR');
-    expect(overflow.map((a) => a.label)).toEqual(['Summary', 'TL;DR', 'Pin context']);
+    expect(labels(visible)).not.toContain('Summary');
+    expect(labels(visible)).not.toContain('TL;DR');
+    expect(labels(overflow)).toEqual(['Summary', 'TL;DR', 'Pin context']);
     // The custom suggestion is preserved (here, in the last visible slot).
-    expect([...visible, ...overflow].map((a) => a.label)).toContain('My check');
+    expect(labels([...visible, ...overflow])).toContain('My check');
   });
 });
 describe('chat transcript helpers', () => {
@@ -294,44 +262,11 @@ describe('composer controller', () => {
   });
 });
 describe('Act correction composer strip', () => {
-  function makeCorrectionElement(tag) {
-    return {
-      tagName: tag,
-      id: '',
-      className: '',
-      hidden: false,
-      dataset: {},
-      attributes: {},
-      children: [],
-      listeners: {},
-      textContent: '',
-      parentElement: null,
-      appendChild(child) {
-        child.parentElement = this;
-        this.children.push(child);
-        return child;
-      },
-      setAttribute(name, value) {
-        this.attributes[name] = value;
-      },
-      addEventListener(type, handler) {
-        (this.listeners[type] = this.listeners[type] || []).push(handler);
-      },
-      remove() {
-        if (!this.parentElement) return;
-        const index = this.parentElement.children.indexOf(this);
-        if (index >= 0) this.parentElement.children.splice(index, 1);
-        this.parentElement = null;
-      },
-    };
-  }
   it('prefills the instruction and strip without network and clears on cancel', () => {
-    const realDocument = globalThis.document;
-    globalThis.document = { createElement: (tag) => makeCorrectionElement(tag) };
-    const runtimeSendMessage = vi.fn();
-    globalThis.chrome = { runtime: { sendMessage: runtimeSendMessage } };
-    try {
-      const tray = makeCorrectionElement('div');
+    withFakeDocument(() => {
+      const runtimeSendMessage = vi.fn();
+      globalThis.chrome = { runtime: { sendMessage: runtimeSendMessage } };
+      const tray = new ComposerElement('div');
       tray.hidden = true;
       const input = {
         value: '',
@@ -391,26 +326,16 @@ describe('Act correction composer strip', () => {
       expect(input.events[1]).toMatchObject({ type: 'input', bubbles: true });
       expect(tray.children.some((child) => child.id === 'act-correction-context')).toBe(false);
       expect(tray.hidden).toBe(true);
-    } finally {
-      globalThis.document = realDocument;
-      delete globalThis.chrome;
-    }
+    });
   });
 });
 describe('recovery rows', () => {
-  function setup(messages) {
-    const chatArea = {
+  const setup = (messages) => ({
+    chatArea: {
       querySelectorAll: (selector) => (selector === '.user-message' ? messages : []),
-    };
-    const bubble = {
-      querySelector: () => null,
-      children: [],
-      appendChild(child) {
-        this.children.push(child);
-      },
-    };
-    return { chatArea, bubble };
-  }
+    },
+    bubble: new ComposerElement('div'),
+  });
   it('binds each row to its own prompt and originating request identity', () => {
     withFakeDocument(() => {
       const oldRequest = {
@@ -475,7 +400,7 @@ describe('recovery rows', () => {
       expect(gatedHandlers.onPrompt).not.toHaveBeenCalled();
       expect(gatedHandlers.onActFreshInspection).toHaveBeenCalledWith(gatedOutcome);
       const plainHandlers = { onPrompt: vi.fn(), onActFreshInspection: vi.fn() };
-      const plain = setup(messages).bubble;
+      const plain = new ComposerElement('div');
       ensureRecoveryRow(plain, { retry: true, edit: false }, plainHandlers, chatArea, {
         status: 'complete',
         verified: true,
@@ -527,29 +452,22 @@ describe('document attachments', () => {
   });
 });
 describe('pending document lifecycle', () => {
-  function makeButton(id) {
-    return {
-      id,
-      hidden: false,
-      listeners: {},
-      addEventListener(type, fn) {
-        (this.listeners[type] = this.listeners[type] || []).push(fn);
-      },
-      click() {
-        (this.listeners.click || []).forEach((fn) => fn());
-      },
-    };
-  }
+  const button = (id) => Object.assign(new ComposerElement('button'), { id, hidden: false });
   function build() {
-    const els = {
-      '#document-title': makeButton('document-title'),
-      '#document-details': makeButton('document-details'),
-      '#document-remove-button': makeButton('document-remove-button'),
-      '#document-conflict-actions': makeButton('document-conflict-actions'),
-      '#document-replace-button': makeButton('document-replace-button'),
-      '#document-keep-button': makeButton('document-keep-button'),
+    const ids = [
+      '#document-title',
+      '#document-details',
+      '#document-remove-button',
+      '#document-conflict-actions',
+      '#document-replace-button',
+      '#document-keep-button',
+    ];
+    const els = Object.fromEntries(ids.map((id) => [id, button(id)]));
+    const strip = {
+      id: 'document-strip',
+      hidden: true,
+      querySelector: (selector) => els[selector] || null,
     };
-    const strip = { id: 'document-strip', hidden: true, querySelector: (sel) => els[sel] || null };
     const tray = makeTray(
       makeElement('attachment-strip', true),
       makeElement('selected-text-strip', true),
@@ -557,8 +475,7 @@ describe('pending document lifecycle', () => {
       strip
     );
     tray.hidden = true;
-    const controller = initController({ tray });
-    return { controller, tray, strip, els };
+    return { controller: initController({ tray }), tray, strip, els };
   }
   const doc = (name, text = 'a\nb', extra = {}) => ({ name, text, lineCount: 2, ...extra });
   it('shows the attached document with its truncation status and clears it on removal', () => {
@@ -678,9 +595,7 @@ describe('run state vocabulary', () => {
   });
 });
 describe('session context pins', () => {
-  function makeController(tray, handlers = {}) {
-    return initController({ tray, handlers });
-  }
+  const makeController = (tray, handlers = {}) => initController({ tray, handlers });
   it('offers the pin action only while context is attached', () => {
     expect(getContextActions({}).some((action) => action.id === 'pin-context')).toBe(false);
     expect(
@@ -746,15 +661,7 @@ describe('session context pins', () => {
   it('routes the pin action to the handler', () => {
     let called = 0;
     withFakeDocument(() => {
-      const row = {
-        innerHTML: '',
-        hidden: true,
-        children: [],
-        appendChild(child) {
-          this.children.push(child);
-          return child;
-        },
-      };
+      const row = Object.assign(new ComposerElement('div'), { hidden: true, innerHTML: '' });
       const controller = initController({
         tray: makeTray(makeElement('page-context-strip', false)),
         row,
