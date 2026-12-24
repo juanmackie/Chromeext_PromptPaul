@@ -1,168 +1,111 @@
 const { expect, test } = require('@playwright/test');
 const {
-  abortRun,
+  directRunner,
+  elementByLabel,
   fixtureUrl,
-  setActStrictMode,
-  startAndInspect,
-  setupSharedBrowserSuite,
-  runDirectPageAction,
-  runPageTool,
   harnessCall,
+  openPage,
+  pageToolRunner,
+  resolveConfirmation,
+  setActStrictMode,
+  setupSharedBrowserSuite,
+  startAndInspect,
+  waitForConfirmation,
 } = require('./browserTestSupport.js');
 const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-act-reliability-', {});
-function directAction(url, runId, action, args = {}) {
-  return runDirectPageAction(shared.harness, url, runId, action, args);
-}
-function executeTool(runId, id, name, args = {}) {
-  return runPageTool(shared.harness, runId, id, name, args);
-}
+const directFor = (url, runId) => directRunner(shared.harness, url, runId);
+const toolFor = (runId) => pageToolRunner(shared.harness, runId);
 test('an already-satisfied field skips confirmation while a real change still confirms', async () => {
   await setActStrictMode(shared.harness);
   const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=prefilled-form');
-  const target = await shared.context.newPage();
-  await target.goto(url);
+  const target = await openPage(shared.context, url);
   await target.bringToFront();
   const started = await startAndInspect(shared.harness, url, 'noop');
-  try {
-    const name = started.snapshot.elements.find((entry) => entry.label === 'Name');
-    const team = started.snapshot.elements.find((entry) => entry.label === 'Team');
-    expect(name, JSON.stringify(started.snapshot.elements)).toBeTruthy();
-    expect(team, JSON.stringify(started.snapshot.elements)).toBeTruthy();
-    const noop = await executeTool(started.runId, 'noop-name', 'page_input', {
-      snapshotId: started.snapshot.snapshotId,
-      index: name.index,
-      text: 'Ada',
-    });
-    expect(noop.result).toMatchObject({
-      alreadySatisfied: true,
-      pageChanged: false,
-      actionReceipt: { disposition: 'not_delivered', evidence: { kind: 'already_satisfied' } },
-    });
-    expect(await harnessCall(shared.harness, 'getConfirmation', started.runId)).toBeNull();
-    await expect(target.locator('input[aria-label="Name"]')).toHaveValue('Ada');
-    expect(await target.locator('input[aria-label="Name"]').getAttribute('data-edits')).toBe('0');
-    // Real edits remain confirmation-gated and are not dispatched before a decision.
-    const changedPromise = executeTool(started.runId, 'change-team', 'page_input', {
-      snapshotId: started.snapshot.snapshotId,
-      index: team.index,
-      text: 'Cedar',
-    });
-    await expect
-      .poll(() => harnessCall(shared.harness, 'getConfirmation', started.runId))
-      .toMatchObject({ action: 'page_input' });
-    expect(await target.locator('input[aria-label="Team"]').getAttribute('data-edits')).toBe('0');
-    const denied = await harnessCall(
-      shared.harness,
-      'resolveConfirmation',
-      url,
-      started.runId,
-      false
-    );
-    expect(denied).toMatchObject({ success: true });
-    const changed = await changedPromise;
-    expect(changed.result.error).toBe('PAGE_ACTION_DENIED');
-    await expect(target.locator('input[aria-label="Team"]')).toHaveValue('Birch');
-    expect(await target.locator('input[aria-label="Team"]').getAttribute('data-edits')).toBe('0');
-  } finally {
-    await abortRun(shared.harness, started.runId);
-  }
+  const runTool = toolFor(started.runId);
+  const name = elementByLabel(started.snapshot, 'Name');
+  const team = elementByLabel(started.snapshot, 'Team');
+  const noop = await runTool.input('noop-name', started.snapshot, name, 'Ada');
+  expect(noop.result).toMatchObject({
+    alreadySatisfied: true,
+    pageChanged: false,
+    actionReceipt: { disposition: 'not_delivered', evidence: { kind: 'already_satisfied' } },
+  });
+  expect(await harnessCall(shared.harness, 'getConfirmation', started.runId)).toBeNull();
+  await expect(target.locator('input[aria-label="Name"]')).toHaveValue('Ada');
+  expect(await target.locator('input[aria-label="Name"]').getAttribute('data-edits')).toBe('0');
+  const changedPromise = runTool.input('change-team', started.snapshot, team, 'Cedar');
+  await waitForConfirmation(shared.harness, started.runId, { action: 'page_input' });
+  expect(await target.locator('input[aria-label="Team"]').getAttribute('data-edits')).toBe('0');
+  const denied = await resolveConfirmation(shared.harness, url, started.runId, false);
+  expect(denied).toMatchObject({ success: true });
+  const changed = await changedPromise;
+  expect(changed.result.error).toBe('PAGE_ACTION_DENIED');
+  await expect(target.locator('input[aria-label="Team"]')).toHaveValue('Birch');
+  expect(await target.locator('input[aria-label="Team"]').getAttribute('data-edits')).toBe('0');
 });
 test('autonomous mode applies a low-risk field edit without a confirmation card', async () => {
   const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=prefilled-form');
-  const target = await shared.context.newPage();
-  await target.goto(url);
+  const target = await openPage(shared.context, url);
   await target.bringToFront();
   const started = await startAndInspect(shared.harness, url, 'autonomous');
-  try {
-    const team = started.snapshot.elements.find((entry) => entry.label === 'Team');
-    expect(team, JSON.stringify(started.snapshot.elements)).toBeTruthy();
-    const changed = await executeTool(started.runId, 'auto-team', 'page_input', {
-      snapshotId: started.snapshot.snapshotId,
-      index: team.index,
-      text: 'Cedar',
-    });
-    expect(changed.result).toMatchObject({ actionReceipt: { disposition: 'delivered_verified' } });
-    await expect(target.locator('input[aria-label="Team"]')).toHaveValue('Cedar');
-    expect(await harnessCall(shared.harness, 'getConfirmation', started.runId)).toBeNull();
-  } finally {
-    await abortRun(shared.harness, started.runId);
-  }
+  const team = elementByLabel(started.snapshot, 'Team');
+  const changed = await toolFor(started.runId).input('auto-team', started.snapshot, team, 'Cedar');
+  expect(changed.result).toMatchObject({ actionReceipt: { disposition: 'delivered_verified' } });
+  await expect(target.locator('input[aria-label="Team"]')).toHaveValue('Cedar');
+  expect(await harnessCall(shared.harness, 'getConfirmation', started.runId)).toBeNull();
 });
 test('an empty input is refused before any confirmation or dispatch', async () => {
   const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=prefilled-form');
-  const target = await shared.context.newPage();
-  await target.goto(url);
+  const target = await openPage(shared.context, url);
   await target.bringToFront();
   const started = await startAndInspect(shared.harness, url, 'empty-input');
-  try {
-    const name = started.snapshot.elements.find((entry) => entry.label === 'Name');
-    expect(name, JSON.stringify(started.snapshot.elements)).toBeTruthy();
-    const field = target.locator('input[aria-label="Name"]');
-    await expect(field).toHaveValue('Ada');
-    const editsBefore = await field.getAttribute('data-edits');
-    const refused = await executeTool(started.runId, 'empty-input', 'page_input', {
-      snapshotId: started.snapshot.snapshotId,
-      index: name.index,
-      text: '',
-    });
-    expect(refused.result.error).toBe('PAGE_ACTION_INVALID');
-    expect(await harnessCall(shared.harness, 'getConfirmation', started.runId)).toBeNull();
-    await expect(field).toHaveValue('Ada');
-    expect(await field.getAttribute('data-edits')).toBe(editsBefore);
-  } finally {
-    await abortRun(shared.harness, started.runId);
-  }
+  const name = elementByLabel(started.snapshot, 'Name');
+  const field = target.locator('input[aria-label="Name"]');
+  await expect(field).toHaveValue('Ada');
+  const editsBefore = await field.getAttribute('data-edits');
+  const refused = await toolFor(started.runId).input('empty-input', started.snapshot, name, '');
+  expect(refused.result.error).toBe('PAGE_ACTION_INVALID');
+  expect(await harnessCall(shared.harness, 'getConfirmation', started.runId)).toBeNull();
+  await expect(field).toHaveValue('Ada');
+  expect(await field.getAttribute('data-edits')).toBe(editsBefore);
 });
 test('a control changed after the snapshot is never reported as already satisfied', async () => {
   const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=prefilled-form');
-  const target = await shared.context.newPage();
-  await target.goto(url);
+  const target = await openPage(shared.context, url);
   await target.bringToFront();
   const started = await startAndInspect(shared.harness, url, 'stale-noop');
-  try {
-    const name = started.snapshot.elements.find((entry) => entry.label === 'Name');
-    expect(name, JSON.stringify(started.snapshot.elements)).toBeTruthy();
-    const field = target.locator('input[aria-label="Name"]');
-    await expect(field).toHaveValue('Ada');
-    // Same document and URL: only the control's value changes after the snapshot.
-    await field.fill('Grace');
-    const editsAfterFill = await field.getAttribute('data-edits');
-    const stale = await executeTool(started.runId, 'stale-noop', 'page_input', {
-      snapshotId: started.snapshot.snapshotId,
-      index: name.index,
-      text: 'Ada',
-    });
-    expect(stale.result.alreadySatisfied).toBeUndefined();
-    expect(stale.result.error).toBe('PAGE_STATE_STALE');
-    // The stale snapshot must never overwrite the newer value or claim completion.
-    await expect(field).toHaveValue('Grace');
-    expect(await field.getAttribute('data-edits')).toBe(editsAfterFill);
-  } finally {
-    await abortRun(shared.harness, started.runId);
-  }
+  const name = elementByLabel(started.snapshot, 'Name');
+  const field = target.locator('input[aria-label="Name"]');
+  await expect(field).toHaveValue('Ada');
+  await field.fill('Grace');
+  const editsAfterFill = await field.getAttribute('data-edits');
+  const stale = await toolFor(started.runId).input('stale-noop', started.snapshot, name, 'Ada');
+  expect(stale.result.alreadySatisfied).toBeUndefined();
+  expect(stale.result.error).toBe('PAGE_STATE_STALE');
+  await expect(field).toHaveValue('Grace');
+  expect(await field.getAttribute('data-edits')).toBe(editsAfterFill);
 });
 test('shadow-DOM waits, nested shadow scrolling, and busy settlement are observed', async () => {
   test.setTimeout(60_000);
   const shadowUrl = fixtureUrl(fixtureServer, 'act-benchmark.html?case=shadow-control');
-  const shadowTarget = await shared.context.newPage();
-  await shadowTarget.goto(shadowUrl);
+  const shadowTarget = await openPage(shared.context, shadowUrl);
   await shadowTarget.bringToFront();
-  const waited = await directAction(shadowUrl, 'shadow-wait', 'page_wait', {
+  const waited = await directFor(shadowUrl, 'shadow-wait')('page_wait', {
     condition: 'text',
     text: 'Choose blue',
     timeoutMs: 0,
   });
   expect(waited.satisfied, JSON.stringify(waited)).toBe(true);
   const nestedUrl = fixtureUrl(fixtureServer, 'act-benchmark.html?case=shadow-nested-scroll');
-  const nestedTarget = await shared.context.newPage();
-  await nestedTarget.goto(nestedUrl);
+  const nestedTarget = await openPage(shared.context, nestedUrl);
   await nestedTarget.bringToFront();
-  const initial = await directAction(nestedUrl, 'shadow-scroll', 'page_get_state');
+  const nestedAct = directFor(nestedUrl, 'shadow-scroll');
+  const initial = await nestedAct.state();
   expect(
     initial.snapshot.scrollContainers.some((entry) => entry.label === 'Shadow activity panel'),
     JSON.stringify(initial.snapshot.scrollContainers)
   ).toBe(true);
-  const scrolled = await directAction(nestedUrl, 'shadow-scroll', 'page_scroll', {
+  const scrolled = await nestedAct('page_scroll', {
     containerIndex: 0,
     direction: 'down',
     pages: 5,
@@ -173,28 +116,18 @@ test('shadow-DOM waits, nested shadow scrolling, and busy settlement are observe
     return host?.shadowRoot?.querySelector('#shadow-scroll')?.scrollTop || 0;
   });
   expect(scrollTop).toBeGreaterThan(0);
-  const afterScroll = await directAction(nestedUrl, 'shadow-scroll', 'page_get_state');
-  const choose = afterScroll.snapshot.elements.find(
-    (entry) => entry.label === 'Select Shadow Cedar'
-  );
-  expect(choose, JSON.stringify(afterScroll.snapshot.elements)).toBeTruthy();
-  const clicked = await directAction(nestedUrl, 'shadow-scroll', 'page_click', {
-    snapshotId: afterScroll.snapshot.snapshotId,
-    index: choose.index,
-  });
+  const afterScroll = await nestedAct.state();
+  const choose = elementByLabel(afterScroll.snapshot, 'Select Shadow Cedar');
+  const clicked = await nestedAct.click(afterScroll.snapshot, choose);
   expect(clicked.success, JSON.stringify(clicked)).toBe(true);
   await expect(nestedTarget.locator('body')).toHaveAttribute('data-shadow-selection', 'cedar');
   const busyUrl = fixtureUrl(fixtureServer, 'act-benchmark.html?case=shadow-busy-settle');
-  const busyTarget = await shared.context.newPage();
-  await busyTarget.goto(busyUrl);
+  const busyTarget = await openPage(shared.context, busyUrl);
   await busyTarget.bringToFront();
-  const busyState = await directAction(busyUrl, 'shadow-busy', 'page_get_state');
-  const start = busyState.snapshot.elements.find((entry) => entry.label === 'Start shadow work');
-  expect(start, JSON.stringify(busyState.snapshot.elements)).toBeTruthy();
-  const busyClick = await directAction(busyUrl, 'shadow-busy', 'page_click', {
-    snapshotId: busyState.snapshot.snapshotId,
-    index: start.index,
-  });
+  const busyAct = directFor(busyUrl, 'shadow-busy');
+  const busyState = await busyAct.state();
+  const start = elementByLabel(busyState.snapshot, 'Start shadow work');
+  const busyClick = await busyAct.click(busyState.snapshot, start);
   expect(busyClick.success, JSON.stringify(busyClick)).toBe(true);
   expect(busyClick.settle?.waitedMs).toBeGreaterThanOrEqual(700);
   await expect(busyTarget.locator('body')).toHaveAttribute('data-shadow-busy-done', 'true');

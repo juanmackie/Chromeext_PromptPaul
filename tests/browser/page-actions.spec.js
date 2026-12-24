@@ -4,23 +4,36 @@ const path = require('path');
 const { expect, test } = require('@playwright/test');
 const {
   abortRun,
+  directRunner,
+  elementByLabel,
+  findElement,
   fixtureUrl,
+  getStorage,
+  getToolResult,
+  harnessCall,
+  launchPageTool,
   launchTestBrowser,
   openHarness,
+  openPage,
+  pageToolRunner,
   removeUserDataDir,
-  startAndInspect,
-  setupSharedBrowserSuite,
-  runPageTool,
+  resolveConfirmation,
   runDirectPageAction,
-  harnessCall,
+  setupSharedBrowserSuite,
+  startAndInspect,
+  targetArgs,
+  waitForConfirmation,
+  waitForToolResult,
 } = require('./browserTestSupport.js');
 const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-page-actions-', {});
-const harness = () => shared.harness;
-async function openTarget(url) {
-  const target = await shared.context.newPage();
-  await target.goto(url);
-  return target;
-}
+const openTarget = (url) => openPage(shared.context, url);
+const call = (method, ...args) => harnessCall(shared.harness, method, ...args);
+const inspect = (url, prefix) => startAndInspect(shared.harness, url, prefix);
+const resolve = (url, runId, approved = true, approveAll = false, overrides) =>
+  resolveConfirmation(shared.harness, url, runId, approved, approveAll, overrides);
+const stopRun = (runId) => abortRun(shared.harness, runId);
+const actFor = (url, runId) => directRunner(shared.harness, url, runId);
+const toolFor = (runId) => pageToolRunner(shared.harness, runId);
 async function withIsolatedBrowser(tmpPrefix, options, fn) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), tmpPrefix));
   const { context } = await launchTestBrowser(userDataDir, options);
@@ -44,83 +57,65 @@ test('routes same- and cross-origin frame controls and omits payment frames', as
     document.body.append(frame);
   }, childUrl.href);
   await expect.poll(() => target.locator('iframe').count()).toBe(3);
-  await harnessCall(harness(), 'setTrustedMode', true);
-  let runId;
-  try {
-    const started = await startAndInspect(harness(), url, 'frames');
-    runId = started.runId;
-    expect(started.snapshot.content).toContain('main page');
-    expect(started.snapshot.content).toContain(childUrl.origin);
-    // A payment frame is never indexed and is reported as an omission instead.
-    expect(started.snapshot.content).toContain('omitted by safety policy');
-    expect(started.snapshot.content).not.toContain('Card number');
-    expect(
-      started.snapshot.elements.some((element) => /card number/i.test(element.label || ''))
-    ).toBe(false);
-    const crossOriginControl = started.snapshot.elements.find(
-      (element) => element.label === 'Frame action' && element.frameOrigin === childUrl.origin
-    );
-    expect(crossOriginControl, JSON.stringify(started.snapshot.elements)).toBeTruthy();
-    const action = await runPageTool(harness(), runId, 'cross-frame-click', 'page_click', {
-      snapshotId: started.snapshot.snapshotId,
-      index: crossOriginControl.index,
-    });
-    expect(action.result.actionReceipt.disposition, JSON.stringify(action)).toBe(
-      'delivered_verified'
-    );
-    await expect(target.frameLocator('iframe').nth(2).locator('#frame-clicked')).toHaveText('1');
-    // A blocked frame origin is refused at inspection, not routed and then refused.
-    await abortRun(harness(), runId);
-    runId = null;
-    await harness().evaluate(
-      (origin) => chrome.storage.local.set({ pageActionSitePolicies: { [origin]: 'block' } }),
-      childUrl.origin
-    );
-    const blocked = await startAndInspect(harness(), url, 'frames-blocked');
-    runId = blocked.runId;
-    expect(
-      blocked.snapshot.elements.some((element) => element.frameOrigin === childUrl.origin)
-    ).toBe(false);
-    expect(blocked.snapshot.content).toContain('omitted by safety policy');
-  } finally {
-    await abortRun(harness(), runId);
-  }
+  await call('setTrustedMode', true);
+  const started = await inspect(url, 'frames');
+  const runId = started.runId;
+  expect(started.snapshot.content).toContain('main page');
+  expect(started.snapshot.content).toContain(childUrl.origin);
+  expect(started.snapshot.content).toContain('omitted by safety policy');
+  expect(started.snapshot.content).not.toContain('Card number');
+  expect(
+    started.snapshot.elements.some((element) => /card number/i.test(element.label || ''))
+  ).toBe(false);
+  const control = findElement(
+    started.snapshot,
+    (element) => element.label === 'Frame action' && element.frameOrigin === childUrl.origin
+  );
+  const runTool = toolFor(runId);
+  const action = await runTool.click('cross-frame-click', started.snapshot, control);
+  expect(action.result.actionReceipt.disposition, JSON.stringify(action)).toBe(
+    'delivered_verified'
+  );
+  await expect(target.frameLocator('iframe').nth(2).locator('#frame-clicked')).toHaveText('1');
+  await stopRun(runId);
+  await shared.harness.evaluate(
+    (origin) => chrome.storage.local.set({ pageActionSitePolicies: { [origin]: 'block' } }),
+    childUrl.origin
+  );
+  const blocked = await inspect(url, 'frames-blocked');
+  expect(blocked.snapshot.elements.some((element) => element.frameOrigin === childUrl.origin)).toBe(
+    false
+  );
+  expect(blocked.snapshot.content).toContain('omitted by safety policy');
 });
 test('discovers and routes an iframe inside an open shadow root', async () => {
   const url = fixtureUrl(fixtureServer, 'act-frame-shadow.html');
   const target = await openTarget(url);
-  let runId;
-  try {
-    await expect
-      .poll(() => target.frames().some((frame) => frame.url().includes('act-frame-child.html')))
-      .toBe(true);
-    await harnessCall(harness(), 'setTrustedMode', true);
-    const started = await startAndInspect(harness(), url, 'shadow-frame');
-    runId = started.runId;
-    const frame = target
-      .frames()
-      .find((candidate) => candidate.url().includes('act-frame-child.html'));
-    expect(frame, 'the shadow-root iframe must be present').toBeTruthy();
-    const control = started.snapshot.elements.find(
-      (element) => element.label === 'Frame action' && element.frameOrigin === new URL(url).origin
-    );
-    expect(control, JSON.stringify(started.snapshot.elements)).toBeTruthy();
-    const result = await runPageTool(harness(), runId, 'shadow-frame-click', 'page_click', {
-      snapshotId: started.snapshot.snapshotId,
-      index: control.index,
-    });
-    expect(result.result.actionReceipt.disposition).toBe('delivered_verified');
-    await expect(frame.locator('#frame-clicked')).toHaveText('1');
-  } finally {
-    await abortRun(harness(), runId);
-  }
+  await expect
+    .poll(() => target.frames().some((frame) => frame.url().includes('act-frame-child.html')))
+    .toBe(true);
+  await call('setTrustedMode', true);
+  const started = await inspect(url, 'shadow-frame');
+  const runId = started.runId;
+  const frame = target
+    .frames()
+    .find((candidate) => candidate.url().includes('act-frame-child.html'));
+  expect(frame, 'the shadow-root iframe must be present').toBeTruthy();
+  const control = findElement(
+    started.snapshot,
+    (element) => element.label === 'Frame action' && element.frameOrigin === new URL(url).origin
+  );
+  const runTool = toolFor(runId);
+  const result = await runTool.click('shadow-frame-click', started.snapshot, control);
+  expect(result.result.actionReceipt.disposition).toBe('delivered_verified');
+  await expect(frame.locator('#frame-clicked')).toHaveText('1');
 });
 test('refuses a blocked origin before extraction and fails fast without a content script', async () => {
   const url = fixtureUrl(fixtureServer, 'form.html');
   const target = await openTarget(url);
-  const tab = await harnessCall(harness(), 'findTab', url);
+  const tab = await call('findTab', url);
   expect(tab?.id).toBeTruthy();
-  const blocked = await harness().evaluate(async (url) => {
+  const blocked = await shared.harness.evaluate(async (url) => {
     const tab = (await chrome.tabs.query({})).find((entry) => entry.url === url);
     await window.pageActionHarness.ping(url);
     return chrome.tabs.sendMessage(tab.id, {
@@ -131,12 +126,10 @@ test('refuses a blocked origin before extraction and fails fast without a conten
       blockedOrigins: [new URL(url).origin],
     });
   }, url);
-  // Refusal happens before any extraction: no snapshot comes back at all.
   expect(blocked).toMatchObject({ success: false, code: 'PAGE_ACTION_SITE_BLOCKED' });
   expect(blocked.snapshot).toBeUndefined();
-  // A document with no content script answers at once instead of retrying.
   await target.goto('about:blank');
-  const disconnected = await harnessCall(harness(), 'pingTabId', tab.id);
+  const disconnected = await call('pingTabId', tab.id);
   expect(disconnected.success).toBe(false);
   expect(disconnected.code).toBe('PAGE_ACTION_NO_CONTENT_SCRIPT');
   expect(disconnected.error).not.toContain('Maximum tool call retries exceeded');
@@ -144,347 +137,196 @@ test('refuses a blocked origin before extraction and fails fast without a conten
 test('refuses stale, occluded and disabled targets without dispatching a click', async () => {
   const dynamicUrl = fixtureUrl(fixtureServer, 'dynamic-page.html');
   const target = await openTarget(dynamicUrl);
-  const initial = await runDirectPageAction(
-    harness(),
-    dynamicUrl,
-    'dynamic-page',
-    'page_get_state'
-  );
-  const dynamicTarget = initial.snapshot.elements.find(
-    (element) => element.label === 'Run dynamic action'
-  );
-  expect(dynamicTarget).toBeTruthy();
-  // The control is replaced by a new node with the same label.
+  const dynamicAct = actFor(dynamicUrl, 'dynamic-page');
+  const initial = await dynamicAct('page_get_state');
+  const dynamicTarget = elementByLabel(initial.snapshot, 'Run dynamic action');
   await target.evaluate(() => window.replaceDynamicTarget());
-  const rebound = await runDirectPageAction(harness(), dynamicUrl, 'dynamic-page', 'page_click', {
-    snapshotId: initial.snapshot.snapshotId,
-    index: dynamicTarget.index,
-  });
+  const rebound = await dynamicAct.click(initial.snapshot, dynamicTarget);
   expect(rebound.code).toBe('PAGE_STATE_STALE');
   await expect(target.locator('#status')).toHaveText('Idle');
-  // Fresh inspection exposes the replacement and the click lands.
-  const fresh = await runDirectPageAction(harness(), dynamicUrl, 'dynamic-page', 'page_get_state');
-  const replacement = fresh.snapshot.elements.find(
-    (element) => element.label === 'Run dynamic action'
-  );
+  const fresh = await dynamicAct('page_get_state');
+  const replacement = elementByLabel(fresh.snapshot, 'Run dynamic action');
   expect(replacement.index).not.toBe(dynamicTarget.index);
-  const delivered = await runDirectPageAction(harness(), dynamicUrl, 'dynamic-page', 'page_click', {
-    snapshotId: fresh.snapshot.snapshotId,
-    index: replacement.index,
-  });
+  const delivered = await dynamicAct.click(fresh.snapshot, replacement);
   expect(delivered.success).toBe(true);
   await expect(target.locator('#status')).toHaveText('Dynamic action completed');
-  // A full-viewport cover makes the control unreachable for a real user, so the
-  // click is withheld and reported instead of being dispatched into the cover.
-  const current = await runDirectPageAction(
-    harness(),
-    dynamicUrl,
-    'dynamic-page',
-    'page_get_state'
-  );
-  const currentTarget = current.snapshot.elements.find(
-    (element) => element.label === 'Run dynamic action'
-  );
+  const current = await dynamicAct('page_get_state');
+  const currentTarget = elementByLabel(current.snapshot, 'Run dynamic action');
   await target.evaluate(() => window.coverDynamicTarget());
   await target.evaluate(() => {
     document.getElementById('status').textContent = 'Idle';
   });
-  const covered = await runDirectPageAction(harness(), dynamicUrl, 'dynamic-page', 'page_click', {
-    snapshotId: current.snapshot.snapshotId,
-    index: currentTarget.index,
-  });
-  expect(covered.success).toBe(false);
-  expect(covered.code).toBe('PAGE_ACTION_TARGET_OCCLUDED');
+  const covered = await dynamicAct.click(current.snapshot, currentTarget);
+  expect(covered).toMatchObject({ success: false, code: 'PAGE_ACTION_TARGET_OCCLUDED' });
   expect(covered.preDispatch).toBe(true);
   expect(covered.occluder).toMatchObject({ tag: 'div' });
   await expect(target.locator('#status')).toHaveText('Idle');
-  // A disabled control is refused while its enabled sibling still works.
   const listUrl = fixtureUrl(fixtureServer, 'gmail-list.html');
   await target.goto(listUrl);
-  await harnessCall(harness(), 'setTrustedMode', true);
-  let runId;
-  try {
-    const inspected = await startAndInspect(harness(), listUrl, 'gmail-list');
-    runId = inspected.runId;
-    const disabled = inspected.snapshot.elements.find((element) => element.disabled === true);
-    expect(disabled, JSON.stringify(inspected.snapshot.elements)).toBeTruthy();
-    const refused = await runPageTool(harness(), runId, 'gmail-list-disabled', 'page_click', {
-      snapshotId: inspected.snapshot.snapshotId,
-      index: disabled.index,
-    });
-    expect(refused.result?.error, JSON.stringify(refused)).toBe('PAGE_ACTION_TARGET_DISABLED');
-    expect(refused.result?.message).toContain('disabled');
-    const enabled = inspected.snapshot.elements.find(
-      (element) => element.disabled !== true && element.tag === 'button'
-    );
-    expect(enabled, JSON.stringify(inspected.snapshot.elements)).toBeTruthy();
-    const clicked = await runPageTool(harness(), runId, 'gmail-list-enabled', 'page_click', {
-      snapshotId: inspected.snapshot.snapshotId,
-      index: enabled.index,
-    });
-    expect(clicked.error, JSON.stringify(clicked)).toBeUndefined();
-    expect(clicked.result?.actionReceipt?.disposition).toBeTruthy();
-  } finally {
-    await abortRun(harness(), runId);
-  }
+  await call('setTrustedMode', true);
+  const inspected = await inspect(listUrl, 'gmail-list');
+  const runId = inspected.runId;
+  const runTool = toolFor(runId);
+  const disabled = findElement(inspected.snapshot, (element) => element.disabled === true);
+  const refused = await runTool.click('gmail-list-disabled', inspected.snapshot, disabled);
+  expect(refused.result?.error, JSON.stringify(refused)).toBe('PAGE_ACTION_TARGET_DISABLED');
+  expect(refused.result?.message).toContain('disabled');
+  const enabled = findElement(
+    inspected.snapshot,
+    (element) => element.disabled !== true && element.tag === 'button'
+  );
+  const clicked = await runTool.click('gmail-list-enabled', inspected.snapshot, enabled);
+  expect(clicked.error, JSON.stringify(clicked)).toBeUndefined();
+  expect(clicked.result?.actionReceipt?.disposition).toBeTruthy();
 });
 test('writes range, date, custom-slider, option and contenteditable values with verified receipts', async () => {
-  await harnessCall(harness(), 'setTrustedMode', true);
+  await call('setTrustedMode', true);
   const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=range-date');
   const target = await openTarget(url);
-  let runId;
-  try {
-    await target.evaluate(() => {
-      const notes = document.createElement('textarea');
-      notes.setAttribute('aria-label', 'Notes');
-      notes.value = 'Start';
-      const body = document.createElement('div');
-      body.contentEditable = 'true';
-      body.setAttribute('aria-label', 'Body');
-      body.textContent = 'Start';
-      document.querySelector('main').append(notes, body);
-      for (const [type, label, value] of [
-        ['number', 'Quantity', '2'],
-        ['time', 'Time', '09:00'],
-        ['color', 'Color', '#000000'],
-      ]) {
-        const control = document.createElement('input');
-        control.type = type;
-        control.setAttribute('aria-label', label);
-        control.value = value;
-        document.querySelector('main').append(control);
-      }
-      const slider = document.createElement('div');
-      slider.setAttribute('role', 'slider');
-      slider.setAttribute('aria-label', 'Custom volume');
-      slider.setAttribute('aria-valuenow', '20');
-      slider.setAttribute('aria-valuemin', '0');
-      slider.setAttribute('aria-valuemax', '100');
-      slider.tabIndex = 0;
-      slider.textContent = 'Volume widget';
-      document.querySelector('main').append(slider);
-    });
-    const started = await startAndInspect(harness(), url, 'set-value');
-    runId = started.runId;
-    let snapshot = (await runPageTool(harness(), runId, 'set-observe', 'page_get_state', {})).result
-      .snapshot;
-    for (const [label, value] of [
-      ['Volume', '75'],
-      ['Appointment date', '2026-10-05'],
-      ['Quantity', '5'],
-      ['Time', '11:30'],
-      ['Color', '#336699'],
-      ['Custom volume', '75'],
-      ['Notes', ' plus'],
-      ['Body', ' plus'],
-    ]) {
-      const entry = snapshot.elements.find((candidate) => candidate.label === label);
-      expect(entry, `missing ${label} in the snapshot`).toBeTruthy();
-      const action = ['Notes', 'Body'].includes(label) ? 'page_input' : 'page_set_value';
-      const args = {
-        snapshotId: snapshot.snapshotId,
-        index: entry.index,
-        ...(action === 'page_input' ? { text: value, mode: 'append' } : { value }),
-      };
-      const result = await runPageTool(harness(), runId, 'set-' + label, action, args);
-      expect(result.result.error, JSON.stringify(result)).toBeUndefined();
-      expect(result.result.actionReceipt.disposition).toBe('delivered_verified');
-      snapshot = result.result.snapshot;
-    }
-    await expect(target.locator('#volume')).toHaveValue('75');
-    await expect(target.locator('#date')).toHaveValue('2026-10-05');
-    await expect(target.locator('textarea')).toHaveValue('Start plus');
-    await expect(target.locator('[contenteditable]')).toHaveText('Start plus');
-    // Journals record actions, never the values a user typed.
-    expect(JSON.stringify(await harnessCall(harness(), 'getJournal', runId))).not.toContain(
-      'Start plus'
-    );
-  } finally {
-    await abortRun(harness(), runId);
+  await target.evaluate(() => {
+    document
+      .querySelector('main')
+      .insertAdjacentHTML(
+        'beforeend',
+        `<textarea aria-label="Notes">Start</textarea><div contenteditable="true" aria-label="Body">Start</div><input type="number" aria-label="Quantity" value="2"><input type="time" aria-label="Time" value="09:00"><input type="color" aria-label="Color" value="#000000"><div role="slider" aria-label="Custom volume" aria-valuenow="20" aria-valuemin="0" aria-valuemax="100" tabindex="0">Volume widget</div>`
+      );
+  });
+  const runId = (await inspect(url, 'set-value')).runId;
+  const runTool = toolFor(runId);
+  let snapshot = (await runTool('set-observe', 'page_get_state')).result.snapshot;
+  for (const [label, value] of [
+    ['Volume', '75'],
+    ['Appointment date', '2026-10-05'],
+    ['Quantity', '5'],
+    ['Time', '11:30'],
+    ['Color', '#336699'],
+    ['Custom volume', '75'],
+    ['Notes', ' plus'],
+    ['Body', ' plus'],
+  ]) {
+    const entry = elementByLabel(snapshot, label, `missing ${label} in the snapshot`);
+    const id = 'set-' + label;
+    const result = ['Notes', 'Body'].includes(label)
+      ? await runTool.input(id, snapshot, entry, value, { mode: 'append' })
+      : await runTool.setValue(id, snapshot, entry, value);
+    expect(result.result.error, JSON.stringify(result)).toBeUndefined();
+    expect(result.result.actionReceipt.disposition).toBe('delivered_verified');
+    snapshot = result.result.snapshot;
   }
-  // A disclosed option label resolves to the exact option, and a missing one fails.
+  await expect(target.locator('#volume')).toHaveValue('75');
+  await expect(target.locator('#date')).toHaveValue('2026-10-05');
+  await expect(target.locator('textarea')).toHaveValue('Start plus');
+  await expect(target.locator('[contenteditable]')).toHaveText('Start plus');
+  expect(JSON.stringify(await call('getJournal', runId))).not.toContain('Start plus');
   const selectUrl = fixtureUrl(fixtureServer, 'act-select-label.html');
   await target.goto(selectUrl);
-  const inspect = () => runDirectPageAction(harness(), selectUrl, 'select-label', 'page_get_state');
-  const selectOption = ({ snapshotId, index, option }) =>
-    runDirectPageAction(
-      harness(),
-      { url: selectUrl, snapshotId, index, option }.url,
-      'select-label',
-      'page_select',
-      {
-        snapshotId: { url: selectUrl, snapshotId, index, option }.snapshotId,
-        index: { url: selectUrl, snapshotId, index, option }.index,
-        option: { url: selectUrl, snapshotId, index, option }.option,
-      }
-    );
-  const initial = await inspect();
+  const selectAct = actFor(selectUrl, 'select-label');
+  const selectOption = (snapshotId, index, option) =>
+    selectAct('page_select', { snapshotId, index, option });
+  const initial = await selectAct.state();
   expect(initial.success, JSON.stringify(initial)).toBe(true);
-  // The snapshot discloses 'North America' for an option whose text is 'NA'.
-  expect(
-    initial.snapshot.elements.some(
-      (element) => element.tag === 'option' && element.label === 'North America'
-    ),
-    JSON.stringify(initial.snapshot.elements)
-  ).toBe(true);
-  const optionIndex = initial.snapshot.elements.find((element) => element.tag === 'option')?.index;
-  const wrongTarget = await selectOption({
-    snapshotId: initial.snapshot.snapshotId,
-    index: optionIndex,
-    option: 'North America',
-  });
+  const option = findElement(
+    initial.snapshot,
+    (element) => element.tag === 'option' && element.label === 'North America'
+  );
+  const wrongTarget = await selectOption(
+    initial.snapshot.snapshotId,
+    option.index,
+    'North America'
+  );
   expect(wrongTarget.success).toBe(false);
   expect(String(wrongTarget.error)).toContain('Use the index of the <select> control itself');
   const select = initial.snapshot.elements.find((element) => element.tag === 'select');
-  const missing = await selectOption({
-    snapshotId: initial.snapshot.snapshotId,
-    index: select.index,
-    option: 'Atlantis',
-  });
+  const missing = await selectOption(initial.snapshot.snapshotId, select.index, 'Atlantis');
   expect(JSON.stringify(missing)).toContain('not found');
   await expect(target.locator('#region')).toHaveValue('na');
-  const refreshed = await inspect();
-  const refreshedSelect = refreshed.snapshot.elements.find((element) => element.tag === 'select');
-  const chosen = await selectOption({
-    snapshotId: refreshed.snapshot.snapshotId,
-    index: refreshedSelect.index,
-    option: 'North America',
-  });
+  const refreshed = await selectAct.state();
+  const next = refreshed.snapshot;
+  const refreshedSelect = next.elements.find((element) => element.tag === 'select');
+  const chosen = await selectOption(next.snapshotId, refreshedSelect.index, 'North America');
   expect(chosen.success, JSON.stringify(chosen)).toBe(true);
   expect(chosen.actionReceipt).toMatchObject({
     disposition: 'delivered_verified',
     evidence: { kind: 'selected_option_match', matched: true },
   });
   await expect(target.locator('#region')).toHaveValue('na');
-  // A compose surface indexes its contenteditable body as an editable field.
   const composeUrl = fixtureUrl(fixtureServer, 'gmail-compose.html');
   await target.goto(composeUrl);
-  let composeRun;
-  try {
-    const inspected = await startAndInspect(harness(), composeUrl, 'gmail-compose');
-    composeRun = inspected.runId;
-    const body = inspected.snapshot.elements.find(
-      (element) => element.editable === true && element.label === 'Message body'
-    );
-    expect(body, JSON.stringify(inspected.snapshot.elements)).toBeTruthy();
-    const written = await runPageTool(harness(), composeRun, 'gmail-compose-input', 'page_input', {
-      snapshotId: inspected.snapshot.snapshotId,
-      index: body.index,
-      text: 'gmail browser draft',
-    });
-    expect(written.error, JSON.stringify(written)).toBeUndefined();
-    await expect(target.locator('#gmail-body')).toContainText('gmail browser draft');
-  } finally {
-    await abortRun(harness(), composeRun);
-  }
+  const composed = await inspect(composeUrl, 'gmail-compose');
+  const composeRun = composed.runId;
+  const body = findElement(
+    composed.snapshot,
+    (element) => element.editable === true && element.label === 'Message body'
+  );
+  const compose = toolFor(composeRun);
+  const draft = 'gmail browser draft';
+  const written = await compose.input('gmail-compose-input', composed.snapshot, body, draft);
+  expect(written.error, JSON.stringify(written)).toBeUndefined();
+  await expect(target.locator('#gmail-body')).toContainText(draft);
 });
 test('collects, finds and clicks an open shadow-root control', async () => {
   const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=shadow-control');
   const target = await openTarget(url);
-  const state = await runDirectPageAction(harness(), url, 'shadow', 'page_get_state');
-  const control = state.snapshot.elements.find((entry) => entry.label === 'Choose blue');
-  expect(control, JSON.stringify(state.snapshot.elements)).toBeTruthy();
-  const found = await runDirectPageAction(harness(), url, 'shadow', 'page_find_text', {
-    query: 'Choose blue',
-  });
+  const shadowAct = actFor(url, 'shadow');
+  const state = await shadowAct('page_get_state');
+  const control = elementByLabel(state.snapshot, 'Choose blue');
+  const found = await shadowAct('page_find_text', { query: 'Choose blue' });
   expect(found.found).toBe(true);
-  const clicked = await runDirectPageAction(harness(), url, 'shadow', 'page_click', {
-    snapshotId: state.snapshot.snapshotId,
-    index: control.index,
-  });
+  const clicked = await shadowAct.click(state.snapshot, control);
   expect(clicked.success, JSON.stringify(clicked)).toBe(true);
   await expect(target.locator('body')).toHaveAttribute('data-selection', 'blue');
 });
 test('delivers focused Escape, indexed Enter and an approved submit, refusing changed focus', async () => {
   const url = fixtureUrl(fixtureServer, 'act-keyboard.html');
   const target = await openTarget(url);
-  await harnessCall(harness(), 'setTrustedMode', true);
-  let runId;
-  try {
-    const started = await startAndInspect(harness(), url, 'keyboard');
-    runId = started.runId;
-    const keyResult = await runPageTool(harness(), runId, 'escape-key', 'page_keypress', {
-      key: 'Escape',
-    });
-    expect(keyResult.result.error).toBeUndefined();
-    await expect(target.locator('#dialog')).toBeHidden();
-    let state = await runPageTool(harness(), runId, 'search-state', 'page_get_state', {});
-    const search = state.result.snapshot.elements.find((entry) => entry.label === 'Search');
-    const input = await runPageTool(harness(), runId, 'search-input', 'page_input', {
-      snapshotId: state.result.snapshot.snapshotId,
-      index: search.index,
-      text: 'Cedar',
-    });
-    const enter = await runPageTool(harness(), runId, 'search-enter', 'page_keypress', {
-      snapshotId: input.result.snapshot.snapshotId,
-      index: search.index,
-      key: 'Enter',
-    });
-    expect(enter.result.snapshot.content).toContain('Found Cedar');
-    // Submitting the form is high risk: no delivery before an explicit decision.
-    state = await runPageTool(harness(), runId, 'message-state', 'page_get_state', {});
-    const message = state.result.snapshot.elements.find((entry) => entry.label === 'Message');
-    await harness().evaluate(
-      ({ id, args }) => (
-        void window.pageActionHarness.executeTool(id, 'send-input', 'page_input', args),
-        true
-      ),
-      {
-        id: runId,
-        args: {
-          snapshotId: state.result.snapshot.snapshotId,
-          index: message.index,
-          text: 'Hello',
-          submit: true,
-        },
-      }
-    );
-    await expect
-      .poll(() => harnessCall(harness(), 'getConfirmation', runId))
-      .toMatchObject({ action: 'page_input', risk: 'high' });
-    expect(await target.locator('body').getAttribute('data-sent')).toBeNull();
-    await harnessCall(harness(), 'resolveConfirmation', url, runId, true, false);
-    await expect(target.locator('body')).toHaveAttribute('data-sent', 'Hello');
-    // A key press must go to the element the snapshot indexed, not to whatever
-    // holds focus when the action runs.
-    await runPageTool(harness(), runId, 'focus-state', 'page_get_state', {});
-    await target.locator('#search').focus();
-    const stale = await runPageTool(harness(), runId, 'stale-focus', 'page_keypress', {
-      key: 'Escape',
-    });
-    expect(stale.result.error).toBe('PAGE_STATE_STALE');
-    expect(keyResult.success).toBe(true);
-  } finally {
-    await abortRun(harness(), runId);
-  }
+  await call('setTrustedMode', true);
+  const started = await inspect(url, 'keyboard');
+  const runId = started.runId;
+  const runTool = toolFor(runId);
+  const keyResult = await runTool('escape-key', 'page_keypress', { key: 'Escape' });
+  expect(keyResult.result.error).toBeUndefined();
+  await expect(target.locator('#dialog')).toBeHidden();
+  let state = await runTool('search-state', 'page_get_state');
+  const search = elementByLabel(state.result.snapshot, 'Search');
+  const input = await runTool.input('search-input', state.result.snapshot, search, 'Cedar');
+  const enter = await runTool.keypress('search-enter', input.result.snapshot, search, 'Enter');
+  expect(enter.result.snapshot.content).toContain('Found Cedar');
+  state = await runTool('message-state', 'page_get_state');
+  const message = elementByLabel(state.result.snapshot, 'Message');
+  await launchPageTool(shared.harness, runId, 'send-input', 'page_input', {
+    snapshotId: state.result.snapshot.snapshotId,
+    index: message.index,
+    text: 'Hello',
+    submit: true,
+  });
+  await waitForConfirmation(shared.harness, runId, { action: 'page_input', risk: 'high' });
+  expect(await target.locator('body').getAttribute('data-sent')).toBeNull();
+  await resolve(url, runId, true, false);
+  await expect(target.locator('body')).toHaveAttribute('data-sent', 'Hello');
+  await runTool('focus-state', 'page_get_state');
+  await target.locator('#search').focus();
+  const stale = await runTool('stale-focus', 'page_keypress', { key: 'Escape' });
+  expect(stale.result.error).toBe('PAGE_STATE_STALE');
+  expect(keyResult.success).toBe(true);
 });
 test('scrolls an indexed or focused nested panel instead of the window', async () => {
   const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=nested-scroll');
   const target = await openTarget(url);
-  const noMovement = await runDirectPageAction(harness(), url, 'scroll', 'page_scroll', {
-    direction: 'up',
-    pages: 1,
-  });
+  const scrollAct = actFor(url, 'scroll');
+  const noMovement = await scrollAct('page_scroll', { direction: 'up', pages: 1 });
   expect(noMovement.message).toMatch(/page did not move/i);
   expect(noMovement.actionReceipt.disposition).toBe('delivered_unverified');
-  const state = await runDirectPageAction(harness(), url, 'scroll', 'page_get_state');
-  const panel = state.snapshot.elements.find((entry) => entry.label === 'Activity panel');
-  expect(panel, JSON.stringify(state.snapshot.elements)).toBeTruthy();
-  const first = await runDirectPageAction(harness(), url, 'scroll', 'page_scroll', {
-    snapshotId: state.snapshot.snapshotId,
-    index: panel.index,
-    direction: 'down',
-    pages: 1,
-  });
+  const state = await scrollAct('page_get_state');
+  const panel = elementByLabel(state.snapshot, 'Activity panel');
+  const first = await scrollAct(
+    'page_scroll',
+    targetArgs(state.snapshot, panel, { direction: 'down', pages: 1 })
+  );
   expect(first.actionReceipt.disposition).toBe('delivered_verified');
   const indexed = await target.locator('#scroll-list').evaluate((node) => node.scrollTop);
   expect(indexed).toBeGreaterThan(0);
-  // An unscoped scroll with focus inside the panel must move the panel, not the window.
   await target.locator('#scroll-list').focus();
-  await runDirectPageAction(harness(), url, 'scroll', 'page_scroll', {
-    direction: 'down',
-    pages: 1,
-  });
+  await scrollAct('page_scroll', { direction: 'down', pages: 1 });
   expect(await target.locator('#scroll-list').evaluate((node) => node.scrollTop)).toBeGreaterThan(
     indexed
   );
@@ -497,8 +339,7 @@ test('settles input and scroll in a hidden tab without quarantining its bridge',
     { realVisibility: true },
     async (context) => {
       const harnessPage = await openHarness(context);
-      // The ordinary Playwright page driver emulates focus and visibility.
-      // Disable its defaults and create the target explicitly inactive.
+      // Disable Playwright's emulated visibility and create the target explicitly inactive.
       const targetTabId = await harnessPage.evaluate(async (url) => {
         const [tab] = await chrome.tabs.query({ url: location.href });
         await chrome.tabs.update(tab.id, { active: true });
@@ -523,17 +364,12 @@ test('settles input and scroll in a hidden tab without quarantining its bridge',
           return state.result;
         }, targetTabId);
       expect((await inspectTarget()).visibility).toBe('hidden');
-      const state = await runDirectPageAction(
-        harnessPage,
-        targetUrl,
-        'hidden-settle',
-        'page_get_state'
-      );
+      const direct = (action, args = {}) =>
+        runDirectPageAction(harnessPage, targetUrl, 'hidden-settle', action, args);
+      const state = await direct('page_get_state');
       expect(state.success, JSON.stringify(state)).toBe(true);
-      const notes = state.snapshot.elements.find((element) => element.label === 'Notes');
-      expect(notes).toBeTruthy();
-      // The settlement gate must answer inside the action budget, not wait for
-      // a visibility change that never comes in a background tab.
+      const notes = elementByLabel(state.snapshot, 'Notes');
+      // Settlement must answer within budget, not wait for a visibility change in a background tab.
       const input = await harnessPage.evaluate(
         ({ url, args }) =>
           Promise.race([
@@ -542,14 +378,7 @@ test('settles input and scroll in a hidden tab without quarantining its bridge',
               setTimeout(() => resolve({ success: false, code: 'HIDDEN_SETTLE_TIMEOUT' }), 5_000)
             ),
           ]),
-        {
-          url: targetUrl,
-          args: {
-            snapshotId: state.snapshot.snapshotId,
-            index: notes.index,
-            text: 'Background note',
-          },
-        }
+        { url: targetUrl, args: targetArgs(state.snapshot, notes, { text: 'Background note' }) }
       );
       expect(input.success, JSON.stringify(input)).toBe(true);
       expect(input.actionReceipt.disposition).toBe('delivered_verified');
@@ -560,26 +389,17 @@ test('settles input and scroll in a hidden tab without quarantining its bridge',
       const started = await harnessCall(harnessPage, 'startRun', targetUrl);
       const runId = started.runId;
       expect(runId, JSON.stringify(started)).toBeTruthy();
-      try {
-        await runPageTool(harnessPage, runId, 'hidden-state', 'page_get_state', {});
-        const scroll = await runPageTool(harnessPage, runId, 'hidden-scroll', 'page_scroll', {
-          direction: 'down',
-          pages: 0.5,
-        });
-        expect(scroll.success, JSON.stringify(scroll)).toBe(true);
-        expect((await inspectTarget()).scrollY).toBeGreaterThan(0);
-        expect((await inspectTarget()).visibility).toBe('hidden');
-        const fresh = await runPageTool(
-          harnessPage,
-          runId,
-          'after-hidden-scroll',
-          'page_get_state',
-          {}
-        );
-        expect(fresh.result?.snapshot, JSON.stringify(fresh)).toBeTruthy();
-      } finally {
-        await abortRun(harnessPage, runId);
-      }
+      const runTool = pageToolRunner(harnessPage, runId);
+      await runTool('hidden-state', 'page_get_state');
+      const scroll = await runTool('hidden-scroll', 'page_scroll', {
+        direction: 'down',
+        pages: 0.5,
+      });
+      expect(scroll.success, JSON.stringify(scroll)).toBe(true);
+      expect((await inspectTarget()).scrollY).toBeGreaterThan(0);
+      expect((await inspectTarget()).visibility).toBe('hidden');
+      const fresh = await runTool('after-hidden-scroll', 'page_get_state');
+      expect(fresh.result?.snapshot, JSON.stringify(fresh)).toBeTruthy();
     }
   );
 });
@@ -591,96 +411,72 @@ test('pauses when a page click opens a JavaScript dialog and resumes without rep
   let dialog;
   try {
     await target.evaluate(() => {
-      const button = document.createElement('button');
-      button.textContent = 'Show alert';
+      const button = Object.assign(document.createElement('button'), { textContent: 'Show alert' });
       button.addEventListener('click', () => {
         button.dataset.clicks = String(Number(button.dataset.clicks || 0) + 1);
         alert('Confirm this action');
       });
       document.body.append(button);
     });
-    const started = await startAndInspect(harness(), url, 'dialog-run');
+    const started = await inspect(url, 'dialog-run');
     runId = started.runId;
-    const button = started.snapshot.elements.find((element) => element.label === 'Show alert');
-    expect(button).toBeTruthy();
-    target.once('dialog', (pendingDialog) => {
-      dialog = pendingDialog;
-    });
-    const action = runPageTool(harness(), runId, 'dialog-click', 'page_click', {
-      snapshotId: started.snapshot.snapshotId,
-      index: button.index,
-    });
+    const button = elementByLabel(started.snapshot, 'Show alert');
+    target.once('dialog', (pendingDialog) => (dialog = pendingDialog));
+    const action = toolFor(runId).click('dialog-click', started.snapshot, button);
     await expect
-      .poll(
-        async () =>
-          Boolean(dialog) || Boolean(await harnessCall(harness(), 'getConfirmation', runId)),
-        { timeout: 8_000 }
-      )
+      .poll(async () => Boolean(dialog) || Boolean(await call('getConfirmation', runId)), {
+        timeout: 8_000,
+      })
       .toBe(true);
-    const confirmation = await harnessCall(harness(), 'getConfirmation', runId);
+    const confirmation = await call('getConfirmation', runId);
     if (confirmation) {
-      const decision = await harnessCall(harness(), 'resolveConfirmation', url, runId, true);
-      expect(decision.success).toBe(true);
+      expect(await resolve(url, runId, true)).toMatchObject({ success: true });
     }
     await expect.poll(() => Boolean(dialog), { timeout: 8_000 }).toBe(true);
     await expect
-      .poll(() => harnessCall(harness(), 'getManualIntervention', runId), { timeout: 20_000 })
+      .poll(() => call('getManualIntervention', runId), { timeout: 20_000 })
       .toMatchObject({ state: 'paused', question: expect.stringContaining('browser dialog') });
     await dialog.accept();
-    const resumed = await harnessCall(harness(), 'resumeManualIntervention', runId);
-    expect(resumed.success).toBe(true);
+    expect(await call('resumeManualIntervention', runId)).toMatchObject({ success: true });
     const result = await action;
     expect(result.result.actionReceipt).toEqual({
       disposition: 'delivered_unverified',
       evidence: { kind: 'page_unresponsive' },
     });
     expect(result.result.snapshot.snapshotId).toBeTruthy();
-    await expect(target.locator('button').filter({ hasText: 'Show alert' })).toHaveAttribute(
-      'data-clicks',
-      '1'
-    );
+    const alertButton = target.locator('button').filter({ hasText: 'Show alert' });
+    await expect(alertButton).toHaveAttribute('data-clicks', '1');
   } finally {
     if (dialog) await dialog.accept().catch(() => {});
-    await abortRun(harness(), runId);
   }
 });
 test('pauses for user intervention after a state-changing action leaves the page unresponsive', async () => {
   test.setTimeout(60_000);
   const url = fixtureUrl(fixtureServer, 'hang.html');
   await openTarget(url);
-  let runId;
-  try {
-    await harnessCall(harness(), 'setTrustedMode', true);
-    const inspected = await startAndInspect(harness(), url, 'freeze');
-    runId = inspected.runId;
-    const button = inspected.snapshot.elements.find((element) => element.label === 'Freeze me');
-    expect(button, JSON.stringify(inspected.snapshot.elements)).toBeTruthy();
-    const action = runPageTool(harness(), runId, 'freeze-click', 'page_click', {
-      snapshotId: inspected.snapshot.snapshotId,
-      index: button.index,
-    });
-    await expect
-      .poll(() => harnessCall(harness(), 'getManualIntervention', runId), { timeout: 25_000 })
-      .toMatchObject({ state: 'paused', question: expect.stringContaining('browser dialog') });
-    await abortRun(harness(), runId);
-    runId = null;
-    await action.catch(() => undefined);
-  } finally {
-    await abortRun(harness(), runId);
-  }
+  await call('setTrustedMode', true);
+  const inspected = await inspect(url, 'freeze');
+  const runId = inspected.runId;
+  const button = elementByLabel(inspected.snapshot, 'Freeze me');
+  const action = toolFor(runId).click('freeze-click', inspected.snapshot, button);
+  await expect
+    .poll(() => call('getManualIntervention', runId), { timeout: 25_000 })
+    .toMatchObject({ state: 'paused', question: expect.stringContaining('browser dialog') });
+  await stopRun(runId);
+  await action.catch(() => undefined);
 });
 test('rejects privileged runtime requests from a content script', async () => {
   const url = fixtureUrl(fixtureServer, 'form.html');
   await openTarget(url);
-  const tab = await harnessCall(harness(), 'findTab', url);
+  const tab = await call('findTab', url);
   expect(tab?.id).toBeTruthy();
-  const extraction = await harnessCall(harness(), 'sendFromContentScript', tab.id, {
+  const extraction = await call('sendFromContentScript', tab.id, {
     action: 'getTabContent',
     tabId: 999999,
   });
   expect(extraction.success).toBe(false);
   expect(extraction.error).toContain('Prompt Paul');
-  const run = await harnessCall(harness(), 'sendFromContentScript', tab.id, {
+  const run = await call('sendFromContentScript', tab.id, {
     action: 'startRun',
     config: { pageActions: true, sourceTabId: tab.id },
   });
@@ -689,176 +485,119 @@ test('rejects privileged runtime requests from a content script', async () => {
     { action: 'getActModelSupport' },
     { action: 'setPageActionSitePolicy', origin: new URL(url).origin, policy: 'allow_low_risk' },
   ]) {
-    const denied = await harnessCall(harness(), 'sendFromContentScript', tab.id, message);
+    const denied = await call('sendFromContentScript', tab.id, message);
     expect(denied.success).toBe(false);
     expect(denied.error).toContain('Prompt Paul');
   }
-  expect(
-    await harness().evaluate(
-      async () =>
-        (await chrome.storage.local.get(['pageActionSitePolicies'])).pageActionSitePolicies || {}
-    )
-  ).toEqual({});
+  const storedPolicies = await getStorage(shared.harness, 'pageActionSitePolicies');
+  expect(storedPolicies.pageActionSitePolicies || {}).toEqual({});
 });
 test('recovers page-action messaging after the extension service worker is restarted', async () => {
   const url = fixtureUrl(fixtureServer, 'form.html');
   await withIsolatedBrowser('prompt-paul-worker-restart-', {}, async (context) => {
-    const target = await context.newPage();
-    await target.goto(url);
+    const target = await openPage(context, url);
     const harnessPage = await openHarness(context);
+    const callPage = (method, ...args) => harnessCall(harnessPage, method, ...args);
     let runId;
-    try {
-      await harnessCall(harnessPage, 'setTrustedMode', true);
-      const first = await startAndInspect(harnessPage, url, 'worker-before');
-      runId = first.runId;
-      const cdp = await context.newCDPSession(target);
-      const targets = await cdp.send('Target.getTargets');
-      const worker = targets.targetInfos.find(
-        (entry) => entry.type === 'service_worker' && entry.url.includes('chrome-extension://')
-      );
-      expect(worker, 'Prompt Paul service worker was not discoverable').toBeTruthy();
-      await cdp.send('Target.closeTarget', { targetId: worker.targetId });
-      await abortRun(harnessPage, runId);
-      runId = null;
-      let recovered;
-      await expect
-        .poll(
-          async () => {
-            recovered = await harnessCall(harnessPage, 'startRun', url);
-            return recovered;
-          },
-          { timeout: 15_000 }
-        )
-        .toMatchObject({ runId: expect.any(String) });
-      runId = recovered.runId;
-      const state = await runPageTool(
-        harnessPage,
-        runId,
-        'worker-after-state',
-        'page_get_state',
-        {}
-      );
-      expect(state.result?.snapshot?.elements?.length).toBeGreaterThan(0);
-    } finally {
-      await abortRun(harnessPage, runId);
-    }
+    await callPage('setTrustedMode', true);
+    const first = await startAndInspect(harnessPage, url, 'worker-before');
+    runId = first.runId;
+    const cdp = await context.newCDPSession(target);
+    const worker = (await cdp.send('Target.getTargets')).targetInfos.find(
+      (entry) => entry.type === 'service_worker' && entry.url.includes('chrome-extension://')
+    );
+    expect(worker, 'Prompt Paul service worker was not discoverable').toBeTruthy();
+    await cdp.send('Target.closeTarget', { targetId: worker.targetId });
+    await abortRun(harnessPage, runId);
+    let recovered;
+    await expect
+      .poll(
+        async () => {
+          recovered = await callPage('startRun', url);
+          return recovered;
+        },
+        { timeout: 15_000 }
+      )
+      .toMatchObject({ runId: expect.any(String) });
+    runId = recovered.runId;
+    const state = await pageToolRunner(harnessPage, runId)('worker-after-state', 'page_get_state');
+    expect(state.result?.snapshot?.elements?.length).toBeGreaterThan(0);
   });
 });
 test('reconnects the page-action bridge after a same-URL document reload', async () => {
   const url = fixtureUrl(fixtureServer, 'form.html');
   const target = await openTarget(url);
-  let runId;
-  try {
-    const initial = await startAndInspect(harness(), url, 'same-url-reload');
-    runId = initial.runId;
-    await target.reload();
-    await expect(target).toHaveURL(url);
-    const refreshed = await runPageTool(
-      harness(),
-      runId,
-      'same-url-after-reload',
-      'page_get_state',
-      {}
-    );
-    expect(refreshed.result?.snapshot, JSON.stringify(refreshed)).toBeTruthy();
-    expect(refreshed.result.snapshot.url).toBe(url);
-  } finally {
-    await abortRun(harness(), runId);
-  }
+  const runId = (await inspect(url, 'same-url-reload')).runId;
+  await target.reload();
+  await expect(target).toHaveURL(url);
+  const refreshed = await toolFor(runId)('same-url-after-reload', 'page_get_state');
+  expect(refreshed.result?.snapshot, JSON.stringify(refreshed)).toBeTruthy();
+  expect(refreshed.result.snapshot.url).toBe(url);
 });
 test('follows a same-tab link and navigates a blank-target link without opening a tab', async () => {
   const url = fixtureUrl(fixtureServer, 'links.html');
   const landingUrl = fixtureUrl(fixtureServer, 'landing.html');
   const target = await openTarget(url);
   let runId;
-  try {
-    const inspected = await startAndInspect(harness(), url, 'same-link');
-    runId = inspected.runId;
-    const link = inspected.snapshot.elements.find((element) => element.label === 'Open same tab');
-    expect(link?.href).toBe(landingUrl);
-    const actionStarted = await harness().evaluate(
-      ({ runId, snapshotId, index }) => (
-        void window.pageActionHarness.executeTool(runId, 'same-link-click', 'page_click', {
-          snapshotId,
-          index,
-        }),
-        true
-      ),
-      { runId, snapshotId: inspected.snapshot.snapshotId, index: link.index }
-    );
-    expect(actionStarted).toBe(true);
-    await expect(target).toHaveURL(landingUrl);
-    await expect
-      .poll(() => harnessCall(harness(), 'getToolResult', runId, 'same-link-click'))
-      .toMatchObject({ result: { navigated: true } });
-    await abortRun(harness(), runId);
-    runId = null;
-    // A _blank link is followed in the current tab: no extra tab is created.
-    await target.goto(url);
-    const pagesBefore = shared.context.pages().length;
-    const blankRun = await harnessCall(harness(), 'startRun', url, true);
-    runId = blankRun.runId;
-    const state = await runPageTool(harness(), runId, 'blank-state', 'page_get_state', {});
-    const blankLink = state.result.snapshot.elements.find(
-      (element) => element.label === 'Open new tab'
-    );
-    expect(blankLink?.target).toBe('_blank');
-    await harness().evaluate(
-      ({ runId, snapshotId, index }) => (
-        void window.pageActionHarness.executeTool(runId, 'blank-link', 'page_open_link', {
-          snapshotId,
-          index,
-        }),
-        true
-      ),
-      {
-        runId,
-        snapshotId: state.result.snapshot.snapshotId,
-        index: blankLink.index,
-      }
-    );
-    await expect
-      .poll(() => harnessCall(harness(), 'getToolResult', runId, 'blank-link'))
-      .toMatchObject({ success: true });
-    await expect.poll(() => target.url()).toContain('/landing.html');
-    expect(shared.context.pages().map((page) => page.url())).toHaveLength(pagesBefore);
-    await expect(target.locator('#destination')).toHaveText('Landing destination');
-  } finally {
-    await abortRun(harness(), runId);
-  }
+  const inspected = await inspect(url, 'same-link');
+  runId = inspected.runId;
+  const link = elementByLabel(inspected.snapshot, 'Open same tab');
+  expect(link?.href).toBe(landingUrl);
+  const runTool = toolFor(runId);
+  const actionStarted = runTool.launchClick('same-link-click', inspected.snapshot, link);
+  expect(await actionStarted).toBe(true);
+  await expect(target).toHaveURL(landingUrl);
+  await expect
+    .poll(() => getToolResult(shared.harness, runId, 'same-link-click'))
+    .toMatchObject({ result: { navigated: true } });
+  await stopRun(runId);
+  runId = null;
+  await target.goto(url);
+  const pagesBefore = shared.context.pages().length;
+  const blankRun = await call('startRun', url, true);
+  runId = blankRun.runId;
+  const blankTool = toolFor(runId);
+  const state = await blankTool('blank-state', 'page_get_state');
+  const blankLink = elementByLabel(state.result.snapshot, 'Open new tab');
+  expect(blankLink?.target).toBe('_blank');
+  const linkArgs = targetArgs(state.result.snapshot, blankLink);
+  await blankTool.launch('blank-link', 'page_open_link', linkArgs);
+  await expect
+    .poll(() => getToolResult(shared.harness, runId, 'blank-link'))
+    .toMatchObject({ success: true });
+  await expect.poll(() => target.url()).toContain('/landing.html');
+  expect(shared.context.pages().map((page) => page.url())).toHaveLength(pagesBefore);
+  await expect(target.locator('#destination')).toHaveText('Landing destination');
 });
 test('reuses an owned tab when the same destination is opened again', async () => {
   const url = fixtureUrl(fixtureServer, 'form.html');
   const destinationUrl = fixtureUrl(fixtureServer, 'links.html');
   await openTarget(url);
-  const started = await harnessCall(harness(), 'startRun', url, true);
+  const started = await call('startRun', url, true);
   const runId = started.runId;
+  const runTool = toolFor(runId);
   let first;
-  try {
-    first = await runPageTool(harness(), runId, 'reuse-open-1', 'page_open_tab', {
-      url: `${destinationUrl}?filter=books`,
-      background: true,
-    });
-    expect(first.result?.ready, JSON.stringify(first)).toBe(true);
-    expect(first.result?.reused).toBeUndefined();
-    const second = await runPageTool(harness(), runId, 'reuse-open-2', 'page_open_tab', {
-      url: `${destinationUrl}?filter=newest`,
-    });
-    expect(second.result, JSON.stringify(second)).toMatchObject({
-      openedTabId: first.result.openedTabId,
-      ready: true,
-      reused: true,
-    });
-    const tabs = await runPageTool(harness(), runId, 'reuse-tabs', 'page_list_tabs', {});
-    expect(tabs.result.tabs.filter((tab) => tab.url.includes('/links.html'))).toHaveLength(1);
-    const groupId = await harness().evaluate(async (tabId) => {
-      const tab = await chrome.tabs.get(tabId);
-      return tab.groupId;
-    }, first.result.openedTabId);
-    expect(groupId).toBeGreaterThanOrEqual(0);
-  } finally {
-    await abortRun(harness(), runId);
-  }
+  first = await runTool('reuse-open-1', 'page_open_tab', {
+    url: `${destinationUrl}?filter=books`,
+    background: true,
+  });
+  expect(first.result?.ready, JSON.stringify(first)).toBe(true);
+  expect(first.result?.reused).toBeUndefined();
+  const second = await runTool('reuse-open-2', 'page_open_tab', {
+    url: `${destinationUrl}?filter=newest`,
+  });
+  expect(second.result, JSON.stringify(second)).toMatchObject({
+    openedTabId: first.result.openedTabId,
+    ready: true,
+    reused: true,
+  });
+  const tabs = await runTool('reuse-tabs', 'page_list_tabs');
+  expect(tabs.result.tabs.filter((tab) => tab.url.includes('/links.html'))).toHaveLength(1);
+  const groupId = await shared.harness.evaluate(async (tabId) => {
+    const tab = await chrome.tabs.get(tabId);
+    return tab.groupId;
+  }, first.result.openedTabId);
+  expect(groupId).toBeGreaterThanOrEqual(0);
 });
 test('verifies one click that hides its own visible dialog', async () => {
   const caseUrl = new URL(fixtureUrl(fixtureServer, 'act-benchmark.html'));
@@ -874,124 +613,66 @@ test('verifies one click that hides its own visible dialog', async () => {
       { capture: true }
     );
   });
-  await harnessCall(harness(), 'setTrustedMode', true);
-  let runId;
-  try {
-    const started = await startAndInspect(harness(), caseUrl.href, 'dialog-dismissal');
-    runId = started.runId;
-    const control = started.snapshot.elements.find((element) => element.label === 'Close dialog');
-    expect(control, JSON.stringify(started.snapshot.elements)).toBeTruthy();
-    const result = await runPageTool(harness(), runId, 'dialog-dismissal-click', 'page_click', {
-      snapshotId: started.snapshot.snapshotId,
-      index: control.index,
-    });
-    // The receipt is read back from the page, not assumed from the click.
-    expect(result.result.actionReceipt).toMatchObject({
-      disposition: 'delivered_verified',
-      evidence: { kind: 'dialog_dismissed' },
-    });
-    expect(await target.locator('[role="dialog"]').isVisible()).toBe(false);
-    expect(await target.locator('body').getAttribute('data-dismissed')).toBe('true');
-    expect(await target.evaluate(() => window.__dismissDialogDispatches)).toBe(1);
-  } finally {
-    await abortRun(harness(), runId);
-  }
+  await call('setTrustedMode', true);
+  const started = await inspect(caseUrl.href, 'dialog-dismissal');
+  const runId = started.runId;
+  const control = elementByLabel(started.snapshot, 'Close dialog');
+  const runTool = toolFor(runId);
+  const result = await runTool.click('dialog-dismissal-click', started.snapshot, control);
+  expect(result.result.actionReceipt).toMatchObject({
+    disposition: 'delivered_verified',
+    evidence: { kind: 'dialog_dismissed' },
+  });
+  expect(await target.locator('[role="dialog"]').isVisible()).toBe(false);
+  expect(await target.locator('body').getAttribute('data-dismissed')).toBe('true');
+  expect(await target.evaluate(() => window.__dismissDialogDispatches)).toBe(1);
 });
 test('a denied high-risk click leaves its dialog visible and undispatched', async () => {
   const url = fixtureUrl(fixtureServer, 'links.html');
   const target = await openTarget(url);
   await target.evaluate(() => {
-    document.body.replaceChildren();
+    document.body.innerHTML =
+      '<section role="dialog" aria-modal="true" aria-label="Sensitive action" data-dialog-id="own"><button type="button">Delete record</button></section>';
     window.__dialogDismissClicks = 0;
-    const dialog = document.createElement('section');
-    dialog.setAttribute('role', 'dialog');
-    dialog.setAttribute('aria-modal', 'true');
-    dialog.setAttribute('aria-label', 'Sensitive action');
-    dialog.dataset.dialogId = 'own';
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = 'Delete record';
-    button.addEventListener('click', () => {
+    const dialog = document.querySelector('[data-dialog-id="own"]');
+    dialog.querySelector('button').addEventListener('click', () => {
       window.__dialogDismissClicks += 1;
       dialog.hidden = true;
     });
-    dialog.append(button);
-    document.body.append(dialog);
   });
-  await harnessCall(harness(), 'setTrustedMode', true);
-  let runId;
-  try {
-    const started = await startAndInspect(harness(), url, 'dialog-denied');
-    runId = started.runId;
-    const control = started.snapshot.elements.find((element) => element.label === 'Delete record');
-    expect(control, JSON.stringify(started.snapshot.elements)).toBeTruthy();
-    await harness().evaluate(
-      ({ runId, snapshotId, index }) => {
-        void window.pageActionHarness.executeTool(runId, 'dialog-denied-click', 'page_click', {
-          snapshotId,
-          index,
-        });
-        return true;
-      },
-      { runId, snapshotId: started.snapshot.snapshotId, index: control.index }
-    );
-    await expect
-      .poll(() => harnessCall(harness(), 'getConfirmation', runId))
-      .toMatchObject({ action: 'page_click' });
-    await harnessCall(harness(), 'resolveConfirmation', url, runId, false);
-    await expect
-      .poll(() =>
-        harnessCall(
-          harness(),
-          'getToolResult',
-          { runId, toolId: 'dialog-denied-click' }.runId,
-          { runId, toolId: 'dialog-denied-click' }.toolId
-        )
-      )
-      .toMatchObject({ result: { error: 'PAGE_ACTION_DENIED' } });
-    const result = await harnessCall(
-      harness(),
-      'getToolResult',
-      { runId, toolId: 'dialog-denied-click' }.runId,
-      { runId, toolId: 'dialog-denied-click' }.toolId
-    );
-    expect(result.result.actionReceipt).toBeUndefined();
-    expect(await target.locator('[data-dialog-id="own"]').isVisible()).toBe(true);
-    expect(await target.evaluate(() => window.__dialogDismissClicks)).toBe(0);
-  } finally {
-    await abortRun(harness(), runId);
-  }
+  await call('setTrustedMode', true);
+  const started = await inspect(url, 'dialog-denied');
+  const runId = started.runId;
+  const control = elementByLabel(started.snapshot, 'Delete record');
+  await toolFor(runId).launchClick('dialog-denied-click', started.snapshot, control);
+  await waitForConfirmation(shared.harness, runId, { action: 'page_click' });
+  await resolve(url, runId, false);
+  const result = await waitForToolResult(shared.harness, runId, 'dialog-denied-click', {
+    result: { error: 'PAGE_ACTION_DENIED' },
+  });
+  expect(result.result.actionReceipt).toBeUndefined();
+  expect(await target.locator('[data-dialog-id="own"]').isVisible()).toBe(true);
+  expect(await target.evaluate(() => window.__dialogDismissClicks)).toBe(0);
 });
 test('refuses a link whose live destination changes during pointer events', async () => {
   const url = fixtureUrl(fixtureServer, 'mutating-link.html');
   const target = await openTarget(url);
-  const initial = await runDirectPageAction(harness(), url, 'mutating-link', 'page_get_state');
-  const link = initial.snapshot.elements.find((element) => element.label === 'Open mutating link');
+  const linkAct = actFor(url, 'mutating-link');
+  const initial = await linkAct('page_get_state');
+  const link = elementByLabel(initial.snapshot, 'Open mutating link');
   expect(link?.href).toBe(fixtureUrl(fixtureServer, 'landing.html'));
-  const clicked = await runDirectPageAction(harness(), url, 'mutating-link', 'page_click', {
-    snapshotId: initial.snapshot.snapshotId,
-    index: link.index,
-  });
-  expect(clicked.success).toBe(false);
-  expect(clicked.code).toBe('PAGE_STATE_STALE');
-  expect(clicked.preDispatch).toBe(true);
+  const clicked = await linkAct.click(initial.snapshot, link);
+  expect(clicked).toMatchObject({ success: false, code: 'PAGE_STATE_STALE', preDispatch: true });
   await expect(target.locator('#click-count')).toHaveText('0');
   expect(target.url()).toBe(url);
 });
 test('refuses a form submit whose action changes during input events', async () => {
   const url = fixtureUrl(fixtureServer, 'mutating-form.html');
   const target = await openTarget(url);
-  const initial = await runDirectPageAction(harness(), url, 'mutating-form', 'page_get_state');
-  const message = initial.snapshot.elements.find((element) => element.label === 'Message');
-  expect(message, JSON.stringify(initial.snapshot.elements)).toBeTruthy();
-  const submitted = await runDirectPageAction(harness(), url, 'mutating-form', 'page_input', {
-    snapshotId: initial.snapshot.snapshotId,
-    index: message.index,
-    text: 'hello',
-    submit: true,
-  });
-  expect(submitted.success).toBe(false);
-  expect(submitted.code).toBe('PAGE_STATE_STALE');
-  expect(submitted.preDispatch).toBe(true);
+  const formAct = actFor(url, 'mutating-form');
+  const initial = await formAct('page_get_state');
+  const message = elementByLabel(initial.snapshot, 'Message');
+  const result = await formAct.input(initial.snapshot, message, 'hello', { submit: true });
+  expect(result).toMatchObject({ success: false, code: 'PAGE_STATE_STALE', preDispatch: true });
   expect(target.url()).toBe(url);
 });
