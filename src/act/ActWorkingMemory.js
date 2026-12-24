@@ -56,6 +56,76 @@ export const deriveActActionEffect = (input = {}) => {
   if (changes.length || input.scopeDiff?.fingerprintChanged === true) return 'changed';
   return 'none';
 };
+const snapshotScrollSignature = (snapshot) =>
+  JSON.stringify({
+    x: snapshot?.scroll?.x ?? null,
+    y: snapshot?.scroll?.y ?? null,
+    containers: (snapshot?.scrollContainers || []).map((entry) => [
+      entry?.key ?? entry?.index ?? null,
+      entry?.index ?? null,
+      entry?.top ?? null,
+      entry?.left ?? null,
+    ]),
+  });
+const snapshotFocusSignature = (snapshot) => {
+  const focused = snapshot?.focusedElement;
+  if (!focused) return '';
+  return JSON.stringify([
+    focused.index ?? null,
+    focused.frameOrigin || '',
+    focused.tag || '',
+    focused.role || '',
+    focused.label || focused.name || '',
+    focused.type || '',
+  ]);
+};
+const SNAPSHOT_STATE_ELEMENT_KEYS = Object.freeze([
+  'index',
+  'tag',
+  'role',
+  'label',
+  'name',
+  'title',
+  'placeholder',
+  'text',
+  'href',
+  'target',
+  'frameOrigin',
+  'disabled',
+  'checked',
+  'expanded',
+  'haspopup',
+  'selected',
+  'pressed',
+  'current',
+  'editable',
+  'invalid',
+  'sensitive',
+  'value',
+]);
+/**
+ * Stable bounded identity for the complete semantic page state, including
+ * controls merged from frames. A constant top-frame fingerprint cannot hide
+ * frame, shadow, or nested-scroll changes from loop and toggle detection.
+ * @param {object|null} snapshot
+ * @returns {string}
+ */
+export function makeActSnapshotStateKey(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return '';
+  return pageStateHash(
+    JSON.stringify({
+      fingerprint: String(snapshot.fingerprint || ''),
+      url: String(snapshot.url || ''),
+      routeId: String(snapshot.routeId || ''),
+      scroll: snapshotScrollSignature(snapshot),
+      focus: snapshotFocusSignature(snapshot),
+      elements: (Array.isArray(snapshot.elements) ? snapshot.elements : []).map((element) =>
+        SNAPSHOT_STATE_ELEMENT_KEYS.map((key) => element?.[key] ?? null)
+      ),
+      formNotices: snapshot.formNotices || [],
+    })
+  );
+}
 export const markActVisited = (memory, kind, identity) => {
   if (!memory || typeof memory !== 'object') return false;
   if (!Array.isArray(memory.visited)) memory.visited = [];

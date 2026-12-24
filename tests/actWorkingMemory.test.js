@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createActWorkingMemory,
+  makeActSnapshotStateKey,
   makeActTargetKey,
   recordActAction,
 } from '../src/act/ActWorkingMemory.js';
@@ -36,6 +37,35 @@ it('separates radio controls sharing a name by their label', () => {
   });
   expect(monthly).not.toBe(annual);
 });
+describe('makeActSnapshotStateKey', () => {
+  it('changes for control, value, and scroll deltas with a constant fingerprint', () => {
+    const base = {
+      snapshotId: 'snap-1',
+      url: 'https://example.test/form',
+      fingerprint: 'constant-top-frame',
+      scroll: { x: 0, y: 0 },
+      elements: [{ index: 0, tag: 'button', label: 'Details', value: '' }],
+      formNotices: [],
+    };
+    const key = makeActSnapshotStateKey(base);
+    expect(key).toBeTruthy();
+    expect(makeActSnapshotStateKey({ ...base })).toBe(key);
+    expect(
+      makeActSnapshotStateKey({
+        ...base,
+        elements: [{ ...base.elements[0], value: 'Cedar' }],
+      })
+    ).not.toBe(key);
+    expect(makeActSnapshotStateKey({ ...base, scroll: { x: 0, y: 240 } })).not.toBe(key);
+    expect(
+      makeActSnapshotStateKey({
+        ...base,
+        elements: [...base.elements, { index: 1, tag: 'button', label: 'Next', value: '' }],
+      })
+    ).not.toBe(key);
+  });
+});
+
 describe('recordActAction toggle detection', () => {
   const click = (memory, overrides = {}) =>
     recordActAction(memory, {

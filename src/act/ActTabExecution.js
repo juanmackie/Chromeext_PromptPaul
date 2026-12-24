@@ -248,9 +248,9 @@ export class ActTabExecutionMethods {
     const emit = this._emitEvent.bind(this);
     const signal = run.abortController.signal;
     if (args.snapshotId !== pa.snapshot?.snapshotId)
-      return blocked('PAGE_STATE_STALE', 'Snapshot is stale. Call page_get_state again.');
+      return this._staleSnapshotRecovery(run, toolCall);
     const target = this._resolvePageActionElement(run, args.index);
-    if (!target) return blocked('PAGE_STATE_STALE', 'Link is not in the snapshot. Re-inspect.');
+    if (!target) return this._staleSnapshotRecovery(run, toolCall);
     if (target.elementKey) args.elementKey = target.elementKey;
     const origin = siteOriginOf(pa.snapshot?.url || pa.documentUrl);
     const policy = evaluatePolicy({
@@ -421,6 +421,16 @@ export class ActTabExecutionMethods {
     emitState(run, emit, 'error', actionName, { error: error.message || fallbackMessage });
     if (error?.code === 'PAGE_ACTION_PRIVATE_DESTINATION')
       return this._blockPageActionPrivateDestination(run, { actionName, toolCall, actionHash });
+    if (error?.code === 'PAGE_STATE_STALE') {
+      await this._settleTabFailure(
+        run,
+        actionName,
+        toolCall,
+        actionHash,
+        notDelivered('stale_snapshot')
+      );
+      return this._staleSnapshotRecovery(run, toolCall);
+    }
     if (this._isPageActionTabFailure(error)) {
       return this._pageTabUnavailableResult(
         run,

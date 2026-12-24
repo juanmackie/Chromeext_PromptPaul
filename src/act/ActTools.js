@@ -69,7 +69,7 @@ const PAGE_ACTION_DESCRIPTIONS = {
   page_click:
     'Click one indexed control to complete the requested click or navigation. Do not click an editable field just to focus it; page_input focuses and types in one action. For search forms, set the query and all requested filters before submitting. New-tab links are followed safely in the current tab.',
   page_input:
-    "Focus and type text into one indexed non-sensitive editable control in one action; use directly without a preparatory page_click. Copy search phrases from the user's wording verbatim; do not paraphrase or respell. If submission is required, submit or use page_keypress Enter on the freshly observed control. Never invent or request secrets.",
+    'Focus and set one indexed non-sensitive field in one action: type text/search fields, choose an option in a select or custom dropdown, or set a scalar control. Use directly without page_click. Copy requested search phrases verbatim; do not paraphrase. If submission is required, submit or use page_keypress Enter on the freshly observed control. Never invent or request secrets.',
   page_select:
     'Set one indexed <select> control to the matching option by visible text or value. The index must identify the <select> itself, not an <option>.',
   page_scroll:

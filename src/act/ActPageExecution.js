@@ -29,6 +29,7 @@ import { recordDevDiagnostic as recordDiagnostic } from '../utils/devDiagnostics
 import { WEBMCP_PAGE_ACTION_CALL, WEBMCP_PAGE_ACTION_LIST } from './WebMcpTools.js';
 import {
   createActWorkingMemory as createMemory,
+  makeActSnapshotStateKey,
   makeActTargetKey as makeTargetKey,
   markActVisited as markVisited,
   recordActAction as recordAction,
@@ -49,7 +50,7 @@ import {
   refundPageActionBudget as refundBudget,
   unverifiedReceipt as unverified,
 } from './ActActionSupport.js';
-import { pageChangeSignals } from './ActPageSignals.js';
+import { hasObservedPageChange, pageChangeSignals } from './ActPageSignals.js';
 import {
   buildScrollGuardState as buildScrollState,
   clearScrollStall as clearScrollState,
@@ -66,7 +67,8 @@ import {
 const ACTIONABLE_HINT_TEXT = 'No interactive controls here; ask the user to open the target page.';
 const ACTIONABLE_HINT_EMPTY = 'This page is empty; ask the user to open the page to work on.';
 const NAVIGATION_NOTICE = 'Navigation completed. Call page_get_state before the next action.';
-const SNAPSHOT_NOTICE = 'Snapshot refreshed with a new snapshotId; re-read it before acting.';
+const SNAPSHOT_NOTICE =
+  'Action completed and the page snapshot was refreshed; use this snapshot and its current indices for the next action.';
 const UNRESPONSIVE_QUESTION =
   'The page stopped responding after the last action. It may show a browser dialog (alert, confirmation, or Leave site?). Answer it, then press Resume.';
 const attachActionableHint = (snapshot) => {
@@ -185,10 +187,7 @@ export class ActPageExecutionMethods {
     );
     if (mutationBlock) return mutationBlock;
     if ((!readOnly || actionName === 'page_hover') && !target)
-      return blocked(
-        'PAGE_STATE_STALE',
-        'Target missing from snapshot; call page_get_state again.'
-      );
+      return this._staleSnapshotRecovery(run, toolCall);
     if (isMutation && this._needsFreshPageInspection(run))
       return this._pageActionInspectionRequiredResult();
     const actionOrigin = siteOriginOf(target?.frameOrigin || pa.snapshot?.url || pa.documentUrl);
@@ -381,6 +380,15 @@ export class ActPageExecutionMethods {
       }
       if (actionName === 'page_find_text' && result && typeof result === 'object')
         result.snapshotId = pa.snapshot?.snapshotId || null;
+      const scopeDiff =
+        isMutation && prevSnapshot && nextSnapshot
+          ? { ...diffSnapshots(prevSnapshot, nextSnapshot), regions: buildRegions(nextSnapshot) }
+          : null;
+      if (scopeDiff) result.scopeDiff = scopeDiff;
+      const signals =
+        prevSnapshot && nextSnapshot
+          ? pageChangeSignals(prevSnapshot, nextSnapshot, scopeDiff)
+          : null;
       const receipt = buildReceipt(
         actionName,
         result,
@@ -393,7 +401,8 @@ export class ActPageExecutionMethods {
       const verifiedProgress =
         (actionName === 'page_find_text' && result?.found === true) ||
         (navObserved && !unexpectedNav) ||
-        (isMutation && receipt?.disposition === 'delivered_verified');
+        (isMutation && receipt?.disposition === 'delivered_verified') ||
+        (hasObservedPageChange(signals) && actionName !== 'page_scroll');
       if (verifiedProgress) clearScrollState(run);
       updateQuery(run, repeatedQueryKey, searchAction, receipt, navObserved, unexpectedNav);
       updateScroll(
@@ -405,15 +414,6 @@ export class ActPageExecutionMethods {
         scrollProgressKey,
         scrollObservationStateKey
       );
-      const scopeDiff =
-        isMutation && prevSnapshot && nextSnapshot
-          ? { ...diffSnapshots(prevSnapshot, nextSnapshot), regions: buildRegions(nextSnapshot) }
-          : null;
-      if (scopeDiff) result.scopeDiff = scopeDiff;
-      const signals =
-        isMutation || actionName === 'page_get_state'
-          ? pageChangeSignals(prevSnapshot, nextSnapshot, scopeDiff)
-          : null;
       updateLoopState(run, {
         actionName,
         isMutation,
@@ -455,8 +455,8 @@ export class ActPageExecutionMethods {
         navigated: Boolean(result?.navigated || navObserved),
         routeChanged: nextSnapshot?.routeChanged === true,
         routeId: nextSnapshot?.routeId,
-        beforeFingerprint: prevSnapshot?.fingerprint,
-        afterFingerprint: nextSnapshot?.fingerprint,
+        beforeFingerprint: makeActSnapshotStateKey(prevSnapshot),
+        afterFingerprint: makeActSnapshotStateKey(nextSnapshot),
       });
       if (memoryResult.toggleDetected) {
         const addedIndices = (result.scopeDiff?.changes || [])

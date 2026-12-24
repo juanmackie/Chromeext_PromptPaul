@@ -4,6 +4,7 @@
  */
 import { buildIndexedPageRegions, diffPageActionSnapshots } from '../utils/pageActionScopeDiff.js';
 import { hasObservedPageScrollMovement } from './ActScrollState.js';
+import { makeActSnapshotStateKey } from './ActWorkingMemory.js';
 export const pageFocusIdentity = (snapshot) => {
   const focused =
     snapshot?.focusedElement ||
@@ -42,6 +43,7 @@ const EMPTY_SIGNALS = {
   scopeChanged: false,
   focusChanged: false,
   scrollChanged: false,
+  stateChanged: false,
 };
 const changedValue = (a, b) => Boolean(a && b && a !== b);
 export const pageChangeSignals = (previousSnapshot, nextSnapshot, scopeDiff = null) => {
@@ -60,6 +62,10 @@ export const pageChangeSignals = (previousSnapshot, nextSnapshot, scopeDiff = nu
       previousFocus.focusedLabel !== nextFocus.focusedLabel ||
       previousFocus.focusedKey !== nextFocus.focusedKey,
     scrollChanged: hasObservedPageScrollMovement(previousSnapshot, nextSnapshot),
+    stateChanged: changedValue(
+      makeActSnapshotStateKey(previousSnapshot),
+      makeActSnapshotStateKey(nextSnapshot)
+    ),
   };
 };
 export const hasObservedPageChange = (signals) =>

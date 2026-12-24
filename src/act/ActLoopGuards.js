@@ -3,7 +3,7 @@
  * @module ActLoopGuards
  */
 import { pageStateHash } from '../utils/pageDom.js';
-import { shouldBlockActTarget } from './ActWorkingMemory.js';
+import { makeActSnapshotStateKey, shouldBlockActTarget } from './ActWorkingMemory.js';
 import {
   hasObservedPageScrollMovement,
   pageScrollLocationKey,
@@ -316,19 +316,19 @@ export const updatePageActionLoopState = (run, params) => {
   }
   if (actionName === 'page_get_state') pa.freshActionSnapshotAfterUnverified = false;
   const changed = hasObservedPageChange(changeSignals);
-  if (actionName === 'page_get_state' && (verified || changed)) {
+  if (changed || (actionName === 'page_get_state' && verified)) {
     pa.noProgressMutationCount = 0;
-    if ((pa.repeatedActionCount || 0) >= 2 || changed) {
+    if (changed || (pa.repeatedActionCount || 0) >= 2) {
       pa.repeatedActionCount = 0;
       pa.lastActionHash = '';
     }
   }
-  const fingerprint = String(normalizedSnapshot?.fingerprint || '');
+  const stateKey = makeActSnapshotStateKey(normalizedSnapshot);
   pa.identicalObservationStreak =
-    fingerprint && fingerprint === pa.lastObservedFingerprint
+    stateKey && stateKey === pa.lastObservedFingerprint
       ? (pa.identicalObservationStreak || 0) + 1
       : 1;
-  pa.lastObservedFingerprint = fingerprint;
+  pa.lastObservedFingerprint = stateKey;
   if (actionName === 'page_get_state' && verified && result?.snapshot) {
     pa.reverifiedAfterUnverified = true;
     pa.recoveryCheckpoint = null;

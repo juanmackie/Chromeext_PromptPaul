@@ -139,3 +139,121 @@ it('does not force a redundant inspection after an unverified mutation returns a
   eq(actionsNamed(calls, 'page_get_state').length, 1);
   eq(actionsNamed(calls, 'page_input').length, 2);
 });
+it('treats merged-frame control, value, and scroll deltas as progress with a constant fingerprint', async () => {
+  let clicks = 0;
+  let state = makeSnapshot({
+    snapshotId: 'page-snap-1',
+    fingerprint: 'constant-top-frame',
+    scroll: { x: 0, y: 0, width: 800, height: 2000 },
+    elements: [
+      pageElement(0, 'button', 'Run step', { role: 'button', text: 'Run step' }),
+      { index: 1, tag: 'input', label: 'Notes', type: 'text', value: '', sensitive: false },
+    ],
+  });
+  const { orch, runId, run } = await startWithState(({ actionName, args }) => {
+    if (actionName === 'page_get_state') return { success: true, snapshot: state };
+    if (actionName === 'page_scroll') {
+      state = { ...state, scroll: { ...state.scroll, y: 400 } };
+      return {
+        success: true,
+        snapshot: state,
+        actionReceipt: pageActionReceipt('delivered_verified', {
+          kind: 'scroll_position',
+          changed: true,
+        }),
+      };
+    }
+    if (actionName === 'page_click') {
+      clicks += 1;
+      state = {
+        ...state,
+        elements: [...state.elements, pageElement(clicks + 1, 'button', `Step ${clicks}`)],
+      };
+      return {
+        success: true,
+        snapshot: state,
+        actionReceipt: pageActionReceipt('delivered_unverified', { kind: 'action_dispatched' }),
+      };
+    }
+    if (actionName === 'page_input') {
+      state = {
+        ...state,
+        focusedElement: { index: 1, tag: 'input', role: 'textbox', label: 'Notes' },
+        elements: state.elements.map((item) =>
+          item.index === 1 ? { ...item, value: args.text } : item
+        ),
+      };
+      return {
+        success: true,
+        snapshot: state,
+        actionReceipt: pageActionReceipt('delivered_unverified', { kind: 'action_dispatched' }),
+      };
+    }
+    return { success: true, snapshot: state };
+  });
+  for (const id of ['step-1', 'step-2', 'step-3', 'step-4']) {
+    const result = await orch.executeTool(
+      runId,
+      makeCall(id, 'page_click', { snapshotId: 'page-snap-1', index: 0 })
+    );
+    expect(result.result.error).toBeUndefined();
+  }
+  eq(clicks, 4);
+  eq(run.pageActions.noProgressMutationCount, 0);
+  eq(run.pageActions.repeatedActionCount, 0);
+  run.pageActions.noProgressMutationCount = 2;
+  const typed = await orch.executeTool(
+    runId,
+    makeCall('typed', 'page_input', { snapshotId: 'page-snap-1', index: 1, text: 'Cedar' })
+  );
+  expect(typed.result.error).toBeUndefined();
+  eq(run.pageActions.noProgressMutationCount, 0);
+  run.pageActions.noProgressMutationCount = 2;
+  const scrolled = await orch.executeTool(
+    runId,
+    makeCall('scroll-progress', 'page_scroll', { direction: 'down' })
+  );
+  expect(scrolled.result.error).toBeUndefined();
+  eq(run.pageActions.noProgressMutationCount, 0);
+});
+it('returns a fresh snapshot inline when the target index is missing from the snapshot', async () => {
+  const calls = [];
+  const orch = new RunOrchestrator(skills, {
+    pageActionPolicyProvider: async () => true,
+    pageActionExecutor: async (_tabId, actionName) => {
+      calls.push(actionName);
+      return { success: true, snapshot: makeSnapshot() };
+    },
+  });
+  orch._emitEvent = () => {};
+  const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+  await orch.executeTool(runId, makeCall('missing-state', 'page_get_state', {}));
+  const result = await orch.executeTool(
+    runId,
+    makeCall('missing-index', 'page_click', { snapshotId: 'page-snap-1', index: 99 })
+  );
+  expect(result.result.error).toBe('PAGE_STATE_STALE');
+  expect(result.result.snapshot).toMatchObject({ snapshotId: 'page-snap-1' });
+  expect(calls).toEqual(['page_get_state', 'page_get_state']);
+});
+it('returns a fresh snapshot inline when an open-link snapshot is stale', async () => {
+  const calls = [];
+  const orch = new RunOrchestrator(skills, {
+    pageActionPolicyProvider: async () => true,
+    pageActionExecutor: async (_tabId, actionName) => {
+      calls.push(actionName);
+      return { success: true, snapshot: makeSnapshot() };
+    },
+    pageTabExecutor: async () => ({ ready: true }),
+  });
+  orch._emitEvent = () => {};
+  const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+  await orch.executeTool(runId, makeCall('state-before-link', 'page_get_state', {}));
+  const result = await orch.executeTool(
+    runId,
+    makeCall('stale-link', 'page_open_link', { snapshotId: 'stale', index: 0 })
+  );
+  expect(result.result.error).toBe('PAGE_STATE_STALE');
+  expect(result.result.snapshot).toMatchObject({ snapshotId: 'page-snap-1' });
+  expect(calls).toEqual(['page_get_state', 'page_get_state']);
+});
