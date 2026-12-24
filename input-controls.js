@@ -1,27 +1,43 @@
 // Enhanced input controls and validation
 import { isValidHttpUrl } from './src/utils/validation.js';
+function setFieldError(fieldId, message) {
+  const errorElement = document.getElementById(`${fieldId}Error`);
+  const inputElement = document.getElementById(fieldId);
+  if (errorElement) {
+    errorElement.textContent = message;
+    errorElement.classList.add('show');
+  }
+  if (inputElement) {
+    inputElement.classList.add('error');
+    inputElement.classList.remove('success');
+  }
+}
+function clearFieldError(fieldId) {
+  const errorElement = document.getElementById(`${fieldId}Error`);
+  const inputElement = document.getElementById(fieldId);
+  if (errorElement) errorElement.classList.remove('show');
+  if (inputElement) {
+    inputElement.classList.remove('error');
+    inputElement.classList.add('success');
+  }
+}
 document.addEventListener('DOMContentLoaded', function () {
-  // Password toggle functionality
   const apiKeyToggle = document.getElementById('apiKeyToggle');
   const apiKeyInput = document.getElementById('apiKey');
   const apiKeyCopy = document.getElementById('apiKeyCopy');
-
+  const setIcon = (button, icon) => {
+    button.querySelector('.material-symbols-outlined').textContent = icon;
+  };
   if (apiKeyToggle && apiKeyInput) {
     apiKeyToggle.addEventListener('click', function () {
       const isPassword = apiKeyInput.type === 'password';
       apiKeyInput.type = isPassword ? 'text' : 'password';
-      this.querySelector('.material-symbols-outlined').textContent = isPassword
-        ? 'visibility_off'
-        : 'visibility';
+      setIcon(this, isPassword ? 'visibility_off' : 'visibility');
     });
   }
-
-  // Copy button functionality
   if (apiKeyCopy && apiKeyInput) {
     apiKeyCopy.addEventListener('click', async function () {
       try {
-        // The key is masked (kept out of the DOM) when configured, so copy
-        // the stored value on demand instead of an empty field.
         let value = apiKeyInput.value;
         if (!value && apiKeyInput.dataset.configured === 'true') {
           const result = await chrome.storage.local.get(['profiles', 'lastSelectedProfileId']);
@@ -29,27 +45,22 @@ document.addEventListener('DOMContentLoaded', function () {
           const id = result.lastSelectedProfileId || 'default';
           const profile =
             profiles.find((p) => p.id === id) || profiles.find((p) => p.id === 'default');
-          value = (profile && profile.apiKey) || '';
+          value = profile?.apiKey || '';
         }
         if (!value) {
           console.warn('No API key to copy (not configured).');
           return;
         }
         await navigator.clipboard.writeText(value);
-        this.querySelector('.material-symbols-outlined').textContent = 'check';
-        setTimeout(() => {
-          this.querySelector('.material-symbols-outlined').textContent = 'content_copy';
-        }, 2000);
+        setIcon(this, 'check');
+        setTimeout(() => setIcon(this, 'content_copy'), 2000);
       } catch (err) {
         console.error('Failed to copy:', err);
       }
     });
   }
-
-  // System prompt templates
   const promptTemplate = document.getElementById('promptTemplate');
   const systemPrompt = document.getElementById('systemPrompt');
-
   const templates = {
     general:
       'You are a helpful, knowledgeable, and friendly AI assistant. Provide clear, accurate, and concise responses while being respectful and professional.',
@@ -61,7 +72,10 @@ document.addEventListener('DOMContentLoaded', function () {
     writer:
       'You are a creative writing assistant. Help with storytelling, character development, plot structure, and writing style. Provide constructive feedback and creative suggestions.',
   };
-
+  const charCount = document.getElementById('charCount');
+  const updateCharacterCount = () => {
+    if (charCount && systemPrompt) charCount.textContent = systemPrompt.value.length;
+  };
   if (promptTemplate && systemPrompt) {
     promptTemplate.addEventListener('change', function () {
       if (this.value && templates[this.value]) {
@@ -70,136 +84,31 @@ document.addEventListener('DOMContentLoaded', function () {
       }
     });
   }
-
-  // Character counter for system prompt
-  const charCount = document.getElementById('charCount');
-
-  function updateCharacterCount() {
-    if (charCount && systemPrompt) {
-      charCount.textContent = systemPrompt.value.length;
-    }
-  }
-
-  if (systemPrompt) {
-    systemPrompt.addEventListener('input', updateCharacterCount);
-    updateCharacterCount(); // Initial count
-  }
-
-  // Validation functions
-  function validateURL(url) {
-    return isValidHttpUrl(url);
-  }
-
-  function showError(fieldId, message) {
-    const errorElement = document.getElementById(fieldId + 'Error');
-    const inputElement = document.getElementById(fieldId);
-
-    if (errorElement) {
-      errorElement.textContent = message;
-      errorElement.classList.add('show');
-    }
-
-    if (inputElement) {
-      inputElement.classList.add('error');
-      inputElement.classList.remove('success');
-    }
-  }
-
-  function clearError(fieldId) {
-    const errorElement = document.getElementById(fieldId + 'Error');
-    const inputElement = document.getElementById(fieldId);
-
-    if (errorElement) {
-      errorElement.classList.remove('show');
-    }
-
-    if (inputElement) {
-      inputElement.classList.remove('error');
-      inputElement.classList.add('success');
-    }
-  }
-
-  // Real-time validation
+  if (systemPrompt) systemPrompt.addEventListener('input', updateCharacterCount);
   const llmEndpoint = document.getElementById('llmEndpoint');
   if (llmEndpoint) {
     llmEndpoint.addEventListener('blur', function () {
-      if (this.value && !validateURL(this.value)) {
-        showError('llmEndpoint', 'Please enter a valid HTTPS URL');
-      } else if (this.value) {
-        clearError('llmEndpoint');
-      }
+      if (this.value && !isValidHttpUrl(this.value))
+        setFieldError('llmEndpoint', 'Please enter a valid HTTPS URL');
+      else if (this.value) clearFieldError('llmEndpoint');
     });
   }
-
   if (apiKeyInput) {
     apiKeyInput.addEventListener('blur', function () {
-      if (this.value && this.value.length < 10) {
-        showError('apiKey', 'API key seems too short');
-      } else if (this.value) {
-        clearError('apiKey');
-      }
+      if (this.value && this.value.length < 10) setFieldError('apiKey', 'API key seems too short');
+      else if (this.value) clearFieldError('apiKey');
     });
   }
-
-  // Update About section with masked API key
   function updateAboutSection() {
     const currentApiKey = document.getElementById('currentApiKey');
-    if (currentApiKey && apiKeyInput && apiKeyInput.value) {
-      const key = apiKeyInput.value;
-      const masked =
-        key.length > 8
-          ? key.substring(0, 4) + '•'.repeat(key.length - 8) + key.substring(key.length - 4)
-          : '•'.repeat(key.length);
-      currentApiKey.textContent = masked;
-    }
+    if (!currentApiKey || !apiKeyInput?.value) return;
+    const key = apiKeyInput.value;
+    currentApiKey.textContent =
+      key.length > 8
+        ? key.substring(0, 4) + '•'.repeat(key.length - 8) + key.substring(key.length - 4)
+        : '•'.repeat(key.length);
   }
-
-  // Listen for API key changes to update About section
-  if (apiKeyInput) {
-    apiKeyInput.addEventListener('input', updateAboutSection);
-  }
-
-  // Initialize
+  if (apiKeyInput) apiKeyInput.addEventListener('input', updateAboutSection);
   updateCharacterCount();
   updateAboutSection();
 });
-
-// Export validation functions for use in options.js
-window.inputControls = {
-  validateURL: isValidHttpUrl,
-  validateJSON: function (jsonString) {
-    try {
-      JSON.parse(jsonString);
-      return true;
-    } catch {
-      return false;
-    }
-  },
-  showError: function (fieldId, message) {
-    const errorElement = document.getElementById(fieldId + 'Error');
-    const inputElement = document.getElementById(fieldId);
-
-    if (errorElement) {
-      errorElement.textContent = message;
-      errorElement.classList.add('show');
-    }
-
-    if (inputElement) {
-      inputElement.classList.add('error');
-      inputElement.classList.remove('success');
-    }
-  },
-  clearError: function (fieldId) {
-    const errorElement = document.getElementById(fieldId + 'Error');
-    const inputElement = document.getElementById(fieldId);
-
-    if (errorElement) {
-      errorElement.classList.remove('show');
-    }
-
-    if (inputElement) {
-      inputElement.classList.remove('error');
-      inputElement.classList.add('success');
-    }
-  },
-};
