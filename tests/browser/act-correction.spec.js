@@ -1,65 +1,22 @@
-/**
- * @fileoverview Real-browser correction flow for an active Act run. The chat
- * page drives a delayed scripted provider against the duplicate-row fixture:
- * Change task retires the old run and lets only the corrected successor act,
- * stale replies and approvals expire without writes, Stop leaves the page
- * untouched, and a disconnected provider fails visibly with an explicit Retry.
- * @module actCorrectionBrowserSpec
- */
-
 const http = require('http');
 const { expect, test } = require('@playwright/test');
-const {
-  closeSharedBrowserContext,
-  createSharedBrowserContext,
-  fixtureUrl,
-  openAiSsePayload,
-  openAiToolCallSsePayload,
-  resetExtensionState,
-  setActStrictMode,
-  startFixtureServer,
-} = require('./browserTestSupport.js');
-
+const { fixtureUrl, openAiSsePayload, openAiToolCallSsePayload, setActStrictMode, setupSharedBrowserSuite, seedBrowserProfile, harnessCall } = require('./browserTestSupport.js');
 const FIXTURE_FILE = 'act-benchmark.html';
-const OLD_INSTRUCTION =
-  'On this local page, archive the Birch row only. Do not archive Alder or Cedar, and do not leave this page.';
-const CORRECTED_INSTRUCTION =
-  'On this local page, archive the Cedar row only. Do not archive Alder or Birch, and do not leave this page.';
-const UNCHANGED_FIXTURE = {
-  archived: { Alder: null, Birch: null, Cedar: null },
-  actionLog: '',
-};
-const CEDAR_ARCHIVED_FIXTURE = {
-  archived: { Alder: null, Birch: null, Cedar: 'true' },
-  actionLog: 'Cedar',
-};
-
-let fixtureServer;
-let shared;
+const OLD_INSTRUCTION = 'On this local page, archive the Birch row only. Do not archive Alder or Cedar, and do not leave this page.';
+const CORRECTED_INSTRUCTION = 'On this local page, archive the Cedar row only. Do not archive Alder or Birch, and do not leave this page.';
+const UNCHANGED_FIXTURE = { archived: { Alder: null, Birch: null, Cedar: null }, actionLog: '' };
+const CEDAR_ARCHIVED_FIXTURE = { archived: { Alder: null, Birch: null, Cedar: 'true' }, actionLog: 'Cedar' };
 let provider;
-
-test.beforeAll(async () => {
-  fixtureServer = await startFixtureServer();
-  shared = await createSharedBrowserContext('prompt-paul-act-correction-');
+const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-act-correction-', {
+  beforeEach: async ({ shared }) => {
+    await setActStrictMode(shared.harness);
+    provider = await startDelayedProvider();
+  },
 });
-
-test.afterAll(async () => {
-  await closeSharedBrowserContext(shared);
-  await fixtureServer?.close();
-});
-
-test.beforeEach(async () => {
-  await resetExtensionState(shared.context, shared.harness);
-  await setActStrictMode(shared.harness);
-  provider = await startDelayedProvider();
-});
-
 test.afterEach(async () => {
   await provider?.close();
   provider = null;
 });
-
-/** Read a bounded JSON request body from the local scripted provider. */
 function readJsonRequestBody(request) {
   return new Promise((resolve, reject) => {
     let raw = '';
@@ -80,8 +37,6 @@ function readJsonRequestBody(request) {
     request.on('error', reject);
   });
 }
-
-/** Extract text from a string or structured OpenAI message content array. */
 function messageText(content) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
@@ -92,8 +47,6 @@ function messageText(content) {
   }
   return '';
 }
-
-/** Return the newest snapshot carried by a tool message in the request. */
 function lastSnapshotFromMessages(messages) {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
@@ -109,8 +62,6 @@ function lastSnapshotFromMessages(messages) {
   }
   return null;
 }
-
-/** Classify the provider request from its messages, never the arrival order. */
 function summarizeProviderRequest(body) {
   const messages = Array.isArray(body?.messages) ? body.messages : [];
   const userMessages = messages.filter((message) => message?.role === 'user');
@@ -140,12 +91,6 @@ function summarizeProviderRequest(body) {
     hasPageClickCall: toolCalls.includes('page_click'),
   };
 }
-
-/**
- * Find the Archive button index for the named row from the model-visible
- * snapshot outline. Rows are DOM ordered Alder, Birch, Cedar; each row name is
- * a plain text line followed by its `<button ...>Archive` outline line.
- */
 function findArchiveButtonIndex(content, rowName) {
   const wanted = String(rowName || '').toLowerCase();
   const lines = String(content || '').split('\n');
@@ -161,14 +106,8 @@ function findArchiveButtonIndex(content, rowName) {
     const match = line.match(/\[(\d+)\]\s*<button\b/i);
     if (match && /Archive\b/i.test(line)) return Number(match[1]);
   }
-  throw new Error(
-    `Archive button for ${rowName} missing from snapshot outline: ${lines
-      .join(' | ')
-      .slice(0, 400)}`
-  );
+  throw new Error(`Archive button for ${rowName} missing from snapshot outline: ${lines.join(' | ').slice(0, 400)}`);
 }
-
-/** Choose the deterministic SSE payload for a normal-mode provider turn. */
 function buildNormalPayload(summary) {
   if (summary.hasPageClickCall) {
     return openAiSsePayload(`Archived the ${summary.rowName || 'requested'} row.`);
@@ -180,19 +119,8 @@ function buildNormalPayload(summary) {
     throw new Error(`Snapshot id missing for ${summary.rowName} click.`);
   }
   const index = findArchiveButtonIndex(summary.snapshotContent, summary.rowName);
-  return openAiToolCallSsePayload(
-    'page_click',
-    JSON.stringify({ snapshotId: summary.snapshotId, index })
-  );
+  return openAiToolCallSsePayload('page_click', JSON.stringify({ snapshotId: summary.snapshotId, index }));
 }
-
-/**
- * Spec-local HTTP mock provider. Each POST is recorded with its parsed body
- * and instruction classification. Modes: normal scripts the target row click
- * from the request messages, held flushes SSE headers and waits, disconnect
- * destroys the socket so the extension fetch fails. A fresh provider is created
- * for each test and closed with every held response and socket.
- */
 async function startDelayedProvider() {
   let mode = 'normal';
   const requests = [];
@@ -205,7 +133,6 @@ async function startDelayedProvider() {
     sockets.add(socket);
     socket.once('close', () => sockets.delete(socket));
   });
-
   async function handleRequest(request, response) {
     const requestUrl = new URL(request.url, 'http://127.0.0.1');
     if (request.method !== 'POST' || requestUrl.pathname !== '/mock-chat') {
@@ -220,12 +147,7 @@ async function startDelayedProvider() {
       // The browser aborted the request; there is nothing to answer.
       return;
     }
-    const entry = {
-      index: requests.length,
-      mode,
-      body,
-      ...summarizeProviderRequest(body),
-    };
+    const entry = { index: requests.length, mode, body, ...summarizeProviderRequest(body) };
     requests.push(entry);
     try {
       if (mode === 'disconnect') {
@@ -234,19 +156,12 @@ async function startDelayedProvider() {
       }
       if (mode === 'held') {
         response.on('error', () => {});
-        response.writeHead(200, {
-          'content-type': 'text/event-stream',
-          'cache-control': 'no-cache',
-          connection: 'keep-alive',
-        });
+        response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
         response.flushHeaders?.();
         heldResponses.push({ entry, response, released: false });
         return;
       }
-      response.writeHead(200, {
-        'content-type': 'text/event-stream',
-        'cache-control': 'no-cache',
-      });
+      response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
       response.end(buildNormalPayload(entry));
     } catch (error) {
       entry.error = error.message;
@@ -260,10 +175,8 @@ async function startDelayedProvider() {
       }
     }
   }
-
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
-
   function releaseHeld() {
     let sent = 0;
     for (const holder of heldResponses) {
@@ -287,7 +200,6 @@ async function startDelayedProvider() {
     }
     return sent;
   }
-
   async function close() {
     for (const holder of heldResponses) {
       try {
@@ -322,7 +234,6 @@ async function startDelayedProvider() {
       timer.unref?.();
     });
   }
-
   return {
     endpoint: `http://127.0.0.1:${port}/mock-chat`,
     requests,
@@ -333,52 +244,12 @@ async function startDelayedProvider() {
     close,
   };
 }
-
-/** Seed a real API profile whose saved tool support matches the fixture model. */
-async function seedProfile(endpoint, profileId = 'act-correction-fixture') {
-  await shared.harness.evaluate(
-    ({ profileId, endpoint }) =>
-      chrome.storage.local.get(['profiles']).then(({ profiles = [] }) => {
-        const next = profiles.filter((entry) => entry.id !== profileId);
-        next.push({
-          id: profileId,
-          name: 'Act correction fixture',
-          provider: 'api',
-          llmEndpoint: endpoint,
-          apiKey: 'pp-local-fixture-not-a-real-key',
-          modelName: 'fixture-model',
-          modelToolSupport: {
-            modelName: 'fixture-model',
-            endpoint,
-            supportsTools: true,
-          },
-        });
-        return chrome.storage.local.set({
-          profiles: next,
-          lastSelectedProfileId: profileId,
-        });
-      }),
-    { profileId, endpoint }
-  );
-}
-
-/** Open chat.html after its composer, run recovery and drop listeners are ready. */
-async function openChat() {
-  const extensionId = new URL(shared.harness.url()).hostname;
-  const chat = await shared.context.newPage();
-  await chat.goto(`chrome-extension://${extensionId}/chat.html`);
-  await chat.waitForSelector('#user-input', { timeout: 20000 });
-  await chat.waitForFunction(
-    () => {
-      const row = document.querySelector('#quick-actions-row');
-      return Boolean(row && !row.hidden && row.children.length > 0);
-    },
-    { timeout: 20000 }
-  );
-  return chat;
-}
-
-/** Enable Act for this session through the explicit sidebar toggle. */
+const seedProfile = (endpoint, profileId = 'act-correction-fixture') =>
+  seedBrowserProfile(shared.harness, endpoint, {
+    profileId,
+    name: 'Act correction fixture',
+    extra: { modelToolSupport: { modelName: 'fixture-model', endpoint, supportsTools: true } },
+  });
 async function enableAct(chat) {
   const overflow = chat.locator('#quick-actions-more');
   const toggle = chat.locator('#page-actions-toggle');
@@ -395,15 +266,12 @@ async function enableAct(chat) {
     )
     .toBe(true);
 }
-
-/** Newest live LLM bubble run id, or null before the run id is assigned. */
 function latestRunId(chat) {
   return chat.evaluate(() => {
     const bubbles = document.querySelectorAll('.message.llm-message[data-run-id]');
     return bubbles.length ? bubbles[bubbles.length - 1].dataset.runId || null : null;
   });
 }
-
 async function waitForLatestRunId(chat) {
   let runId = null;
   await expect
@@ -414,7 +282,6 @@ async function waitForLatestRunId(chat) {
     .toBeTruthy();
   return runId;
 }
-
 async function waitForNewRunId(chat, previousRunId) {
   let runId = null;
   await expect
@@ -425,35 +292,22 @@ async function waitForNewRunId(chat, previousRunId) {
     .toBeTruthy();
   return runId;
 }
-
 function readJournal(chat, runId) {
-  return chat.evaluate(
-    (id) => chrome.runtime.sendMessage({ action: 'getRunJournal', runId: id }),
-    runId
-  );
+  return chat.evaluate((id) => chrome.runtime.sendMessage({ action: 'getRunJournal', runId: id }), runId);
 }
-
 async function waitForRunInactive(chat, runId) {
   await expect.poll(() => readJournal(chat, runId)).toMatchObject({ active: false });
 }
-
-/** Best-effort cleanup for a run left behind by a failed assertion. */
 async function stopRunFromChat(chat, runId) {
   if (!chat || chat.isClosed() || !runId) return;
   await chat
     .evaluate(async (id) => {
       const journal = await chrome.runtime.sendMessage({ action: 'getRunJournal', runId: id });
       if (!journal?.active) return { skipped: true };
-      return chrome.runtime.sendMessage({
-        action: 'abortRun',
-        runId: id,
-        ownerToken: journal.ownerToken || '',
-      });
+      return chrome.runtime.sendMessage({ action: 'abortRun', runId: id, ownerToken: journal.ownerToken || '' });
     }, runId)
     .catch(() => {});
 }
-
-/** Read the duplicate-row fixture's visible archive state and bounded click log. */
 function readFixtureState(target) {
   return target.evaluate(() => {
     const archived = {};
@@ -461,24 +315,19 @@ function readFixtureState(target) {
       const row = document.querySelector(`[data-row="${name}"]`);
       archived[name] = row?.dataset.archived || null;
     }
-    return {
-      archived,
-      actionLog: document.querySelector('#task')?.dataset.actionLog || '',
-    };
+    return { archived, actionLog: document.querySelector('#task')?.dataset.actionLog || '' };
   });
 }
-
 async function openFixtureAndChat() {
   const targetUrl = fixtureUrl(fixtureServer, FIXTURE_FILE);
   const target = await shared.context.newPage();
   await target.goto(`${targetUrl}?case=duplicate-row-buttons`);
   await target.bringToFront();
   await seedProfile(provider.endpoint);
-  const chat = await openChat();
+  const chat = await shared.openChat();
   await enableAct(chat);
   return { target, targetUrl, chat };
 }
-
 test('Change task retires the old run and a stale reply cannot touch the old target', async () => {
   const { target, targetUrl, chat } = await openFixtureAndChat();
   const runIds = [];
@@ -494,30 +343,22 @@ test('Change task retires the old run and a stale reply cannot touch the old tar
     const oldRunId = await waitForLatestRunId(chat);
     runIds.push(oldRunId);
     const oldJournal = await readJournal(chat, oldRunId);
-    expect(oldJournal, JSON.stringify(oldJournal)).toMatchObject({
-      success: true,
-      active: true,
-      ownerToken: expect.any(String),
-    });
+    expect(oldJournal, JSON.stringify(oldJournal)).toMatchObject({ success: true, active: true, ownerToken: expect.any(String) });
     const oldOwnerToken = oldJournal.ownerToken;
     const oldBirchIndex = findArchiveButtonIndex(oldRequest.snapshotContent, 'birch');
-
     const progressCard = chat.locator('[data-page-task-progress]').last();
     await expect(progressCard.locator('.page-task-progress-change-task')).toBeVisible();
     await expect(progressCard.locator('.page-task-progress-stop')).toBeVisible();
-
     await progressCard.locator('.page-task-progress-change-task').click();
     await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'stopped');
     await expect(chat.locator('#act-correction-context')).toBeVisible();
     await expect(chat.locator('#user-input')).toHaveValue(OLD_INSTRUCTION);
     await waitForRunInactive(chat, oldRunId);
-
     // Editing the prefilled instruction sends nothing and cannot revive the old run.
     await chat.locator('#user-input').fill(CORRECTED_INSTRUCTION);
     expect(provider.requests).toHaveLength(1);
     await expect.poll(() => readJournal(chat, oldRunId)).toMatchObject({ active: false });
     expect(provider.requests).toHaveLength(1);
-
     provider.setMode('normal');
     await chat.locator('#send-button').click();
     await expect.poll(() => provider.requests.length).toBe(2);
@@ -530,7 +371,6 @@ test('Change task retires the old run and a stale reply cannot touch the old tar
     expect(successorRequest.snapshotId).toBeTruthy();
     expect(successorRequest.snapshotId).not.toBe(oldRequest.snapshotId);
     expect(successorRequest.snapshotUrl).toBe(targetUrl);
-
     // A late tool call carrying the retired run's identity cannot act either.
     const staleTool = await chat.evaluate(
       ({ runId, ownerToken, snapshotId, index }) =>
@@ -538,34 +378,21 @@ test('Change task retires the old run and a stale reply cannot touch the old tar
           action: 'executeTool',
           runId,
           ownerToken,
-          toolCall: {
-            id: 'stale-birch-click',
-            function: { name: 'page_click', arguments: JSON.stringify({ snapshotId, index }) },
-          },
+          toolCall: { id: 'stale-birch-click', function: { name: 'page_click', arguments: JSON.stringify({ snapshotId, index }) } },
         }),
-      {
-        runId: oldRunId,
-        ownerToken: oldOwnerToken,
-        snapshotId: oldRequest.snapshotId,
-        index: oldBirchIndex,
-      }
+      { runId: oldRunId, ownerToken: oldOwnerToken, snapshotId: oldRequest.snapshotId, index: oldBirchIndex }
     );
     expect(staleTool?.result).toBeUndefined();
     expect(provider.requests).toHaveLength(2);
-
     const confirmation = chat.locator('[data-page-action-confirmation]').last();
     await expect(confirmation).toBeVisible({ timeout: 15000 });
     await expect(confirmation).toContainText('Archive');
     await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'streaming');
-
     await confirmation.getByRole('button', { name: 'Approve', exact: true }).click();
     // The old held reply arrives after the correction was submitted: its stale
     // Birch click must never reach the fixture (the old fetch is aborted).
     provider.releaseHeld();
-
-    await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', {
-      timeout: 45000,
-    });
+    await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', { timeout: 45000 });
     await expect.poll(() => readFixtureState(target)).toEqual(CEDAR_ARCHIVED_FIXTURE);
     await waitForRunInactive(chat, oldRunId);
   } finally {
@@ -574,7 +401,6 @@ test('Change task retires the old run and a stale reply cannot touch the old tar
     await target.close().catch(() => {});
   }
 });
-
 test('Change task cancels a pending approval and a stale decision expires with no writes', async () => {
   const { target, targetUrl, chat } = await openFixtureAndChat();
   const runIds = [];
@@ -585,28 +411,18 @@ test('Change task cancels a pending approval and a stale decision expires with n
     await expect.poll(() => provider.requests.length).toBe(1);
     const oldRunId = await waitForLatestRunId(chat);
     runIds.push(oldRunId);
-
     const confirmation = chat.locator('[data-page-action-confirmation]').last();
     await expect(confirmation).toBeVisible({ timeout: 15000 });
     await expect(confirmation).toContainText('Archive');
     await expect(chat.locator('.page-task-progress-change-task')).toBeVisible();
     await expect(chat.locator('.page-task-progress-stop')).toBeVisible();
-
     const activeJournal = await readJournal(chat, oldRunId);
-    expect(activeJournal, JSON.stringify(activeJournal)).toMatchObject({
-      success: true,
-      active: true,
-      ownerToken: expect.any(String),
-    });
+    expect(activeJournal, JSON.stringify(activeJournal)).toMatchObject({ success: true, active: true, ownerToken: expect.any(String) });
     const ownerToken = activeJournal.ownerToken;
-    const sourceTabId =
-      activeJournal.journal?.sourceTabId ||
-      (await shared.harness.evaluate((url) => window.pageActionHarness.findTab(url), targetUrl))
-        ?.id;
+    const sourceTabId = activeJournal.journal?.sourceTabId || (await harnessCall(shared.harness, 'findTab', targetUrl))?.id;
     expect(Number.isInteger(sourceTabId), JSON.stringify(sourceTabId)).toBe(true);
     const confirmationId = await confirmation.getAttribute('data-page-action-confirmation');
     expect(confirmationId).toBeTruthy();
-
     await chat.locator('.page-task-progress-change-task').click();
     await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'stopped');
     await expect(chat.locator('#act-correction-context')).toBeVisible();
@@ -616,34 +432,20 @@ test('Change task cancels a pending approval and a stale decision expires with n
     await expect(chat.locator('.page-task-progress-controls').last()).toBeHidden();
     await expect(chat.locator('.page-task-progress-stop').last()).toBeDisabled();
     await waitForRunInactive(chat, oldRunId);
-
     await chat.locator('#user-input').fill(CORRECTED_INSTRUCTION);
     expect(provider.requests).toHaveLength(1);
-
     await chat.locator('[data-cancel-act-correction]').click();
     await expect(chat.locator('#act-correction-context')).toHaveCount(0);
     await expect(chat.locator('#user-input')).toHaveValue('');
     await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'stopped');
     await waitForRunInactive(chat, oldRunId);
     await expect.poll(() => readFixtureState(target)).toEqual(UNCHANGED_FIXTURE);
-
     const staleDecision = await chat.evaluate(
       ({ runId, confirmationId, ownerToken, sourceTabId }) =>
-        chrome.runtime.sendMessage({
-          action: 'pageActionDecision',
-          runId,
-          confirmationId,
-          ownerToken,
-          sourceTabId,
-          approved: true,
-          approveAll: false,
-        }),
+        chrome.runtime.sendMessage({ action: 'pageActionDecision', runId, confirmationId, ownerToken, sourceTabId, approved: true, approveAll: false }),
       { runId: oldRunId, confirmationId, ownerToken, sourceTabId }
     );
-    expect(staleDecision, JSON.stringify(staleDecision)).toMatchObject({
-      success: false,
-      expired: true,
-    });
+    expect(staleDecision, JSON.stringify(staleDecision)).toMatchObject({ success: false, expired: true });
     expect(provider.requests).toHaveLength(1);
     expect(await readFixtureState(target)).toEqual(UNCHANGED_FIXTURE);
   } finally {
@@ -652,7 +454,6 @@ test('Change task cancels a pending approval and a stale decision expires with n
     await target.close().catch(() => {});
   }
 });
-
 test('progress-card Stop leaves the fixture untouched and ignores the late reply', async () => {
   const { target, chat } = await openFixtureAndChat();
   const runIds = [];
@@ -663,17 +464,14 @@ test('progress-card Stop leaves the fixture untouched and ignores the late reply
     await expect.poll(() => provider.requests.length).toBe(1);
     const oldRunId = await waitForLatestRunId(chat);
     runIds.push(oldRunId);
-
     const stopButton = chat.locator('.page-task-progress-stop').last();
     await expect(stopButton).toBeVisible();
     await expect(chat.locator('.page-task-progress-change-task').last()).toBeVisible();
-
     await stopButton.click();
     await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'stopped');
     await waitForRunInactive(chat, oldRunId);
     await expect(chat.locator('.page-task-progress-controls').last()).toBeHidden();
     await expect(stopButton).toBeDisabled();
-
     provider.releaseHeld();
     await chat.waitForTimeout(500);
     expect(await readFixtureState(target)).toEqual(UNCHANGED_FIXTURE);
@@ -687,7 +485,6 @@ test('progress-card Stop leaves the fixture untouched and ignores the late reply
     await target.close().catch(() => {});
   }
 });
-
 test('a disconnected provider on corrected submission fails visibly and explicit Retry completes once', async () => {
   const { target, targetUrl, chat } = await openFixtureAndChat();
   const runIds = [];
@@ -707,32 +504,25 @@ test('a disconnected provider on corrected submission fails visibly and explicit
     contextPage = null;
     await target.bringToFront();
     await chat.bringToFront();
-
     provider.setMode('held');
     await chat.locator('#user-input').fill(OLD_INSTRUCTION);
     await chat.locator('#send-button').click();
     await expect.poll(() => provider.requests.length).toBe(1);
     const oldRunId = await waitForLatestRunId(chat);
     runIds.push(oldRunId);
-
     const changeTaskButton = chat.locator('.page-task-progress-change-task').last();
     await expect(changeTaskButton).toBeVisible();
     await changeTaskButton.click();
     await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'stopped');
     await expect(chat.locator('#act-correction-context')).toBeVisible();
     await waitForRunInactive(chat, oldRunId);
-
     await chat.locator('#user-input').fill(CORRECTED_INSTRUCTION);
     provider.setMode('disconnect');
     const beforeSubmission = provider.requests.length;
     await chat.locator('#send-button').click();
-
-    await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'error', {
-      timeout: 45000,
-    });
+    await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'error', { timeout: 45000 });
     const failedRunId = await waitForNewRunId(chat, oldRunId);
     runIds.push(failedRunId);
-
     const failedAttempts = provider.requests.slice(beforeSubmission);
     // The successor ran its fresh initial page_get_state, then the provider
     // connection failed; bounded provider retries allow up to three POSTs.
@@ -746,29 +536,20 @@ test('a disconnected provider on corrected submission fails visibly and explicit
       expect(attempt.snapshotUrl).toBe(targetUrl);
       expect(attempt.snapshotId).not.toBe(provider.requests[0].snapshotId);
     }
-    await expect
-      .poll(() => chat.locator('.message.llm-message .llm-content-area').last().innerText())
-      .toContain('Error');
+    await expect.poll(() => chat.locator('.message.llm-message .llm-content-area').last().innerText()).toContain('Error');
     expect(await readFixtureState(target)).toEqual(UNCHANGED_FIXTURE);
-
     const recovery = chat.locator('[data-recovery-row]').last();
     await expect(recovery).toBeVisible();
     await expect(recovery.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
-    await expect(
-      recovery.getByRole('button', { name: 'Re-inspect first', exact: true })
-    ).toHaveCount(0);
+    await expect(recovery.getByRole('button', { name: 'Re-inspect first', exact: true })).toHaveCount(0);
     await waitForRunInactive(chat, failedRunId);
-
     const countAfterError = provider.requests.length;
     await chat.waitForTimeout(600);
     expect(provider.requests).toHaveLength(countAfterError);
     await expect(chat.locator('.message.llm-message[data-run-id]')).toHaveCount(2);
-
     provider.setMode('normal');
     await recovery.getByRole('button', { name: 'Retry', exact: true }).click();
-    await expect
-      .poll(() => provider.requests.length, { timeout: 30000 })
-      .toBeGreaterThan(countAfterError);
+    await expect.poll(() => provider.requests.length, { timeout: 30000 }).toBeGreaterThan(countAfterError);
     const retryRequest = provider.requests.slice(countAfterError)[0];
     expect(retryRequest.rowName).toBe('cedar');
     expect(retryRequest.instructionHead).toContain('archive the Cedar row only');
@@ -776,14 +557,11 @@ test('a disconnected provider on corrected submission fails visibly and explicit
     expect(retryRequest.snapshotId).toBeTruthy();
     const retryRunId = await waitForNewRunId(chat, failedRunId);
     runIds.push(retryRunId);
-
     const confirmation = chat.locator('[data-page-action-confirmation]').last();
     await expect(confirmation).toBeVisible({ timeout: 15000 });
     await expect(confirmation).toContainText('Archive');
     await confirmation.getByRole('button', { name: 'Approve', exact: true }).click();
-    await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', {
-      timeout: 45000,
-    });
+    await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', { timeout: 45000 });
     await expect.poll(() => readFixtureState(target)).toEqual(CEDAR_ARCHIVED_FIXTURE);
   } finally {
     await contextPage?.close().catch(() => {});
@@ -792,7 +570,6 @@ test('a disconnected provider on corrected submission fails visibly and explicit
     await target.close().catch(() => {});
   }
 });
-
 test('a pending correction clears on Act-off and Clear, and ordinary chat still sends', async () => {
   const { target, chat } = await openFixtureAndChat();
   const runIds = [];
@@ -807,7 +584,6 @@ test('a pending correction clears on Act-off and Clear, and ordinary chat still 
     await expect(chat.locator('#act-correction-context')).toBeVisible();
     await expect(chat.locator('#user-input')).toHaveValue(OLD_INSTRUCTION);
     await waitForRunInactive(chat, oldRunId);
-
     const plainText = 'A plain follow-up after changing my mind.';
     await chat.locator('#user-input').fill(plainText);
     // Turn Act off through the sidebar toggle: the pending correction is
@@ -820,17 +596,13 @@ test('a pending correction clears on Act-off and Clear, and ordinary chat still 
     await expect(chat.locator('#act-correction-context')).toHaveCount(0);
     await expect(chat.locator('#user-input')).toHaveValue(plainText);
     expect(provider.requests).toHaveLength(1);
-
     provider.setMode('normal');
     await chat.locator('#send-button').click();
     await expect.poll(() => provider.requests.length).toBe(2);
-    await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', {
-      timeout: 45000,
-    });
+    await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', { timeout: 45000 });
     expect(provider.requests[1].rowName).toBeNull();
     expect(provider.requests[1].hasPageGetStateCall).toBe(false);
     expect(await readFixtureState(target)).toEqual(UNCHANGED_FIXTURE);
-
     // Re-enable Act, start another task, change it, then Clear the chat: the
     // pending correction and input clear without any provider request.
     await chat.locator('#quick-actions-more').click();
@@ -858,7 +630,6 @@ test('a pending correction clears on Act-off and Clear, and ordinary chat still 
     await target.close().catch(() => {});
   }
 });
-
 test('a rejected corrected entry keeps the composer retryable without duplicate user turns', async () => {
   const { target, targetUrl, chat } = await openFixtureAndChat();
   const fixturePageUrl = `${targetUrl}?case=duplicate-row-buttons`;
@@ -874,19 +645,15 @@ test('a rejected corrected entry keeps the composer retryable without duplicate 
     await expect(chat.locator('#act-correction-context')).toBeVisible();
     await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'stopped');
     await waitForRunInactive(chat, oldRunId);
-
     await chat.locator('#user-input').fill(CORRECTED_INSTRUCTION);
     await target.goto(fixturePageUrl.replace('127.0.0.1', 'localhost'));
     await chat.locator('#send-button').click();
-    await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'error', {
-      timeout: 15000,
-    });
+    await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'error', { timeout: 15000 });
     await expect(chat.locator('.system-message').last()).toContainText('different site');
     expect(provider.requests).toHaveLength(1);
     await expect(chat.locator('.user-message')).toHaveCount(1);
     await expect(chat.locator('#act-correction-context')).toBeVisible();
     await expect(chat.locator('#user-input')).toHaveValue(CORRECTED_INSTRUCTION);
-
     await target.goto(fixturePageUrl);
     provider.setMode('normal');
     await chat.locator('#send-button').click();
@@ -896,9 +663,7 @@ test('a rejected corrected entry keeps the composer retryable without duplicate 
     const confirmation = chat.locator('[data-page-action-confirmation]').last();
     await expect(confirmation).toBeVisible({ timeout: 15000 });
     await confirmation.getByRole('button', { name: 'Approve', exact: true }).click();
-    await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', {
-      timeout: 45000,
-    });
+    await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', { timeout: 45000 });
     await expect.poll(() => readFixtureState(target)).toEqual(CEDAR_ARCHIVED_FIXTURE);
     await expect(chat.locator('.user-message')).toHaveCount(2);
   } finally {

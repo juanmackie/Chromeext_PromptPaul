@@ -1,53 +1,18 @@
-/**
- * @fileoverview Options instruction, custom-tool, and suggestion storage data.
- * @module optionsData.test
- */
-
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import {
-  getInstructionSearchTerms,
-  matchesInstructionSearch,
-  normalizeInstructionRecord,
-  normalizeInstructionTags,
-} from '../src/options/OptionsInstructions.js';
-import {
-  MAX_INSTRUCTION_CONTENT_CHARS,
-  MAX_INSTRUCTION_NAME_CHARS,
-  MAX_IMPORTED_RECORDS,
-} from '../src/options/OptionsLimits.js';
+import { getInstructionSearchTerms, matchesInstructionSearch, normalizeInstructionRecord, normalizeInstructionTags } from '../src/options/OptionsInstructions.js';
+import { MAX_INSTRUCTION_CONTENT_CHARS, MAX_INSTRUCTION_NAME_CHARS, MAX_IMPORTED_RECORDS } from '../src/options/OptionsLimits.js';
 import { normalizeToolsForImport } from '../src/options/OptionsTools.js';
-import {
-  addSuggestion,
-  extractSiteKey,
-  getAllSuggestions,
-  getSuggestionsForSite,
-  removeSuggestion,
-} from '../src/utils/suggestionStorage.js';
-
+import { addSuggestion, extractSiteKey, getAllSuggestions, getSuggestionsForSite, removeSuggestion } from '../src/utils/suggestionStorage.js';
 describe('instruction records', () => {
   it('normalizes tags, removes case-insensitive duplicates, and enforces bounds', () => {
-    expect(normalizeInstructionTags('  Research   Notes, research notes; Planning ')).toEqual([
-      'Research Notes',
-      'Planning',
-    ]);
-    expect(
-      normalizeInstructionTags(Array.from({ length: 14 }, (_, index) => `tag-${index}`))
-    ).toHaveLength(12);
+    expect(normalizeInstructionTags('  Research   Notes, research notes; Planning ')).toEqual(['Research Notes', 'Planning']);
+    expect(normalizeInstructionTags(Array.from({ length: 14 }, (_, index) => `tag-${index}`))).toHaveLength(12);
     expect(normalizeInstructionTags(['x'.repeat(55)])[0]).toHaveLength(40);
   });
-
   it('rejects empty or over-limit records and assigns stable normalized fields', () => {
     expect(normalizeInstructionRecord({ name: 'Missing content' })).toBeNull();
-    expect(
-      normalizeInstructionRecord({ name: 'x'.repeat(MAX_INSTRUCTION_NAME_CHARS + 1), content: 'b' })
-    ).toBeNull();
-    expect(
-      normalizeInstructionRecord({
-        name: 'Valid',
-        content: 'x'.repeat(MAX_INSTRUCTION_CONTENT_CHARS + 1),
-      })
-    ).toBeNull();
-
+    expect(normalizeInstructionRecord({ name: 'x'.repeat(MAX_INSTRUCTION_NAME_CHARS + 1), content: 'b' })).toBeNull();
+    expect(normalizeInstructionRecord({ name: 'Valid', content: 'x'.repeat(MAX_INSTRUCTION_CONTENT_CHARS + 1) })).toBeNull();
     const record = normalizeInstructionRecord({
       id: ' My Instruction! ',
       name: '  A useful title  ',
@@ -66,18 +31,10 @@ describe('instruction records', () => {
       modalities: ['text', 'image'],
       lastUpdated: '2026-01-02T03:04:05.000Z',
     });
-    expect(
-      normalizeInstructionRecord({ name: 'Title', content: 'Body', createdAt: record.createdAt }).id
-    ).toMatch(/^inst_[a-z0-9]+$/);
+    expect(normalizeInstructionRecord({ name: 'Title', content: 'Body', createdAt: record.createdAt }).id).toMatch(/^inst_[a-z0-9]+$/);
   });
-
   it('requires every normalized search term to match across instruction fields', () => {
-    const instruction = {
-      name: 'Team report',
-      content: 'Summarize the weekly progress',
-      tool_choice: 'auto',
-      tags: ['planning', 'work'],
-    };
+    const instruction = { name: 'Team report', content: 'Summarize the weekly progress', tool_choice: 'auto', tags: ['planning', 'work'] };
     const terms = getInstructionSearchTerms('  TEAM   AUTO  ');
     expect(terms).toEqual(['team', 'auto']);
     expect(matchesInstructionSearch(instruction, terms)).toBe(true);
@@ -85,7 +42,6 @@ describe('instruction records', () => {
     expect(matchesInstructionSearch(instruction, [])).toBe(true);
   });
 });
-
 describe('tool imports', () => {
   it('keeps valid tools and counts invalid or reserved entries for the user notice', () => {
     expect(
@@ -116,16 +72,11 @@ describe('tool imports', () => {
       skippedCount: 2,
     });
   });
-
   it('rejects malformed and over-limit imports before merging them', () => {
     expect(normalizeToolsForImport(null)).toEqual({ valid: false, reason: 'format' });
-    expect(normalizeToolsForImport(Array.from({ length: MAX_IMPORTED_RECORDS + 1 }))).toEqual({
-      valid: false,
-      reason: 'too_many',
-    });
+    expect(normalizeToolsForImport(Array.from({ length: MAX_IMPORTED_RECORDS + 1 }))).toEqual({ valid: false, reason: 'too_many' });
   });
 });
-
 describe('site suggestions', () => {
   const store = {};
   const chromeMock = {
@@ -143,16 +94,13 @@ describe('site suggestions', () => {
       },
     },
   };
-
   beforeEach(() => {
     for (const key of Object.keys(store)) delete store[key];
     globalThis.chrome = chromeMock;
   });
-
   afterEach(() => {
     delete globalThis.chrome;
   });
-
   it('canonicalizes full URLs and bare hostnames into one site key', () => {
     expect(extractSiteKey('https://www.Example.com/path?q=1')).toBe('example.com');
     expect(extractSiteKey('example.com')).toBe('example.com');
@@ -160,20 +108,16 @@ describe('site suggestions', () => {
     expect(extractSiteKey('')).toBeNull();
     expect(extractSiteKey('   ')).toBeNull();
   });
-
   it('keeps a bare store hostname across add, reload, and removal', async () => {
     const added = await addSuggestion('https://www.example.com', 'Example', '/go', 'Do the thing');
     expect(added.siteKey).toBe('example.com');
     expect(store.customSiteSuggestions[0].siteKey).toBe('example.com');
-
     const reloaded = await getAllSuggestions();
     expect(reloaded).toHaveLength(1);
     expect(reloaded[0].siteKey).toBe('example.com');
     expect((await getSuggestionsForSite('example.com'))[0].prompt).toBe('Do the thing');
-
     await addSuggestion('example.com', 'Example', '/go', 'A different prompt');
     expect(await getAllSuggestions()).toHaveLength(2);
-
     await removeSuggestion(added.id);
     const remaining = await getAllSuggestions();
     expect(remaining).toHaveLength(1);

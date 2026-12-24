@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  advanceStreamingMarkdown,
-  createStreamingMarkdownState,
-  renderStreamingMarkdownDelta,
-  STREAM_MARKDOWN_MAX_TAIL_CHARS,
-} from '../src/utils/streamMarkdown.js';
-
+import { advanceStreamingMarkdown, createStreamingMarkdownState, renderStreamingMarkdownDelta, STREAM_MARKDOWN_MAX_TAIL_CHARS } from '../src/utils/streamMarkdown.js';
 class FakeElement {
   constructor(tagName = 'div') {
     this.tagName = tagName.toUpperCase();
@@ -13,24 +7,20 @@ class FakeElement {
     this.style = {};
     this.parentElement = null;
   }
-
   appendChild(child) {
     this.children.push(child);
     child.parentElement = this;
     return child;
   }
-
   replaceChildren() {
     this.children = [];
   }
-
   remove() {
     if (!this.parentElement) return;
     this.parentElement.children = this.parentElement.children.filter((child) => child !== this);
     this.parentElement = null;
   }
 }
-
 function fakeDocument() {
   return {
     createElement: (tagName) => new FakeElement(tagName),
@@ -39,40 +29,25 @@ function fakeDocument() {
     importNode: (node) => node,
   };
 }
-
 describe('streaming Markdown block scanner', () => {
   it('commits complete paragraphs and retains an incomplete tail', () => {
     const state = createStreamingMarkdownState();
-    expect(advanceStreamingMarkdown(state, 'First paragraph.\n\nSecond')).toMatchObject({
-      committed: 'First paragraph.\n\n',
-      tail: 'Second',
-      inFence: false,
-    });
+    expect(advanceStreamingMarkdown(state, 'First paragraph.\n\nSecond')).toMatchObject({ committed: 'First paragraph.\n\n', tail: 'Second', inFence: false });
   });
-
   it.each([
     ['```js\nconst x = 1;\n```\n\nnext', '```js\nconst x = 1;\n```\n\n', 'next'],
     ['~~~\ncode\n~~~\nrest', '~~~\ncode\n~~~\n', 'rest'],
     ['```js\r\ncode\r\n```\r\nnext', '```js\r\ncode\r\n```\r\n', 'next'],
   ])('does not commit code before the fence closes', (input, expectedCommitted, expectedTail) => {
     const state = createStreamingMarkdownState();
-    expect(advanceStreamingMarkdown(state, input)).toMatchObject({
-      committed: expectedCommitted,
-      tail: expectedTail,
-      inFence: false,
-      fenceClosed: true,
-    });
+    expect(advanceStreamingMarkdown(state, input)).toMatchObject({ committed: expectedCommitted, tail: expectedTail, inFence: false, fenceClosed: true });
   });
-
   it('does not rescan the retained opening fence from the post-fence state', () => {
     const state = createStreamingMarkdownState();
     expect(advanceStreamingMarkdown(state, '```\ncode').inFence).toBe(true);
-
     const result = advanceStreamingMarkdown(state, '\nmore');
-
     expect(result).toMatchObject({ committed: '', tail: '```\ncode\nmore', inFence: true });
   });
-
   it('does not duplicate the unfinished tail after a hidden-render recovery', () => {
     const state = createStreamingMarkdownState();
     const element = new FakeElement();
@@ -87,32 +62,22 @@ describe('streaming Markdown block scanner', () => {
         }
       },
     };
-
     renderStreamingMarkdownDelta({ ...input, delta: 'abc', accumulatedText: 'abc', hidden: true });
     renderStreamingMarkdownDelta({ ...input, delta: '', accumulatedText: 'abc' });
     renderStreamingMarkdownDelta({ ...input, delta: 'd', accumulatedText: 'abcd' });
-
     expect(element.children).toHaveLength(1);
     expect(element.children[0].innerHTML).toBe('<p>abcd</p>');
   });
-
   it('keeps text after a closed fence in the unfinished tail', () => {
     const state = createStreamingMarkdownState();
-    expect(advanceStreamingMarkdown(state, '```\ncode\n```\nnext\nmore')).toMatchObject({
-      committed: '```\ncode\n```\n',
-      tail: 'next\nmore',
-      inFence: false,
-      fenceClosed: true,
-    });
+    expect(advanceStreamingMarkdown(state, '```\ncode\n```\nnext\nmore')).toMatchObject({ committed: '```\ncode\n```\n', tail: 'next\nmore', inFence: false, fenceClosed: true });
   });
-
   it('does not treat a different fence marker as a close', () => {
     const state = createStreamingMarkdownState();
     const result = advanceStreamingMarkdown(state, '```\ncode\n~~~\nmore');
     expect(result.inFence).toBe(true);
     expect(result.committed).toBe('');
   });
-
   it('bounds long newline-delimited tails without cutting a line', () => {
     const state = createStreamingMarkdownState();
     const result = advanceStreamingMarkdown(state, `${'line\n'.repeat(800)}tail`);
@@ -120,7 +85,6 @@ describe('streaming Markdown block scanner', () => {
     expect(result.tail.length).toBeLessThanOrEqual(STREAM_MARKDOWN_MAX_TAIL_CHARS);
     expect(result.committed.endsWith('\n')).toBe(true);
   });
-
   it('keeps an open code fence literal instead of splitting it at the tail limit', () => {
     const state = createStreamingMarkdownState();
     const result = advanceStreamingMarkdown(state, '```js\n' + 'code line\n'.repeat(300));
@@ -128,7 +92,6 @@ describe('streaming Markdown block scanner', () => {
     expect(result.committed).toBe('');
     expect(result.tail.length).toBeGreaterThan(STREAM_MARKDOWN_MAX_TAIL_CHARS);
   });
-
   it('bounds cumulative parse work for a long paragraph stream', () => {
     const state = createStreamingMarkdownState();
     const element = new FakeElement();
@@ -138,10 +101,7 @@ describe('streaming Markdown block scanner', () => {
         return { body: { childNodes: [] } };
       }
     };
-    const answer = Array.from(
-      { length: 400 },
-      (_, index) => `Paragraph ${index}: ${'x'.repeat(72)}\n\n`
-    ).join('');
+    const answer = Array.from({ length: 400 }, (_, index) => `Paragraph ${index}: ${'x'.repeat(72)}\n\n`).join('');
     let accumulatedText = '';
     let parsedChars = 0;
     for (let offset = 0; offset < answer.length; offset += 128) {
@@ -163,7 +123,6 @@ describe('streaming Markdown block scanner', () => {
     expect(parsedChars).toBeLessThan(answer.length * 3);
     expect(state.tail.length).toBeLessThanOrEqual(STREAM_MARKDOWN_MAX_TAIL_CHARS);
   });
-
   it('does not parse an open code fence while it streams', () => {
     const state = createStreamingMarkdownState();
     const element = new FakeElement();
@@ -188,29 +147,17 @@ describe('streaming Markdown block scanner', () => {
     expect(parsedChars).toBe(0);
     expect(state.inFence).toBe(true);
   });
-
   it('supports empty input without changing state', () => {
     const state = createStreamingMarkdownState();
-    expect(advanceStreamingMarkdown(state, '')).toEqual({
-      committed: '',
-      tail: '',
-      inFence: false,
-      fenceClosed: false,
-    });
+    expect(advanceStreamingMarkdown(state, '')).toEqual({ committed: '', tail: '', inFence: false, fenceClosed: false });
   });
 });
-
 describe('reasoning stream finalization', () => {
   it('resolves a cross-block reference link when streamed reasoning finalizes', async () => {
     const { marked } = await import('marked');
     const { StreamStateManager } = await import('../src/chat/ChatStream.js');
     const reasoning = 'See [docs][d].\n\n[d]: https://example.com';
-    const originalGlobals = {
-      document: globalThis.document,
-      DOMParser: globalThis.DOMParser,
-      marked: globalThis.marked,
-      DOMPurify: globalThis.DOMPurify,
-    };
+    const originalGlobals = { document: globalThis.document, DOMParser: globalThis.DOMParser, marked: globalThis.marked, DOMPurify: globalThis.DOMPurify };
     globalThis.document = { ...fakeDocument(), visibilityState: 'visible' };
     globalThis.DOMParser = class {
       parseFromString() {
@@ -219,18 +166,15 @@ describe('reasoning stream finalization', () => {
     };
     globalThis.marked = marked;
     globalThis.DOMPurify = { sanitize: (html) => html };
-
     try {
       const manager = new StreamStateManager();
       const element = new FakeElement();
       manager.setReasoningContentElement(element);
-
       // The definition arrives in a later block than its use, so no single
       // committed block can resolve the link on its own.
       for (const delta of reasoning.match(/.{1,9}/gs)) manager.queueRenderReasoning(delta);
       manager.flushPendingReasoning();
       manager.finalizeReasoning();
-
       expect(element.innerHTML).toContain('<a href="https://example.com">docs</a>');
     } finally {
       globalThis.document = originalGlobals.document;
