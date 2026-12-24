@@ -1,17 +1,10 @@
-/**
- * @fileoverview Frame snapshot filtering for private child frames.
- * @module pageFrameCoordinator.test
- */
-
 import { describe, expect, it, vi } from 'vitest';
 import { createPageFrameCoordinator } from '../src/act/PageFrameCoordinator.js';
-
 const descriptor = (frameId, origin, isTop = false) => ({
   frameId,
   documentId: `doc-${frameId}`,
   result: { origin, title: '', frameTitle: '', frameName: '', isTop },
 });
-
 const snapshot = (snapshotId, url, content, label) => ({
   snapshotId,
   url,
@@ -20,15 +13,10 @@ const snapshot = (snapshotId, url, content, label) => ({
   elements: [{ index: 0, elementKey: `${snapshotId}:0`, tag: 'button', label, text: label }],
   regions: [],
 });
-
 function createCoordinator(descriptors, responses) {
   const sentFrameIds = [];
   const coordinator = createPageFrameCoordinator({
-    chrome: {
-      scripting: {
-        executeScript: vi.fn(async () => descriptors),
-      },
-    },
+    chrome: { scripting: { executeScript: vi.fn(async () => descriptors) } },
     getCurrentPageSupport: () => ({ available: true }),
     getPageActionSiteOrigin: (url) => {
       try {
@@ -48,7 +36,6 @@ function createCoordinator(descriptors, responses) {
   });
   return { coordinator, sentFrameIds };
 }
-
 describe('PageFrameCoordinator private frame filtering', () => {
   it('omits a private child frame from a public merged snapshot', async () => {
     const top = snapshot(
@@ -78,7 +65,6 @@ describe('PageFrameCoordinator private frame filtering', () => {
         ),
       }
     );
-
     const merged = await coordinator.collectSnapshots({
       tabId: 1,
       runId: 'run-public',
@@ -86,7 +72,6 @@ describe('PageFrameCoordinator private frame filtering', () => {
       signal: undefined,
       topResponse: { success: true, snapshot: top },
     });
-
     expect(sentFrameIds).toEqual([4]);
     expect(merged.content).toContain('Public child');
     expect(merged.content).not.toContain('Secret');
@@ -98,7 +83,6 @@ describe('PageFrameCoordinator private frame filtering', () => {
       merged.elements.some((element) => element.frameOrigin === 'https://cdn.example.org')
     ).toBe(true);
   });
-
   it('keeps local child frames usable when the parent page is private', async () => {
     const top = snapshot('page-top', 'http://10.0.0.5/home', '[0] <button label="Home">', 'Home');
     const { coordinator, sentFrameIds } = createCoordinator(
@@ -112,7 +96,6 @@ describe('PageFrameCoordinator private frame filtering', () => {
         ),
       }
     );
-
     const merged = await coordinator.collectSnapshots({
       tabId: 1,
       runId: 'run-private',
@@ -120,7 +103,6 @@ describe('PageFrameCoordinator private frame filtering', () => {
       signal: undefined,
       topResponse: { success: true, snapshot: top },
     });
-
     expect(sentFrameIds).toEqual([2]);
     expect(merged.content).toContain('Secret');
     expect(merged.elements.some((element) => element.frameOrigin === 'http://192.168.1.5')).toBe(

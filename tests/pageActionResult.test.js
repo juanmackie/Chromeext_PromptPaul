@@ -1,11 +1,5 @@
-/**
- * @fileoverview Model-facing page action results omit internal element identity.
- * @module pageActionResult.test
- */
-
 import { describe, expect, it } from 'vitest';
 import { serializePageActionResult } from '../src/utils/pageActionResult.js';
-
 describe('serializePageActionResult', () => {
   it('omits the internal domId from the focused element while keeping it in the source', () => {
     const result = {
@@ -25,7 +19,6 @@ describe('serializePageActionResult', () => {
         },
       },
     };
-
     const serialized = JSON.parse(serializePageActionResult(result));
     expect(serialized.result.snapshot.focusedElement).toEqual({
       index: 0,

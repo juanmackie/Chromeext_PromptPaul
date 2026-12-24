@@ -1,30 +1,13 @@
-/**
- * @fileoverview Browser coverage for reading a completed chat response: a long
- * streamed answer must finish promptly, stay scrollable in both directions after
- * the UI settles, and reserve enough bottom padding that the fixed composer does
- * not cover the end of the answer.
- * @module chatScrollBrowserSpec
- */
-
 const http = require('http');
 const { expect, test } = require('@playwright/test');
-const {
-  closeSharedBrowserContext,
-  createSharedBrowserContext,
-  resetExtensionState,
-} = require('./browserTestSupport.js');
-
-let shared;
+const { setupSharedBrowserSuite } = require('./browserTestSupport.js');
 let streamServer;
 let requestCount = 0;
 const timings = { responseFinishedAt: 0 };
-
 const answer = Array.from(
   { length: 100 },
   (_, index) => `Paragraph ${index + 1}: observation ${index * 7919} has value ${index ** 3}.`
 ).join('\n\n');
-
-/** Stream 100 paragraphs in order so the panel fills while it renders. */
 function startStreamServer() {
   const paragraphs = answer.split('\n\n');
   const server = http.createServer((request, response) => {
@@ -56,16 +39,7 @@ function startStreamServer() {
         }
         const content = `${index === 0 ? '' : '\n\n'}${paragraphs[index]}`;
         response.write(
-          `data: ${JSON.stringify({
-            ...base,
-            choices: [
-              {
-                index: 0,
-                delta: { ...(index === 0 ? { role: 'assistant' } : {}), content },
-                finish_reason: null,
-              },
-            ],
-          })}\n\n`
+          `data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { ...(index === 0 ? { role: 'assistant' } : {}), content }, finish_reason: null }] })}\n\n`
         );
         index += 1;
       }, 25);
@@ -73,21 +47,15 @@ function startStreamServer() {
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
-
-test.beforeAll(async () => {
-  streamServer = await startStreamServer();
-  shared = await createSharedBrowserContext('prompt-paul-chat-scroll-');
+const { shared } = setupSharedBrowserSuite(test, 'prompt-paul-chat-scroll-', {
+  withFixtureServer: false,
+  beforeAll: async () => {
+    streamServer = await startStreamServer();
+  },
+  afterAll: async () => {
+    await new Promise((resolve) => streamServer.close(resolve));
+  },
 });
-
-test.afterAll(async () => {
-  await closeSharedBrowserContext(shared);
-  await new Promise((resolve) => streamServer.close(resolve));
-});
-
-test.beforeEach(async () => {
-  await resetExtensionState(shared.context, shared.harness);
-});
-
 test('a long streamed response finishes promptly and stays scrollable after idle', async () => {
   const endpoint = `http://127.0.0.1:${streamServer.address().port}/chat`;
   await shared.harness.evaluate(
@@ -109,7 +77,6 @@ test('a long streamed response finishes promptly and stays scrollable after idle
   );
   requestCount = 0;
   timings.responseFinishedAt = 0;
-
   const chat = await shared.context.newPage();
   await chat.setViewportSize({ width: 380, height: 720 });
   const pageErrors = [];
@@ -136,14 +103,12 @@ test('a long streamed response finishes promptly and stays scrollable after idle
     `terminal UI lagged ${terminalLagMs}ms after the stream ended`
   ).toBeLessThan(5000);
   await expect(chat.locator('.llm-content-area')).toContainText('Paragraph 100');
-
   const transcript = chat.locator('#chat-area');
   const metrics = await transcript.evaluate((element) => ({
     height: element.scrollHeight,
     viewport: element.clientHeight,
   }));
   expect(metrics.height).toBeGreaterThan(metrics.viewport + 1000);
-
   // The composer is fixed over the transcript, so the reserved bottom padding
   // must match its real height. A stale reservation hides the end of the answer
   // behind the composer with no scroll range left to reveal it.
@@ -161,7 +126,6 @@ test('a long streamed response finishes promptly and stays scrollable after idle
   });
   expect(reserved.paddingBottom).toBeGreaterThanOrEqual(reserved.composerHeight);
   expect(reserved.lastMessageBottom).toBeLessThanOrEqual(reserved.composerTop + 1);
-
   const box = await transcript.boundingBox();
   await chat.mouse.move(box.x + box.width / 2, box.y + Math.min(box.height / 2, 200));
   const scrollBothDirections = async () => {
@@ -184,7 +148,6 @@ test('a long streamed response finishes promptly and stays scrollable after idle
     )
     .toBeLessThan(80);
   await scrollBothDirections();
-
   // Keep the panel at the bottom, as a reader watching a streamed answer does,
   // and wait for the layout to stop changing instead of sleeping on it. A late
   // reflow or scroll-anchoring loop shows up here as an unsettled measurement.

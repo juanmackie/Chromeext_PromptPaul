@@ -1,9 +1,3 @@
-/**
- * @fileoverview Act procedure compilation, strict validation, and SKILL.md
- * fenced-block round trips.
- * @module actProcedure.test
- */
-
 import { describe, expect, it } from 'vitest';
 import {
   ACT_PROCEDURE_FENCE,
@@ -15,10 +9,8 @@ import {
   serializeActProcedureBlock,
   validateActProcedure,
 } from '../src/act/ActProcedure.js';
-
 const FIXED_NOW = '2026-01-02T03:04:05.000Z';
 const DONE_OUTCOME = { status: 'done', reason: null };
-
 const verifiedReceipt = (overrides = {}) => ({
   tool: 'page_click',
   disposition: 'delivered_verified',
@@ -27,7 +19,6 @@ const verifiedReceipt = (overrides = {}) => ({
   riskClass: 'low',
   ...overrides,
 });
-
 function compile(receipts, overrides = {}) {
   return compileActProcedure({
     actOutcome: DONE_OUTCOME,
@@ -37,17 +28,14 @@ function compile(receipts, overrides = {}) {
     ...overrides,
   });
 }
-
 function validProcedure() {
   const result = compile([verifiedReceipt()]);
   if (!result.ok) throw new Error(result.reason);
   return result.procedure;
 }
-
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
-
 describe('Act procedure contract', () => {
   it('exposes the shared constants and limits', () => {
     expect(ACT_PROCEDURE_VERSION).toBe(1);
@@ -76,7 +64,6 @@ describe('Act procedure contract', () => {
     }
   });
 });
-
 describe('compileActProcedure', () => {
   it('compiles verified receipts into semantic steps with parameterized slots', () => {
     const result = compile([
@@ -97,13 +84,11 @@ describe('compileActProcedure', () => {
       }),
       verifiedReceipt({ tool: 'page_select', label: 'Country' }),
     ]);
-
     expect(result.ok).toBe(true);
     expect(result.procedure.version).toBe(1);
     expect(result.procedure.origin).toBe('https://example.com');
     expect(result.procedure.createdAt).toBe(FIXED_NOW);
     expect(result.procedure.steps).toHaveLength(3);
-
     expect(result.procedure.steps[0]).toEqual({
       index: 0,
       tool: 'page_click',
@@ -124,11 +109,9 @@ describe('compileActProcedure', () => {
       label: 'Country',
       sensitive: false,
     });
-
     const serialized = JSON.stringify(result.procedure);
     expect(serialized).not.toContain('person@example.com');
   });
-
   it.each([
     ['blocked', { status: 'blocked', reason: 'sign_in_required' }],
     ['failed', { status: 'failed', reason: 'ambiguous' }],
@@ -139,7 +122,6 @@ describe('compileActProcedure', () => {
       error: 'outcome_not_done',
     });
   });
-
   it('keeps only delivered_verified receipts with an allowed tool', () => {
     const result = compile([
       verifiedReceipt({ label: 'Kept' }),
@@ -151,7 +133,6 @@ describe('compileActProcedure', () => {
     expect(result.procedure.steps).toHaveLength(1);
     expect(result.procedure.steps[0].label).toBe('Kept');
   });
-
   it('refuses when no verified allowed receipt remains', () => {
     expect(
       compile([
@@ -160,7 +141,6 @@ describe('compileActProcedure', () => {
       ])
     ).toMatchObject({ ok: false, error: 'no_steps' });
   });
-
   it('normalizes a full page URL to its origin', () => {
     const result = compile([verifiedReceipt()], {
       origin: 'https://example.com/path?q=1#fragment',
@@ -168,7 +148,6 @@ describe('compileActProcedure', () => {
     expect(result.ok).toBe(true);
     expect(result.procedure.origin).toBe('https://example.com');
   });
-
   it.each([
     'file:///tmp/page.html',
     'chrome-extension://abcdef/page.html',
@@ -182,7 +161,6 @@ describe('compileActProcedure', () => {
       error: 'invalid_origin',
     });
   });
-
   it.each([
     ['password field', { tool: 'page_input', label: 'Password' }],
     ['one-time code', { tool: 'page_input', label: 'One-time code' }],
@@ -204,7 +182,6 @@ describe('compileActProcedure', () => {
       error: 'sensitive_step',
     });
   });
-
   it('enforces the step cap', () => {
     const atLimit = Array.from({ length: ACT_PROCEDURE_LIMITS.maxSteps }, (_, index) =>
       verifiedReceipt({ label: `Step ${index}` })
@@ -215,7 +192,6 @@ describe('compileActProcedure', () => {
       error: 'too_many_steps',
     });
   });
-
   it('bounds compiled labels and roles', () => {
     const result = compile([verifiedReceipt({ label: 'A'.repeat(400), role: 'B'.repeat(80) })]);
     expect(result.ok).toBe(true);
@@ -223,13 +199,11 @@ describe('compileActProcedure', () => {
     expect(result.procedure.steps[0].role).toHaveLength(ACT_PROCEDURE_LIMITS.maxRoleChars);
   });
 });
-
 describe('validateActProcedure', () => {
   it('accepts a compiled procedure and returns a canonical copy', () => {
     const procedure = validProcedure();
     expect(validateActProcedure(procedure)).toEqual({ ok: true, procedure });
   });
-
   it.each([
     'https://example.com/path',
     'https://example.com/?q=1',
@@ -241,7 +215,6 @@ describe('validateActProcedure', () => {
   ])('rejects the non-canonical origin %s', (origin) => {
     expect(validateActProcedure({ ...validProcedure(), origin })).toMatchObject({ ok: false });
   });
-
   it.each(['selector', 'xpath', 'value', 'rawValue', 'coords', 'x', 'y', 'frameId', 'snapshotId'])(
     'rejects the forbidden step key %s',
     (key) => {
@@ -252,17 +225,14 @@ describe('validateActProcedure', () => {
       expect(result.error).toContain(key);
     }
   );
-
   it('rejects sensitive or secret-shaped stored text', () => {
     const sensitive = clone(validProcedure());
     sensitive.steps[0].label = 'Password';
     expect(validateActProcedure(sensitive).ok).toBe(false);
-
     const secretHint = clone(validProcedure());
     secretHint.steps[0].expect = { type: 'url_change', hint: 'Bearer abcdefghijklmnop' };
     expect(validateActProcedure(secretHint).ok).toBe(false);
   });
-
   it('rejects over-bound or unnormalized strings', () => {
     const mutations = [
       (procedure) => {
@@ -294,7 +264,6 @@ describe('validateActProcedure', () => {
       expect(validateActProcedure(procedure).ok).toBe(false);
     }
   });
-
   it('rejects structural drift', () => {
     const mutations = [
       (procedure) => {
@@ -332,25 +301,21 @@ describe('validateActProcedure', () => {
     }
   });
 });
-
 describe('SKILL.md procedure blocks', () => {
   it('round-trips serialize -> parse', () => {
     const procedure = validProcedure();
     const block = serializeActProcedureBlock(procedure);
     expect(block.startsWith(`\`\`\`${ACT_PROCEDURE_FENCE}\n`)).toBe(true);
     expect(block.endsWith('\n```')).toBe(true);
-
     const markdown = `# Skill\n\nIntro text.\n\n${block}\n\nTrailing text.\n`;
     expect(parseActProcedureFromMarkdown(markdown)).toEqual({ ok: true, procedure });
   });
-
   it('returns null when no procedure block is present', () => {
     expect(parseActProcedureFromMarkdown('# Skill\n\nNo procedure here.')).toBeNull();
     expect(parseActProcedureFromMarkdown('```js\nconsole.log(1)\n```')).toBeNull();
     expect(parseActProcedureFromMarkdown('')).toBeNull();
     expect(parseActProcedureFromMarkdown(null)).toBeNull();
   });
-
   it('rejects malformed, structurally invalid, or oversized blocks', () => {
     expect(parseActProcedureFromMarkdown('```promptpaul-procedure\n{not json}\n```')).toMatchObject(
       { ok: false }
@@ -358,7 +323,6 @@ describe('SKILL.md procedure blocks', () => {
     expect(
       parseActProcedureFromMarkdown('```promptpaul-procedure\n{"version":2}\n```')
     ).toMatchObject({ ok: false });
-
     const oversized =
       '```promptpaul-procedure\n' +
       ' '.repeat(ACT_PROCEDURE_LIMITS.maxSerializedChars) +
@@ -366,7 +330,6 @@ describe('SKILL.md procedure blocks', () => {
       '\n```';
     expect(parseActProcedureFromMarkdown(oversized)).toMatchObject({ ok: false });
   });
-
   it('refuses to serialize an invalid procedure', () => {
     const procedure = clone(validProcedure());
     procedure.steps[0].tool = 'page_eval';

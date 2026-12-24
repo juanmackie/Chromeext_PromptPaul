@@ -1,8 +1,3 @@
-/**
- * @fileoverview Chat skill commands, intent detection, and slash candidates.
- * @module chatSkills.test
- */
-
 import { describe, expect, it } from 'vitest';
 import {
   parseCommand,
@@ -12,13 +7,11 @@ import {
   buildSlashCandidates,
   filterSlashCandidates,
 } from '../src/chat/ChatSkills.js';
-
 const mockSkills = [
   { name: 'humanizer', description: 'Makes text natural', userInvocable: true },
   { name: 'summarizer', description: 'Summarizes text', userInvocable: true },
   { name: 'weather-guide', description: 'Weather info', userInvocable: false },
 ];
-
 describe('parseCommand', () => {
   it.each([
     ['hello world', { type: null, body: 'hello world' }],
@@ -40,7 +33,6 @@ describe('parseCommand', () => {
   ])('parses %s', (input, expected) => {
     expect(parseCommand(input, mockSkills)).toMatchObject(expected);
   });
-
   it('matches skill names while ignoring hyphens', () => {
     expect(
       parseCommand('/humanizer test', [
@@ -49,7 +41,6 @@ describe('parseCommand', () => {
     ).toMatchObject({ type: 'skill', skillName: 'human-izer' });
   });
 });
-
 describe('detectSkillIntent', () => {
   it.each([
     ['use humanizer skill to rewrite', 'humanizer'],
@@ -63,7 +54,6 @@ describe('detectSkillIntent', () => {
   ])('detects "%s"', (message, skillName) => {
     expect(detectSkillIntent(message, mockSkills)).toMatchObject({ skillName });
   });
-
   it.each([
     ['hello world', mockSkills],
     ['I like coding', mockSkills],
@@ -75,7 +65,6 @@ describe('detectSkillIntent', () => {
   ])('ignores "%s"', (message, skills) => {
     expect(detectSkillIntent(message, skills)).toBeNull();
   });
-
   it('does not silently pick between two skills with the same identity', () => {
     expect(
       detectSkillIntent('please use humanizer to rewrite this', [
@@ -85,7 +74,6 @@ describe('detectSkillIntent', () => {
     ).toBeNull();
   });
 });
-
 describe('resolveSkillName', () => {
   it.each([
     ['humanizer', 'humanizer'],
@@ -100,34 +88,26 @@ describe('resolveSkillName', () => {
   ])('resolves %s', (query, expected) => {
     expect(resolveSkillName(query, mockSkills)?.name ?? null).toBe(expected);
   });
-
   it('returns null without a skill list', () => {
     expect(resolveSkillName('humanizer', [])).toBeNull();
     expect(resolveSkillName('humanizer', null)).toBeNull();
   });
-
   it('returns null when two skills share a normalized name', () => {
     const ambiguous = [{ name: 'human-izer' }, { name: 'humanizer' }];
     expect(resolveSkillName('humanizer', ambiguous)).toBeNull();
     expect(resolveSkillName('human-izer', ambiguous)).toBeNull();
   });
-
   it('returns null on a fuzzy tie instead of the first candidate', () => {
     const tied = [{ name: 'summarizer' }, { name: 'summarized' }];
     expect(resolveSkillName('summarize', tied)).toBeNull();
   });
-
   it('does not count one skill as its own tie across hyphen variants', () => {
-    expect(resolveSkillName('humanizer', [{ name: 'human-izer' }])).toEqual({
-      name: 'human-izer',
-    });
+    expect(resolveSkillName('humanizer', [{ name: 'human-izer' }])).toEqual({ name: 'human-izer' });
   });
 });
-
 describe('formatSkillsList', () => {
   it('reports an empty install and hides model-disabled skills', () => {
     expect(formatSkillsList([])).toBe('No skills installed.');
-
     const formatted = formatSkillsList([
       { name: 'alpha', description: 'Alpha skill', disableModelInvocation: true },
       { name: 'bravo', description: 'Bravo skill' },
@@ -135,16 +115,12 @@ describe('formatSkillsList', () => {
     expect(formatted).not.toContain('alpha');
     expect(formatted).toContain('bravo');
   });
-
   it('lists available skills and provided commands', () => {
     const result = formatSkillsList(mockSkills, [{ name: 'humanizer', description: 'Humanize' }]);
-    expect(result).toContain('Available skills');
-    expect(result).toContain('humanizer');
-    expect(result).toContain('Commands');
-    expect(result).toContain('/humanizer');
+    for (const candidate of ['Available skills', 'humanizer']) expect(result).toContain(candidate);
+    for (const expected2 of ['Commands', '/humanizer']) expect(result).toContain(expected2);
   });
 });
-
 describe('slash candidates', () => {
   it('always leads with the /skills builtin and de-duplicates it', () => {
     const result = buildSlashCandidates(mockSkills, [
@@ -160,14 +136,12 @@ describe('slash candidates', () => {
     expect(result.filter((candidate) => candidate.name === 'skills')).toHaveLength(1);
     expect(result[1].name).toBe('humanizer');
   });
-
   it('falls back to user-invocable skills', () => {
     const names = buildSlashCandidates(mockSkills, [])
       .slice(1)
       .map((candidate) => candidate.name);
     expect(names).toEqual(['humanizer', 'summarizer']);
   });
-
   it('filters by prefix and ranks prefix matches before substrings', () => {
     const candidates = [
       { name: 'skills', label: '/skills', description: 'List', kind: 'builtin' },
@@ -175,7 +149,6 @@ describe('slash candidates', () => {
       { name: 'some-humility', label: '/some-humility', description: 'Other', kind: 'skill' },
       { name: 'weather-guide', label: '/weather-guide', description: 'Weather', kind: 'skill' },
     ];
-
     expect(filterSlashCandidates('', candidates)).toEqual(candidates);
     expect(filterSlashCandidates('HUM', candidates).map((c) => c.name)).toEqual([
       'humanizer',

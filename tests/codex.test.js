@@ -1,8 +1,3 @@
-/**
- * @fileoverview Codex account authentication and Responses wire transport.
- * @module codex.test
- */
-
 import { describe, expect, it, vi } from 'vitest';
 import {
   extractCodexAccountId,
@@ -14,19 +9,17 @@ import {
   buildCodexTools,
   streamCodexResponse,
 } from '../src/orchestrator/CodexTransport.js';
-
+import { makeToolCall as makeCall } from './helpers/runOrchestrator.js';
 function jwtWithClaims(claims) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
   return `${encode({ alg: 'none' })}.${encode(claims)}.signature`;
 }
-
 describe('Codex authentication helpers', () => {
   it('parses the account id from the Codex JWT claim', () => {
     const token = jwtWithClaims({ chatgpt_account_id: 'account-123', email: 'user@example.com' });
     expect(parseJwtClaims(token)).toMatchObject({ chatgpt_account_id: 'account-123' });
     expect(extractCodexAccountId({ id_token: token })).toBe('account-123');
   });
-
   it('returns a secret-free connection status', () => {
     const status = sanitizeCodexAuth({
       accessToken: 'access-secret',
@@ -41,7 +34,6 @@ describe('Codex authentication helpers', () => {
     expect(status.refreshToken).toBeUndefined();
   });
 });
-
 describe('Codex Responses transport', () => {
   it('converts chat history and tools to the Responses wire shape', () => {
     const tools = [
@@ -58,7 +50,7 @@ describe('Codex Responses transport', () => {
         {
           role: 'assistant',
           content: null,
-          tool_calls: [{ id: 'call-1', function: { name: 'lookup', arguments: '{"q":"x"}' } }],
+          tool_calls: [makeCall('call-1', 'lookup', '{"q":"x"}')],
         },
         { role: 'tool', tool_call_id: 'call-1', content: '{"ok":true}' },
       ],
@@ -66,7 +58,6 @@ describe('Codex Responses transport', () => {
       toolChoice: 'auto',
       reasoningLevel: 'high',
     });
-
     expect(body.input).toEqual([
       { role: 'user', content: [{ type: 'input_text', text: 'Hello' }] },
       { type: 'function_call', call_id: 'call-1', name: 'lookup', arguments: '{"q":"x"}' },
@@ -83,7 +74,6 @@ describe('Codex Responses transport', () => {
     expect(body.tool_choice).toBe('auto');
     expect(body.reasoning).toEqual({ effort: 'high' });
   });
-
   it('warns on a malformed complete SSE frame and still yields valid frames', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const chunks = [

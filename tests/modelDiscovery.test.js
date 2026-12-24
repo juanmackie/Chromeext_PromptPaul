@@ -5,7 +5,6 @@ import {
   fetchAvailableModels,
   normalizeAvailableModels,
 } from '../src/utils/modelDiscovery.js';
-
 describe('model discovery', () => {
   it('derives the OpenAI models endpoint from the chat endpoint', () => {
     expect(deriveModelsEndpoint('https://api.openai.com/v1/chat/completions')).toBe(
@@ -15,7 +14,6 @@ describe('model discovery', () => {
       'https://api.mistral.ai/v1/models'
     );
   });
-
   it('normalizes API models and removes non-chat model families', () => {
     const models = normalizeAvailableModels(
       {
@@ -26,7 +24,6 @@ describe('model discovery', () => {
       },
       'api'
     );
-
     expect(models).toEqual([
       {
         id: 'gpt-5.4',
@@ -40,7 +37,6 @@ describe('model discovery', () => {
       },
     ]);
   });
-
   it('records advertised tools support and leaves absent metadata unknown', () => {
     const models = normalizeAvailableModels({
       data: [
@@ -55,7 +51,6 @@ describe('model discovery', () => {
       unknown: null,
     });
   });
-
   it('keeps visible Codex model metadata for the thinking-level selector', () => {
     const models = normalizeAvailableModels(
       {
@@ -77,7 +72,6 @@ describe('model discovery', () => {
       },
       'codex'
     );
-
     expect(CODEX_MODELS_ENDPOINT).toBe('https://chatgpt.com/backend-api/codex/models');
     expect(models[0]).toMatchObject({
       id: 'gpt-5.4-codex',
@@ -91,7 +85,6 @@ describe('model discovery', () => {
     });
     expect(models).toHaveLength(1);
   });
-
   it('uses background auth for Codex model discovery without returning credentials', async () => {
     let request;
     const models = await fetchAvailableModels({
@@ -107,7 +100,6 @@ describe('model discovery', () => {
         };
       },
     });
-
     expect(request.url).toBe(`${CODEX_MODELS_ENDPOINT}?client_version=0.0.0`);
     expect(request.options.headers.version).toBe('0.0.0');
     expect(request.options.headers.Authorization).toBe('Bearer access-secret');
@@ -115,7 +107,6 @@ describe('model discovery', () => {
     expect(models[0]).not.toHaveProperty('accessToken');
     expect(models[0].id).toBe('gpt-5.4-codex');
   });
-
   it('aborts a slow model discovery request with an explicit timeout error', async () => {
     await expect(
       fetchAvailableModels({
@@ -136,7 +127,6 @@ describe('model discovery', () => {
       })
     ).rejects.toThrow('Model discovery timed out.');
   });
-
   it('keeps the timeout through a stalled response body and cancels it', async () => {
     vi.useFakeTimers();
     try {
@@ -166,7 +156,6 @@ describe('model discovery', () => {
       vi.useRealTimers();
     }
   });
-
   it('sends the Codex client version on the discovery request', async () => {
     let request;
     await fetchAvailableModels({
@@ -183,12 +172,10 @@ describe('model discovery', () => {
         };
       },
     });
-
     expect(request.url).toBe(`${CODEX_MODELS_ENDPOINT}?client_version=6.1.0`);
     expect(request.options.headers.version).toBe('6.1.0');
   });
 });
-
 describe('vision modality discovery', () => {
   it('reads OpenRouter-style input modalities', () => {
     const models = normalizeAvailableModels({
@@ -208,7 +195,6 @@ describe('vision modality discovery', () => {
       'vendor/vision-model': true,
     });
   });
-
   it('reads architecture.modality strings and capabilities flags', () => {
     const models = normalizeAvailableModels({
       data: [
@@ -225,7 +211,6 @@ describe('vision modality discovery', () => {
       m4: null,
     });
   });
-
   it('reads a top-level modalities array', () => {
     const models = normalizeAvailableModels({
       data: [{ id: 'modal', modalities: ['text', 'image'] }],

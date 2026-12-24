@@ -1,10 +1,3 @@
-/**
- * @fileoverview Saving a finished workflow as a skill: bounded draft,
- * honest permission preview, and canonical SKILL.md generation with no
- * captured private context.
- * @module chatWorkflowSkills.test
- */
-
 import { describe, expect, it } from 'vitest';
 import {
   buildWorkflowSkillDraft,
@@ -20,21 +13,18 @@ import {
 } from '../src/chat/ChatWorkflowSkills.js';
 import { compileActProcedure } from '../src/act/ActProcedure.js';
 import { parseSkillMarkdown } from '../src/utils/skillParser.js';
-
+import { pageActionReceipt } from './helpers/runOrchestrator.js';
 function sampleProcedure() {
   const result = compileActProcedure({
     actOutcome: { status: 'done', reason: null },
     origin: 'https://app.example.com/issues',
     now: '2026-01-02T03:04:05.000Z',
     receipts: [
-      {
-        tool: 'page_input',
-        disposition: 'delivered_verified',
-        role: 'textbox',
-        label: 'Filter issues',
-        riskClass: 'low',
-        evidence: { kind: 'executor_observation', matched: true },
-      },
+      pageActionReceipt(
+        'delivered_verified',
+        { kind: 'executor_observation', matched: true },
+        { tool: 'page_input', role: 'textbox', label: 'Filter issues', riskClass: 'low' }
+      ),
       {
         tool: 'page_click',
         disposition: 'delivered_verified',
@@ -47,7 +37,6 @@ function sampleProcedure() {
   if (!result.ok) throw new Error(result.reason);
   return result.procedure;
 }
-
 describe('suggestWorkflowSkillName', () => {
   it('makes a valid lowercase slug from the instruction', () => {
     expect(suggestWorkflowSkillName('Archive the failed builds!')).toBe(
@@ -58,7 +47,6 @@ describe('suggestWorkflowSkillName', () => {
     expect(suggestWorkflowSkillName('a'.repeat(200)).length).toBeLessThanOrEqual(64);
   });
 });
-
 describe('normalizeWorkflowTools', () => {
   it('keeps unique valid names in first-use order and caps the list', () => {
     expect(
@@ -69,7 +57,6 @@ describe('normalizeWorkflowTools', () => {
     expect(normalizeWorkflowTools('page_click')).toEqual([]);
   });
 });
-
 describe('buildWorkflowSkillDraft', () => {
   it('captures only the instruction and tool names', () => {
     const draft = buildWorkflowSkillDraft({
@@ -88,7 +75,6 @@ describe('buildWorkflowSkillDraft', () => {
     expect(JSON.stringify(draft)).not.toContain('PRIVATE PAGE TEXT');
     expect(JSON.stringify(draft)).not.toContain('sk-secret-value');
   });
-
   it('bounds the instruction and honours explicit name and description', () => {
     const draft = buildWorkflowSkillDraft({
       instruction: 'x'.repeat(25_000),
@@ -99,7 +85,6 @@ describe('buildWorkflowSkillDraft', () => {
     expect(draft.name).toBe('my-skill');
     expect(draft.description).toBe('Does one thing.');
   });
-
   it('never copies a URL or credential from the first line into generated fields', () => {
     const instruction =
       'Use sk-test-1234567890abcdef at https://example.com/private?token=abc to archive builds.';
@@ -112,7 +97,6 @@ describe('buildWorkflowSkillDraft', () => {
     }
     expect(draft.description).not.toMatch(/https?:\/\//);
   });
-
   it('refuses to save a credential pasted anywhere in the draft', () => {
     const draft = buildWorkflowSkillDraft({
       instruction: 'sk-test-1234567890abcdef archive the failed builds',
@@ -129,7 +113,6 @@ describe('buildWorkflowSkillDraft', () => {
     ).toBe(true);
   });
 });
-
 describe('formatPermissionPreview', () => {
   it('lists used tools and states what is not granted or captured', () => {
     const preview = formatPermissionPreview({ toolsUsed: ['page_click', 'read_url'] });
@@ -139,7 +122,6 @@ describe('formatPermissionPreview', () => {
     expect(preview).toContain('high-risk action always asks');
     expect(formatPermissionPreview({}).length).toBeGreaterThan(0);
   });
-
   it('describes a verified fast path without exposing values', () => {
     const procedure = sampleProcedure();
     const preview = formatPermissionPreview({ toolsUsed: ['page_input'], procedure });
@@ -149,7 +131,6 @@ describe('formatPermissionPreview', () => {
     expect(preview).not.toContain('SECRET');
   });
 });
-
 describe('credential handling', () => {
   it('detects credential shapes but not ordinary words', () => {
     expect(containsWorkflowSecret('sk-test-1234567890abcdef')).toBe(true);
@@ -158,18 +139,15 @@ describe('credential handling', () => {
     expect(containsWorkflowSecret('Fill the password field and submit.')).toBe(false);
     expect(containsWorkflowSecret('Archive the failed builds.')).toBe(false);
   });
-
   it('redacts URLs and credentials from generated text', () => {
     const redacted = redactWorkflowSensitiveText(
       'sk-test-1234567890abcdef see https://example.com/x?token=1 and password: hunter2'
     );
     expect(redacted).not.toContain('sk-test-1234567890abcdef');
-    expect(redacted).not.toContain('example.com');
-    expect(redacted).not.toContain('hunter2');
+    for (const expected7 of ['example.com', 'hunter2']) expect(redacted).not.toContain(expected7);
     expect(redacted).toContain('[link]');
   });
 });
-
 describe('validateWorkflowSkillDraft and markdown', () => {
   const draft = {
     name: 'archive-builds',
@@ -177,7 +155,6 @@ describe('validateWorkflowSkillDraft and markdown', () => {
     instructions: 'Archive failed builds and summarize them.',
     tools: ['page_click'],
   };
-
   it('requires every editable field', () => {
     expect(validateWorkflowSkillDraft({ ...draft, name: '' }).valid).toBe(false);
     expect(validateWorkflowSkillDraft({ ...draft, description: '' }).valid).toBe(false);
@@ -188,7 +165,6 @@ describe('validateWorkflowSkillDraft and markdown', () => {
     expect(validateWorkflowSkillDraft({ ...draft, name: 'Bad Name' }).valid).toBe(false);
     expect(validateWorkflowSkillDraft(draft).valid).toBe(true);
   });
-
   it('generates a canonical SKILL.md that parses back without private data', () => {
     const built = buildWorkflowSkillMarkdown(draft);
     expect(built.valid).toBe(true);
@@ -198,13 +174,11 @@ describe('validateWorkflowSkillDraft and markdown', () => {
     expect(built.skillMd).toContain('Archive failed builds and summarize them.');
     expect(built.skillMd).not.toMatch(/https?:\/\//);
   });
-
   it('returns the validation error instead of writing a malformed skill', () => {
     const built = buildWorkflowSkillMarkdown({ ...draft, name: 'Bad Name' });
     expect(built).toEqual({ valid: false, error: expect.any(String) });
     expect(built.skillMd).toBeUndefined();
   });
-
   it('embeds a verified procedure and reads it back from the saved skill', () => {
     const procedure = sampleProcedure();
     const built = buildWorkflowSkillMarkdown(draft, { procedure });

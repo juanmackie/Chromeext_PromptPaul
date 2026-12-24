@@ -1,10 +1,6 @@
-/**
- * @fileoverview Act planner contract: consent is never planner-derived, plans
- * are bounded, and completion needs observed evidence.
- * @module actPlannerTest
- */
 import { describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
+import { createStubSkillManager, pageActionReceipt } from './helpers/runOrchestrator.js';
 import {
   buildPlannerPromptBlock,
   createPlannerState,
@@ -17,15 +13,7 @@ import {
   countActQuotaDone,
   isActQuotaComplete,
 } from '../src/act/ActWorkingMemory.js';
-
-const skills = {
-  getSkillNames: () => [],
-  hasSkill: () => false,
-  resolveSkill: () => null,
-  getEligibleSnapshot: () => [],
-  getSkillsList: () => [],
-  getSlashCommands: () => [],
-};
+const skills = createStubSkillManager();
 const step = (description, status = 'pending') => ({ description, status });
 async function setup(instruction = 'Read this page', observation = {}) {
   let version = 0;
@@ -37,7 +25,7 @@ async function setup(instruction = 'Read this page', observation = {}) {
         elements: [],
         ...observation,
       },
-      actionReceipt: { disposition: 'delivered_verified', evidence: { kind: 'snapshot_captured' } },
+      actionReceipt: pageActionReceipt('delivered_verified', { kind: 'snapshot_captured' }),
     }),
   });
   orchestrator._emitEvent = vi.fn();
@@ -54,7 +42,6 @@ async function setup(instruction = 'Read this page', observation = {}) {
     });
   return { orchestrator, run: orchestrator.getRun(runId), call };
 }
-
 describe('Act checklist identity and evidence', () => {
   it('reports resolved-step preservation before the evidence gate', () => {
     const plan = createPlannerState('');
@@ -75,7 +62,6 @@ describe('Act checklist identity and evidence', () => {
       message: expect.stringContaining('Keep resolved steps'),
     });
   });
-
   it('rebinds preserved completion evidence after a reorder', () => {
     const plan = createPlannerState('');
     plan.evidenceVersion = 1;
@@ -93,7 +79,6 @@ describe('Act checklist identity and evidence', () => {
       completionEvidence: { subGoalIndex: 1, disposition: 'delivered_verified' },
     });
   });
-
   it('allows one newly completed step per evidence event and never invents restored evidence', () => {
     const plan = createPlannerState('');
     plan.evidenceVersion = 1;
@@ -102,7 +87,6 @@ describe('Act checklist identity and evidence', () => {
     expect(
       updatePlanner(plan, { steps: [step('A', 'completed'), step('B', 'completed')] })
     ).toMatchObject({ error: 'PAGE_PLAN_EVIDENCE_REQUIRED' });
-
     const restored = {
       ...createPlannerState(''),
       subGoals: [step('A', 'completed'), step('B', 'in_progress')],
@@ -113,7 +97,6 @@ describe('Act checklist identity and evidence', () => {
       updatePlanner(restored, { steps: [step('A', 'completed'), step('B', 'in_progress')] }).updated
     ).toBe(true);
     expect(restored.subGoals[0].completionEvidence).toBeUndefined();
-
     restored.lastEvidence = { actionName: 'page_get_state', evidenceKind: 'snapshot_captured' };
     restored.evidenceVersion = 2;
     expect(
@@ -125,7 +108,6 @@ describe('Act checklist identity and evidence', () => {
     });
   });
 });
-
 describe('Act counted quota', () => {
   it('extracts the first real item count, not a duration or a statement', () => {
     expect(extractQuotaTarget('Review 30 articles')).toBe(30);
@@ -138,7 +120,6 @@ describe('Act counted quota', () => {
     expect(extractQuotaTarget('compare 4 prices')).toBeNull();
     expect(extractQuotaTarget('summarize this page')).toBeNull();
   });
-
   it('caps a quota at maxQuotaItems without using the checklist limit', () => {
     expect(createPlannerState('Review 30 articles').quota).toMatchObject({ target: 30 });
     expect(createPlannerState('Review 60 articles').quota).toMatchObject({
@@ -147,7 +128,6 @@ describe('Act counted quota', () => {
       capped: true,
     });
   });
-
   it('counts only done items and requires new evidence for each item', () => {
     const planner = { quota: { target: 2, done: [] }, subGoals: [], evidenceVersion: 1 };
     expect(addActQuotaItem(planner, 'A')).toMatchObject({ added: true, count: 1 });
@@ -160,7 +140,6 @@ describe('Act counted quota', () => {
     expect(addActQuotaItem(planner, 'B')).toMatchObject({ added: true, count: 2 });
     expect(isActQuotaComplete(planner)).toBe(true);
   });
-
   it('never completes a quota with skipped items', () => {
     const planner = { quota: { target: 2, done: [] }, subGoals: [], evidenceVersion: 1 };
     addActQuotaItem(planner, 'A', 'skipped');
@@ -174,7 +153,6 @@ describe('Act counted quota', () => {
     expect(countActQuotaDone(planner.quota)).toBe(2);
     expect(isActQuotaComplete(planner)).toBe(true);
   });
-
   it('identifies quota items by an optional stable ID before the label', () => {
     const planner = { quota: { target: 10, done: [] }, subGoals: [], evidenceVersion: 1 };
     expect(addActQuotaItem(planner, 'Same label', 'done', 'id-1').added).toBe(true);
@@ -188,7 +166,6 @@ describe('Act counted quota', () => {
     expect(addActQuotaItem(planner, 'Label only').added).toBe(false);
   });
 });
-
 describe('Model-maintained Act checklist', () => {
   it('never invents a checklist or changes consent from the instruction wording', async () => {
     for (const text of [
@@ -203,7 +180,6 @@ describe('Model-maintained Act checklist', () => {
       expect(orchestrator._buildPageTaskProgressEvent(run).hasPlanner).toBe(false);
     }
   });
-
   it('records a model checklist, bounds it, and leaves note taking separate from progress', async () => {
     const { run, call, orchestrator } = await setup();
     await call('page_get_state');
@@ -224,7 +200,6 @@ describe('Model-maintained Act checklist', () => {
     });
     expect(buildPlannerPromptBlock(run.pageActions.planner)).toContain('page_update_plan');
   });
-
   it('requires new observed evidence for completion and never consumes it twice', async () => {
     const { run, call } = await setup();
     await call('page_get_state');
@@ -256,7 +231,6 @@ describe('Model-maintained Act checklist', () => {
     await call('page_get_state');
     expect(run.pageActions.finalVerificationCompleted).toBe(true);
   });
-
   it('rejects invalid checklist shapes, lengths, statuses, and ambiguous active steps atomically', async () => {
     const { run, call } = await setup();
     const invalid = [
@@ -275,7 +249,6 @@ describe('Model-maintained Act checklist', () => {
       expect(run.pageActions.planner?.subGoals || []).toEqual([]);
     }
   });
-
   it('allows five bounded revisions before refusing another replacement', async () => {
     const { run, call } = await setup();
     await call('page_update_plan', { steps: [step('Inspect', 'in_progress')] });
@@ -291,7 +264,6 @@ describe('Model-maintained Act checklist', () => {
         .error
     ).toBe('PAGE_PLAN_LIMIT');
   });
-
   it('derives bounded terminal reasons from actual run state, never answer claims', async () => {
     for (const [state, expected] of [
       [
@@ -329,29 +301,26 @@ describe('Model-maintained Act checklist', () => {
     }
   });
 });
-
 describe('Act planner evidence', () => {
   it('accepts a read-only receipt only with a fresh snapshot', () => {
     const plan = createPlannerState('');
     recordPlannerEvidence(plan, 'page_wait', {
-      actionReceipt: {
-        disposition: 'delivered_verified',
-        evidence: { kind: 'wait_condition', matched: true },
-      },
+      actionReceipt: pageActionReceipt('delivered_verified', {
+        kind: 'wait_condition',
+        matched: true,
+      }),
     });
     expect(plan.evidenceVersion || 0).toBe(0);
-
     recordPlannerEvidence(plan, 'page_click', {
-      actionReceipt: { disposition: 'delivered_verified', evidence: { kind: 'checked_state' } },
+      actionReceipt: pageActionReceipt('delivered_verified', { kind: 'checked_state' }),
     });
     expect(plan.evidenceVersion).toBe(1);
-
     recordPlannerEvidence(plan, 'page_wait', {
       snapshot: { snapshotId: 'snapshot-after-wait' },
-      actionReceipt: {
-        disposition: 'delivered_unverified',
-        evidence: { kind: 'wait_condition', matched: false },
-      },
+      actionReceipt: pageActionReceipt('delivered_unverified', {
+        kind: 'wait_condition',
+        matched: false,
+      }),
     });
     expect(plan.evidenceVersion).toBe(2);
   });

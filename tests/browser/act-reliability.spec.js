@@ -1,55 +1,21 @@
-/**
- * @fileoverview Real-browser Act reliability regressions: already-satisfied
- * fields skip redundant confirmations while real edits still confirm, and
- * shadow-DOM text waits, nested scrolling, and busy settlement work across open
- * shadow roots.
- * @module actReliabilityBrowserSpec
- */
-
 const { expect, test } = require('@playwright/test');
 const {
   abortRun,
-  closeSharedBrowserContext,
-  createSharedBrowserContext,
   fixtureUrl,
-  resetExtensionState,
   setActStrictMode,
   startAndInspect,
-  startFixtureServer,
+  setupSharedBrowserSuite,
+  runDirectPageAction,
+  runPageTool,
+  harnessCall,
 } = require('./browserTestSupport.js');
-
-let fixtureServer;
-let shared;
-
-test.beforeAll(async () => {
-  fixtureServer = await startFixtureServer();
-  shared = await createSharedBrowserContext('prompt-paul-act-reliability-');
-});
-
-test.afterAll(async () => {
-  await closeSharedBrowserContext(shared);
-  await fixtureServer?.close();
-});
-
-test.beforeEach(async () => {
-  await resetExtensionState(shared.context, shared.harness);
-});
-
+const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-act-reliability-', {});
 function directAction(url, runId, action, args = {}) {
-  return shared.harness.evaluate(
-    ({ url, runId, action, args }) =>
-      window.pageActionHarness.directAction(url, runId, action, args),
-    { url, runId, action, args }
-  );
+  return runDirectPageAction(shared.harness, url, runId, action, args);
 }
-
 function executeTool(runId, id, name, args = {}) {
-  return shared.harness.evaluate(
-    ({ runId, id, name, args }) => window.pageActionHarness.executeTool(runId, id, name, args),
-    { runId, id, name, args }
-  );
+  return runPageTool(shared.harness, runId, id, name, args);
 }
-
 test('an already-satisfied field skips confirmation while a real change still confirms', async () => {
   await setActStrictMode(shared.harness);
   const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=prefilled-form');
@@ -57,13 +23,11 @@ test('an already-satisfied field skips confirmation while a real change still co
   await target.goto(url);
   await target.bringToFront();
   const started = await startAndInspect(shared.harness, url, 'noop');
-
   try {
     const name = started.snapshot.elements.find((entry) => entry.label === 'Name');
     const team = started.snapshot.elements.find((entry) => entry.label === 'Team');
     expect(name, JSON.stringify(started.snapshot.elements)).toBeTruthy();
     expect(team, JSON.stringify(started.snapshot.elements)).toBeTruthy();
-
     const noop = await executeTool(started.runId, 'noop-name', 'page_input', {
       snapshotId: started.snapshot.snapshotId,
       index: name.index,
@@ -72,20 +36,11 @@ test('an already-satisfied field skips confirmation while a real change still co
     expect(noop.result).toMatchObject({
       alreadySatisfied: true,
       pageChanged: false,
-      actionReceipt: {
-        disposition: 'not_delivered',
-        evidence: { kind: 'already_satisfied' },
-      },
+      actionReceipt: { disposition: 'not_delivered', evidence: { kind: 'already_satisfied' } },
     });
-    expect(
-      await shared.harness.evaluate(
-        (id) => window.pageActionHarness.getConfirmation(id),
-        started.runId
-      )
-    ).toBeNull();
+    expect(await harnessCall(shared.harness, 'getConfirmation', started.runId)).toBeNull();
     await expect(target.locator('input[aria-label="Name"]')).toHaveValue('Ada');
     expect(await target.locator('input[aria-label="Name"]').getAttribute('data-edits')).toBe('0');
-
     // Real edits remain confirmation-gated and are not dispatched before a decision.
     const changedPromise = executeTool(started.runId, 'change-team', 'page_input', {
       snapshotId: started.snapshot.snapshotId,
@@ -93,14 +48,15 @@ test('an already-satisfied field skips confirmation while a real change still co
       text: 'Cedar',
     });
     await expect
-      .poll(() =>
-        shared.harness.evaluate((id) => window.pageActionHarness.getConfirmation(id), started.runId)
-      )
+      .poll(() => harnessCall(shared.harness, 'getConfirmation', started.runId))
       .toMatchObject({ action: 'page_input' });
     expect(await target.locator('input[aria-label="Team"]').getAttribute('data-edits')).toBe('0');
-    const denied = await shared.harness.evaluate(
-      ({ url, runId }) => window.pageActionHarness.resolveConfirmation(url, runId, false),
-      { url, runId: started.runId }
+    const denied = await harnessCall(
+      shared.harness,
+      'resolveConfirmation',
+      url,
+      started.runId,
+      false
     );
     expect(denied).toMatchObject({ success: true });
     const changed = await changedPromise;
@@ -111,14 +67,12 @@ test('an already-satisfied field skips confirmation while a real change still co
     await abortRun(shared.harness, started.runId);
   }
 });
-
 test('autonomous mode applies a low-risk field edit without a confirmation card', async () => {
   const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=prefilled-form');
   const target = await shared.context.newPage();
   await target.goto(url);
   await target.bringToFront();
   const started = await startAndInspect(shared.harness, url, 'autonomous');
-
   try {
     const team = started.snapshot.elements.find((entry) => entry.label === 'Team');
     expect(team, JSON.stringify(started.snapshot.elements)).toBeTruthy();
@@ -127,71 +81,52 @@ test('autonomous mode applies a low-risk field edit without a confirmation card'
       index: team.index,
       text: 'Cedar',
     });
-    expect(changed.result).toMatchObject({
-      actionReceipt: { disposition: 'delivered_verified' },
-    });
+    expect(changed.result).toMatchObject({ actionReceipt: { disposition: 'delivered_verified' } });
     await expect(target.locator('input[aria-label="Team"]')).toHaveValue('Cedar');
-    expect(
-      await shared.harness.evaluate(
-        (id) => window.pageActionHarness.getConfirmation(id),
-        started.runId
-      )
-    ).toBeNull();
+    expect(await harnessCall(shared.harness, 'getConfirmation', started.runId)).toBeNull();
   } finally {
     await abortRun(shared.harness, started.runId);
   }
 });
-
 test('an empty input is refused before any confirmation or dispatch', async () => {
   const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=prefilled-form');
   const target = await shared.context.newPage();
   await target.goto(url);
   await target.bringToFront();
   const started = await startAndInspect(shared.harness, url, 'empty-input');
-
   try {
     const name = started.snapshot.elements.find((entry) => entry.label === 'Name');
     expect(name, JSON.stringify(started.snapshot.elements)).toBeTruthy();
     const field = target.locator('input[aria-label="Name"]');
     await expect(field).toHaveValue('Ada');
     const editsBefore = await field.getAttribute('data-edits');
-
     const refused = await executeTool(started.runId, 'empty-input', 'page_input', {
       snapshotId: started.snapshot.snapshotId,
       index: name.index,
       text: '',
     });
     expect(refused.result.error).toBe('PAGE_ACTION_INVALID');
-    expect(
-      await shared.harness.evaluate(
-        (id) => window.pageActionHarness.getConfirmation(id),
-        started.runId
-      )
-    ).toBeNull();
+    expect(await harnessCall(shared.harness, 'getConfirmation', started.runId)).toBeNull();
     await expect(field).toHaveValue('Ada');
     expect(await field.getAttribute('data-edits')).toBe(editsBefore);
   } finally {
     await abortRun(shared.harness, started.runId);
   }
 });
-
 test('a control changed after the snapshot is never reported as already satisfied', async () => {
   const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=prefilled-form');
   const target = await shared.context.newPage();
   await target.goto(url);
   await target.bringToFront();
   const started = await startAndInspect(shared.harness, url, 'stale-noop');
-
   try {
     const name = started.snapshot.elements.find((entry) => entry.label === 'Name');
     expect(name, JSON.stringify(started.snapshot.elements)).toBeTruthy();
     const field = target.locator('input[aria-label="Name"]');
     await expect(field).toHaveValue('Ada');
-
     // Same document and URL: only the control's value changes after the snapshot.
     await field.fill('Grace');
     const editsAfterFill = await field.getAttribute('data-edits');
-
     const stale = await executeTool(started.runId, 'stale-noop', 'page_input', {
       snapshotId: started.snapshot.snapshotId,
       index: name.index,
@@ -206,7 +141,6 @@ test('a control changed after the snapshot is never reported as already satisfie
     await abortRun(shared.harness, started.runId);
   }
 });
-
 test('shadow-DOM waits, nested shadow scrolling, and busy settlement are observed', async () => {
   test.setTimeout(60_000);
   const shadowUrl = fixtureUrl(fixtureServer, 'act-benchmark.html?case=shadow-control');
@@ -219,7 +153,6 @@ test('shadow-DOM waits, nested shadow scrolling, and busy settlement are observe
     timeoutMs: 0,
   });
   expect(waited.satisfied, JSON.stringify(waited)).toBe(true);
-
   const nestedUrl = fixtureUrl(fixtureServer, 'act-benchmark.html?case=shadow-nested-scroll');
   const nestedTarget = await shared.context.newPage();
   await nestedTarget.goto(nestedUrl);
@@ -251,7 +184,6 @@ test('shadow-DOM waits, nested shadow scrolling, and busy settlement are observe
   });
   expect(clicked.success, JSON.stringify(clicked)).toBe(true);
   await expect(nestedTarget.locator('body')).toHaveAttribute('data-shadow-selection', 'cedar');
-
   const busyUrl = fixtureUrl(fixtureServer, 'act-benchmark.html?case=shadow-busy-settle');
   const busyTarget = await shared.context.newPage();
   await busyTarget.goto(busyUrl);

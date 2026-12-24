@@ -1,10 +1,3 @@
-/**
- * @fileoverview Side-panel guided setup contracts: clear API/Codex/Hermes
- * paths, page-aware suggestions, credential-free profile descriptions, and
- * user-initiated verification result wording.
- * @module chatSetupGuide.test
- */
-
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   SETUP_PATHS,
@@ -15,7 +8,6 @@ import {
   normalizeTabSummary,
   providerLabel,
 } from '../src/chat/ChatSetupGuide.js';
-
 describe('setup guide provider paths', () => {
   it('offers API, Codex, and Hermes paths with setup actions', () => {
     expect(SETUP_PATHS.map((path) => path.provider)).toEqual(['api', 'codex', 'hermes']);
@@ -31,7 +23,6 @@ describe('setup guide provider paths', () => {
     expect(providerLabel('other')).toBe('API');
   });
 });
-
 describe('page-aware setup suggestions', () => {
   it('uses the supported active page host and title only', () => {
     expect(
@@ -50,7 +41,6 @@ describe('page-aware setup suggestions', () => {
     expect(normalizeTabSummary({ url: 'not a url' })).toBeNull();
     expect(normalizeTabSummary(null)).toBeNull();
   });
-
   it('labels suggestions for the page kind without reading page content', () => {
     const github = buildPageSuggestions({ url: 'https://github.com/a/b', host: 'github.com' });
     expect(github.map((item) => item.label)).toEqual([
@@ -69,7 +59,6 @@ describe('page-aware setup suggestions', () => {
     expect(buildPageSuggestions(null)).toEqual([]);
   });
 });
-
 describe('connection descriptions and verification', () => {
   it('describes a usable profile without exposing its credential or endpoint path', () => {
     const profile = {
@@ -93,7 +82,6 @@ describe('connection descriptions and verification', () => {
     );
     expect(describeConnection(null)).toBeNull();
   });
-
   it('formats a verified result with safe provider details and failure text', () => {
     expect(
       formatVerificationResult({
@@ -129,7 +117,6 @@ describe('connection descriptions and verification', () => {
     });
   });
 });
-
 function makeElement(tag = 'div') {
   return {
     tagName: String(tag).toUpperCase(),
@@ -162,12 +149,8 @@ function makeElement(tag = 'div') {
     },
   };
 }
-
 function makeStorage(initial) {
-  const state = {
-    data: { ...initial },
-    listener: null,
-  };
+  const state = { data: { ...initial }, listener: null };
   return {
     state,
     get(keys, callback) {
@@ -185,7 +168,6 @@ function makeStorage(initial) {
     },
   };
 }
-
 const makeTabs = () => ({
   query(_query, callback) {
     callback([{ url: 'https://example.test/page', title: 'Example page' }]);
@@ -193,9 +175,7 @@ const makeTabs = () => ({
   onActivated: { addListener() {} },
   onUpdated: { addListener() {} },
 });
-
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-
 const setupProfile = {
   id: 'profile-1',
   provider: 'api',
@@ -203,19 +183,15 @@ const setupProfile = {
   apiKey: 'fixture-key-one',
   modelName: 'fixture-model-one',
 };
-
 describe('setup verification ordering', () => {
   let originalDocument;
-
   beforeEach(() => {
     originalDocument = globalThis.document;
     globalThis.document = { createElement: (tag) => makeElement(tag) };
   });
-
   afterEach(() => {
     globalThis.document = originalDocument;
   });
-
   async function initGuide(storage, sendMessage) {
     const guide = initChatSetupGuide({
       container: makeElement(),
@@ -226,7 +202,6 @@ describe('setup verification ordering', () => {
     await flush();
     return guide;
   }
-
   it('discards an in-flight check after a same-id model, endpoint, or credential edit', async () => {
     const storage = makeStorage({
       profiles: [setupProfile],
@@ -237,10 +212,8 @@ describe('setup verification ordering', () => {
       storage,
       () => new Promise((resolve) => (holder.resolve = resolve))
     );
-
     const pending = guide.verify();
     expect(guide.getState().verification.state).toBe('checking');
-
     storage.state.data.profiles = [
       {
         ...setupProfile,
@@ -250,12 +223,7 @@ describe('setup verification ordering', () => {
       },
     ];
     await guide.refresh();
-    expect(guide.getState().verification).toEqual({
-      profileId: '',
-      state: 'idle',
-      message: '',
-    });
-
+    expect(guide.getState().verification).toEqual({ profileId: '', state: 'idle', message: '' });
     holder.resolve({
       success: true,
       result: {
@@ -266,12 +234,10 @@ describe('setup verification ordering', () => {
       },
     });
     await pending;
-
     expect(guide.getState().verification.state).toBe('idle');
     expect(JSON.stringify(guide.getState())).not.toContain('fixture-key');
     expect(JSON.stringify(guide.getState())).not.toContain('fixture-model-one');
   });
-
   it('discards an in-flight check after switching to a different profile', async () => {
     const storage = makeStorage({
       profiles: [
@@ -285,12 +251,10 @@ describe('setup verification ordering', () => {
       storage,
       () => new Promise((resolve) => (holder.resolve = resolve))
     );
-
     const pending = guide.verify();
     storage.state.data.lastSelectedProfileId = 'profile-2';
     await guide.refresh();
     expect(guide.getState().profile.modelName).toBe('fixture-model-two');
-
     holder.resolve({
       success: true,
       result: {
@@ -301,14 +265,8 @@ describe('setup verification ordering', () => {
       },
     });
     await pending;
-
-    expect(guide.getState().verification).toEqual({
-      profileId: '',
-      state: 'idle',
-      message: '',
-    });
+    expect(guide.getState().verification).toEqual({ profileId: '', state: 'idle', message: '' });
   });
-
   it('keeps a finished result across unrelated refreshes and shows the current one', async () => {
     const storage = makeStorage({
       profiles: [setupProfile],
@@ -323,17 +281,14 @@ describe('setup verification ordering', () => {
         endpointHost: 'one.test',
       },
     }));
-
     await guide.verify();
     expect(guide.getState().verification).toMatchObject({
       profileId: setupProfile.id,
       state: 'ok',
     });
-
     // A tab/title refresh re-reads the same profile and must not clear it.
     await guide.refresh();
     expect(guide.getState().verification.state).toBe('ok');
-
     storage.state.data.profiles = [{ ...setupProfile, modelName: 'fixture-model-two' }];
     await guide.refresh();
     expect(guide.getState().verification.state).toBe('idle');

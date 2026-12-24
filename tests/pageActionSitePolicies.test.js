@@ -6,7 +6,7 @@ import {
 } from '../src/utils/pageActionSitePolicies.js';
 import { evaluatePageActionPolicy } from '../src/utils/pageActionPolicy.js';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
-
+import { makeToolCall as makeCall, pageElement } from './helpers/runOrchestrator.js';
 const skills = {
   resolveSkill: () => null,
   getEligibleSnapshot: () => [],
@@ -35,7 +35,6 @@ describe('Act site policy boundaries', () => {
       );
     }
   });
-
   it('matches sensitive origins safely and rejects persistent low-risk approval', async () => {
     expect(isPageActionSensitiveOrigin('https://vault.bitwarden.com')).toBe(true);
     expect(isPageActionSensitiveOrigin('https://vault.eu.1password.com')).toBe(true);
@@ -54,7 +53,6 @@ describe('Act site policy boundaries', () => {
       'Low-risk site approval is not available for sensitive sites.'
     );
   });
-
   it('blocks before inspection and never lets site policies bypass sensitive origins or high risk', () => {
     const policies = { 'https://example.test': 'allow_low_risk', 'https://blocked.test': 'block' };
     for (const strictMode of [false, true]) {
@@ -65,7 +63,10 @@ describe('Act site policy boundaries', () => {
           sitePolicies: policies,
           strictMode,
         })
-      ).toMatchObject({ allowed: false, code: 'PAGE_ACTION_SITE_BLOCKED' });
+      ).toMatchObject({
+        allowed: false,
+        code: 'PAGE_ACTION_SITE_BLOCKED',
+      });
     }
     expect(
       evaluatePageActionPolicy({
@@ -145,9 +146,11 @@ describe('Act site policy boundaries', () => {
         origin: 'https://example.test',
         sitePolicies: policies,
       })
-    ).toMatchObject({ risk: 'high', requiresConfirmation: true });
+    ).toMatchObject({
+      risk: 'high',
+      requiresConfirmation: true,
+    });
   });
-
   it('requires approval and hides trust choices on a sensitive origin or document', async () => {
     const events = [];
     const orchestrator = new RunOrchestrator(skills);
@@ -171,7 +174,6 @@ describe('Act site policy boundaries', () => {
     await expect(pending).resolves.toBe(true);
     expect(run.pageActions.sessionApproval).toBe(false);
   });
-
   it('does not honor run approval for a nonsensitive frame inside a sensitive document', async () => {
     const events = [];
     const execute = vi.fn(async () => ({ success: true }));
@@ -185,24 +187,13 @@ describe('Act site policy boundaries', () => {
     run.pageActions.snapshot = {
       snapshotId: 'sensitive-top',
       url: 'https://accounts.google.com/',
-      elements: [
-        {
-          index: 0,
-          tag: 'button',
-          label: 'Open details',
-          frameOrigin: 'https://frame.test',
-          sensitive: false,
-        },
-      ],
+      elements: [pageElement(0, 'button', 'Open details', { frameOrigin: 'https://frame.test' })],
     };
     run.pageActions.sessionApproval = true;
-    const pending = orchestrator.executeTool(id, {
-      id: 'frame-action',
-      function: {
-        name: 'page_click',
-        arguments: JSON.stringify({ snapshotId: 'sensitive-top', index: 0 }),
-      },
-    });
+    const pending = orchestrator.executeTool(
+      id,
+      makeCall('frame-action', 'page_click', { snapshotId: 'sensitive-top', index: 0 })
+    );
     await vi.waitFor(() =>
       expect(events.some((event) => event.type === 'page_action_confirmation')).toBe(true)
     );
@@ -214,7 +205,6 @@ describe('Act site policy boundaries', () => {
     expect(run.pageActions.sessionApproval).toBe(true);
     expect(execute).toHaveBeenCalledTimes(1);
   });
-
   it('keeps frame policy origin separate from the top-level document origin', async () => {
     const orchestrator = new RunOrchestrator(skills);
     orchestrator._emitEvent = vi.fn();
@@ -235,7 +225,6 @@ describe('Act site policy boundaries', () => {
     orchestrator.resolvePageActionDecision(id, run.pageActions.pendingConfirmation.id, true);
     await expect(pending).resolves.toBe(true);
   });
-
   it('applies policy tightening to active runs but defers new allowances', async () => {
     const orchestrator = new RunOrchestrator(skills, {
       pageActionSitePolicyProvider: async () => ({ 'https://saved.test': 'allow_low_risk' }),
@@ -252,7 +241,6 @@ describe('Act site policy boundaries', () => {
       'https://saved.test': 'block',
     });
   });
-
   it('removes an active run low-risk allowance when storage removes it', async () => {
     const orchestrator = new RunOrchestrator(skills, {
       pageActionSitePolicyProvider: async () => ({ 'https://saved.test': 'allow_low_risk' }),
@@ -262,7 +250,6 @@ describe('Act site policy boundaries', () => {
     expect(orchestrator.applySitePolicyChange({})).toBe(true);
     expect(orchestrator.activeRuns.get(id).pageActions.sitePolicies).toEqual({});
   });
-
   it('stops gracefully when a bridge detects a blocked redirect', async () => {
     const orchestrator = new RunOrchestrator(skills, {
       pageActionExecutor: async () => {
@@ -276,11 +263,10 @@ describe('Act site policy boundaries', () => {
     orchestrator._emitEvent = vi.fn();
     const id = await orchestrator.startRun({ pageActions: true, sourceTabId: 7 });
     await expect(
-      orchestrator.executeTool(id, {
-        id: 'inspect',
-        function: { name: 'page_get_state', arguments: '{}' },
-      })
-    ).resolves.toMatchObject({ result: { error: 'PAGE_ACTION_SITE_BLOCKED' } });
+      orchestrator.executeTool(id, makeCall('inspect', 'page_get_state', '{}'))
+    ).resolves.toMatchObject({
+      result: { error: 'PAGE_ACTION_SITE_BLOCKED' },
+    });
     const run = orchestrator.activeRuns.get(id);
     expect(run.pageActions).toMatchObject({
       siteBlocked: true,
@@ -289,7 +275,6 @@ describe('Act site policy boundaries', () => {
     });
     expect(await orchestrator._buildTools(run)).toEqual([]);
   });
-
   it('snapshots saved policies, refuses blocked source extraction, and ignores model overrides', async () => {
     const saved = { 'https://blocked.test': 'block' };
     const executor = vi.fn(async () => ({
@@ -303,10 +288,7 @@ describe('Act site policy boundaries', () => {
     orchestrator._emitEvent = vi.fn();
     const id = await orchestrator.startRun({ pageActions: true, sourceTabId: 7, sitePolicies: {} });
     saved['https://blocked.test'] = 'allow_low_risk';
-    const result = await orchestrator.executeTool(id, {
-      id: 'inspect',
-      function: { name: 'page_get_state', arguments: '{}' },
-    });
+    const result = await orchestrator.executeTool(id, makeCall('inspect', 'page_get_state', '{}'));
     expect(result.result.error).toBe('PAGE_ACTION_SITE_BLOCKED');
     expect(executor).not.toHaveBeenCalled();
   });

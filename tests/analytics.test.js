@@ -1,8 +1,3 @@
-/**
- * @fileoverview Anonymous usage analytics: labels, payloads, and message routing.
- * @module analytics.test
- */
-
 import { describe, expect, it, vi } from 'vitest';
 import { handleAnalyticsMessage } from '../src/background/index.js';
 import { buildActRunOutcomePayload } from '../src/background/actTelemetry.js';
@@ -12,7 +7,6 @@ import {
   sanitizeAnalyticsLabel,
   sanitizeModelLabel,
 } from '../src/background/usageAnalytics.js';
-
 function dependencies(overrides = {}) {
   return {
     extensionPageSender: true,
@@ -25,12 +19,10 @@ function dependencies(overrides = {}) {
     ...overrides,
   };
 }
-
 describe('analytics message routing', () => {
   it('ignores messages owned by another capability', () => {
     expect(handleAnalyticsMessage({ action: 'other' }, {}, dependencies())).toBeNull();
   });
-
   it('requires an extension page sender before tracking', () => {
     const deps = dependencies({ extensionPageSender: false });
     const result = handleAnalyticsMessage(
@@ -38,12 +30,10 @@ describe('analytics message routing', () => {
       {},
       deps
     );
-
     expect(result).toBe(false);
     expect(deps.rejectUnauthorizedMessage).toHaveBeenCalledOnce();
     expect(deps.trackInstructionUsageById).not.toHaveBeenCalled();
   });
-
   it('forwards a bounded instruction id with its source and rejects a blank id', () => {
     const deps = dependencies();
     handleAnalyticsMessage(
@@ -53,7 +43,6 @@ describe('analytics message routing', () => {
     );
     expect(deps.sendResponse).toHaveBeenCalledWith({ success: true });
     expect(deps.trackInstructionUsageById).toHaveBeenCalledWith('inst_1', 'notch');
-
     const defaults = dependencies();
     handleAnalyticsMessage(
       { action: 'trackInstructionUsage', instructionId: 'inst_1' },
@@ -61,14 +50,12 @@ describe('analytics message routing', () => {
       defaults
     );
     expect(defaults.trackInstructionUsageById).toHaveBeenCalledWith('inst_1', 'side_panel');
-
     const blank = dependencies();
     handleAnalyticsMessage({ action: 'trackInstructionUsage', instructionId: '   ' }, {}, blank);
     expect(blank.sendResponse).toHaveBeenCalledWith({ success: false });
     expect(blank.trackInstructionUsageById).not.toHaveBeenCalled();
   });
 });
-
 describe('analytics labels', () => {
   it('keeps readable labels and bounds them', () => {
     expect(sanitizeAnalyticsLabel('Draft Email Reply')).toBe('draft email reply');
@@ -76,7 +63,6 @@ describe('analytics labels', () => {
     expect([...sanitizeAnalyticsLabel('summarize '.repeat(20))]).toHaveLength(64);
     expect(sanitizeModelLabel('claude-3-5-sonnet-20241022')).toBe('claude-3-5-sonnet-20241022');
   });
-
   it('never emits personal data, credentials, or free text', () => {
     for (const value of [
       'bob@example.com',
@@ -92,7 +78,6 @@ describe('analytics labels', () => {
     expect(sanitizeModelLabel('sk-proj-abcdefghijklmnop')).toBeUndefined();
     expect(sanitizeAnalyticsLabel('Reply @mention')).toBe('reply mention');
   });
-
   it('splits, deduplicates, and bounds tool labels', () => {
     expect(
       normalizeAnalyticsTools(['web_search', 'none', 'skill_view', 'web_search', 'auto'])
@@ -101,7 +86,6 @@ describe('analytics labels', () => {
     expect(normalizeAnalyticsTools(['none'])).toEqual([]);
   });
 });
-
 describe('analytics payloads', () => {
   it('builds a complete Umami event and falls back to the event name', () => {
     const payload = buildUsageEventPayload({
@@ -115,7 +99,6 @@ describe('analytics payloads', () => {
         count: 1,
       },
     });
-
     expect(payload.payload).toMatchObject({
       website: 'site-id',
       hostname: 'extension',
@@ -125,7 +108,6 @@ describe('analytics payloads', () => {
       data: { instruction: 'summarize this page', tools: ['web_search'], count: 1 },
     });
     expect(payload.payload).not.toHaveProperty('event_name');
-
     const fallback = buildUsageEventPayload({
       website: 'site-id',
       name: 'feature_used',
@@ -138,7 +120,6 @@ describe('analytics payloads', () => {
       tools: [],
     });
   });
-
   it('clamps every Act outcome field and drops unknown values', () => {
     expect(
       buildActRunOutcomePayload({
@@ -165,7 +146,6 @@ describe('analytics payloads', () => {
       replans: 1,
       model: 'gpt-4.1-mini',
     });
-
     const clamped = buildActRunOutcomePayload({
       outcome: 'done',
       reason: null,
@@ -186,13 +166,11 @@ describe('analytics payloads', () => {
       mutation: 1,
       loop_warnings: 0,
     });
-
     expect(buildActRunOutcomePayload({ outcome: 'hacked', reason: 'x' })).toBeNull();
     expect(buildActRunOutcomePayload({ outcome: 'failed', reason: 'teacher_said_so' }).reason).toBe(
       'ambiguous'
     );
   });
-
   it('drops junk numeric fields and leaks no free-form text', () => {
     const payload = buildActRunOutcomePayload({
       outcome: 'blocked',
@@ -205,8 +183,7 @@ describe('analytics payloads', () => {
       instruction: 'email bob@example.test',
     });
     const serialized = JSON.stringify(payload);
-    expect(serialized).not.toContain('@');
-    expect(serialized).not.toContain('http');
+    for (const expected of ['@', 'http']) expect(serialized).not.toContain(expected);
     expect(payload).toMatchObject({ navigation: 0, mutation: 0 });
   });
 });

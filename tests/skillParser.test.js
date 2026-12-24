@@ -1,8 +1,3 @@
-/**
- * @fileoverview SKILL.md frontmatter parsing, metadata validation, generation.
- * @module skillParser.test
- */
-
 import { describe, expect, it } from 'vitest';
 import {
   parseSkillMarkdown,
@@ -11,7 +6,6 @@ import {
   generateSkillMarkdown,
   MAX_SKILL_MARKDOWN_CHARS,
 } from '../src/utils/skillParser.js';
-
 const skillMarkdown = [
   '---',
   'name: humanizer',
@@ -20,7 +14,6 @@ const skillMarkdown = [
   '# Instructions',
   'Rewrite the text.',
 ].join('\n');
-
 describe('parseSkillMarkdown', () => {
   it('parses a valid frontmatter skill', () => {
     const result = parseSkillMarkdown(skillMarkdown);
@@ -31,7 +24,6 @@ describe('parseSkillMarkdown', () => {
     });
     expect(result.instructions).toContain('# Instructions');
   });
-
   it.each([
     ['', /Empty or invalid/],
     [null, /Empty or invalid/],
@@ -46,7 +38,6 @@ describe('parseSkillMarkdown', () => {
     expect(result.error).toMatch(error);
   });
 });
-
 describe('parseFrontmatter', () => {
   it('parses key-values, inline arrays, and nested metadata', () => {
     expect(parseFrontmatter('name: test\ndescription: a test skill')).toMatchObject({
@@ -63,12 +54,10 @@ describe('parseFrontmatter', () => {
         .metadata
     ).toEqual({ tags: 'coding, python', version: '1.0.0' });
   });
-
   it('rejects unexpected indentation', () => {
     expect(() => parseFrontmatter('name: test\n  bad: indent')).toThrow(/unexpected indentation/);
   });
 });
-
 describe('validateMetadata', () => {
   it('requires a name and description', () => {
     expect(validateMetadata({ description: 'test' })).toMatchObject({ valid: false });
@@ -77,7 +66,6 @@ describe('validateMetadata', () => {
       valid: true,
     });
   });
-
   it.each([
     [{ name: 'a'.repeat(65), description: 'test' }, /64 characters/],
     [{ name: 'my--skill', description: 'test' }, /consecutive hyphens/],
@@ -88,7 +76,6 @@ describe('validateMetadata', () => {
     expect(result.valid).toBe(false);
     expect(result.error).toMatch(error);
   });
-
   it('requires the directory name to match the skill name', () => {
     expect(
       validateMetadata(
@@ -104,7 +91,6 @@ describe('validateMetadata', () => {
     ).toMatch(/must match directory/);
   });
 });
-
 describe('generateSkillMarkdown', () => {
   it('generates frontmatter with optional license and metadata', () => {
     const minimal = generateSkillMarkdown({
@@ -116,7 +102,6 @@ describe('generateSkillMarkdown', () => {
     expect(minimal).toContain('name: "test-skill"');
     expect(minimal).toContain('description: "A test skill"');
     expect(minimal).toContain('Do the thing.');
-
     const full = generateSkillMarkdown({
       name: 'test',
       description: 'test',
@@ -124,7 +109,6 @@ describe('generateSkillMarkdown', () => {
       options: { license: 'MIT', metadata: { tags: 'coding', version: '1.0.0' } },
     });
     expect(full).toContain('license: "MIT"');
-    expect(full).toContain('metadata:');
-    expect(full).toContain('tags:');
+    for (const expected3 of ['metadata:', 'tags:']) expect(full).toContain(expected3);
   });
 });

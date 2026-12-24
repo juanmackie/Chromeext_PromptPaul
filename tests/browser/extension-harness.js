@@ -1,8 +1,3 @@
-/**
- * @fileoverview Extension-page bridge used by the real-browser page-action tests.
- * @module browserExtensionHarness
- */
-
 (() => {
   const sendRuntimeMessage = (message) =>
     new Promise((resolve) => {
@@ -18,14 +13,12 @@
         resolve(response || { success: false, error: 'Empty extension response.' });
       });
     });
-
   const findTargetTab = (targetUrl) =>
     new Promise((resolve) => {
       chrome.tabs.query({ url: `${String(targetUrl)}*` }, (tabs) => {
         resolve(tabs.find((tab) => tab.url?.startsWith(String(targetUrl))) || null);
       });
     });
-
   const sendPageAction = (tabId, message) =>
     new Promise((resolve) => {
       try {
@@ -41,14 +34,9 @@
           resolve(response || { success: false, error: 'Empty page-action response.' });
         });
       } catch (error) {
-        resolve({
-          success: false,
-          code: 'PAGE_ACTION_NO_CONTENT_SCRIPT',
-          error: error.message,
-        });
+        resolve({ success: false, code: 'PAGE_ACTION_NO_CONTENT_SCRIPT', error: error.message });
       }
     });
-
   const getTabId = async (targetUrl) => (await findTargetTab(targetUrl))?.id || null;
   const pendingConfirmations = new Map();
   const pendingManualInterventions = new Map();
@@ -58,7 +46,6 @@
   const pageSnapshots = new Map();
   const runMetrics = new Map();
   const evaluationResults = new Map();
-
   chrome.runtime.onMessage.addListener((request) => {
     if (request.action === 'orchestratorEvent' && request.runId) {
       const metrics = runMetrics.get(String(request.runId)) || {
@@ -96,7 +83,6 @@
       evaluationResults.set(String(request.taskId), request);
     }
   });
-
   async function ensurePageActionRuntime(tabId) {
     const [probe] = await chrome.scripting.executeScript({
       target: { tabId },
@@ -108,7 +94,6 @@
       files: ['content_script_page_actions.js'],
     });
   }
-
   window.pageActionHarness = Object.freeze({
     async attachSelectionSource(targetUrl, selectedText = 'Previous selection') {
       const tabId = await getTabId(targetUrl);
@@ -125,21 +110,18 @@
       });
       return { success: true, tabId };
     },
-
     async ping(targetUrl) {
       const tabId = await getTabId(targetUrl);
       if (!tabId) return { success: false, code: 'PAGE_ACTION_NO_CONTENT_SCRIPT' };
       await ensurePageActionRuntime(tabId);
       return sendPageAction(tabId, { action: 'pageActionPing' });
     },
-
     async pingTabId(tabId) {
       const id = Number(tabId);
       const tab = await chrome.tabs.get(id);
       if (/^https?:/u.test(String(tab.url || ''))) await ensurePageActionRuntime(id);
       return sendPageAction(id, { action: 'pageActionPing' });
     },
-
     async sendFromContentScript(tabId, message) {
       const [result] = await chrome.scripting.executeScript({
         target: { tabId: Number(tabId) },
@@ -155,7 +137,6 @@
       });
       return result?.result || { success: false, error: 'Empty content-script response.' };
     },
-
     async directAction(targetUrl, runId, pageAction, args = {}) {
       const tabId = await getTabId(targetUrl);
       if (!tabId) return { success: false, code: 'PAGE_ACTION_NO_CONTENT_SCRIPT' };
@@ -186,7 +167,6 @@
       if (result?.snapshot) pageSnapshots.set(runId, result.snapshot);
       return result;
     },
-
     async measureScopeDiff(before, after) {
       const module = await import(chrome.runtime.getURL('src/utils/pageActionScopeDiff.js'));
       const diff = module.diffPageActionSnapshots(before, after);
@@ -196,13 +176,11 @@
         metrics: module.measurePageActionScopeDiff(after, diff),
       };
     },
-
     async setTrustedMode(enabled) {
       // Autonomous (non-strict) mode is the current equivalent of trusted mode.
       await chrome.storage.local.set({ pageActionsStrictMode: !enabled });
       return { success: true };
     },
-
     async startEvaluationTask(targetUrl, taskId, task, profileId, options = {}) {
       const sourceTabId = await getTabId(targetUrl);
       if (!sourceTabId) {
@@ -224,15 +202,12 @@
       }
       return response;
     },
-
     getEvaluationResult(taskId) {
       return evaluationResults.get(String(taskId)) || null;
     },
-
     getRunMetrics(runId) {
       return { ...(runMetrics.get(String(runId)) || {}) };
     },
-
     async startRun(targetUrl, multiTab = false, extraConfig = {}) {
       const sourceTabId = await getTabId(targetUrl);
       if (!sourceTabId) {
@@ -255,16 +230,10 @@
       }
       return response;
     },
-
     async startRunWithoutSource(extraConfig = {}) {
       const response = await sendRuntimeMessage({
         action: 'startRun',
-        config: {
-          pageActions: true,
-          tool_choice: 'auto',
-          messages: [],
-          ...extraConfig,
-        },
+        config: { pageActions: true, tool_choice: 'auto', messages: [], ...extraConfig },
       });
       if (response?.runId) {
         runTokens.set(String(response.runId), response.ownerToken || '');
@@ -272,15 +241,12 @@
       }
       return response;
     },
-
     getConfirmation(runId) {
       return pendingConfirmations.get(String(runId)) || null;
     },
-
     getManualIntervention(runId) {
       return pendingManualInterventions.get(String(runId)) || null;
     },
-
     async resumeManualIntervention(runId, resume = true) {
       const request = pendingManualInterventions.get(String(runId));
       if (!request) return { success: false, error: 'No pending manual intervention.' };
@@ -295,7 +261,6 @@
       if (response?.success) pendingManualInterventions.delete(String(runId));
       return response;
     },
-
     async resolveConfirmation(
       targetUrl,
       runId,
@@ -320,11 +285,9 @@
       if (response?.success) pendingConfirmations.delete(String(runId));
       return response;
     },
-
     async getJournal(runId) {
       return sendRuntimeMessage({ action: 'getRunJournal', runId });
     },
-
     executeRun(runId, messages) {
       return sendRuntimeMessage({
         action: 'executeRun',
@@ -333,25 +296,19 @@
         requestConfig: { messages },
       });
     },
-
     executeTool(runId, id, name, args = {}) {
       const request = sendRuntimeMessage({
         action: 'executeTool',
         runId,
         ownerToken: runTokens.get(String(runId)) || '',
-        toolCall: {
-          id,
-          function: { name, arguments: JSON.stringify(args) },
-        },
+        toolCall: { id, function: { name, arguments: JSON.stringify(args) } },
       });
       request.then((result) => toolResults.set(`${runId}:${id}`, result));
       return request;
     },
-
     getToolResult(runId, id) {
       return toolResults.get(`${runId}:${id}`) || null;
     },
-
     abortRun(runId) {
       return sendRuntimeMessage({
         action: 'abortRun',
@@ -359,12 +316,6 @@
         ownerToken: runTokens.get(String(runId)) || '',
       });
     },
-
-    /**
-     * Abort every run this harness started, so a spec that shares one browser
-     * context never inherits a live run. Completed runs answer with an error
-     * and are ignored by the shared reset.
-     */
     async abortAllRuns() {
       const results = [];
       for (const runId of [...runTokens.keys()]) {
@@ -379,7 +330,6 @@
       runTokens.clear();
       return results;
     },
-
     async findTab(targetUrl) {
       const tab = await findTargetTab(targetUrl);
       return tab ? { id: tab.id, url: tab.url } : null;

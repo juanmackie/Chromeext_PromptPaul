@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { isSafePublicHttpUrl, MAX_MEDIA_BYTES, readMediaBlob } from '../src/utils/mediaFetch.js';
-
 describe('mediaFetch', () => {
   it('allows public HTTP(S) URLs and blocks private destinations', () => {
     expect(isSafePublicHttpUrl('https://example.com/image.png')).toBe(true);
@@ -14,16 +13,10 @@ describe('mediaFetch', () => {
     expect(isSafePublicHttpUrl('https://[::ffff:127.0.0.1]/image.png')).toBe(false);
     expect(isSafePublicHttpUrl('file:///etc/passwd')).toBe(false);
   });
-
   it('rejects non-media response content types', async () => {
-    const response = {
-      headers: { get: () => 'text/html' },
-      body: null,
-    };
-
+    const response = { headers: { get: () => 'text/html' }, body: null };
     await expect(readMediaBlob(response)).rejects.toThrow('content type');
   });
-
   it('cancels streamed responses that exceed the byte limit', async () => {
     let cancelled = false;
     const reader = {
@@ -39,7 +32,6 @@ describe('mediaFetch', () => {
       headers: { get: () => 'application/octet-stream' },
       body: { getReader: () => reader },
     };
-
     await expect(readMediaBlob(response)).rejects.toThrow('too large');
     expect(cancelled).toBe(true);
   });

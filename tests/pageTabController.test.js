@@ -1,16 +1,9 @@
-/**
- * @fileoverview PageTabController contract: owned-tab bounds, source-tab
- * isolation, unsafe-URL rejection, and run cleanup.
- * @module pageTabControllerTest
- */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACT_TAB_CAPS } from '../src/act/ActLimits.js';
 import { PageTabController } from '../src/orchestrator/PageTabController.js';
-
 describe('PageTabController', () => {
   let tabs;
   let controller;
-
   beforeEach(() => {
     tabs = new Map([
       [1, { id: 1, title: 'Source', url: 'https://example.com/start?secret=1', active: true }],
@@ -42,7 +35,6 @@ describe('PageTabController', () => {
     controller = new PageTabController();
     controller.registerRun('run-1', 1);
   });
-
   it('lists bounded metadata and owns only registered tabs', async () => {
     const result = await controller.execute('run-1', 'page_list_tabs');
     expect(result.tabs).toEqual([
@@ -51,7 +43,6 @@ describe('PageTabController', () => {
     expect(chrome.tabs.query).toHaveBeenCalledTimes(1);
     expect(chrome.tabs.get).not.toHaveBeenCalled();
   });
-
   it('goes back only in an owned tab and checks readiness before returning', async () => {
     chrome.tabs.goBack = vi.fn(async (tabId) => {
       tabs.get(tabId).url = 'https://example.com/previous';
@@ -66,7 +57,6 @@ describe('PageTabController', () => {
     expect(controller.ensureTabReady).toHaveBeenCalledWith(1, undefined);
     expect(result).toMatchObject({ targetTabId: 1, ready: true, navigated: true });
   });
-
   it('opens, switches, and closes only owned non-source tabs', async () => {
     const opened = await controller.execute('run-1', 'page_open_tab', {
       url: 'https://other.example/path',
@@ -81,7 +71,6 @@ describe('PageTabController', () => {
     await controller.execute('run-1', 'page_close_tab', { tabId: 2 });
     expect(chrome.tabs.remove).toHaveBeenCalledWith(2);
   });
-
   it('enforces the canonical per-run owned-tab cap', async () => {
     for (let index = 0; index < ACT_TAB_CAPS.maxOwnedTabs - 1; index += 1) {
       await controller.execute('run-1', 'page_open_tab', {
@@ -97,7 +86,6 @@ describe('PageTabController', () => {
       })
     ).rejects.toMatchObject({ code: 'PAGE_TAB_LIMIT' });
   });
-
   it('keeps one work tab per site and never hijacks the source tab', async () => {
     // Same origin as the source tab: a work tab is created once, then reused.
     const first = await controller.execute('run-1', 'page_open_tab', {
@@ -122,7 +110,6 @@ describe('PageTabController', () => {
     expect(third.openedTabId).toBe(3);
     expect(chrome.tabs.create).toHaveBeenCalledTimes(2);
   });
-
   it('returns the settled tab URL and switch target metadata after redirects', async () => {
     chrome.tabs.create.mockImplementationOnce(async () => {
       const tab = {
@@ -140,21 +127,15 @@ describe('PageTabController', () => {
       background: true,
     });
     expect(opened.tab.url).toBe('http://127.0.0.1:8080/admin');
-
     const switched = await controller.execute('run-1', 'page_switch_tab', { tabId: 99 });
     expect(switched.tab).toMatchObject({ tabId: 99, url: 'http://127.0.0.1:8080/admin' });
   });
-
   it('rejects unsafe in-place navigation URLs', async () => {
     await expect(
-      controller.execute('run-1', 'page_navigate_tab', {
-        tabId: 1,
-        url: 'javascript:alert(1)',
-      })
+      controller.execute('run-1', 'page_navigate_tab', { tabId: 1, url: 'javascript:alert(1)' })
     ).rejects.toMatchObject({ code: 'PAGE_NAVIGATION_BLOCKED' });
     expect(chrome.tabs.update).not.toHaveBeenCalled();
   });
-
   it('refuses tab mutations once the run signal is aborted', async () => {
     await controller.execute('run-1', 'page_open_tab', {
       url: 'https://other.example/path',
@@ -167,7 +148,6 @@ describe('PageTabController', () => {
     const aborted = new AbortController();
     aborted.abort();
     const signal = aborted.signal;
-
     await expect(
       controller.execute('run-1', 'page_navigate_tab', {
         tabId: 1,
@@ -193,18 +173,15 @@ describe('PageTabController', () => {
     expect(chrome.tabs.remove).not.toHaveBeenCalled();
     expect(chrome.tabs.goBack).not.toHaveBeenCalled();
   });
-
   it('returns owned tab IDs for run cleanup', async () => {
     await controller.execute('run-1', 'page_open_tab', {
       url: 'https://other.example/path',
       background: true,
     });
-
     expect(controller.getOwnedTabIds('run-1')).toEqual([1, 2]);
     controller.disposeRun('run-1');
     expect(controller.getOwnedTabIds('run-1')).toEqual([]);
   });
-
   it('quarantines a failed tab and selects another owned tab', async () => {
     await controller.execute('run-1', 'page_open_tab', {
       url: 'https://other.example/path',
@@ -218,7 +195,6 @@ describe('PageTabController', () => {
       code: 'PAGE_ACTION_TIMEOUT',
     });
   });
-
   it('starts an errand in a dedicated background tab without touching the source tab', async () => {
     controller.ensureTabReady = vi.fn(async () => {});
     controller.registerRun('errand-1', 1, { errand: true });
@@ -229,35 +205,25 @@ describe('PageTabController', () => {
       url: 'https://errand.example/task',
       active: false,
     });
-    expect(opened).toMatchObject({
-      errand: true,
-      openedTabId: 2,
-      targetTabId: 2,
-      ready: true,
-    });
+    expect(opened).toMatchObject({ errand: true, openedTabId: 2, targetTabId: 2, ready: true });
     expect(controller.getOwnedTabIds('errand-1')).toEqual([2]);
     expect(controller.getTargetTabId('errand-1')).toBe(2);
     expect(chrome.tabs.update).not.toHaveBeenCalled();
     expect((await chrome.tabs.get(1)).url).toBe('https://example.com/start?secret=1');
     expect((await chrome.tabs.get(1)).active).toBe(true);
-
     // Tabs opened by the errand model also stay in the background.
-    await controller.execute('errand-1', 'page_open_tab', {
-      url: 'https://other.example/path',
-    });
+    await controller.execute('errand-1', 'page_open_tab', { url: 'https://other.example/path' });
     expect(chrome.tabs.create).toHaveBeenLastCalledWith({
       url: 'https://other.example/path',
       active: false,
     });
     expect(chrome.tabs.update).not.toHaveBeenCalled();
-
     // Disposing the run leaves the errand tab open for review.
     controller.disposeRun('errand-1');
     expect(tabs.has(2)).toBe(true);
     expect(tabs.has(3)).toBe(true);
     expect(chrome.tabs.remove).not.toHaveBeenCalled();
   });
-
   it('closes an unready errand tab and returns a bounded failure without owning the source', async () => {
     controller.ensureTabReady = vi.fn(async () => {
       const error = new Error('bridge unavailable');
@@ -266,9 +232,7 @@ describe('PageTabController', () => {
     });
     controller.registerRun('errand-fail', 1, { errand: true });
     await expect(
-      controller.execute('errand-fail', 'page_errand_start', {
-        url: 'https://errand.example/task',
-      })
+      controller.execute('errand-fail', 'page_errand_start', { url: 'https://errand.example/task' })
     ).rejects.toMatchObject({
       code: 'PAGE_ERRAND_TAB_NOT_READY',
       message: 'The background errand tab did not become ready. Try again.',

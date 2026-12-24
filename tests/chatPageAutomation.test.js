@@ -1,8 +1,3 @@
-/**
- * @fileoverview Unit tests for the session-scoped Act permission.
- * @module chatPageAutomation.test
- */
-
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   isPageActionsEnabled,
@@ -15,12 +10,10 @@ import {
   updatePageTaskProgress,
   renderPageActionConfirmation,
 } from '../src/chat/ChatPageAutomation.js';
-
 describe('ChatPageAutomation Act permission', () => {
   let sessionState;
   let localState;
   let requestedStorage;
-
   beforeEach(() => {
     sessionState = {};
     localState = {};
@@ -52,52 +45,39 @@ describe('ChatPageAutomation Act permission', () => {
       },
     };
   });
-
   afterEach(() => {
     delete global.chrome;
   });
-
   it('defaults off until enabled and reads the persisted local value first', async () => {
     expect(await isPageActionsEnabled()).toBe(false);
     expect(requestedStorage[0]).toMatchObject({ area: 'local', operation: 'get' });
-
     localState.pageActionsEnabled = true;
     sessionState.pageActionsEnabled = false;
     expect(await isPageActionsEnabled()).toBe(true);
-
     localState.pageActionsEnabled = false;
     sessionState.pageActionsEnabled = true;
     expect(await isPageActionsEnabled()).toBe(false);
   });
-
   it('honors a legacy session value until the next toggle writes local', async () => {
     sessionState.pageActionsEnabled = true;
     expect(await isPageActionsEnabled()).toBe(true);
-
     await setPageActionsEnabled(true);
     expect(localState.pageActionsEnabled).toBe(true);
     expect(sessionState.pageActionsEnabled).toBeUndefined();
     expect(await isPageActionsEnabled()).toBe(true);
   });
-
   it('reports Act storage failures instead of claiming success', async () => {
     global.chrome.runtime = { lastError: { message: 'quota exceeded' } };
-
     await expect(setPageActionsEnabled(true)).rejects.toThrow('quota exceeded');
   });
-
   it('keeps Act enabled across runs and browser sessions until explicitly disabled', async () => {
     await setPageActionsEnabled(true);
-
-    expect(await isPageActionsEnabled()).toBe(true);
-    expect(await isPageActionsEnabled()).toBe(true);
+    for (const expected of [true, true]) expect(await isPageActionsEnabled()).toBe(expected);
     expect(localState.pageActionsEnabled).toBe(true);
-
     await setPageActionsEnabled(false);
     expect(await isPageActionsEnabled()).toBe(false);
     expect(localState.pageActionsEnabled).toBe(false);
   });
-
   it('keeps the sidebar Act shading through the active run', async () => {
     const attributes = {};
     const toggle = {
@@ -112,26 +92,21 @@ describe('ChatPageAutomation Act permission', () => {
       addEventListener() {},
     };
     global.chrome.storage.onChanged = { addListener() {} };
-
     initPageActionsToggle(toggle);
     await setPageActionsEnabled(true);
     expect(attributes['aria-pressed']).toBe('true');
-
     setPageActionsRunActive(true);
     expect(attributes['aria-pressed']).toBe('true');
     expect(toggle.dataset.runActive).toBe('true');
     expect(toggle.disabled).toBe(true);
-
     setPageActionsRunActive(false);
     expect(attributes['aria-pressed']).toBe('true');
     expect(toggle.dataset.runActive).toBe('false');
     expect(toggle.disabled).toBe(false);
-
     await setPageActionsEnabled(false);
     expect(attributes['aria-pressed']).toBe('false');
   });
 });
-
 describe('ChatPageAutomation run-card reuse', () => {
   class CardElement {
     constructor(tag) {
@@ -149,24 +124,20 @@ describe('ChatPageAutomation run-card reuse', () => {
       this.querySelectorAllCalls = 0;
       this.listeners = {};
     }
-
     appendChild(child) {
       child.parentElement = this;
       this.children.push(child);
       return child;
     }
-
     append(...children) {
       children.forEach((child) => this.appendChild(child));
     }
-
     removeChild(child) {
       const index = this.children.indexOf(child);
       if (index >= 0) this.children.splice(index, 1);
       child.parentElement = null;
       return child;
     }
-
     querySelectorAll(selector) {
       this.querySelectorAllCalls += 1;
       return this.children.filter((child) =>
@@ -177,7 +148,6 @@ describe('ChatPageAutomation run-card reuse', () => {
             : false
       );
     }
-
     querySelector(selector) {
       const className = selector.startsWith('.') ? selector.slice(1) : '';
       for (const child of this.children) {
@@ -192,28 +162,22 @@ describe('ChatPageAutomation run-card reuse', () => {
       }
       return null;
     }
-
     setAttribute(name, value) {
       this.attributes[name] = value;
     }
-
     addEventListener(type, handler) {
       (this.listeners[type] = this.listeners[type] || []).push(handler);
     }
-
     click() {
       (this.listeners.click || []).forEach((handler) => handler());
     }
-
     get childElementCount() {
       return this.children.length;
     }
-
     get firstElementChild() {
       return this.children[0] || null;
     }
   }
-
   it('renders a clear bounded errand result summary for done, blocked, and failed outcomes', () => {
     withCardDocument(() => {
       const cases = [
@@ -252,7 +216,6 @@ describe('ChatPageAutomation run-card reuse', () => {
       }
     });
   });
-
   it('shows completed and remaining planner work with blocked or skipped steps', () => {
     withCardDocument(() => {
       const chatArea = new CardElement('main');
@@ -277,7 +240,6 @@ describe('ChatPageAutomation run-card reuse', () => {
       expect(summary.textContent).toContain('Completed 2/5: Open form; Fill fields');
       expect(summary.textContent).toContain('Remaining 2: Review summary; Submit');
       expect(summary.textContent).toContain('Blocked/skipped 1: Confirm receipt');
-
       updatePageTaskProgress(
         chatArea,
         { runId: 'run-plan', status: 'complete', hasPlanner: false, steps: [] },
@@ -287,7 +249,6 @@ describe('ChatPageAutomation run-card reuse', () => {
       expect(summary.textContent).toBe('');
     });
   });
-
   it('reuses progress and activity cards without rescanning the transcript', () => {
     const originalDocument = globalThis.document;
     globalThis.document = {
@@ -302,7 +263,6 @@ describe('ChatPageAutomation run-card reuse', () => {
       const activity = { runId: 'run-cache', action: 'page_click', state: 'complete', sequence: 1 };
       updatePageActionActivity(chatArea, activity);
       updatePageActionActivity(chatArea, { ...activity, sequence: 2 });
-
       expect(chatArea.querySelectorAllCalls).toBe(2);
       expect(chatArea.children).toHaveLength(2);
       expect(chatArea.children[0].dataset.pageTaskProgress).toBe('true');
@@ -312,7 +272,6 @@ describe('ChatPageAutomation run-card reuse', () => {
       else globalThis.document = originalDocument;
     }
   });
-
   function withCardDocument(run) {
     const originalDocument = globalThis.document;
     globalThis.document = {
@@ -326,7 +285,6 @@ describe('ChatPageAutomation run-card reuse', () => {
       else globalThis.document = originalDocument;
     }
   }
-
   it('shows Stop and Change task for a live progress event and calls each handler with the run id', () => {
     withCardDocument(() => {
       const chatArea = new CardElement('main');
@@ -346,12 +304,10 @@ describe('ChatPageAutomation run-card reuse', () => {
       expect(changeTask.textContent).toBe('Change task');
       expect(stop.disabled).toBe(false);
       expect(changeTask.disabled).toBe(false);
-
       stop.click();
       expect(onStop).toHaveBeenCalledWith('run-live');
       expect(stop.disabled).toBe(true);
       expect(changeTask.disabled).toBe(true);
-
       const nextStop = vi.fn();
       const nextChange = vi.fn();
       updatePageTaskProgress(
@@ -370,7 +326,6 @@ describe('ChatPageAutomation run-card reuse', () => {
       expect(changeTask.disabled).toBe(true);
     });
   });
-
   it('hides and disables progress controls for terminal status or missing handlers', () => {
     withCardDocument(() => {
       const chatArea = new CardElement('main');
@@ -385,7 +340,6 @@ describe('ChatPageAutomation run-card reuse', () => {
       const stop = card.querySelector('.page-task-progress-stop');
       const changeTask = card.querySelector('.page-task-progress-change-task');
       expect(controls.hidden).toBe(false);
-
       updatePageTaskProgress(
         chatArea,
         { runId: 'run-controls', status: 'aborted' },
@@ -395,7 +349,6 @@ describe('ChatPageAutomation run-card reuse', () => {
       expect(controls.hidden).toBe(true);
       expect(stop.disabled).toBe(true);
       expect(changeTask.disabled).toBe(true);
-
       const missingHandlers = updatePageTaskProgress(
         chatArea,
         { runId: 'run-no-handlers', status: 'running' },
@@ -404,7 +357,6 @@ describe('ChatPageAutomation run-card reuse', () => {
       expect(missingHandlers.querySelector('.page-task-progress-controls').hidden).toBe(true);
       expect(missingHandlers.querySelector('.page-task-progress-stop').disabled).toBe(true);
       expect(missingHandlers.querySelector('.page-task-progress-change-task').disabled).toBe(true);
-
       const partial = updatePageTaskProgress(
         chatArea,
         { runId: 'run-partial', status: 'ready' },
@@ -417,7 +369,6 @@ describe('ChatPageAutomation run-card reuse', () => {
     });
   });
 });
-
 describe('ChatPageAutomation plain-language delivery mapping', () => {
   it('maps each receipt disposition to plain language', () => {
     expect(formatPlainLanguageDisposition('delivered_verified')).toBe('Verified');
@@ -426,14 +377,12 @@ describe('ChatPageAutomation plain-language delivery mapping', () => {
     );
     expect(formatPlainLanguageDisposition('not_delivered')).toBe('Not performed');
   });
-
   it('returns an empty string for unknown or missing dispositions', () => {
     expect(formatPlainLanguageDisposition(undefined)).toBe('');
     expect(formatPlainLanguageDisposition(null)).toBe('');
     expect(formatPlainLanguageDisposition('weird')).toBe('');
   });
 });
-
 describe('ChatPageAutomation clarification card', () => {
   class FakeElement {
     constructor(tag) {
@@ -476,10 +425,8 @@ describe('ChatPageAutomation clarification card', () => {
       globalThis.document.activeElement = this;
     }
   }
-
   let sent;
   let response;
-
   beforeEach(() => {
     vi.useFakeTimers();
     sent = [];
@@ -494,13 +441,11 @@ describe('ChatPageAutomation clarification card', () => {
       },
     };
   });
-
   afterEach(() => {
     vi.useRealTimers();
     delete globalThis.document;
     delete globalThis.chrome;
   });
-
   const findSubmit = (card) => {
     const controls = card.children.find((child) => child.className.includes('controls'));
     return controls.children.find((child) => child.textContent === 'Send');
@@ -509,7 +454,6 @@ describe('ChatPageAutomation clarification card', () => {
     const controls = card.children.find((child) => child.className.includes('controls'));
     return controls.children.find((child) => child.tag === 'input');
   };
-
   it('hides persistent and run-wide trust choices on a host-marked sensitive site', () => {
     const chatArea = new FakeElement('div');
     chatArea.scrollHeight = 0;
@@ -540,7 +484,6 @@ describe('ChatPageAutomation clarification card', () => {
       )
     ).toBe(true);
   });
-
   it('focuses the approval card rather than approving by default', () => {
     const chatArea = new FakeElement('div');
     chatArea.scrollHeight = 0;
@@ -555,7 +498,6 @@ describe('ChatPageAutomation clarification card', () => {
     expect(card.tabIndex).toBe(-1);
     expect(card.attributes['aria-label']).toContain('Click Save');
   });
-
   const render = (resolveAuth) =>
     handlePageUserInputRequest(
       new FakeElement('div'),
@@ -564,7 +506,6 @@ describe('ChatPageAutomation clarification card', () => {
       7,
       resolveAuth
     );
-
   it('sends the owner token resolved at click time', async () => {
     const card = render(async () => ({ ownerToken: 'fresh-token', sourceTabId: 7 }));
     findInput(card).value = 'first';
@@ -577,7 +518,6 @@ describe('ChatPageAutomation clarification card', () => {
     });
     expect(card.dataset.decision).toBe('sent');
   });
-
   it('closes the card when the background reports the question expired', async () => {
     response = { success: false, expired: true, error: 'gone' };
     const card = render();
@@ -586,7 +526,6 @@ describe('ChatPageAutomation clarification card', () => {
     expect(findSubmit(card).disabled).toBe(true);
     expect(card.querySelector('.page-action-inline-error').textContent).toBe('gone');
   });
-
   it('keeps the card retryable after a non-expiry failure', async () => {
     response = { success: false, error: 'boom' };
     const card = render();
@@ -594,7 +533,6 @@ describe('ChatPageAutomation clarification card', () => {
     expect(card.dataset.decision).toBeUndefined();
     expect(findSubmit(card).disabled).toBe(false);
   });
-
   it('expires on its own after the background wait window', () => {
     const card = render();
     vi.advanceTimersByTime(120_000);

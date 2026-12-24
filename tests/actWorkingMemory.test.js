@@ -1,15 +1,9 @@
-/**
- * @fileoverview Act working-memory contract: stable target identity and
- * toggle blocking from state return, not from generic DOM churn.
- * @module actWorkingMemoryTest
- */
 import { describe, expect, it } from 'vitest';
 import {
   createActWorkingMemory,
   makeActTargetKey,
   recordActAction,
 } from '../src/act/ActWorkingMemory.js';
-
 describe('makeActTargetKey', () => {
   it('separates same-label controls by their stable hint', () => {
     const rowA = makeActTargetKey({
@@ -26,7 +20,6 @@ describe('makeActTargetKey', () => {
     });
     expect(rowA).not.toBe(rowB);
   });
-
   it('keeps the key when only the label changes', () => {
     const before = makeActTargetKey({
       tag: 'button',
@@ -42,13 +35,11 @@ describe('makeActTargetKey', () => {
     });
     expect(after).toBe(before);
   });
-
   it('falls back to the label when no stable hint exists', () => {
     const open = makeActTargetKey({ tag: 'button', label: 'Open' });
     const close = makeActTargetKey({ tag: 'button', label: 'Close' });
     expect(open).not.toBe(close);
   });
-
   it('separates radio controls sharing a name by their label', () => {
     const monthly = makeActTargetKey({
       tag: 'input',
@@ -67,7 +58,6 @@ describe('makeActTargetKey', () => {
     expect(monthly).not.toBe(annual);
   });
 });
-
 describe('recordActAction toggle detection', () => {
   const click = (memory, overrides = {}) =>
     recordActAction(memory, {
@@ -77,7 +67,6 @@ describe('recordActAction toggle detection', () => {
       receipt: { disposition: 'delivered_verified' },
       ...overrides,
     });
-
   it('does not block a target from toast-only effects', () => {
     const memory = createActWorkingMemory();
     click(memory, {
@@ -98,7 +87,6 @@ describe('recordActAction toggle detection', () => {
     expect(third.toggleDetected).toBe(false);
     expect(memory.toggleBlockedTargetKey).toBe('');
   });
-
   it('blocks a real toggle that returns to the prior state', () => {
     const memory = createActWorkingMemory();
     click(memory, { beforeFingerprint: 'aaaa', afterFingerprint: 'bbbb' });
@@ -106,7 +94,6 @@ describe('recordActAction toggle detection', () => {
     expect(second.toggleDetected).toBe(true);
     expect(memory.toggleBlockedTargetKey).toBe('target-1');
   });
-
   it('blocks a before/after pair repeated three times', () => {
     const memory = createActWorkingMemory();
     click(memory, { beforeFingerprint: 'aaaa', afterFingerprint: 'bbbb' });

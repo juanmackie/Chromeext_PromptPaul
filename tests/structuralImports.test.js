@@ -1,26 +1,12 @@
-/**
- * @fileoverview Structural import-boundary checks under `src/`.
- * @module structuralImports.test
- *
- * Enforces the layering documented in docs/ARCHITECTURE.md: application
- * areas (chat, options, orchestrator, background) cannot import one
- * another and reach capabilities only through `index.js`; shared modules
- * (utils, prompts.js) depend on neither; capabilities import neither
- * application areas nor other capabilities. Any new first-level folder
- * under `src/` defaults to a capability.
- */
-
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-
 const SRC_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const APP_AREAS = new Set(['chat', 'options', 'orchestrator', 'background']);
 // The only sanctioned boundary crossing: the evaluation-only adapter may
 // import the Act capability's public interface.
 const ALLOWED_EXCEPTIONS = new Set(['utils/evalTrace.eval.js>act/index.js']);
-
 function listSourceFiles(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = join(dir, entry.name);
@@ -28,25 +14,21 @@ function listSourceFiles(dir) {
     return entry.name.endsWith('.js') ? [full] : [];
   });
 }
-
 function srcRelative(file) {
   return relative(SRC_ROOT, file).split(sep).join('/');
 }
-
 function classify(relPath) {
   const [first, second] = relPath.split('/');
   if (second === undefined) return 'shared';
   if (first === 'utils') return 'shared';
   return APP_AREAS.has(first) ? 'app' : 'capability';
 }
-
 function importSpecifiers(source) {
   const specifiers = [];
   const pattern = /(?:from\s+|import\s*\(?\s*)['"](\.[^'"]+)['"]/g;
   for (const match of source.matchAll(pattern)) specifiers.push(match[1]);
   return specifiers;
 }
-
 function violationKind(fromRel, toRel) {
   const fromKind = classify(fromRel);
   const toKind = classify(toRel);
@@ -69,7 +51,6 @@ function violationKind(fromRel, toRel) {
   }
   return null;
 }
-
 describe('structural import boundaries under src/', () => {
   it('keeps application, capability, and shared layers separate', () => {
     const violations = [];

@@ -1,12 +1,4 @@
-/**
- * @fileoverview Every provider route emits the same `provider_timing` trace
- * vocabulary, so the benchmark can tell a transport drop from a capability
- * failure on OpenAI, Codex, Anthropic, and Hermes alike.
- * @module providerTiming.test
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
 const trace = vi.hoisted(() => []);
 vi.mock('../src/utils/evalTrace.js', () => ({
   EVAL_TRACE_STORAGE_KEY: 'test',
@@ -16,12 +8,14 @@ vi.mock('../src/utils/evalTrace.js', () => ({
   getEvalTrace: () => null,
   clearEvalTrace: () => {},
 }));
-
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import { createStubSkillManager } from './helpers/runOrchestrator.js';
-
+import {
+  failingFetchStream as failingStreamResponse,
+  sseEventsFetchResponse as sseEventsResponse,
+  sseFetchResponse as sseResponse,
+} from './helpers/fetch.js';
 let RunOrchestratorClass = RunOrchestrator;
-
 beforeEach(async () => {
   // The suite shares one module registry between files (isolate:false), so a
   // previously imported RunOrchestrator would carry the real no-op tracer.
@@ -30,65 +24,11 @@ beforeEach(async () => {
   trace.length = 0;
   RunOrchestratorClass = (await import('../src/orchestrator/RunOrchestrator.js')).default;
 });
-
-function sseResponse(data) {
-  let delivered = false;
-  const value = new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`);
-  return {
-    ok: true,
-    status: 200,
-    body: {
-      getReader: () => ({
-        read: async () => {
-          if (delivered) return { done: true };
-          delivered = true;
-          return { done: false, value };
-        },
-      }),
-    },
-  };
-}
-
-function sseEventsResponse(events) {
-  let delivered = false;
-  const value = new TextEncoder().encode(
-    events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
-  );
-  return {
-    ok: true,
-    status: 200,
-    body: {
-      getReader: () => ({
-        read: async () => {
-          if (delivered) return { done: true };
-          delivered = true;
-          return { done: false, value };
-        },
-      }),
-    },
-  };
-}
-
-function failingStreamResponse() {
-  return {
-    ok: true,
-    status: 200,
-    body: {
-      getReader: () => ({
-        read: async () => {
-          throw new Error('socket closed');
-        },
-      }),
-    },
-  };
-}
-
 function timingEvents(runId) {
   return trace
     .filter((entry) => entry.runId === runId && entry.kind === 'provider_timing')
     .map((entry) => entry.eventType);
 }
-
 function baseRun(runId, config = {}) {
   return {
     id: runId,
@@ -102,12 +42,10 @@ function baseRun(runId, config = {}) {
     pageActions: { enabled: false },
   };
 }
-
 afterEach(() => {
   vi.restoreAllMocks();
   delete globalThis.fetch;
 });
-
 describe('provider timing across routes', () => {
   it('records Anthropic request, headers, first chunk, and completion', async () => {
     global.fetch = async () => sseResponse({ type: 'message_stop' });
@@ -118,9 +56,7 @@ describe('provider timing across routes', () => {
       apiKey: 'fixture-key',
       modelName: 'anthropic:claude-sonnet-4-5',
     });
-
     await orch._executeAnthropic(run, []);
-
     expect(timingEvents(run.id)).toEqual([
       'request_started',
       'response_headers_received',
@@ -128,7 +64,6 @@ describe('provider timing across routes', () => {
       'stream_completed',
     ]);
   });
-
   it('records one merged usage step for partial Anthropic snapshots', async () => {
     global.fetch = async () =>
       sseEventsResponse([
@@ -144,16 +79,13 @@ describe('provider timing across routes', () => {
       apiKey: 'fixture-key',
       evalTaskId: 'task-usage',
     });
-
     await orch._executeAnthropic(run, []);
-
     const usageSteps = trace.filter((entry) => entry.runId === run.id && entry.kind === 'usage');
     expect(usageSteps).toHaveLength(1);
     expect(usageSteps[0].tokenUsage).toEqual({ inputTokens: 1234, outputTokens: 42 });
     const complete = terminal.find((event) => event.type === 'complete');
     expect(complete?.completion?.usage).toEqual({ inputTokens: 1234, outputTokens: 42 });
   });
-
   it('traces both the empty Anthropic response and its recovery exactly once', async () => {
     const response = (input, output) =>
       sseEventsResponse([
@@ -184,7 +116,6 @@ describe('provider timing across routes', () => {
       { inputTokens: 130, outputTokens: 8 },
     ]);
   });
-
   it('records an Anthropic stream failure so the benchmark can exclude it', async () => {
     global.fetch = async () => failingStreamResponse();
     const orch = new RunOrchestratorClass(createStubSkillManager());
@@ -193,14 +124,11 @@ describe('provider timing across routes', () => {
       llmEndpoint: 'https://api.anthropic.com/v1/messages',
       apiKey: 'fixture-key',
     });
-
     await expect(orch._executeAnthropic(run, [])).rejects.toThrow('socket closed');
-
     const events = timingEvents(run.id);
     expect(events[0]).toBe('request_started');
     expect(events.at(-1)).toBe('stream_failed');
   });
-
   it('records Codex request, first event, and completion', async () => {
     global.fetch = async () =>
       sseResponse({ type: 'response.completed', response: { status: 'completed' } });
@@ -209,16 +137,13 @@ describe('provider timing across routes', () => {
     orch.codexAuthProvider = async () => ({ accessToken: 'fixture', accountId: 'account' });
     orch._finalizeTextResponse = async () => {};
     const run = baseRun('codex-timing', { provider: 'codex' });
-
     await orch._executeCodex(run, []);
-
     expect(timingEvents(run.id)).toEqual([
       'request_started',
       'first_stream_event',
       'stream_completed',
     ]);
   });
-
   it('records Hermes request and completion through the transport', async () => {
     const transport = {
       getSessionKey: async () => 'memory-key',
@@ -239,12 +164,9 @@ describe('provider timing across routes', () => {
     });
     run.hermes = { remoteRunId: null, sessionId: null, sessionKey: '', pendingApproval: null };
     orch.activeRuns.set(run.id, run);
-
     await orch._executeHermes(run);
-
     expect(timingEvents(run.id)).toEqual(['request_started', 'stream_completed']);
   });
-
   it('records a Hermes stream failure before status recovery decides the outcome', async () => {
     const transport = {
       getSessionKey: async () => 'memory-key',
@@ -264,9 +186,7 @@ describe('provider timing across routes', () => {
     });
     run.hermes = { remoteRunId: null, sessionId: null, sessionKey: '', pendingApproval: null };
     orch.activeRuns.set(run.id, run);
-
     await expect(orch._executeHermes(run)).rejects.toThrow();
-
     const events = timingEvents(run.id);
     expect(events[0]).toBe('request_started');
     expect(events).toContain('stream_failed');

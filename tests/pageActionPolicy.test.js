@@ -1,8 +1,3 @@
-/**
- * @fileoverview Page-action policy contract: risk classification, sensitive
- * controls, bounded argument validation, and trusted-mode boundaries.
- * @module pageActionPolicyTest
- */
 import { describe, expect, it } from 'vitest';
 import {
   PAGE_ACTION_OCCLUSION_CODE,
@@ -18,7 +13,35 @@ import {
   normalizePageUserInputArgs,
   requestsHighRiskUserAction,
 } from '../src/utils/pageActionPolicy.js';
-
+const policy = (actionName, target, args, trustedMode) =>
+  evaluatePageActionPolicy(
+    trustedMode === undefined
+      ? { actionName, target, args }
+      : { actionName, target, args, trustedMode }
+  );
+const searchTarget = {
+  tag: 'textarea',
+  role: 'combobox',
+  name: 'q',
+  label: 'Search',
+  frameOrigin: 'https://www.google.com',
+  formMethod: 'get',
+  formActionOrigin: 'https://www.google.com',
+  submitControl: {
+    tag: 'input',
+    name: 'btnK',
+    label: 'Google Search',
+    type: 'submit',
+    formMethod: 'get',
+  },
+};
+const searchTextarea = { tag: 'textarea', label: 'Search', text: 'Search' };
+const continueButton = { tag: 'button', text: 'Continue' };
+const openDetailsButton = { tag: 'button', text: 'Open details' };
+const optionTarget = { tag: 'div', role: 'option', label: 'Japan' };
+const policyOn = (actionName, overrides = {}) =>
+  evaluatePageActionPolicy({ actionName, ...overrides });
+const policyClick = (target, overrides = {}) => policyOn('page_click', { target, ...overrides });
 describe('pageActionPolicy', () => {
   it('classifies submit-shaped input as high risk and blocks sensitive targets', () => {
     expect(normalizePageActionArgs('page_keypress', { key: 'Enter' })).toMatchObject({
@@ -34,61 +57,28 @@ describe('pageActionPolicy', () => {
     };
     // Typing Enter or submitting reaches the form's submit control, so trusted
     // mode must not relax it.
+    expect(policy('page_keypress', target, { key: 'Enter' }, true)).toMatchObject({
+      risk: 'high',
+      requiresConfirmation: true,
+    });
+    expect(policy('page_input', target, { submit: true }, true)).toMatchObject({
+      risk: 'high',
+      requiresConfirmation: true,
+    });
+    expect(policy('page_keypress', target, { key: 'Escape' }, true)).toMatchObject({
+      risk: 'low',
+      requiresConfirmation: false,
+    });
     expect(
-      evaluatePageActionPolicy({
-        actionName: 'page_keypress',
-        target,
-        args: { key: 'Enter' },
-        trustedMode: true,
-      })
-    ).toMatchObject({ risk: 'high', requiresConfirmation: true });
-    expect(
-      evaluatePageActionPolicy({
-        actionName: 'page_input',
-        target,
-        args: { submit: true },
-        trustedMode: true,
-      })
-    ).toMatchObject({ risk: 'high', requiresConfirmation: true });
-    expect(
-      evaluatePageActionPolicy({
-        actionName: 'page_keypress',
-        target,
-        args: { key: 'Escape' },
-        trustedMode: true,
-      })
-    ).toMatchObject({ risk: 'low', requiresConfirmation: false });
-    expect(
-      evaluatePageActionPolicy({
-        actionName: 'page_keypress',
-        target: { ...target, sensitive: true },
-        args: { key: 'Enter' },
-      })
+      policy('page_keypress', { ...target, sensitive: true }, { key: 'Enter' }, undefined)
     ).toMatchObject({ allowed: false });
   });
-
   it('allows same-origin search GET submissions without weakening write-form confirmation', () => {
-    const searchTarget = {
-      tag: 'textarea',
-      role: 'combobox',
-      name: 'q',
-      label: 'Search',
-      frameOrigin: 'https://www.google.com',
-      formMethod: 'get',
-      formActionOrigin: 'https://www.google.com',
-      submitControl: {
-        tag: 'input',
-        name: 'btnK',
-        label: 'Google Search',
-        type: 'submit',
-        formMethod: 'get',
-      },
-    };
     for (const [actionName, args] of [
       ['page_input', { submit: true }],
       ['page_keypress', { key: 'Enter' }],
     ]) {
-      expect(evaluatePageActionPolicy({ actionName, target: searchTarget, args })).toMatchObject({
+      expect(policy(actionName, searchTarget, args, undefined)).toMatchObject({
         risk: 'low',
         requiresConfirmation: false,
         allowed: true,
@@ -110,12 +100,12 @@ describe('pageActionPolicy', () => {
         },
       },
     ]) {
-      expect(
-        evaluatePageActionPolicy({ actionName: 'page_input', target, args: { submit: true } })
-      ).toMatchObject({ risk: 'high', requiresConfirmation: true });
+      expect(policy('page_input', target, { submit: true }, undefined)).toMatchObject({
+        risk: 'high',
+        requiresConfirmation: true,
+      });
     }
   });
-
   it('normalizes bounded arguments and rejects stale-shaped or oversized input', () => {
     expect(normalizePageActionArgs('page_click', { snapshotId: 'snap-1', index: 3 })).toEqual({
       valid: true,
@@ -153,7 +143,10 @@ describe('pageActionPolicy', () => {
       normalizePageActionArgs('page_batch', {
         actions: [{ name: 'page_click', args: { snapshotId: 'snap', index: 1 } }],
       })
-    ).toEqual({ valid: false, error: 'A page batch must contain 2 to 6 read-only actions.' });
+    ).toEqual({
+      valid: false,
+      error: 'A page batch must contain 2 to 6 read-only actions.',
+    });
     expect(
       normalizePageActionArgs('page_batch', {
         actions: [
@@ -163,7 +156,6 @@ describe('pageActionPolicy', () => {
       })
     ).toEqual({ valid: false, error: 'Page batches support only non-nested read-only actions.' });
   });
-
   it('bounds multi-tab actions to safe http(s) URLs and integer tab ids', () => {
     // Query and fragment data is dropped rather than carried into a new tab.
     expect(
@@ -193,9 +185,11 @@ describe('pageActionPolicy', () => {
         index: 2,
         background: true,
       })
-    ).toEqual({ valid: true, value: { snapshotId: 'snap-1', index: 2, background: true } });
+    ).toEqual({
+      valid: true,
+      value: { snapshotId: 'snap-1', index: 2, background: true },
+    });
   });
-
   it('blocks private destinations from public pages but keeps intranet work usable', () => {
     const publicPage = 'https://example.com/page';
     for (const destination of [
@@ -208,7 +202,6 @@ describe('pageActionPolicy', () => {
     ]) {
       expect(isPrivateDestinationBlocked(destination, publicPage)).toBe(true);
     }
-
     expect(isPrivateDestinationBlocked('https://example.com/other', publicPage)).toBe(false);
     // An intranet or local page keeps reaching its own network.
     expect(isPrivateDestinationBlocked('http://localhost:3000/a', 'http://localhost:3000/b')).toBe(
@@ -229,7 +222,6 @@ describe('pageActionPolicy', () => {
     expect(isPrivateDestinationBlocked('http://localhost:3000/', 'file:///page')).toBe(true);
     expect(isPrivateDestinationBlocked('javascript:alert(1)', publicPage)).toBe(false);
   });
-
   it('hands a sign-in wall to the user but rejects secret and destructive requests', () => {
     for (const question of [
       'The workspace shows a sign-in wall. Please sign in yourself in this tab, then resume.',
@@ -258,7 +250,6 @@ describe('pageActionPolicy', () => {
       })
     ).toMatchObject({ valid: true });
   });
-
   it('keeps a human card on every mutation for a sensitive origin', () => {
     // Credential surfaces never inherit the reversible default, even with an
     // allow-low-risk site policy or trusted mode.
@@ -267,123 +258,83 @@ describe('pageActionPolicy', () => {
       'https://login.microsoftonline.com',
       'https://vault.bitwarden.com',
     ]) {
+      const sitePolicies = { [origin]: 'allow_low_risk' };
+      expect(policyClick(optionTarget, { origin, sitePolicies })).toMatchObject({
+        allowed: true,
+        requiresConfirmation: true,
+      });
       expect(
-        evaluatePageActionPolicy({
-          actionName: 'page_click',
-          target: { tag: 'div', role: 'option', label: 'Japan' },
-          origin,
-          sitePolicies: { [origin]: 'allow_low_risk' },
-        })
-      ).toMatchObject({ allowed: true, requiresConfirmation: true });
-      expect(
-        evaluatePageActionPolicy({
-          actionName: 'page_click',
-          target: { tag: 'button', role: 'menuitem', label: 'Analytics' },
-          origin,
-          trustedMode: true,
-        })
+        policyClick(
+          { tag: 'button', role: 'menuitem', label: 'Analytics' },
+          { origin, trustedMode: true }
+        )
       ).toMatchObject({ allowed: true, requiresConfirmation: true });
       // Read-only inspection there stays unrestricted.
-      expect(
-        evaluatePageActionPolicy({
-          actionName: 'page_get_state',
-          origin,
-          sitePolicies: { [origin]: 'allow_low_risk' },
-        })
-      ).toMatchObject({ allowed: true, requiresConfirmation: false });
-    }
-  });
-
-  it('allows read-only observation and auto-approves low/medium risk in autonomous mode', () => {
-    for (const actionName of ['page_get_state', 'page_scroll', 'page_find_text', 'page_wait']) {
-      expect(evaluatePageActionPolicy({ actionName })).toMatchObject({
+      expect(policyOn('page_get_state', { origin, sitePolicies })).toMatchObject({
         allowed: true,
         requiresConfirmation: false,
       });
     }
-    expect(evaluatePageActionPolicy({ actionName: 'page_get_state' })).toMatchObject({
-      risk: PAGE_ACTION_RISKS.READ_ONLY,
-    });
+  });
+  it('allows read-only observation and auto-approves low/medium risk in autonomous mode', () => {
+    for (const actionName of ['page_get_state', 'page_scroll', 'page_find_text', 'page_wait']) {
+      expect(policyOn(actionName)).toMatchObject({ allowed: true, requiresConfirmation: false });
+    }
+    expect(policyOn('page_get_state')).toMatchObject({ risk: PAGE_ACTION_RISKS.READ_ONLY });
     // Default autonomous mode: ordinary fields, medium controls, and public
     // link/tab navigation need no per-action card on non-sensitive origins.
     for (const [actionName, target] of [
-      ['page_input', { tag: 'textarea', label: 'Search', text: 'Search' }],
-      ['page_click', { tag: 'button', text: 'Open details' }],
-      ['page_click', { tag: 'button', text: 'Continue' }],
+      ['page_input', searchTextarea],
+      ['page_click', openDetailsButton],
+      ['page_click', continueButton],
       [
         'page_click',
         { tag: 'a', role: 'link', text: 'Open', href: 'https://external.example/docs' },
       ],
       ['page_click', { tag: 'button', text: 'Next' }],
     ]) {
-      expect(evaluatePageActionPolicy({ actionName, target })).toMatchObject({
+      expect(policyOn(actionName, { target })).toMatchObject({
         allowed: true,
         requiresConfirmation: false,
         requiresExplicitConfirmation: false,
       });
     }
   });
-
   it('keeps strict mode as the old confirm-everything confirmation path', () => {
     for (const [actionName, target] of [
-      ['page_input', { tag: 'textarea', label: 'Search', text: 'Search' }],
-      ['page_click', { tag: 'button', text: 'Open details' }],
-      ['page_click', { tag: 'button', text: 'Continue' }],
+      ['page_input', searchTextarea],
+      ['page_click', openDetailsButton],
+      ['page_click', continueButton],
       [
         'page_click',
         { tag: 'a', role: 'link', text: 'Open', href: 'https://external.example/docs' },
       ],
     ]) {
-      expect(evaluatePageActionPolicy({ actionName, target, strictMode: true })).toMatchObject({
+      expect(policyOn(actionName, { target, strictMode: true })).toMatchObject({
         allowed: true,
         requiresConfirmation: true,
       });
     }
     // Persistent site trust keeps its low/medium non-navigation allowance in
     // strict mode; high-risk and sensitive-origin rules still win.
+    const origin = 'https://example.test';
+    const sitePolicies = { [origin]: 'allow_low_risk' };
     expect(
-      evaluatePageActionPolicy({
-        actionName: 'page_input',
+      policyOn('page_input', {
         target: { tag: 'input', label: 'City' },
-        origin: 'https://example.test',
+        origin,
         strictMode: true,
-        sitePolicies: { 'https://example.test': 'allow_low_risk' },
+        sitePolicies,
       }).requiresConfirmation
     ).toBe(false);
     expect(
-      evaluatePageActionPolicy({
-        actionName: 'page_click',
-        target: { tag: 'button', text: 'Continue' },
-        origin: 'https://example.test',
-        strictMode: true,
-        sitePolicies: { 'https://example.test': 'allow_low_risk' },
-      }).requiresConfirmation
+      policyClick(continueButton, { origin, strictMode: true, sitePolicies }).requiresConfirmation
     ).toBe(true);
     // Same-origin search GETs stay confirmation-free, as in the old default.
     expect(
-      evaluatePageActionPolicy({
-        actionName: 'page_input',
-        strictMode: true,
-        args: { submit: true },
-        target: {
-          tag: 'textarea',
-          name: 'q',
-          label: 'Search',
-          frameOrigin: 'https://www.google.com',
-          formMethod: 'get',
-          formActionOrigin: 'https://www.google.com',
-          submitControl: {
-            tag: 'input',
-            name: 'btnK',
-            label: 'Google Search',
-            type: 'submit',
-            formMethod: 'get',
-          },
-        },
-      })
+      policyOn('page_input', { strictMode: true, args: { submit: true }, target: searchTarget })
     ).toMatchObject({ allowed: true, requiresConfirmation: false, risk: PAGE_ACTION_RISKS.LOW });
   });
-
   it('confirms auth controls and neutral form submits in autonomous mode', () => {
     for (const target of [
       { tag: 'button', text: 'Sign in' },
@@ -401,15 +352,10 @@ describe('pageActionPolicy', () => {
       });
     }
   });
-
   it('always confirms high-risk actions and every mutation on sensitive origins', () => {
     for (const strictMode of [false, true]) {
       expect(
-        evaluatePageActionPolicy({
-          actionName: 'page_click',
-          strictMode,
-          target: { tag: 'button', type: 'submit', text: 'Submit order' },
-        })
+        policyClick({ tag: 'button', type: 'submit', text: 'Submit order' }, { strictMode })
       ).toMatchObject({
         allowed: true,
         requiresConfirmation: true,
@@ -418,11 +364,9 @@ describe('pageActionPolicy', () => {
       });
       for (const origin of ['https://accounts.google.com', 'https://vault.bitwarden.com']) {
         expect(
-          evaluatePageActionPolicy({
-            actionName: 'page_click',
+          policyClick(optionTarget, {
             strictMode,
             origin,
-            target: { tag: 'div', role: 'option', label: 'Japan' },
             sitePolicies: { [origin]: 'allow_low_risk' },
           })
         ).toMatchObject({
@@ -433,37 +377,40 @@ describe('pageActionPolicy', () => {
       }
     }
   });
-
   it('keeps site blocks, hard blocks, and private-destination blocks unchanged in both modes', () => {
     for (const strictMode of [false, true]) {
       expect(
-        evaluatePageActionPolicy({
-          actionName: 'page_get_state',
+        policyOn('page_get_state', {
           strictMode,
           origin: 'https://blocked.test',
           sitePolicies: { 'https://blocked.test': 'block' },
         })
       ).toMatchObject({ allowed: false, code: 'PAGE_ACTION_SITE_BLOCKED' });
       expect(
-        evaluatePageActionPolicy({
-          actionName: 'page_click',
-          strictMode,
-          target: { tag: 'button', label: 'Delete account', text: 'Delete account' },
-        })
-      ).toMatchObject({ allowed: true, requiresConfirmation: true, risk: PAGE_ACTION_RISKS.HIGH });
+        policyClick(
+          { tag: 'button', label: 'Delete account', text: 'Delete account' },
+          { strictMode }
+        )
+      ).toMatchObject({
+        allowed: true,
+        requiresConfirmation: true,
+        risk: PAGE_ACTION_RISKS.HIGH,
+      });
       expect(
-        evaluatePageActionPolicy({
-          actionName: 'page_input',
+        policyOn('page_input', {
           strictMode,
           target: { tag: 'input', type: 'password', name: 'password', sensitive: true },
         })
-      ).toMatchObject({ allowed: false, prohibited: true, risk: PAGE_ACTION_RISKS.PROHIBITED });
+      ).toMatchObject({
+        allowed: false,
+        prohibited: true,
+        risk: PAGE_ACTION_RISKS.PROHIBITED,
+      });
     }
     expect(isPrivateDestinationBlocked('http://127.0.0.1/admin', 'https://example.com/')).toBe(
       true
     );
   });
-
   it('blocks unsafe and download links from page_click', () => {
     for (const target of [
       { tag: 'a', href: 'javascript:alert(1)', text: 'Run script' },
@@ -475,7 +422,6 @@ describe('pageActionPolicy', () => {
       });
     }
   });
-
   it('treats new-tab links as normal navigation and accepts the optional newTab hint', () => {
     expect(
       evaluatePageActionPolicy({
@@ -495,15 +441,11 @@ describe('pageActionPolicy', () => {
     });
     expect(
       normalizePageActionArgs('page_click', { snapshotId: 's', index: 1, newTab: true })
-    ).toEqual({
-      valid: true,
-      value: { snapshotId: 's', index: 1, newTab: true },
-    });
+    ).toEqual({ valid: true, value: { snapshotId: 's', index: 1, newTab: true } });
     expect(
       normalizePageActionArgs('page_click', { snapshotId: 's', index: 1, newTab: 'yes' }).valid
     ).toBe(false);
   });
-
   it('blocks disabled targets for state-changing actions but allows read-only reads', () => {
     const disabledTarget = {
       tag: 'button',
@@ -511,10 +453,7 @@ describe('pageActionPolicy', () => {
       text: 'Open details',
       disabled: true,
     };
-    const clickResult = evaluatePageActionPolicy({
-      actionName: 'page_click',
-      target: disabledTarget,
-    });
+    const clickResult = policyClick(disabledTarget);
     expect(clickResult).toMatchObject({
       allowed: false,
       prohibited: true,
@@ -522,15 +461,14 @@ describe('pageActionPolicy', () => {
       code: 'PAGE_ACTION_TARGET_DISABLED',
     });
     expect(clickResult.reason).toContain('page_get_state');
-    expect(
-      evaluatePageActionPolicy({ actionName: 'page_get_state', target: disabledTarget })
-    ).toMatchObject({ allowed: true, risk: PAGE_ACTION_RISKS.READ_ONLY });
+    expect(policyOn('page_get_state', { target: disabledTarget })).toMatchObject({
+      allowed: true,
+      risk: PAGE_ACTION_RISKS.READ_ONLY,
+    });
   });
-
   it('blocks credential and security-sensitive controls in every mode', () => {
     expect(
-      evaluatePageActionPolicy({
-        actionName: 'page_input',
+      policyOn('page_input', {
         trustedMode: true,
         target: { tag: 'input', type: 'password', name: 'password', sensitive: true },
       })
@@ -540,7 +478,6 @@ describe('pageActionPolicy', () => {
       risk: PAGE_ACTION_RISKS.PROHIBITED,
     });
   });
-
   it('bounds untrusted occluder descriptors and names the covering control', () => {
     expect(
       normalizePageActionOccluder({ index: 12, tag: 'DIV', role: 'dialog', label: 'Sign in' })
@@ -550,25 +487,21 @@ describe('pageActionPolicy', () => {
     // Negative and non-integer indices are dropped rather than echoed back.
     expect(normalizePageActionOccluder({ index: -4, tag: 'div' })).toEqual({ tag: 'div' });
     expect(normalizePageActionOccluder({ label: 'x'.repeat(400) }).label.length).toBe(120);
-
     const failure = buildPageActionOcclusionFailure({
       occluder: { index: 3, tag: 'div', role: 'dialog', label: 'Sign in to continue' },
       targetLabel: 'Save draft',
     });
     expect(failure.code).toBe(PAGE_ACTION_OCCLUSION_CODE);
     expect(failure.message).toContain('Save draft');
-    expect(failure.message).toContain('[3]');
-    expect(failure.message).toContain('not delivered');
+    for (const expected1 of ['[3]', 'not delivered']) expect(failure.message).toContain(expected1);
     // Waiting alone cannot clear a cover, so the suggestion names the fix.
     expect(failure.suggestion).toMatch(/dismiss/i);
     expect(failure.occluder).toMatchObject({ index: 3, role: 'dialog' });
-
     // A missing descriptor still yields an actionable failure, never a throw.
     const bare = buildPageActionOcclusionFailure({});
     expect(bare.occluder).toBeNull();
     expect(bare.message).toContain('another element');
   });
-
   it('only treats a flagged, known pre-dispatch code as pre-dispatch', () => {
     expect(
       isPageActionPreDispatchFailure({ code: PAGE_ACTION_OCCLUSION_CODE, preDispatch: true })

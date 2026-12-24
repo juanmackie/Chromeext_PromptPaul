@@ -1,9 +1,3 @@
-/**
- * @fileoverview Saved-memory selection, prompt injection bounds, and storage
- * loader behavior.
- * @module memoryContext.test
- */
-
 import { describe, expect, it } from 'vitest';
 import {
   MEMORY_CAPS,
@@ -12,25 +6,8 @@ import {
   loadMemoryContextEntry,
   selectMemoryForInstruction,
 } from '../src/memory/index.js';
-
-function createMemoryStorage(initial = {}) {
-  let data = JSON.parse(JSON.stringify(initial));
-  return {
-    async get(keys) {
-      const result = {};
-      for (const key of keys) {
-        if (Object.prototype.hasOwnProperty.call(data, key)) {
-          result[key] = JSON.parse(JSON.stringify(data[key]));
-        }
-      }
-      return result;
-    },
-    async set(values) {
-      data = { ...data, ...JSON.parse(JSON.stringify(values)) };
-    },
-  };
-}
-
+import { createMemoryStorage as createFakeStorage } from './helpers/storage.js';
+const createMemoryStorage = (initial = {}) => createFakeStorage(initial, { clone: true });
 const entries = [
   {
     id: 'theme',
@@ -51,13 +28,11 @@ const entries = [
     updatedAt: '2026-01-03T00:00:00.000Z',
   },
 ];
-
 describe('selectMemoryForInstruction', () => {
   it('ranks keyword relevance before recency', () => {
     const selected = selectMemoryForInstruction(entries, 'Help me review the Rust backend service');
     expect(selected.map((entry) => entry.id)).toEqual(['rust', 'style', 'theme']);
   });
-
   it('falls back to recency when nothing matches and caps the count', () => {
     const many = Array.from({ length: 10 }, (_, index) => ({
       id: `entry-${index}`,
@@ -70,7 +45,6 @@ describe('selectMemoryForInstruction', () => {
     expect(selected[0].id).toBe('entry-9');
     expect(selected[5].id).toBe('entry-4');
   });
-
   it('bounds total selected characters and skips entries that do not fit', () => {
     const selected = selectMemoryForInstruction(
       [
@@ -83,7 +57,6 @@ describe('selectMemoryForInstruction', () => {
     expect(selected).toHaveLength(1);
     expect(selected[0].id).toBe('a');
   });
-
   it('skips secret-shaped entries that should never have been stored', () => {
     const selected = selectMemoryForInstruction(
       [{ id: 'bad', text: 'My password is hunter2' }],
@@ -92,7 +65,6 @@ describe('selectMemoryForInstruction', () => {
     expect(selected).toEqual([]);
   });
 });
-
 describe('buildMemoryContextEntry', () => {
   it('returns a bounded untrusted-memory context entry for ChatContextAssembly', () => {
     const entry = buildMemoryContextEntry(entries, 'Use my preferred answer style');
@@ -106,13 +78,11 @@ describe('buildMemoryContextEntry', () => {
     expect(entry.text).toContain('1. Prefers concise bullet answers');
     expect(entry.text.length).toBeLessThanOrEqual(MEMORY_CAPS.maxSelectedChars);
   });
-
   it('returns null when there are no valid entries', () => {
     expect(buildMemoryContextEntry([], 'hello')).toBeNull();
     expect(buildMemoryContextEntry([{ text: '   ' }], 'hello')).toBeNull();
   });
 });
-
 describe('loadMemoryContextEntry', () => {
   it('loads enabled memory by default and respects memoryEnabled off', async () => {
     const enabledStorage = createMemoryStorage({ memoryEntries: entries });
@@ -122,16 +92,11 @@ describe('loadMemoryContextEntry', () => {
     });
     expect(enabled?.type).toBe('memory');
     expect(enabled?.text).toContain('Works on a Rust backend');
-
-    const disabledStorage = createMemoryStorage({
-      memoryEntries: entries,
-      memoryEnabled: false,
-    });
+    const disabledStorage = createMemoryStorage({ memoryEntries: entries, memoryEnabled: false });
     expect(
       await loadMemoryContextEntry({ instruction: 'Review Rust', storage: disabledStorage })
     ).toBeNull();
   });
-
   it('returns null on storage failure and uses an injected store', async () => {
     const failing = {
       async get() {
@@ -142,7 +107,6 @@ describe('loadMemoryContextEntry', () => {
       },
     };
     expect(await loadMemoryContextEntry({ instruction: 'hello', storage: failing })).toBeNull();
-
     const storage = createMemoryStorage({ memoryEntries: entries });
     const store = createMemoryStore({ storage });
     const entry = await loadMemoryContextEntry({ instruction: 'themes', store });

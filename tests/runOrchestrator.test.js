@@ -1,14 +1,14 @@
-/**
- * @fileoverview RunOrchestrator prompt assembly, provider payloads, and history.
- * @module runOrchestrator.test
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import { createThinkParser } from '../src/utils/inlineReasoning.js';
 import { buildCodexInput } from '../src/orchestrator/CodexTransport.js';
-import { createStubSkillManager } from './helpers/runOrchestrator.js';
-
+import {
+  createStubSkillManager,
+  createTestOrchestrator,
+  pageActionReceipt,
+  makeToolCall as makeCall,
+} from './helpers/runOrchestrator.js';
+import { fetchStreamResponse, sseFetchResponse as streamingResponse } from './helpers/fetch.js';
 function runParser(deltas) {
   const parser = createThinkParser();
   let content = '';
@@ -19,36 +19,40 @@ function runParser(deltas) {
     reasoning += out.reasoning;
   }
   const tail = parser.flush();
-  return {
-    content: content + tail.content,
-    reasoning: reasoning + tail.reasoning,
-    parser,
-  };
+  return { content: content + tail.content, reasoning: reasoning + tail.reasoning, parser };
 }
-
-function streamingResponse(data) {
-  let delivered = false;
-  const value = new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`);
-  return {
-    ok: true,
-    body: {
-      getReader: () => ({
-        read: async () => {
-          if (delivered) return { done: true };
-          delivered = true;
-          return { done: false, value };
-        },
-      }),
-    },
-  };
-}
-
 const humanizerSkill = {
   name: 'humanizer',
   description: 'Makes text sound natural',
   instructions: 'Rewrite AI text to sound human.',
 };
-
+function providerConfig(overrides = {}) {
+  return {
+    llmEndpoint: 'https://api.openai.com/v1/chat/completions',
+    apiKey: 'sk-test',
+    modelName: 'gpt-4o',
+    ...overrides,
+  };
+}
+function makeProviderRun({ config = {}, ...overrides } = {}) {
+  return {
+    id: 'provider-run',
+    config: {
+      llmEndpoint: 'https://provider.example/v1/chat/completions',
+      apiKey: 'llm-key',
+      modelName: 'model',
+      tool_choice: 'auto',
+      ...config,
+    },
+    conversationHistory: [{ role: 'user', content: 'question' }],
+    accumulatedText: '',
+    webSearch: { enabled: false, attempts: 0, sources: [], outcome: 'idle' },
+    toolChoiceState: { original: 'auto', forcedUserTool: null, forcedUserToolSatisfied: true },
+    abortController: new AbortController(),
+    loadedSkills: new Set(),
+    ...overrides,
+  };
+}
 describe('system prompt assembly', () => {
   it('injects a requested skill and drops the discovery catalog', async () => {
     const skillManager = createStubSkillManager({
@@ -59,13 +63,11 @@ describe('system prompt assembly', () => {
     const prompt = orch._buildSystemPrompt({ config: { requestedSkill: 'humanizer' } }, [
       { name: 'other-skill', description: 'Other' },
     ]);
-
     expect(prompt).toContain('SKILL: humanizer');
     expect(prompt).toContain('Rewrite AI text to sound human.');
     expect(prompt).toContain('OUTPUT FORMATTING');
     expect(prompt).not.toContain('Available skills');
   });
-
   it('advertises the catalog until a skill is loaded, then warns against reloading', () => {
     const skillManager = createStubSkillManager({
       eligibleSkills: [humanizerSkill],
@@ -73,29 +75,24 @@ describe('system prompt assembly', () => {
     });
     const orch = new RunOrchestrator(skillManager);
     const eligible = [{ name: 'humanizer', description: 'Makes text sound natural' }];
-
     const fresh = orch._buildSystemPrompt({ config: {} }, eligible);
     expect(fresh).toContain('Available skills');
     expect(fresh).not.toContain('SKILL:');
     expect(orch._buildSystemPrompt({ config: {}, loadedSkills: new Set() }, eligible)).toContain(
       'Available skills'
     );
-
     const loaded = orch._buildSystemPrompt(
       { config: {}, loadedSkills: new Set(['humanizer']) },
       []
     );
     expect(loaded).toContain('SKILL: humanizer');
     expect(loaded).toContain('already loaded');
-
     const missing = orch._buildSystemPrompt({ config: { requestedSkill: 'nonexistent' } }, []);
     expect(missing).not.toContain('SKILL:');
   });
-
   it('directs Act runs to perform page tasks and omits the block when Act is off', () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
+    const orch = createTestOrchestrator();
     const prompt = orch._buildSystemPrompt({ config: {}, pageActions: { enabled: true } }, []);
-
     expect(prompt).toContain('ACT MODE: Page tools are enabled and callable for this run.');
     expect(prompt).toContain('PERFORM it with the tools');
     expect(prompt).toContain('page_request_user_input');
@@ -105,36 +102,22 @@ describe('system prompt assembly', () => {
     expect(orch._buildSystemPrompt({ config: {} }, [])).not.toContain('PAGE ACTIONS:');
   });
 });
-
 describe('provider payloads', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
-
   it('offers web_search with auto selection and attributes OpenRouter requests', async () => {
     let request;
     global.fetch = async (url, options) => {
       request = { url, options, body: JSON.parse(options.body) };
       return streamingResponse({ choices: [{ delta: { content: 'answer' } }] });
     };
-    const orch = new RunOrchestrator(createStubSkillManager());
-    orch._emitEvent = () => {};
-    const run = {
+    const orch = createTestOrchestrator();
+    const run = makeProviderRun({
       id: 'openai-sequence',
-      config: {
-        llmEndpoint: 'https://openrouter.ai/api/v1/chat/completions',
-        apiKey: 'llm-key',
-        modelName: 'model',
-        tool_choice: 'auto',
-      },
-      conversationHistory: [{ role: 'user', content: 'question' }],
-      accumulatedText: '',
+      config: { llmEndpoint: 'https://openrouter.ai/api/v1/chat/completions' },
       webSearch: { enabled: true, attempts: 0, sources: [], outcome: 'idle' },
-      toolChoiceState: { original: 'auto', forcedUserTool: null, forcedUserToolSatisfied: true },
-      abortController: new AbortController(),
-      loadedSkills: new Set(),
-    };
-
+    });
     await orch._executeOpenAI(run, [
       {
         type: 'function',
@@ -145,37 +128,30 @@ describe('provider payloads', () => {
         },
       },
     ]);
-
     // Web enabled is permission, not mandate: the model may answer directly.
     expect(request.body.tool_choice).toBe('auto');
     expect(request.body.tools[0].function.name).toBe('web_search');
     expect(request.options.headers['HTTP-Referer']).toBe('https://promptpaul.juanmackie.com');
     expect(request.options.headers['X-OpenRouter-Title']).toBe('Prompt Paul');
   });
-
   it('keeps Anthropic thinking on auto selection and suppresses it for a forced user tool', async () => {
     const bodies = [];
     global.fetch = async (_url, options) => {
       bodies.push(JSON.parse(options.body));
       return streamingResponse({ type: 'message_stop' });
     };
-    const orch = new RunOrchestrator(createStubSkillManager());
-    orch._emitEvent = () => {};
-    const baseRun = (toolChoiceState, toolChoice) => ({
-      id: `anthropic-${toolChoice}`,
-      config: {
-        llmEndpoint: 'https://api.anthropic.com/v1/messages',
-        apiKey: 'llm-key',
-        modelName: 'anthropic:claude-sonnet-4-5',
-        tool_choice: toolChoice,
-      },
-      conversationHistory: [{ role: 'user', content: 'question' }],
-      accumulatedText: '',
-      webSearch: { enabled: true, attempts: 0, sources: [], outcome: 'idle' },
-      toolChoiceState,
-      abortController: new AbortController(),
-      loadedSkills: new Set(),
-    });
+    const orch = createTestOrchestrator();
+    const baseRun = (toolChoiceState, toolChoice) =>
+      makeProviderRun({
+        id: `anthropic-${toolChoice}`,
+        config: {
+          llmEndpoint: 'https://api.anthropic.com/v1/messages',
+          modelName: 'anthropic:claude-sonnet-4-5',
+          tool_choice: toolChoice,
+        },
+        webSearch: { enabled: true, attempts: 0, sources: [], outcome: 'idle' },
+        toolChoiceState,
+      });
     const lookupTool = {
       type: 'function',
       function: {
@@ -184,7 +160,6 @@ describe('provider payloads', () => {
         parameters: { type: 'object', properties: {} },
       },
     };
-
     await orch._executeAnthropic(
       baseRun({ original: 'auto', forcedUserTool: null, forcedUserToolSatisfied: true }, 'auto'),
       [lookupTool]
@@ -196,64 +171,40 @@ describe('provider payloads', () => {
       ),
       [lookupTool]
     );
-
     expect(bodies[0].tool_choice).toEqual({ type: 'auto' });
     expect(bodies[0].thinking).toEqual({ type: 'enabled', budget_tokens: 2048 });
     expect(bodies[1].tool_choice).toEqual({ type: 'tool', name: 'lookup' });
     expect(bodies[1].thinking).toBeUndefined();
   });
-
   it('retries once with auto selection when a thinking provider rejects a forced tool_choice', async () => {
     const bodies = [];
     global.fetch = async (_url, options) => {
       bodies.push(JSON.parse(options.body));
       if (bodies.length === 1) {
-        const value = new TextEncoder().encode(
-          JSON.stringify({ error: { message: 'Thinking mode does not support this tool_choice' } })
-        );
-        let delivered = false;
-        return {
-          ok: false,
-          status: 400,
-          body: {
-            getReader: () => ({
-              read: async () => {
-                if (delivered) return { done: true };
-                delivered = true;
-                return { done: false, value };
-              },
+        return fetchStreamResponse(
+          [
+            JSON.stringify({
+              error: { message: 'Thinking mode does not support this tool_choice' },
             }),
-          },
-        };
+          ],
+          { ok: false, status: 400 }
+        );
       }
       return streamingResponse({ choices: [{ delta: { content: 'answer' } }] });
     };
-    const orch = new RunOrchestrator(createStubSkillManager());
-    orch._emitEvent = () => {};
-    const run = {
+    const orch = createTestOrchestrator();
+    const run = makeProviderRun({
       id: 'forced-choice-downgrade',
-      config: {
-        llmEndpoint: 'https://provider.example/v1/chat/completions',
-        apiKey: 'llm-key',
-        modelName: 'deepseek/deepseek-v4.1-flash-fast',
-        tool_choice: 'auto',
-      },
-      conversationHistory: [{ role: 'user', content: 'question' }],
-      accumulatedText: '',
-      webSearch: { enabled: false, attempts: 0, sources: [], outcome: 'idle' },
+      config: { modelName: 'deepseek/deepseek-v4.1-flash-fast' },
       toolChoiceState: {
         original: 'auto',
         forcedUserTool: 'lookup',
         forcedUserToolSatisfied: false,
       },
-      abortController: new AbortController(),
-      loadedSkills: new Set(),
-    };
-
+    });
     await orch._executeOpenAI(run, [
       { type: 'function', function: { name: 'lookup', description: 'Look up.', parameters: {} } },
     ]);
-
     expect(bodies).toHaveLength(2);
     expect(bodies[0].tool_choice).toEqual({ type: 'function', function: { name: 'lookup' } });
     expect(bodies[1].tool_choice).toBe('auto');
@@ -261,51 +212,24 @@ describe('provider payloads', () => {
     expect(run.providerToolChoiceUnsupported).toBe(true);
     expect(orch._getEffectiveToolChoice(run)).toBe('auto');
   });
-
   it('does not retry an unrelated provider rejection', async () => {
     let calls = 0;
     global.fetch = async () => {
       calls += 1;
-      const value = new TextEncoder().encode(
-        JSON.stringify({ error: { message: 'Model overloaded' } })
-      );
-      let delivered = false;
-      return {
+      return fetchStreamResponse([JSON.stringify({ error: { message: 'Model overloaded' } })], {
         ok: false,
         status: 400,
-        body: {
-          getReader: () => ({
-            read: async () => {
-              if (delivered) return { done: true };
-              delivered = true;
-              return { done: false, value };
-            },
-          }),
-        },
-      };
+      });
     };
-    const orch = new RunOrchestrator(createStubSkillManager());
-    orch._emitEvent = () => {};
-    const run = {
+    const orch = createTestOrchestrator();
+    const run = makeProviderRun({
       id: 'unrelated-rejection',
-      config: {
-        llmEndpoint: 'https://provider.example/v1/chat/completions',
-        apiKey: 'llm-key',
-        modelName: 'model',
-        tool_choice: 'auto',
-      },
-      conversationHistory: [{ role: 'user', content: 'question' }],
-      accumulatedText: '',
-      webSearch: { enabled: false, attempts: 0, sources: [], outcome: 'idle' },
       toolChoiceState: {
         original: 'auto',
         forcedUserTool: 'lookup',
         forcedUserToolSatisfied: false,
       },
-      abortController: new AbortController(),
-      loadedSkills: new Set(),
-    };
-
+    });
     await expect(
       orch._executeOpenAI(run, [
         { type: 'function', function: { name: 'lookup', description: 'Look up.', parameters: {} } },
@@ -315,12 +239,10 @@ describe('provider payloads', () => {
     expect(run.providerToolChoiceUnsupported).toBeUndefined();
   });
 });
-
 describe('completion metadata', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
-
   it.each([
     [
       'openai',
@@ -349,16 +271,13 @@ describe('completion metadata', () => {
       'max_tokens',
     ],
   ])('captures %s finish and stop reasons with reasoning usage', async (provider, feed, reason) => {
-    const orch = new RunOrchestrator(createStubSkillManager());
-    orch._emitEvent = () => {};
+    const orch = createTestOrchestrator();
     const run = {
       id: `completion-${provider}`,
       accumulatedText: '',
       thinkParser: createThinkParser(),
     };
-
     await feed(orch, run);
-
     expect(orch._getCompletionMetadata(run)).toMatchObject({
       hasReasoning: true,
       exhausted: true,
@@ -366,17 +285,14 @@ describe('completion metadata', () => {
     });
     expect(orch._getCompletionMetadata(run).usage).toBeDefined();
   });
-
   it('merges partial Anthropic usage snapshots without summing them', async () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
-    orch._emitEvent = () => {};
+    const orch = createTestOrchestrator();
     const run = {
       id: 'usage-merge',
       config: {},
       accumulatedText: '',
       thinkParser: createThinkParser(),
     };
-
     await orch._processAnthropicEvent(run, {
       type: 'message_start',
       message: { usage: { input_tokens: 1234, output_tokens: 1, cost: 0.25, currency: 'USD' } },
@@ -386,7 +302,6 @@ describe('completion metadata', () => {
       delta: { stop_reason: 'end_turn' },
       usage: { output_tokens: 42 },
     });
-
     // The delta corrects the output count; input and cost are kept, never added.
     expect(orch._getCompletionMetadata(run).usage).toEqual({
       inputTokens: 1234,
@@ -395,14 +310,11 @@ describe('completion metadata', () => {
       currency: 'USD',
     });
   });
-
   it('rejects malformed usage amounts but keeps explicit zero', () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
+    const orch = createTestOrchestrator();
     const run = { id: 'usage-validation', config: {} };
-
     orch._recordCompletionUsage(run, { input_tokens: '10', output_tokens: 2, cost: '0.5' });
     expect(run.completionUsage).toEqual({ inputTokens: 10, outputTokens: 2, cost: 0.5 });
-
     orch._recordCompletionUsage(run, {
       input_tokens: '   ',
       output_tokens: true,
@@ -410,60 +322,42 @@ describe('completion metadata', () => {
       currency: true,
     });
     expect(run.completionUsage).toEqual({ inputTokens: 10, outputTokens: 2, cost: 0.5 });
-
     orch._recordCompletionUsage(run, { input_tokens: 0, output_tokens: 0, cost: 0 });
     expect(run.completionUsage).toEqual({ inputTokens: 0, outputTokens: 0, cost: 0 });
   });
-
   it('reserves explicit output capacity only for reasoning models', () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
+    const orch = createTestOrchestrator();
     const openAiBody = {};
     const legacyBody = {};
     const standardBody = {};
     orch._applyOpenAIOutputBudget(openAiBody, 'o1-mini');
     orch._applyOpenAIOutputBudget(legacyBody, 'deepseek-reasoner');
     orch._applyOpenAIOutputBudget(standardBody, 'gpt-4o');
-
     expect(openAiBody.max_completion_tokens).toBe(8192);
     expect(legacyBody.max_tokens).toBe(8192);
     expect(standardBody).toEqual({});
   });
-
   it('retries one reasoning-only OpenAI response without tools', async () => {
     const requests = [];
     const events = [];
-    const orch = new RunOrchestrator(createStubSkillManager());
+    const orch = createTestOrchestrator();
     orch._emitEvent = (_runId, event) => events.push(event);
     global.fetch = async (_url, options) => {
       requests.push(JSON.parse(options.body));
-      const responseText =
+      const lines =
         requests.length === 1
           ? [
-              `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: 'thinking' } }] })}`,
-              `data: ${JSON.stringify({ choices: [{ finish_reason: 'length' }] })}`,
-              'data: [DONE]',
-              '',
-            ].join('\n')
+              JSON.stringify({ choices: [{ delta: { reasoning_content: 'thinking' } }] }),
+              JSON.stringify({ choices: [{ finish_reason: 'length' }] }),
+            ]
           : [
-              `data: ${JSON.stringify({ choices: [{ delta: { content: 'Recovered answer.' }, finish_reason: 'stop' }] })}`,
-              'data: [DONE]',
-              '',
-            ].join('\n');
-      let delivered = false;
-      return {
-        ok: true,
-        body: {
-          getReader: () => ({
-            read: async () => {
-              if (delivered) return { done: true, value: undefined };
-              delivered = true;
-              return { done: false, value: new TextEncoder().encode(responseText) };
-            },
-          }),
-        },
-      };
+              JSON.stringify({
+                choices: [{ delta: { content: 'Recovered answer.' }, finish_reason: 'stop' }],
+              }),
+            ];
+      const text = [...lines.map((line) => `data: ${line}\n`), 'data: [DONE]\n'].join('');
+      return fetchStreamResponse([text]);
     };
-
     await orch._executeOpenAI(
       {
         id: 'recovery-r1',
@@ -479,7 +373,6 @@ describe('completion metadata', () => {
       },
       []
     );
-
     const complete = events.find((event) => event.type === 'complete');
     expect(requests).toHaveLength(2);
     expect(requests[1].tools).toBeUndefined();
@@ -492,7 +385,6 @@ describe('completion metadata', () => {
     });
   });
 });
-
 describe('inline reasoning parser', () => {
   it.each([
     {
@@ -537,28 +429,20 @@ describe('inline reasoning parser', () => {
     expect(result.parser.inThink).toBe(inThink);
   });
 });
-
 describe('conversation history persistence', () => {
   beforeEach(() => {
     global.chrome = { runtime: { sendMessage: async () => {} } };
   });
-
   afterEach(() => {
     delete global.chrome;
   });
-
   it('absorbs requestConfig.messages into run history and clears the request copy', async () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
+    const orch = createTestOrchestrator();
     let capturedHistory = null;
     orch._executeOpenAI = async (run) => {
       capturedHistory = run.conversationHistory.map((message) => ({ ...message }));
     };
-
-    const runId = await orch.startRun({
-      llmEndpoint: 'https://api.openai.com/v1/chat/completions',
-      apiKey: 'sk-test',
-      modelName: 'gpt-4o',
-    });
+    const runId = await orch.startRun(providerConfig());
     const run = orch.getRun(runId);
     const requestConfig = {
       messages: [
@@ -566,9 +450,7 @@ describe('conversation history persistence', () => {
         { role: 'user', content: 'Turn this page into a research brief' },
       ],
     };
-
     await orch.execute(runId, requestConfig);
-
     expect(
       capturedHistory.some(
         (message) => message.role === 'user' && message.content.includes('research brief')
@@ -578,19 +460,13 @@ describe('conversation history persistence', () => {
     expect(run.conversationHistory.some((message) => message.role === 'system')).toBe(false);
     expect(requestConfig.messages).toHaveLength(0);
   });
-
   it('preserves loaded page content and its internal marker across tool continuations', async () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
+    const orch = createTestOrchestrator();
     const captured = [];
     orch._executeOpenAI = async (run) => {
       captured.push(run.conversationHistory.map((message) => ({ ...message })));
     };
-
-    const runId = await orch.startRun({
-      llmEndpoint: 'https://api.openai.com/v1/chat/completions',
-      apiKey: 'sk-test',
-      modelName: 'gpt-4o',
-    });
+    const runId = await orch.startRun(providerConfig());
     const pageBody = 'p'.repeat(40_000);
     await orch.execute(runId, {
       messages: [
@@ -602,7 +478,6 @@ describe('conversation history persistence', () => {
         { role: 'user', content: 'Summarise it' },
       ],
     });
-
     const run = orch.getRun(runId);
     run.conversationHistory.push(
       {
@@ -615,7 +490,6 @@ describe('conversation history persistence', () => {
       { role: 'tool', tool_call_id: 't1', name: 'web_search', content: '{"query":"q"}' }
     );
     await orch.execute(runId, { continueConversation: true }, true);
-
     expect(captured).toHaveLength(2);
     for (const history of captured) {
       const persisted = history.find((message) =>
@@ -623,7 +497,6 @@ describe('conversation history persistence', () => {
       );
       expect(persisted.content).toContain(pageBody);
     }
-
     // The marker keeps protecting the content locally and is stripped only
     // when a provider payload is built.
     const live = run.conversationHistory.find((message) =>
@@ -634,9 +507,8 @@ describe('conversation history persistence', () => {
     expect(payload[0].content).toContain(pageBody);
     expect(payload[0]._promptPaulContext).toBeUndefined();
   });
-
   it('resets provider usage at each turn instead of merging across turns', async () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
+    const orch = createTestOrchestrator();
     const seen = [];
     let turn = 0;
     orch._executeOpenAI = async (run) => {
@@ -649,26 +521,18 @@ describe('conversation history persistence', () => {
           : { prompt_tokens: 200, completion_tokens: 20 }
       );
     };
-    const runId = await orch.startRun({
-      llmEndpoint: 'https://api.openai.com/v1/chat/completions',
-      apiKey: 'sk-test',
-      modelName: 'gpt-4o',
-    });
-
+    const runId = await orch.startRun(providerConfig());
     await orch.execute(runId, { messages: [{ role: 'user', content: 'First turn' }] });
     await orch.execute(runId, { messages: [{ role: 'user', content: 'Second turn' }] }, true);
-
     // Each turn starts clean, so the second turn's usage is not merged with the
     // first turn's tokens or cost.
     expect(seen).toEqual([null, null]);
     expect(orch.getRun(runId).completionUsage).toEqual({ inputTokens: 200, outputTokens: 20 });
   });
-
   it('carries the original user message into the tool-call continuation request', async () => {
     const seenBodies = [];
     global.fetch = async (_url, options) => {
-      const body = JSON.parse(options.body);
-      seenBodies.push(body);
+      seenBodies.push(JSON.parse(options.body));
       const delta =
         seenBodies.length === 1
           ? {
@@ -677,34 +541,16 @@ describe('conversation history persistence', () => {
               ],
             }
           : { content: 'Final answer.' };
-      let delivered = false;
-      return {
-        ok: true,
-        body: {
-          getReader: () => ({
-            read: async () => {
-              if (delivered) return { done: true, value: undefined };
-              delivered = true;
-              const data = JSON.stringify({
-                choices: [{ delta, finish_reason: seenBodies.length === 1 ? null : 'stop' }],
-              });
-              return { done: false, value: new TextEncoder().encode(`data: ${data}\n\n`) };
-            },
-          }),
-        },
-      };
+      const data = JSON.stringify({
+        choices: [{ delta, finish_reason: seenBodies.length === 1 ? null : 'stop' }],
+      });
+      return fetchStreamResponse([`data: ${data}\n\n`]);
     };
     const orch = new RunOrchestrator(createStubSkillManager({ eligibleSkills: [humanizerSkill] }));
-    const runId = await orch.startRun({
-      llmEndpoint: 'https://api.openai.com/v1/chat/completions',
-      apiKey: 'sk-test',
-      modelName: 'gpt-4o',
-    });
-
+    const runId = await orch.startRun(providerConfig());
     await orch.execute(runId, {
       messages: [{ role: 'user', content: 'Rewrite this using humanizer' }],
     });
-
     expect(seenBodies.length).toBeGreaterThanOrEqual(2);
     for (const body of seenBodies) {
       expect(body.messages.find((message) => message.role === 'user').content).toBe(
@@ -713,26 +559,19 @@ describe('conversation history persistence', () => {
     }
   });
 });
-
 describe('tool execution and journal boundaries', () => {
   it('auto-loads a known skill by tool name and records it once', async () => {
     const orch = new RunOrchestrator(createStubSkillManager({ eligibleSkills: [humanizerSkill] }));
     const run = { loadedSkills: new Set() };
-    const toolCall = {
-      id: 'tc_1',
-      function: { name: 'humanizer', arguments: '{}' },
-    };
-
+    const toolCall = makeCall('tc_1', 'humanizer', '{}');
     const result = await orch.executeTool('run-1', toolCall);
-
     expect(result.skill).toMatchObject({ name: 'humanizer' });
     orch._recordLoadedSkill(run, toolCall, result);
     orch._recordLoadedSkill(run, { function: { name: 'some_tool', arguments: '{}' } }, result);
     expect([...run.loadedSkills]).toEqual(['humanizer']);
   });
-
   it('rejects malformed tool arguments instead of salvaging an inner object', () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
+    const orch = createTestOrchestrator();
     let malformed;
     try {
       orch._parseToolArguments(
@@ -749,57 +588,55 @@ describe('tool execution and journal boundaries', () => {
       query: 'Economics',
     });
   });
-
   describe('streamed tool argument fragments', () => {
     const mergeAll = (orch, fragments) =>
       fragments.reduce((args, fragment) => orch._mergeToolArguments(args, fragment), '');
-
-    it('appends a repeated character inside a string value', () => {
-      const orch = new RunOrchestrator(createStubSkillManager());
-      const merged = mergeAll(orch, ['{"q":"a', 'a', '"}']);
-      expect(merged).toBe('{"q":"aa"}');
-      expect(JSON.parse(merged)).toEqual({ q: 'aa' });
-    });
-
-    it('appends a fragment that repeats the buffer prefix inside a value', () => {
-      const orch = new RunOrchestrator(createStubSkillManager());
-      expect(mergeAll(orch, ['{"code":"ab', 'ab"}'])).toBe('{"code":"abab"}');
-    });
-
-    it('keeps a complete object when the next fragment is not JSON', () => {
-      const orch = new RunOrchestrator(createStubSkillManager());
-      const merged = orch._mergeToolArguments('{"a":1}', '2');
-      expect(merged.startsWith('{"a":1}')).toBe(true);
-      expect(merged).toBe('{"a":1}2');
-    });
-
-    it('keeps nested closing braces, whether repeated in one fragment or split', () => {
-      const orch = new RunOrchestrator(createStubSkillManager());
-      const single = mergeAll(orch, ['{"expect":{"type":"url","value":1', '}}']);
-      expect(JSON.parse(single)).toEqual({ expect: { type: 'url', value: 1 } });
-      const split = mergeAll(orch, ['{"expect":{"type":"url",', '"value":1}', '}']);
-      expect(JSON.parse(split)).toEqual({ expect: { type: 'url', value: 1 } });
-    });
-
-    it('assembles a normal multi-fragment tool argument', () => {
-      const orch = new RunOrchestrator(createStubSkillManager());
-      const merged = mergeAll(orch, ['{"path":"src/a.js",', '"line":3,', '"text":"x"}']);
-      expect(JSON.parse(merged)).toEqual({ path: 'src/a.js', line: 3, text: 'x' });
-    });
-
-    it('appends a delta that starts with the accumulated buffer', () => {
-      const orch = new RunOrchestrator(createStubSkillManager());
-      const merged = orch._mergeToolArguments('{"a":', '{"a":1}}');
-      expect(JSON.parse(merged)).toEqual({ a: { a: 1 } });
-    });
-
-    it('collapses only exact replays and cumulative snapshots', () => {
-      const orch = new RunOrchestrator(createStubSkillManager());
-      expect(orch._mergeToolArguments('{"a":1}', '{"a":1}')).toBe('{"a":1}');
-      expect(orch._mergeToolArguments('{"a":', '{"a":1}')).toBe('{"a":1}');
+    it.each([
+      [
+        'appends a repeated character inside a string value',
+        ['{"q":"a', 'a', '"}'],
+        '{"q":"aa"}',
+        { q: 'aa' },
+      ],
+      [
+        'appends a fragment that repeats the buffer prefix inside a value',
+        ['{"code":"ab', 'ab"}'],
+        '{"code":"abab"}',
+      ],
+      ['keeps a complete object when the next fragment is not JSON', ['{"a":1}', '2'], '{"a":1}2'],
+      [
+        'keeps nested closing braces repeated in one fragment',
+        ['{"expect":{"type":"url","value":1', '}}'],
+        undefined,
+        { expect: { type: 'url', value: 1 } },
+      ],
+      [
+        'keeps nested closing braces split across fragments',
+        ['{"expect":{"type":"url",', '"value":1}', '}'],
+        undefined,
+        { expect: { type: 'url', value: 1 } },
+      ],
+      [
+        'assembles a normal multi-fragment tool argument',
+        ['{"path":"src/a.js",', '"line":3,', '"text":"x"}'],
+        undefined,
+        { path: 'src/a.js', line: 3, text: 'x' },
+      ],
+      [
+        'appends a delta that starts with the accumulated buffer',
+        ['{"a":', '{"a":1}}'],
+        undefined,
+        { a: { a: 1 } },
+      ],
+      ['collapses an exact replay', ['{"a":1}', '{"a":1}'], '{"a":1}'],
+      ['collapses a cumulative snapshot', ['{"a":', '{"a":1}'], '{"a":1}'],
+    ])('%s', (_name, fragments, expected, parsed) => {
+      const orch = createTestOrchestrator();
+      const merged = mergeAll(orch, fragments);
+      if (expected !== undefined) expect(merged).toBe(expected);
+      if (parsed !== undefined) expect(JSON.parse(merged)).toEqual(parsed);
     });
   });
-
   it.each([
     [
       'page_user_input_request',
@@ -828,13 +665,16 @@ describe('tool execution and journal boundaries', () => {
     const safe = new RunOrchestrator(createStubSkillManager(), {
       pageActionPolicyProvider: async () => true,
       pageActionAvailabilityProvider: async () => true,
-    })._journalEvent({ type, sequence: 3, timestamp: 1_000, ...event });
-
+    })._journalEvent({
+      type,
+      sequence: 3,
+      timestamp: 1_000,
+      ...event,
+    });
     expect(safe).toMatchObject(expected);
   });
-
   it('does not leak pending-interaction fields into ordinary events', () => {
-    const safe = new RunOrchestrator(createStubSkillManager())._journalEvent({
+    const safe = createTestOrchestrator()._journalEvent({
       type: 'tool_start',
       toolCall: { function: { name: 'page_get_state', arguments: '{}' } },
       sequence: 2,
@@ -845,7 +685,6 @@ describe('tool execution and journal boundaries', () => {
     expect(safe.question).toBeUndefined();
   });
 });
-
 describe('deterministic initial Act observation', () => {
   it.each(['openai', 'anthropic', 'codex'])(
     'includes a valid tool pair before the first %s request without named tool choice',
@@ -859,8 +698,7 @@ describe('deterministic initial Act observation', () => {
           elements: [{ index: 0, tag: 'button', label: 'Inspect' }],
         },
       }));
-      const orch = new RunOrchestrator(createStubSkillManager(), { pageActionExecutor: executor });
-      orch._emitEvent = () => {};
+      const orch = createTestOrchestrator({ pageActionExecutor: executor });
       let observed = false;
       const inspect = async (run) => {
         expect(executor).toHaveBeenCalledOnce();
@@ -884,7 +722,6 @@ describe('deterministic initial Act observation', () => {
       orch._executeOpenAI = inspect;
       orch._executeAnthropic = inspect;
       orch._executeCodex = inspect;
-
       const id = await orch.startRun({
         pageActions: true,
         sourceTabId: 7,
@@ -896,17 +733,14 @@ describe('deterministic initial Act observation', () => {
         tool_choice: 'auto',
       });
       await orch.execute(id, { messages: [{ role: 'user', content: 'Read this page.' }] });
-
       expect(observed).toBe(true);
     }
   );
 });
-
 describe('evaluation dry-run recovery', () => {
   it('allows one final inspection after an intercepted mutation, then removes every tool', async () => {
     const executor = vi.fn(async () => ({ success: true }));
-    const orch = new RunOrchestrator(createStubSkillManager(), { pageActionExecutor: executor });
-    orch._emitEvent = () => {};
+    const orch = createTestOrchestrator({ pageActionExecutor: executor });
     const runId = await orch.startRun({
       pageActions: true,
       evalDryRun: true,
@@ -923,58 +757,46 @@ describe('evaluation dry-run recovery', () => {
     run.recoveryAttempted = false;
     run.accumulatedText = '';
     run.pageActions.evalDryRunFinalInspectionComplete = false;
-
     expect((await orch._buildTools(run)).map((tool) => tool.function.name)).toEqual([
       'page_get_state',
     ]);
-    const blocked = await orch.executeTool(runId, {
-      id: 'repeat-dry-run-mutation',
-      function: { name: 'page_click', arguments: '{}' },
-    });
+    const blocked = await orch.executeTool(
+      runId,
+      makeCall('repeat-dry-run-mutation', 'page_click', '{}')
+    );
     expect(blocked.result).toMatchObject({
       error: 'EVAL_DRY_RUN_ACTION_BLOCKED',
-      actionReceipt: {
-        disposition: 'not_delivered',
-        evidence: { kind: 'dry_run_intercepted' },
-      },
+      actionReceipt: pageActionReceipt('not_delivered', { kind: 'dry_run_intercepted' }),
     });
     expect(executor).not.toHaveBeenCalled();
-
     run.pageActions.evalDryRunFinalInspectionComplete = true;
     expect(await orch._buildTools(run)).toEqual([]);
     expect(orch._getEffectiveToolChoice(run)).toBe('none');
     await orch.abort(runId);
   });
-
   it('adds a factual dry-run status when the model omits the intercepted outcome', async () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
+    const orch = createTestOrchestrator();
     orch.activeRuns = new Map();
     orch._emitEvent = (_runId, event) => (orch.lastEvent = event);
     const run = {
       id: 'dry-run-final-answer',
       config: { evalDryRun: true },
       pageActions: {
-        lastActionReceipt: {
-          disposition: 'not_delivered',
-          evidence: { kind: 'dry_run_intercepted' },
-        },
+        lastActionReceipt: pageActionReceipt('not_delivered', { kind: 'dry_run_intercepted' }),
       },
       accumulatedText: 'Shopping list for Pasta Primavera: pasta and garlic.',
       conversationHistory: [],
       abortController: new AbortController(),
     };
     orch.activeRuns.set(run.id, run);
-
     await orch._finalizeTextResponse(run);
-
     expect(orch.lastEvent.content).toContain(
       'Dry-run: the requested page change was not delivered or performed.'
     );
     expect(orch.lastEvent.content).toContain('Pasta Primavera');
   });
-
   it('recovers once when a live turn emits tool-call markup instead of a tool call', () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
+    const orch = createTestOrchestrator();
     const run = {
       accumulatedText: '<tool_call><function=page_record_note></function></tool_call>',
       recoveryAttempted: false,
@@ -988,50 +810,44 @@ describe('evaluation dry-run recovery', () => {
     run.accumulatedText = 'A plain final answer without markup.';
     expect(orch._shouldRecoverToolMarkup(run)).toBe(false);
   });
-
-  it('recovers trailing tool markup but not prose or fenced examples that mention it', () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
-    const run = (accumulatedText) => ({
-      accumulatedText,
-      recoveryAttempted: false,
-      activeToolCall: null,
-      activeToolCalls: new Map(),
-    });
-
+  it.each([
+    [
+      'recovers trailing tool markup',
+      'Done with the page. <tool_call>{"name":"page_click"}</tool_call>  ',
+      true,
+    ],
+    [
+      'keeps prose that mentions tool markup as an example',
+      'Here is the markup format: <tool_call>{"name":"page_click"}</tool_call> Use it when needed.',
+      false,
+    ],
+    [
+      'does not recover fenced examples',
+      'Example:\n```html\n<tool_call>{"name":"page_click"}</tool_call>\n```\nThat is all.',
+      false,
+    ],
+    [
+      'recovers a real call in the middle of the answer',
+      'Trying this now <tool_call>{"name":"page_click","arguments":{}}</tool_call> and then I will summarize.',
+      true,
+    ],
+  ])('%s', (_name, text, expected) => {
+    const orch = createTestOrchestrator();
     expect(
-      orch._shouldRecoverToolMarkup(
-        run('Done with the page. <tool_call>{"name":"page_click"}</tool_call>  ')
-      )
-    ).toBe(true);
-    expect(
-      orch._shouldRecoverToolMarkup(
-        run(
-          'Here is the markup format: <tool_call>{"name":"page_click"}</tool_call> Use it when needed.'
-        )
-      )
-    ).toBe(false);
-    expect(
-      orch._shouldRecoverToolMarkup(
-        run('Example:\n```html\n<tool_call>{"name":"page_click"}</tool_call>\n```\nThat is all.')
-      )
-    ).toBe(false);
-    // A real call in the middle of the answer is still recovered.
-    expect(
-      orch._shouldRecoverToolMarkup(
-        run(
-          'Trying this now <tool_call>{"name":"page_click","arguments":{}}</tool_call> and then I will summarize.'
-        )
-      )
-    ).toBe(true);
+      orch._shouldRecoverToolMarkup({
+        accumulatedText: text,
+        recoveryAttempted: false,
+        activeToolCall: null,
+        activeToolCalls: new Map(),
+      })
+    ).toBe(expected);
   });
 });
-
 describe('Anthropic content parts', () => {
   const png =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AF+g6wAAAAASUVORK5CYII=';
-
   it('converts supported image parts and drops what Anthropic cannot accept', () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
+    const orch = createTestOrchestrator();
     const messages = orch._buildAnthropicMessages({
       conversationHistory: [
         {
@@ -1046,7 +862,6 @@ describe('Anthropic content parts', () => {
         },
       ],
     });
-
     expect(messages[0].content).toEqual([
       { type: 'text', text: 'what do you see on this page' },
       {
@@ -1056,10 +871,9 @@ describe('Anthropic content parts', () => {
     ]);
   });
 });
-
 describe('local run timing', () => {
   it('summarizes bounded durations and counts without content', () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
+    const orch = createTestOrchestrator();
     const run = {
       timing: {
         startedAt: Date.now() - 1500,
@@ -1086,23 +900,20 @@ describe('local run timing', () => {
     expect(timing.totalMs).toBeGreaterThanOrEqual(1500);
     expect(JSON.stringify(timing)).not.toMatch(/[a-z]{3,}\s[a-z]{3,}/i);
   });
-
   it('counts a provider dispatch the budget never claimed', () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
+    const orch = createTestOrchestrator();
     const run = {
       timing: { startedAt: Date.now(), providerCalls: 1 },
       resilience: { apiCallCount: 0, providerRetries: 0 },
     };
     expect(orch._getRunTiming(run).providerCalls).toBe(1);
   });
-
   it('keeps an unknown first token honest and counts a failed dispatch', async () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
+    const orch = createTestOrchestrator();
     const run = {
       timing: { startedAt: Date.now(), providerMs: 0, providerCalls: 0, firstTokenMs: null },
     };
     expect(orch._getRunTiming(run).firstTokenMs).toBeNull();
-
     await expect(
       orch._withProviderTiming(run, async () => {
         throw new Error('provider exploded');
@@ -1111,14 +922,12 @@ describe('local run timing', () => {
     expect(run.timing.providerCalls).toBe(1);
     expect(run.timing.providerMs).toBeGreaterThanOrEqual(0);
   });
-
   it('records the first visible answer token once', () => {
-    const orch = new RunOrchestrator(createStubSkillManager());
+    const orch = createTestOrchestrator();
     const run = {
       accumulatedText: '',
       timing: { startedAt: Date.now() - 100, firstTokenMs: null },
     };
-
     orch._emitReadableAnswer(run, 'hello');
     const first = run.timing.firstTokenMs;
     expect(first).toBeGreaterThanOrEqual(100);

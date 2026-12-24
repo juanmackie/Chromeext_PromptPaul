@@ -1,8 +1,3 @@
-/**
- * @fileoverview Chat grounding: source rendering, final-answer notices, recovery.
- * @module chatGrounding.test
- */
-
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   isWebSearchEnabled,
@@ -14,11 +9,9 @@ import {
   normalizeSources,
   classifyToolExecutionResult,
 } from '../src/chat/ChatGrounding.js';
-
 afterEach(() => {
   delete global.chrome;
 });
-
 describe('isWebSearchEnabled', () => {
   it('requires both the stored preference and a configured background key', async () => {
     let requestedKeys;
@@ -36,20 +29,16 @@ describe('isWebSearchEnabled', () => {
         },
       },
     };
-
     expect(await isWebSearchEnabled()).toBe(true);
     expect(requestedKeys).toEqual(['webSearchEnabled']);
     expect(requestedKeys).not.toContain('braveSearchApiKey');
-
     global.chrome.storage.local.get = (keys, cb) => cb({});
     expect(await isWebSearchEnabled()).toBe(false);
-
     global.chrome.runtime.sendMessage = (_request, callback) => callback({ configured: false });
     global.chrome.storage.local.get = (keys, cb) => cb({ webSearchEnabled: true });
     expect(await isWebSearchEnabled()).toBe(false);
   });
 });
-
 describe('source rendering', () => {
   it('escapes source-title Markdown injection', () => {
     const block = formatSourcesBlock([
@@ -59,12 +48,10 @@ describe('source rendering', () => {
         url: 'https://trusted.example',
       },
     ]);
-
     expect(block).toContain('**Sources:**');
     expect(block).not.toContain('evil.example');
     expect(block).toContain('trusted.example');
   });
-
   it('strips non-http(s) URLs and drops a group with no usable entry', () => {
     const block = formatSourcesBlock([
       { id: 's1', title: 'Bad', url: 'javascript:void(0)' },
@@ -72,7 +59,6 @@ describe('source rendering', () => {
     ]);
     expect(block).not.toContain('javascript');
     expect(block).toContain('https://ok.com');
-
     expect(
       formatSourcesBlock([
         { id: 's1', title: 'Bad', url: 'javascript:void(0)' },
@@ -82,7 +68,6 @@ describe('source rendering', () => {
     expect(formatSourcesBlock([])).toBe('');
     expect(formatSourcesBlock(null)).toBe('');
   });
-
   it('lists only cited sources, ignoring trailing sentence punctuation', () => {
     const sources = [
       { id: 'src-1', title: 'Cited', url: 'https://cited.example/a' },
@@ -91,14 +76,12 @@ describe('source rendering', () => {
     const cited = buildBodyWithSources('See https://cited.example/a.', sources);
     expect(cited).toContain('https://cited.example/a');
     expect(cited).not.toContain('https://unused.example/b');
-
     const uncited = buildBodyWithSources('Answer that cites no link.', sources);
     expect(uncited).toContain('**Retrieved sources (not cited in the answer):**');
     expect(uncited).toContain('https://cited.example/a');
     expect(uncited).toContain('https://unused.example/b');
     expect(buildBodyWithSources('Hello world', [])).toBe('Hello world');
   });
-
   it('normalizes sources by deduplicating ids and bounding titles', () => {
     const result = normalizeSources([
       { id: 's1', title: 'First', url: 'https://a.com' },
@@ -107,14 +90,12 @@ describe('source rendering', () => {
       { title: 'No URL' },
       { id: 's3', title: 'x'.repeat(300), url: 'https://c.com' },
     ]);
-
     expect(result).toHaveLength(2);
     expect(result[0]).toMatchObject({ id: 's1', title: 'First' });
     expect(result[1].title).toHaveLength(200);
     expect(normalizeSources('not-array')).toEqual([]);
   });
 });
-
 describe('final answer notices', () => {
   it('reports confirmed token exhaustion only with completion metadata', () => {
     expect(buildFinalResponseBody('Final answer', '', [], { hasReasoning: true })).toBe(
@@ -133,7 +114,6 @@ describe('final answer notices', () => {
     );
     expect(buildFinalResponseBody('', '', [])).toBe('');
   });
-
   it('persists the raw answer, not the rendered body or streamed append', () => {
     expect(
       resolveAssistantHistoryContent(
@@ -144,7 +124,6 @@ describe('final answer notices', () => {
     expect(resolveAssistantHistoryContent({ content: '' }, 'Streamed text')).toBe('Streamed text');
     expect(resolveAssistantHistoryContent(null)).toBe('');
   });
-
   it('marks a journal-truncated recovered answer and keeps its sources', () => {
     const truncated = buildRecoveredBody({
       content: 'partial answer',
@@ -159,7 +138,6 @@ describe('final answer notices', () => {
     expect(truncated).toContain('Response truncated');
     expect(truncated).toContain('this answer is partial');
     expect(truncated).toContain('https://example.test');
-
     expect(buildRecoveredBody({ content: 'normal complete answer' })).toBe(
       'normal complete answer'
     );
@@ -168,7 +146,6 @@ describe('final answer notices', () => {
     );
   });
 });
-
 describe('tool result classification', () => {
   it('separates errors, empty searches, and successful payloads', () => {
     expect(
@@ -176,7 +153,10 @@ describe('tool result classification', () => {
         success: true,
         result: { error: 'WEB_SEARCH_ALREADY_USED', message: 'Continue without searching again.' },
       })
-    ).toMatchObject({ status: 'error', error: 'WEB_SEARCH_ALREADY_USED' });
+    ).toMatchObject({
+      status: 'error',
+      error: 'WEB_SEARCH_ALREADY_USED',
+    });
     expect(
       classifyToolExecutionResult({
         success: true,
@@ -190,30 +170,36 @@ describe('tool result classification', () => {
       }).status
     ).toBe('success');
   });
-
   it('classifies nested page-tool errors and domain outcomes once', () => {
     expect(
       classifyToolExecutionResult({
         success: true,
         result: { error: 'PAGE_STATE_STALE', message: 'Inspect the page again.' },
       })
-    ).toMatchObject({ status: 'error', error: 'PAGE_STATE_STALE', executionFailed: true });
-
+    ).toMatchObject({
+      status: 'error',
+      error: 'PAGE_STATE_STALE',
+      executionFailed: true,
+    });
     expect(
       classifyToolExecutionResult({
         success: true,
         result: { error: 'PAGE_ACTION_TAB_GONE', handled: true, scope: 'tab' },
       })
-    ).toMatchObject({ status: 'error', executionFailed: false, handledTabFailure: true });
-
+    ).toMatchObject({
+      status: 'error',
+      executionFailed: false,
+      handledTabFailure: true,
+    });
     expect(
       classifyToolExecutionResult({
         success: true,
-        result: {
-          error: 'PAGE_ACTION_DENIED',
-          actionReceipt: { disposition: 'not_delivered' },
-        },
+        result: { error: 'PAGE_ACTION_DENIED', actionReceipt: { disposition: 'not_delivered' } },
       })
-    ).toMatchObject({ status: 'error', executionFailed: true, actOutcomeNotFailure: true });
+    ).toMatchObject({
+      status: 'error',
+      executionFailed: true,
+      actOutcomeNotFailure: true,
+    });
   });
 });

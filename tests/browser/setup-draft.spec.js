@@ -1,169 +1,31 @@
-/**
- * @fileoverview Real-browser coverage for guided connection setup, user-initiated
- * verification, page-aware suggestions, and draft/attachment preservation on
- * rejected sends and asynchronous provider failures.
- * @module setupDraftBrowserSpec
- */
-
-const http = require('http');
 const { expect, test } = require('@playwright/test');
 const {
-  closeSharedBrowserContext,
-  createSharedBrowserContext,
   fixtureUrl,
-  openAiSsePayload,
-  resetExtensionState,
-  startFixtureServer,
+  setupSharedBrowserSuite,
+  seedBrowserProfile,
+  startScriptedProvider,
 } = require('./browserTestSupport.js');
-
-let fixtureServer;
-let shared;
 let providerServer;
-
-test.beforeAll(async () => {
-  fixtureServer = await startFixtureServer();
-  shared = await createSharedBrowserContext('prompt-paul-setup-draft-');
+const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-setup-draft-', {
+  beforeEach: async () => {
+    providerServer = await startProviderServer();
+  },
 });
-
-test.afterAll(async () => {
-  await closeSharedBrowserContext(shared);
-  await fixtureServer?.close();
-});
-
-test.beforeEach(async () => {
-  await resetExtensionState(shared.context, shared.harness);
-  providerServer = await startProviderServer();
-});
-
 test.afterEach(async () => {
   await providerServer?.close();
   providerServer = null;
 });
-
-/**
- * Spec-local provider endpoint with safe model discovery and scripted chat
- * responses. No external network or real credentials are used.
- */
-async function startProviderServer() {
-  const state = {
-    modelsMode: 'ok',
-    chatMode: 'ok',
-    modelRequests: 0,
-    chatRequests: [],
-    held: [],
-    sockets: new Set(),
-  };
-  const server = http.createServer((request, response) => {
-    const requestUrl = new URL(request.url, 'http://127.0.0.1');
-    if (request.method === 'GET' && requestUrl.pathname === '/models') {
-      state.modelRequests += 1;
-      if (state.modelsMode === 'fail') {
-        response.writeHead(401, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ error: { message: 'Invalid API key.' } }));
-        return;
-      }
-      response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(
-        JSON.stringify({
-          data: [{ id: 'fixture-model', supported_parameters: ['tools', 'temperature'] }],
-        })
-      );
-      return;
-    }
-    if (request.method === 'POST' && requestUrl.pathname === '/chat') {
-      let raw = '';
-      request.on('data', (chunk) => {
-        raw += chunk;
-        if (raw.length > 1_000_000) request.destroy();
-      });
-      request.on('end', () => {
-        let body = null;
-        try {
-          body = JSON.parse(raw);
-        } catch (_) {
-          // Malformed fixture requests still record their presence for assertions.
-        }
-        state.chatRequests.push({ hasAuthorization: Boolean(request.headers.authorization), body });
-        if (state.chatMode === 'fail') {
-          response.writeHead(401, { 'content-type': 'application/json' });
-          response.end(JSON.stringify({ error: { message: 'Simulated provider failure.' } }));
-          return;
-        }
-        response.writeHead(200, {
-          'content-type': 'text/event-stream',
-          'cache-control': 'no-cache',
-        });
-        response.end(openAiSsePayload('Fixture reply with the preserved context.'));
-      });
-      return;
-    }
-    response.writeHead(404, { 'content-type': 'application/json' });
-    response.end(JSON.stringify({ error: 'Not found.' }));
+const startProviderServer = () =>
+  startScriptedProvider({
+    reply: 'Fixture reply with the preserved context.',
+    recordAuthorization: true,
   });
-  server.on('connection', (socket) => {
-    state.sockets.add(socket);
-    socket.once('close', () => state.sockets.delete(socket));
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = server.address().port;
-  return {
-    endpoint: `http://127.0.0.1:${port}/chat`,
-    state,
-    close: async () => {
-      for (const socket of state.sockets) {
-        try {
-          socket.destroy();
-        } catch (_) {
-          // Already closed.
-        }
-      }
-      server.closeAllConnections?.();
-      await new Promise((resolve) => server.close(resolve));
-    },
-  };
-}
-
-async function openChat() {
-  const extensionId = new URL(shared.harness.url()).hostname;
-  const chat = await shared.context.newPage();
-  await chat.goto(`chrome-extension://${extensionId}/chat.html`);
-  await chat.waitForSelector('#user-input', { timeout: 20000 });
-  await chat.waitForFunction(
-    () => {
-      const row = document.querySelector('#quick-actions-row');
-      return Boolean(row && !row.hidden && row.children.length > 0);
-    },
-    { timeout: 20000 }
-  );
-  return chat;
-}
-
-async function seedProfile(
+const seedProfile = (
   endpoint,
-  id = 'setup-draft-fixture',
+  profileId = 'setup-draft-fixture',
   apiKey = 'pp-local-fixture-not-a-real-key'
-) {
-  await shared.harness.evaluate(
-    ({ id, endpoint, apiKey }) =>
-      chrome.storage.local.get(['profiles']).then(({ profiles = [] }) => {
-        const next = profiles.filter((profile) => profile.id !== id);
-        next.push({
-          id,
-          name: 'Setup draft fixture',
-          provider: 'api',
-          llmEndpoint: endpoint,
-          apiKey,
-          modelName: 'fixture-model',
-        });
-        return chrome.storage.local.set({
-          profiles: next,
-          lastSelectedProfileId: id,
-        });
-      }),
-    { id, endpoint, apiKey }
-  );
-}
-
+) =>
+  seedBrowserProfile(shared.harness, endpoint, { profileId, name: 'Setup draft fixture', apiKey });
 function dispatchDocumentDrop(page, files) {
   return page.evaluate(
     (payload) => {
@@ -175,7 +37,6 @@ function dispatchDocumentDrop(page, files) {
     { files }
   );
 }
-
 test('guided setup shows provider paths, opens Options, and verifies only on user action', async () => {
   test.setTimeout(90_000);
   // An incomplete local profile keeps the guide visible without any external call.
@@ -184,9 +45,8 @@ test('guided setup shows provider paths, opens Options, and verifies only on use
   const target = await shared.context.newPage();
   await target.goto(articleUrl);
   await target.bringToFront();
-  const chat = await openChat();
+  const chat = await shared.openChat();
   await target.bringToFront();
-
   const guide = chat.locator('#setup-guide');
   await expect(guide).toBeVisible();
   await expect(guide.locator('.setup-path-button')).toHaveCount(3);
@@ -200,7 +60,6 @@ test('guided setup shows provider paths, opens Options, and verifies only on use
   await expect
     .poll(async () => guide.locator('.setup-suggestion').first().textContent())
     .toContain('Summarize this page');
-
   await chat.bringToFront();
   const optionsPromise = shared.context.waitForEvent('page');
   await guide.locator('button.setup-path-button[data-setup-provider="api"]').click();
@@ -210,7 +69,6 @@ test('guided setup shows provider paths, opens Options, and verifies only on use
   await expect(options.locator('#connection')).toBeVisible();
   await expect(options.locator('#profileSelect')).toHaveValue('setup-existing-api');
   await options.close();
-
   await chat.bringToFront();
   const codexOptionsPromise = shared.context.waitForEvent('page');
   await guide.locator('button.setup-path-button[data-setup-provider="codex"]').click();
@@ -220,7 +78,6 @@ test('guided setup shows provider paths, opens Options, and verifies only on use
   await expect(codexOptions.locator('#newProfileProviderInput')).toHaveValue('codex');
   await codexOptions.locator('.profile-name-cancel').click();
   await codexOptions.close();
-
   // A usable profile keeps the guide hidden and performs no provider call.
   await seedProfile(providerServer.endpoint);
   providerServer.state.modelRequests = 0;
@@ -230,9 +87,8 @@ test('guided setup shows provider paths, opens Options, and verifies only on use
   expect(providerServer.state.modelRequests).toBe(0);
   expect(providerServer.state.chatRequests).toHaveLength(0);
 });
-
 test('rejected setup sends keep the draft and document without provider calls', async () => {
-  const chat = await openChat();
+  const chat = await shared.openChat();
   await dispatchDocumentDrop(chat, [
     { name: 'notes.txt', type: 'text/plain', text: 'Alpha notes' },
   ]);
@@ -247,11 +103,10 @@ test('rejected setup sends keep the draft and document without provider calls', 
   await expect(chat.locator('.user-message')).toHaveCount(0);
   expect(providerServer.state.chatRequests).toHaveLength(0);
 });
-
 test('asynchronous failures restore the draft and document; duplicate sends make one request', async () => {
   await seedProfile(providerServer.endpoint);
   providerServer.state.chatMode = 'fail';
-  const chat = await openChat();
+  const chat = await shared.openChat();
   await dispatchDocumentDrop(chat, [
     { name: 'notes.txt', type: 'text/plain', text: 'Keep these notes attached' },
   ]);
@@ -271,11 +126,9 @@ test('asynchronous failures restore the draft and document; duplicate sends make
   await expect(chat.locator('#user-input')).toHaveValue(originalPrompt);
   await expect(chat.locator('#document-strip')).toBeVisible();
   await expect(chat.locator('#document-strip')).toContainText('notes.txt');
-
   // Later edits are kept after the failure settles.
   await chat.locator('#user-input').fill('Edited after the failure');
   await expect(chat.locator('#user-input')).toHaveValue('Edited after the failure');
-
   providerServer.state.chatMode = 'ok';
   await chat.locator('#send-button').click();
   await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', {

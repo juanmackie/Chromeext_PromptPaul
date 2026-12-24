@@ -1,15 +1,9 @@
-/**
- * @fileoverview Act progress card contract: bounded derivation from real run
- * state, planner status mapping, and journal persistence that drops page data.
- * @module pageTaskProgressTest
- */
 import { describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import { capturePageTaskTarget } from '../src/orchestrator/PageTaskProgress.js';
 import { ACT_PROGRESS_CAPS } from '../src/act/ActLimits.js';
 import { composeUserPrompt } from '../src/prompts.js';
 import { createStubSkillManager } from './helpers/runOrchestrator.js';
-
 function makeProgressRun(overrides = {}) {
   return {
     id: 'run-progress-1',
@@ -32,7 +26,6 @@ function makeProgressRun(overrides = {}) {
     },
   };
 }
-
 function boot(overrides = {}) {
   const run = makeProgressRun(overrides);
   const orch = new RunOrchestrator(createStubSkillManager());
@@ -41,11 +34,9 @@ function boot(overrides = {}) {
   orch.activeRuns.set(run.id, run);
   return { orch, run, events };
 }
-
 function progressOf(events) {
   return events.find((event) => event.type === 'page_task_progress');
 }
-
 describe('page_task_progress derivation', () => {
   it('emits bounded current action, target, and waiting state', () => {
     const { orch, run, events } = boot({ pendingConfirmation: { id: 'conf-9' } });
@@ -61,7 +52,6 @@ describe('page_task_progress derivation', () => {
     // The card carries a label, never the page URL.
     expect(event.target).not.toHaveProperty('url');
     expect(event.receipt.disposition).toBe('delivered_verified');
-
     // The other two pending interactions map to their own waiting states.
     for (const [overrides, waiting] of [
       [{ pendingUserInput: { id: 'input-1' } }, 'answer'],
@@ -72,7 +62,6 @@ describe('page_task_progress derivation', () => {
       expect(progressOf(e).waiting).toBe(waiting);
     }
   });
-
   it('maps planner sub-goal statuses to card steps and outcome counts', () => {
     const planner = {
       active: true,
@@ -109,7 +98,6 @@ describe('page_task_progress derivation', () => {
     // A resolved planner stays distinct from any single verified receipt.
     expect(event.receipt).toBeNull();
   });
-
   it('distinguishes verified, unverified, and not-delivered receipts', () => {
     for (const [disposition, expected] of [
       ['delivered_unverified', { unverified: true, verified: false, notDelivered: false }],
@@ -122,7 +110,6 @@ describe('page_task_progress derivation', () => {
     }
   });
 });
-
 describe('page_task_progress journal safety', () => {
   it('persists only bounded safe fields and never raw URL, DOM, screenshots, or arguments', () => {
     const safe = new RunOrchestrator(createStubSkillManager())._journalEvent({
@@ -180,7 +167,6 @@ describe('page_task_progress journal safety', () => {
     expect(JSON.stringify(safe)).not.toContain('password');
     expect(JSON.stringify(safe)).not.toContain('secret');
   });
-
   it('caps step count and drops an unrelated outcome block from another event type', () => {
     const orch = new RunOrchestrator(createStubSkillManager());
     const safe = orch._journalEvent({
@@ -194,13 +180,11 @@ describe('page_task_progress journal safety', () => {
       })),
     });
     expect(safe.steps.length).toBe(12);
-
     // Another event type never inherits an opportunistic outcome block.
     expect(
       orch._journalEvent({ type: 'tool_execution', outcome: { bad: true, data: 'secret' } }).outcome
     ).toBeUndefined();
   });
-
   it('stores a bounded tab title and origin without retaining the page URL', () => {
     const run = { pageActions: {} };
     capturePageTaskTarget(run, {
@@ -211,14 +195,12 @@ describe('page_task_progress journal safety', () => {
     expect(run.pageActions.currentTabOrigin).toBe('https://shop.example.com');
     expect(JSON.stringify(run)).not.toContain('private');
     expect(JSON.stringify(run)).not.toContain('/checkout');
-
     // An unparseable URL clears the origin instead of keeping a stale one.
     const stale = { pageActions: { currentTabOrigin: 'https://old.example.com' } };
     capturePageTaskTarget(stale, { title: '', url: 'not-a-url' });
     expect(stale.pageActions.currentTabOrigin).toBe('');
   });
 });
-
 describe('Act planning and consent are independent', () => {
   it('plans from the explicit instruction even when it contains a context boundary', () => {
     const orch = new RunOrchestrator(createStubSkillManager());
@@ -236,15 +218,12 @@ describe('Act planning and consent are independent', () => {
         },
       ],
     };
-
     orch._initializeActPlanner(run);
-
     // Planner text is whitespace-collapsed, but the tail after the boundary survives.
     expect(run.pageActions.planner.originalInstruction).toBe(
       'Compare the two offers --- Section B --- Keep this tail'
     );
   });
-
   it('excludes appended page context from a legacy planner instruction', () => {
     const orch = new RunOrchestrator(createStubSkillManager());
     const run = {
@@ -259,12 +238,9 @@ describe('Act planning and consent are independent', () => {
         },
       ],
     };
-
     orch._initializeActPlanner(run);
-
     expect(run.pageActions.planner.originalInstruction).toBe('Summarize this.');
   });
-
   it('never enables auto-approval or emits an approval-scope notice from long prose', () => {
     const orch = new RunOrchestrator(createStubSkillManager());
     orch._emitEvent = vi.fn();

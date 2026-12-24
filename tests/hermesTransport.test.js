@@ -1,8 +1,3 @@
-/**
- * @fileoverview Hermes gateway transport, credentials, and context preparation.
- * @module hermesTransport.test
- */
-
 import { describe, expect, it } from 'vitest';
 import {
   buildHermesUrl,
@@ -23,7 +18,6 @@ import {
   validateHermesKey,
 } from '../src/utils/hermesKeys.js';
 import { buildHermesTurn, resolveHistoryBudget } from '../src/utils/hermesContext.js';
-
 const localProfile = { id: 'p1', hermesEndpoint: 'http://127.0.0.1:8642' };
 const requiredFeatures = {
   run_submission: true,
@@ -32,7 +26,16 @@ const requiredFeatures = {
   run_stop: true,
   run_approval: true,
 };
-
+const jsonResponse = (payload, status = 200) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  json: async () => payload,
+  text: async () => JSON.stringify(payload),
+});
+const makeTransport = (overrides = {}) =>
+  new HermesTransport({ credentialProvider: async () => 'secret-key', ...overrides });
+const keylessTransport = (overrides = {}) =>
+  makeTransport({ credentialProvider: async () => '', ...overrides });
 describe('Hermes endpoint trust', () => {
   it('accepts loopback and confirmed remote gateways, rejecting untrusted hosts and credentials', () => {
     expect(normalizeHermesEndpoint('http://127.0.0.1:8642/')).toBe('http://127.0.0.1:8642');
@@ -49,7 +52,6 @@ describe('Hermes endpoint trust', () => {
     ).toBe('http://100.126.237.111:30433');
   });
 });
-
 describe('Hermes capability contract', () => {
   it('detects missing run features and the documented client-tool contract', () => {
     expect(getMissingHermesCapabilities({ features: requiredFeatures })).toEqual([]);
@@ -62,12 +64,9 @@ describe('Hermes capability contract', () => {
       'run_events_sse'
     );
     expect(getMissingHermesCapabilities({})).toHaveLength(5);
-
     const capabilities = {
       features: { run_client_tools: true },
-      endpoints: {
-        run_tool_result: { method: 'POST', path: '/v1/runs/{run_id}/tool-result' },
-      },
+      endpoints: { run_tool_result: { method: 'POST', path: '/v1/runs/{run_id}/tool-result' } },
     };
     expect(supportsHermesClientTools(capabilities)).toBe(true);
     expect(
@@ -78,7 +77,6 @@ describe('Hermes capability contract', () => {
     ).toBe(false);
   });
 });
-
 describe('Hermes event normalization', () => {
   it('maps documented events and rejects invalid event data', () => {
     expect(normalizeHermesEvent({ type: 'message.delta', delta: 'Hello' })).toEqual({
@@ -125,12 +123,10 @@ describe('Hermes event normalization', () => {
     expect(
       normalizeHermesEvent({ type: 'run.completed', output: 'Done.', usage: { input_tokens: 4 } })
     ).toMatchObject({ status: 'complete', output: 'Done.' });
-
     expect(parseHermesEventData('{"type":"run.completed"}')).toEqual({ type: 'run.completed' });
     expect(parseHermesEventData('[DONE]')).toBeNull();
     expect(() => parseHermesEventData('{')).toThrow(/invalid/i);
   });
-
   it('extracts text from recovered Hermes output shapes', () => {
     expect(extractHermesOutputText('Done')).toBe('Done');
     expect(
@@ -142,7 +138,6 @@ describe('Hermes event normalization', () => {
     expect(extractHermesOutputText({ message: { content: 'Recovered.' } })).toBe('Recovered.');
   });
 });
-
 describe('HermesTransport request contracts', () => {
   it('submits a run and consumes bounded SSE events without exposing the key', async () => {
     const calls = [];
@@ -165,8 +160,7 @@ describe('HermesTransport request contracts', () => {
       }),
       text: async () => '',
     };
-    const transport = new HermesTransport({
-      credentialProvider: async () => 'secret-key',
+    const transport = makeTransport({
       fetchImpl: async (url, init) => {
         calls.push({ url, init });
         if (url.endsWith('/api/sessions')) {
@@ -179,7 +173,6 @@ describe('HermesTransport request contracts', () => {
       },
     });
     const profile = { id: 'p1', hermesEndpoint: 'http://127.0.0.1:8642', hermesProfile: '' };
-
     const session = await transport.ensureSession(profile);
     const run = await transport.startRun(profile, {
       input: 'Hello',
@@ -192,7 +185,6 @@ describe('HermesTransport request contracts', () => {
       sessionKey: 'memory-key',
       onEvent: (event) => events.push(event),
     });
-
     expect(session).toBe('session-1');
     expect(run.runId).toBe('run-1');
     const runRequest = calls.find(({ url }) => url.endsWith('/v1/runs'));
@@ -209,17 +201,14 @@ describe('HermesTransport request contracts', () => {
     expect(calls[0].init.headers.Authorization).toBe('Bearer secret-key');
     expect(calls[0].init.headers['X-Hermes-Session-Key']).toBeUndefined();
   });
-
   it('submits a bounded client-tool result scoped by the memory session key', async () => {
     let request;
-    const transport = new HermesTransport({
-      credentialProvider: async () => 'secret-key',
+    const transport = makeTransport({
       fetchImpl: async (url, init) => {
         request = { url, init };
-        return { ok: true, status: 200, json: async () => ({ accepted: true }) };
+        return jsonResponse({ accepted: true });
       },
     });
-
     await expect(
       transport.submitToolResult(
         localProfile,
@@ -228,7 +217,9 @@ describe('HermesTransport request contracts', () => {
         { success: true, result: { snapshot: 'bounded' } },
         { sessionKey: 'memory-key' }
       )
-    ).resolves.toEqual({ accepted: true });
+    ).resolves.toEqual({
+      accepted: true,
+    });
     expect(request.url).toBe('http://127.0.0.1:8642/v1/runs/run-1/tool-result');
     expect(JSON.parse(request.init.body)).toEqual({
       tool_call_id: 'call-1',
@@ -237,46 +228,29 @@ describe('HermesTransport request contracts', () => {
     expect(request.init.headers.Authorization).toBe('Bearer secret-key');
     expect(request.init.headers['X-Hermes-Session-Key']).toBe('memory-key');
   });
-
   it('includes a bounded gateway error detail without exposing credentials', async () => {
-    const transport = new HermesTransport({
-      credentialProvider: async () => 'secret-key',
-      fetchImpl: async () => ({
-        ok: false,
-        status: 403,
-        json: async () => ({ error: { message: 'Invalid API key: secret-key' } }),
-      }),
+    const transport = makeTransport({
+      fetchImpl: async () =>
+        jsonResponse({ error: { message: 'Invalid API key: secret-key' } }, 403),
     });
-
     await expect(transport.ensureSession(localProfile)).rejects.toThrow(
       'Hermes session creation failed (HTTP 403): Invalid API key: [redacted]'
     );
   });
-
   it('requires advertised run support but tolerates degraded provider health', async () => {
-    const unsupported = new HermesTransport({
-      credentialProvider: async () => '',
-      fetchImpl: async (url) => ({
-        ok: true,
-        status: 200,
-        json: async () => (url.endsWith('/health') ? { status: 'ok' } : { features: {} }),
-      }),
+    const unsupported = keylessTransport({
+      fetchImpl: async (url) =>
+        jsonResponse(url.endsWith('/health') ? { status: 'ok' } : { features: {} }),
     });
     await expect(unsupported.checkConnection(localProfile)).rejects.toMatchObject({
       code: 'unsupported_gateway',
     });
-
-    const degraded = new HermesTransport({
-      credentialProvider: async () => '',
+    const degraded = keylessTransport({
       fetchImpl: async (url) => {
         if (url.endsWith('/health')) {
-          return {
-            ok: false,
-            status: 503,
-            json: async () => ({ error: { message: "Auth provider 'nous' unreachable" } }),
-          };
+          return jsonResponse({ error: { message: "Auth provider 'nous' unreachable" } }, 503);
         }
-        return { ok: true, status: 200, json: async () => ({ features: requiredFeatures }) };
+        return jsonResponse({ features: requiredFeatures });
       },
     });
     await expect(degraded.checkConnection(localProfile)).resolves.toMatchObject({
@@ -285,42 +259,28 @@ describe('HermesTransport request contracts', () => {
         message: expect.stringContaining("Auth provider 'nous' unreachable"),
       },
     });
-
-    const rejected = new HermesTransport({
-      credentialProvider: async () => '',
-      fetchImpl: async () => ({
-        ok: false,
-        status: 401,
-        json: async () => ({ error: { message: 'Invalid API key' } }),
-      }),
+    const rejected = keylessTransport({
+      fetchImpl: async () => jsonResponse({ error: { message: 'Invalid API key' } }, 401),
     });
     await expect(rejected.checkConnection(localProfile)).rejects.toMatchObject({ status: 401 });
   });
-
   it('ends a session and clears only the session pointer, preserving the memory key', async () => {
     let request;
-    const transport = new HermesTransport({
-      credentialProvider: async () => 'secret-key',
+    const transport = makeTransport({
       sessionKeyProvider: async () => 'prompt-paul-memory-key',
-      sessionStore: {
-        get: async () => 'session/1',
-        delete: async () => {},
-      },
+      sessionStore: { get: async () => 'session/1', delete: async () => {} },
       fetchImpl: async (url, init) => {
         request = { url, init };
-        return { ok: true, status: 200, json: async () => ({}) };
+        return jsonResponse({});
       },
     });
-
     await expect(transport.endSession(localProfile, 'session/1')).resolves.toBe(true);
     expect(request.url).toBe('http://127.0.0.1:8642/api/sessions/session%2F1');
     expect(request.init.method).toBe('PATCH');
     expect(JSON.parse(request.init.body)).toEqual({ end_reason: 'new_conversation' });
     expect(request.init.headers.Authorization).toBe('Bearer secret-key');
-
     const clearCalls = [];
-    const clearing = new HermesTransport({
-      credentialProvider: async () => '',
+    const clearing = keylessTransport({
       sessionKeyProvider: async () => 'prompt-paul-memory-key',
       sessionStore: {
         get: async () => 'session-1',
@@ -331,36 +291,22 @@ describe('HermesTransport request contracts', () => {
     expect(clearCalls).toEqual(['deleted']);
     await expect(clearing.getSessionKey('p1')).resolves.toBe('prompt-paul-memory-key');
   });
-
   it('only treats the documented missing-session error as already ended', async () => {
-    const missingSession = new HermesTransport({
-      credentialProvider: async () => '',
-      fetchImpl: async () => ({
-        ok: false,
-        status: 404,
-        json: async () => ({ error: { code: 'session_not_found' } }),
-      }),
+    const missingSession = keylessTransport({
+      fetchImpl: async () => jsonResponse({ error: { code: 'session_not_found' } }, 404),
     });
     await expect(missingSession.endSession(localProfile, 'session-1')).resolves.toBe(false);
-
-    const otherNotFound = new HermesTransport({
-      credentialProvider: async () => '',
-      fetchImpl: async () => ({
-        ok: false,
-        status: 404,
-        json: async () => ({ error: { code: 'route_not_found' } }),
-      }),
+    const otherNotFound = keylessTransport({
+      fetchImpl: async () => jsonResponse({ error: { code: 'route_not_found' } }, 404),
     });
     await expect(otherNotFound.endSession(localProfile, 'session-1')).rejects.toMatchObject({
       status: 404,
     });
   });
-
   it('normalizes legacy sessions, polls run status, and sends only the supported approval choice', async () => {
     let stored = 'legacy-session';
     const requests = [];
-    const transport = new HermesTransport({
-      credentialProvider: async () => 'secret-key',
+    const transport = makeTransport({
       sessionStore: {
         get: async () => stored,
         set: async (_profileId, value) => {
@@ -369,41 +315,32 @@ describe('HermesTransport request contracts', () => {
       },
       fetchImpl: async (url, init) => {
         requests.push({ url, init });
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({ run_id: 'run-1', status: 'completed', output: 'Done' }),
-        };
+        return jsonResponse({ run_id: 'run-1', status: 'completed', output: 'Done' });
       },
     });
-
     await expect(transport.getStoredSessionRecord('p1')).resolves.toEqual({
       sessionId: 'legacy-session',
       conversationId: '',
     });
     await transport.storeSession('p1', 'session-2', 'conversation-2');
     expect(stored).toEqual({ sessionId: 'session-2', conversationId: 'conversation-2' });
-
     await expect(
       transport.getRunStatus(localProfile, 'run-1', { sessionKey: 'memory-key' })
     ).resolves.toMatchObject({ status: 'completed', output: 'Done' });
     expect(requests[0].url).toBe('http://127.0.0.1:8642/v1/runs/run-1');
     expect(requests[0].init.headers['X-Hermes-Session-Key']).toBe('memory-key');
-
     await transport.respondToApproval(localProfile, 'run-1', 'once', {});
     expect(JSON.parse(requests[1].init.body)).toEqual({ choice: 'once' });
   });
-
   it('omits authorization for a keyless gateway and uses the global fetch by default', async () => {
     const originalFetch = globalThis.fetch;
     let request;
     globalThis.fetch = async (url, init) => {
       request = { url, init };
-      return { ok: true, status: 200, json: async () => ({}) };
+      return jsonResponse({});
     };
-
     try {
-      const transport = new HermesTransport({ credentialProvider: async () => '' });
+      const transport = keylessTransport();
       await transport.getCapabilities({
         id: 'default-fetch',
         hermesEndpoint: 'http://127.0.0.1:8642',
@@ -411,12 +348,10 @@ describe('HermesTransport request contracts', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
-
     expect(request.url).toBe('http://127.0.0.1:8642/v1/capabilities');
     expect(request.init.headers.Authorization).toBeUndefined();
   });
 });
-
 describe('Hermes credential storage', () => {
   function makeChrome(seed = {}) {
     const store = structuredClone(seed);
@@ -435,7 +370,6 @@ describe('Hermes credential storage', () => {
       readAll: () => store,
     };
   }
-
   it('validates key shape and drops only the deleted profile state', async () => {
     expect(validateHermesKey('  sk-prompt-paul-1234567890  ')).toEqual({
       ok: true,
@@ -455,7 +389,6 @@ describe('Hermes credential storage', () => {
       expect(validateHermesKey(invalid).ok).toBe(false);
     }
     expect(validateHermesKey('x'.repeat(8)).ok).toBe(true);
-
     const chrome = makeChrome({
       [HERMES_API_KEYS_KEY]: { p1: 'secret-value', p2: 'other-value' },
       [HERMES_SESSIONS_KEY]: { p1: { sessionId: 's1' }, p2: { sessionId: 's2' } },
@@ -468,7 +401,6 @@ describe('Hermes credential storage', () => {
     expect(all[HERMES_SESSION_KEYS_KEY]).toEqual({ p2: 'k2' });
   });
 });
-
 describe('Hermes context preparation', () => {
   it('replays earlier turns without the current question or stale images, within budget', () => {
     const result = buildHermesTurn([
@@ -483,14 +415,12 @@ describe('Hermes context preparation', () => {
       { role: 'assistant', content: 'It shows a chart.' },
       { role: 'user', content: 'What trend did you see?' },
     ]);
-
     expect(result.input).toBe('What trend did you see?');
     expect(result.conversationHistory).toEqual([
       { role: 'user', content: 'Describe this image.' },
       { role: 'assistant', content: 'It shows a chart.' },
     ]);
     expect(JSON.stringify(result.conversationHistory)).not.toContain('data:image');
-
     const bounded = buildHermesTurn([
       { role: 'user', content: 'x'.repeat(220_000), _promptPaulContext: { type: 'page_content' } },
       { role: 'assistant', content: 'Earlier answer.' },
@@ -503,7 +433,6 @@ describe('Hermes context preparation', () => {
     expect(resolveHistoryBudget({ modelId: 'gpt-5-mini' })).toBe(49000);
     expect(bounded.conversationHistory[0].content.length).toBeLessThan(220_000);
   });
-
   it('needs a fresh user turn after a prior assistant answer and keeps that history', () => {
     const history = [
       { role: 'user', content: 'Check the newest release notes.' },
@@ -512,7 +441,6 @@ describe('Hermes context preparation', () => {
     // An assistant-last history is not a request: Hermes has no user message to
     // answer, so the caller must supply a fresh instruction.
     expect(() => buildHermesTurn(history)).toThrow('Hermes requires a user message.');
-
     const neutral = 'Apply the saved skill to this conversation.';
     const result = buildHermesTurn([...history, { role: 'user', content: neutral }]);
     expect(result.input).toBe(neutral);

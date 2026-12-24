@@ -1,10 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
-
 describe('executing run worker lifetime', () => {
   let orch;
   let getPlatformInfo;
-
   beforeEach(() => {
     vi.useFakeTimers();
     getPlatformInfo = vi.fn().mockResolvedValue({ os: 'win' });
@@ -25,12 +23,10 @@ describe('executing run worker lifetime', () => {
     );
     orch._buildTools = async () => [];
   });
-
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
-
   async function startWaitingRun(waiting = 'clarification', nested = false) {
     const runId = await orch.startRun({ pageActions: true, sourceTabId: 7 });
     let continued = false;
@@ -64,7 +60,6 @@ describe('executing run worker lifetime', () => {
     expect(orch.getRun(runId)?.pageActions).toBeTruthy();
     return { runId, execution };
   }
-
   function resolveWait(runId, waiting = 'clarification') {
     const state = orch.getRun(runId).pageActions;
     if (waiting === 'approval') {
@@ -75,7 +70,6 @@ describe('executing run worker lifetime', () => {
     }
     return orch.resolvePageUserInput(runId, state.pendingUserInput.id, 'Hello');
   }
-
   it.each(['clarification', 'approval', 'manual'])(
     'keeps a pending %s alive and releases the worker after the decision',
     async (waiting) => {
@@ -91,7 +85,6 @@ describe('executing run worker lifetime', () => {
       expect(vi.getTimerCount()).toBe(0);
     }
   );
-
   it('keeps concurrent runs independent when one completes', async () => {
     const first = await startWaitingRun();
     const second = await startWaitingRun();
@@ -105,7 +98,6 @@ describe('executing run worker lifetime', () => {
     await second.execution;
     expect(vi.getTimerCount()).toBe(0);
   });
-
   it('shares one heartbeat across nested tool continuations', async () => {
     const { runId, execution } = await startWaitingRun('clarification', true);
     await vi.advanceTimersByTimeAsync(40_000);
@@ -114,7 +106,6 @@ describe('executing run worker lifetime', () => {
     await execution;
     expect(vi.getTimerCount()).toBe(0);
   });
-
   it('keeps the user decision usable if a heartbeat API call fails', async () => {
     getPlatformInfo.mockRejectedValue(new Error('Runtime temporarily unavailable'));
     const { runId, execution } = await startWaitingRun();
@@ -123,7 +114,6 @@ describe('executing run worker lifetime', () => {
     await execution;
     expect(vi.getTimerCount()).toBe(0);
   });
-
   it('releases the worker when Stop aborts a pending question', async () => {
     const { runId, execution } = await startWaitingRun();
     await vi.advanceTimersByTimeAsync(20_000);
@@ -135,7 +125,6 @@ describe('executing run worker lifetime', () => {
     expect(getPlatformInfo).toHaveBeenCalledTimes(callsAtStop);
     expect(vi.getTimerCount()).toBe(0);
   });
-
   it('releases the worker after provider failure', async () => {
     orch._executeOpenAI = async () => {
       await new Promise((resolve) => setTimeout(resolve, 40_000));
@@ -151,7 +140,6 @@ describe('executing run worker lifetime', () => {
     expect(getPlatformInfo).toHaveBeenCalledTimes(callsAtFailure);
     expect(vi.getTimerCount()).toBe(0);
   });
-
   it('does not keep an unexecuted run or an idle worker alive', async () => {
     await orch.startRun({});
     await vi.advanceTimersByTimeAsync(60_000);
