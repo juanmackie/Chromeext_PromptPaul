@@ -2258,8 +2258,8 @@
       highlightPageActionTarget(session, record);
       const handler = PAGE_ACTION_TARGET_HANDLERS.get(action);
       if (!handler) throw new Error('Unsupported page action.');
-      const earlyResult = handler(context);
-      if (earlyResult) return await earlyResult;
+      const earlyResult = await handler(context);
+      if (earlyResult) return earlyResult;
       const settle = await waitSettled(settleContext);
       if (action === 'page_set_value') {
         const value = String(args.value ?? '');
