@@ -1,20 +1,23 @@
 const { expect, test } = require('@playwright/test');
 const {
-  abortRun,
-  setActStrictMode,
-  startAndInspect,
-  setupSharedBrowserSuite,
-  runPageTool,
+  getStorage,
   harnessCall,
+  openOptionsPage,
+  openPage,
+  pageToolRunner,
+  resolveConfirmation,
+  setActStrictMode,
+  setStorage,
+  setupSharedBrowserSuite,
+  startAndInspect,
+  waitForConfirmation,
 } = require('./browserTestSupport.js');
 const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-act-settings-', {
   beforeEach: async ({ shared }) => {
     await setActStrictMode(shared.harness);
   },
 });
-function runTool(runId, id, name, args = {}) {
-  return runPageTool(shared.harness, runId, id, name, args);
-}
+const openOptions = (tabId) => openOptionsPage(shared.context, shared.harness, tabId);
 async function showApproval(runId, url) {
   await shared.harness.evaluate(
     async ({ runId, url }) => {
@@ -42,109 +45,68 @@ async function showApproval(runId, url) {
     { runId, url }
   );
 }
-async function openOptions(tabId = 'tab-connection') {
-  const options = await shared.context.newPage();
-  await options.goto(`chrome-extension://${new URL(shared.harness.url()).hostname}/options.html`);
-  if (tabId !== 'tab-connection') {
-    await options.locator(`#${tabId}`).click();
-  }
-  return options;
-}
 test('site approval persists low-risk trust while Options can block and remove it', async () => {
-  const target = await shared.context.newPage();
   const url = fixtureServer.url('form.html');
   const origin = new URL(url).origin;
-  const runs = [];
-  try {
-    await target.goto(url);
-    const inspected = await startAndInspect(shared.harness, url, 'policy');
-    runs.push(inspected.runId);
-    const subject = inspected.snapshot.elements.find((entry) => entry.label === 'Subject');
-    const firstInput = runTool(inspected.runId, 'first-input', 'page_input', {
-      snapshotId: inspected.snapshot.snapshotId,
-      index: subject.index,
-      text: 'Site-approved subject',
-    });
-    await expect
-      .poll(() => harnessCall(shared.harness, 'getConfirmation', inspected.runId))
-      .toMatchObject({ siteOrigin: origin });
-    await showApproval(inspected.runId, url);
-    await shared.harness
-      .getByRole('button', { name: 'Always allow low-risk actions on this site', exact: true })
-      .click();
-    expect(await firstInput).toMatchObject({
-      result: { actionReceipt: { disposition: 'delivered_verified' } },
-    });
-    await expect(target.locator('#subject')).toHaveValue('Site-approved subject');
-    expect(
-      await shared.harness.evaluate(
-        async () =>
-          (await chrome.storage.local.get(['pageActionSitePolicies'])).pageActionSitePolicies
-      )
-    ).toEqual({ [origin]: 'allow_low_risk' });
-    // The persisted trust covers later low-risk input without another card.
-    let state = (await runTool(inspected.runId, 'fresh-input', 'page_get_state')).result.snapshot;
-    const body = state.elements.find((entry) => entry.editable);
-    expect(
-      (
-        await runTool(inspected.runId, 'trusted-input', 'page_input', {
-          snapshotId: state.snapshotId,
-          index: body.index,
-          text: 'Low-risk site note',
-        })
-      ).result.actionReceipt.disposition
-    ).toBe('delivered_verified');
-    await expect(target.locator('#body')).toHaveText('Low-risk site note');
-    expect(await harnessCall(shared.harness, 'getConfirmation', inspected.runId)).toBeNull();
-    // High-risk actions always confirm, whatever the site allowance says.
-    await target.locator('#continue').evaluate((button) => {
-      button.textContent = 'Send';
-    });
-    state = (await runTool(inspected.runId, 'fresh-send', 'page_get_state')).result.snapshot;
-    const send = state.elements.find((entry) => entry.label === 'Send');
-    const highRisk = runTool(inspected.runId, 'send', 'page_click', {
-      snapshotId: state.snapshotId,
-      index: send.index,
-    });
-    await expect
-      .poll(() => harnessCall(shared.harness, 'getConfirmation', inspected.runId))
-      .toMatchObject({ risk: 'high' });
-    expect(
-      await harnessCall(shared.harness, 'resolveConfirmation', url, inspected.runId, false)
-    ).toMatchObject({ success: true });
-    expect((await highRisk).result.error).toBe('PAGE_ACTION_DENIED');
-    await expect(target.locator('#subject')).toHaveValue('Site-approved subject');
-    // Options lists the trusted origin, blocks it, and removes it again.
-    const options = await openOptions('tab-act');
-    await expect(options.locator('#pageActionSitePolicyForm')).toBeVisible();
-    const list = options.locator('#pageActionSitePoliciesList');
-    await expect(list).toContainText(origin);
-    await list.getByRole('button', { name: `Block ${origin}`, exact: true }).click();
-    await expect(list).toContainText('Blocked');
-    const blockedActiveRun = await runTool(inspected.runId, 'old-policy-read', 'page_get_state');
-    expect(blockedActiveRun.result).toMatchObject({ error: 'PAGE_ACTION_SITE_BLOCKED' });
-    expect(blockedActiveRun.result.snapshot).toBeUndefined();
-    const started = await harnessCall(shared.harness, 'startRun', url);
-    runs.push(started.runId);
-    const blocked = await runTool(started.runId, 'blocked-read', 'page_get_state');
-    expect(blocked.result.error).toBe('PAGE_ACTION_SITE_BLOCKED');
-    expect(blocked.result.snapshot).toBeUndefined();
-    await list.getByRole('button', { name: `Remove ${origin}`, exact: true }).click();
-    await expect(list).toContainText('No site policies');
-    expect((await runTool(started.runId, 'still-blocked', 'page_get_state')).result.error).toBe(
-      'PAGE_ACTION_SITE_BLOCKED'
-    );
-    const fresh = await startAndInspect(shared.harness, url, 'unblocked-new-run');
-    runs.push(fresh.runId);
-    expect(fresh.snapshot.url).toBe(url);
-  } finally {
-    for (const id of runs) await abortRun(shared.harness, id);
-  }
+  const target = await openPage(shared.context, url);
+  const inspected = await startAndInspect(shared.harness, url, 'policy');
+  const act = pageToolRunner(shared.harness, inspected.runId);
+  const subject = inspected.snapshot.elements.find((entry) => entry.label === 'Subject');
+  const firstInput = act.input('first-input', inspected.snapshot, subject, 'Site-approved subject');
+  await waitForConfirmation(shared.harness, inspected.runId, { siteOrigin: origin });
+  await showApproval(inspected.runId, url);
+  await shared.harness
+    .getByRole('button', { name: 'Always allow low-risk actions on this site', exact: true })
+    .click();
+  expect(await firstInput).toMatchObject({
+    result: { actionReceipt: { disposition: 'delivered_verified' } },
+  });
+  await expect(target.locator('#subject')).toHaveValue('Site-approved subject');
+  const policies = await getStorage(shared.harness, 'pageActionSitePolicies');
+  expect(policies.pageActionSitePolicies).toEqual({ [origin]: 'allow_low_risk' });
+  let state = (await act('fresh-input', 'page_get_state')).result.snapshot;
+  const body = state.elements.find((entry) => entry.editable);
+  const trusted = await act.input('trusted-input', state, body, 'Low-risk site note');
+  expect(trusted.result.actionReceipt.disposition).toBe('delivered_verified');
+  await expect(target.locator('#body')).toHaveText('Low-risk site note');
+  expect(await harnessCall(shared.harness, 'getConfirmation', inspected.runId)).toBeNull();
+  await target.locator('#continue').evaluate((button) => {
+    button.textContent = 'Send';
+  });
+  state = (await act('fresh-send', 'page_get_state')).result.snapshot;
+  const send = state.elements.find((entry) => entry.label === 'Send');
+  const highRisk = act('send', 'page_click', { snapshotId: state.snapshotId, index: send.index });
+  await waitForConfirmation(shared.harness, inspected.runId, { risk: 'high' });
+  expect(await resolveConfirmation(shared.harness, url, inspected.runId, false)).toMatchObject({
+    success: true,
+  });
+  expect((await highRisk).result.error).toBe('PAGE_ACTION_DENIED');
+  await expect(target.locator('#subject')).toHaveValue('Site-approved subject');
+  const options = await openOptions('tab-act');
+  await expect(options.locator('#pageActionSitePolicyForm')).toBeVisible();
+  const list = options.locator('#pageActionSitePoliciesList');
+  await expect(list).toContainText(origin);
+  await list.getByRole('button', { name: `Block ${origin}`, exact: true }).click();
+  await expect(list).toContainText('Blocked');
+  const blockedActiveRun = await act('old-policy-read', 'page_get_state');
+  expect(blockedActiveRun.result).toMatchObject({ error: 'PAGE_ACTION_SITE_BLOCKED' });
+  expect(blockedActiveRun.result.snapshot).toBeUndefined();
+  const started = await harnessCall(shared.harness, 'startRun', url);
+  const startedAct = pageToolRunner(shared.harness, started.runId);
+  const blocked = await startedAct('blocked-read', 'page_get_state');
+  expect(blocked.result.error).toBe('PAGE_ACTION_SITE_BLOCKED');
+  expect(blocked.result.snapshot).toBeUndefined();
+  await list.getByRole('button', { name: `Remove ${origin}`, exact: true }).click();
+  await expect(list).toContainText('No site policies');
+  expect((await startedAct('still-blocked', 'page_get_state')).result.error).toBe(
+    'PAGE_ACTION_SITE_BLOCKED'
+  );
+  const fresh = await startAndInspect(shared.harness, url, 'unblocked-new-run');
+  expect(fresh.snapshot.url).toBe(url);
 });
 test('an owned-tab redirect stops at the blocked landed origin', async () => {
-  const target = await shared.context.newPage();
   const url = fixtureServer.url('form.html');
-  await target.goto(url);
+  await openPage(shared.context, url);
   const blockedOrigin = new URL(url.replace('127.0.0.1', 'localhost')).origin;
   expect(
     await shared.harness.evaluate(
@@ -154,50 +116,33 @@ test('an owned-tab redirect stops at the blocked landed origin', async () => {
     )
   ).toMatchObject({ success: true });
   const inspected = await startAndInspect(shared.harness, url, 'redirect');
-  try {
-    const result = await runTool(inspected.runId, 'redirect-open', 'page_open_tab', {
-      url: fixtureServer.url('act-site-redirect'),
-    });
-    // The redirect lands on a blocked origin: refuse it and return no content.
-    expect(result.result.error).toBe('PAGE_ACTION_SITE_BLOCKED');
-    expect(result.result.snapshot).toBeUndefined();
-    expect(
-      (await runTool(inspected.runId, 'redirect-followup', 'page_get_state')).result.error
-    ).toBe('PAGE_ACTION_SITE_BLOCKED');
-  } finally {
-    await abortRun(shared.harness, inspected.runId);
-  }
+  const act = pageToolRunner(shared.harness, inspected.runId);
+  const result = await act('redirect-open', 'page_open_tab', {
+    url: fixtureServer.url('act-site-redirect'),
+  });
+  expect(result.result.error).toBe('PAGE_ACTION_SITE_BLOCKED');
+  expect(result.result.snapshot).toBeUndefined();
+  const followup = await act('redirect-followup', 'page_get_state');
+  expect(followup.result.error).toBe('PAGE_ACTION_SITE_BLOCKED');
 });
 test('Options stores discovered tools and Act distinguishes unsupported, unknown and supported', async () => {
-  await shared.harness.evaluate(
-    (endpoint) =>
-      chrome.storage.local.set({
-        profiles: [
-          {
-            id: 'model-fixture',
-            name: 'Model fixture (simulated)',
-            provider: 'api',
-            llmEndpoint: endpoint,
-            apiKey: 'pp-local-fixture-not-a-real-key',
-            modelName: 'fixture-model',
-          },
-          {
-            // Pre-seed the starter profile so Options never writes a second
-            // profile while the test is saving a model choice.
-            id: 'default',
-            name: 'Default',
-            provider: 'api',
-            llmEndpoint: endpoint,
-            apiKey: 'pp-local-fixture-not-a-real-key',
-            modelName: 'fixture-model',
-          },
-        ],
-        lastSelectedProfileId: 'model-fixture',
-      }),
-    fixtureServer.url('mock-chat')
-  );
-  const options = await openOptions();
-  const chat = await shared.context.newPage();
+  const endpoint = fixtureServer.url('mock-chat');
+  const base = {
+    provider: 'api',
+    llmEndpoint: endpoint,
+    apiKey: 'pp-local-fixture-not-a-real-key',
+    modelName: 'fixture-model',
+  };
+  await setStorage(shared.harness, {
+    profiles: [
+      { id: 'model-fixture', name: 'Model fixture (simulated)', ...base },
+      { id: 'default', name: 'Default', ...base },
+    ],
+    lastSelectedProfileId: 'model-fixture',
+  });
+  const options = await openOptionsPage(shared.context, shared.harness);
+  const chat = await openPage(shared.context);
+  const chatUrl = `chrome-extension://${new URL(shared.harness.url()).hostname}/chat.html`;
   try {
     for (const [model, support] of [
       ['fixture-text-only', false],
@@ -208,19 +153,15 @@ test('Options stores discovered tools and Act distinguishes unsupported, unknown
       await options.locator('#modelName').selectOption(model);
       await options.locator('#save').click();
       await expect
-        .poll(() =>
-          shared.harness.evaluate(
-            async () => (await chrome.storage.local.get(['profiles'])).profiles[0].modelName
-          )
-        )
+        .poll(async () => (await getStorage(shared.harness, 'profiles')).profiles[0].modelName)
         .toBe(model);
       expect(
         await shared.harness.evaluate(() =>
           chrome.runtime.sendMessage({ action: 'getActModelSupport' })
         )
       ).toMatchObject({ success: true, supportsTools: support });
-      await shared.harness.evaluate(() => chrome.storage.local.set({ pageActionsEnabled: false }));
-      await chat.goto(`chrome-extension://${new URL(shared.harness.url()).hostname}/chat.html`);
+      await setStorage(shared.harness, { pageActionsEnabled: false });
+      await chat.goto(chatUrl);
       await expect(chat.locator('#page-actions-toggle')).toHaveAttribute('aria-pressed', 'false');
       await chat
         .locator('#quick-actions-row')
@@ -240,7 +181,6 @@ test('Options stores discovered tools and Act distinguishes unsupported, unknown
         );
       }
     }
-    // Enabling Act never contacts the provider: model support comes from Options.
     expect(fixtureServer.mockRequests()).toHaveLength(0);
   } finally {
     await chat.close().catch(() => {});

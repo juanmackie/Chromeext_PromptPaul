@@ -1,6 +1,6 @@
 const http = require('http');
 const { expect, test } = require('@playwright/test');
-const { setupSharedBrowserSuite } = require('./browserTestSupport.js');
+const { setStorage, setupSharedBrowserSuite } = require('./browserTestSupport.js');
 let streamServer;
 let requestCount = 0;
 const timings = { responseFinishedAt: 0 };
@@ -29,18 +29,16 @@ function startStreamServer() {
         }
         if (index === paragraphs.length) {
           clearInterval(streamTimer);
-          response.end(
-            `data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
-            () => {
-              timings.responseFinishedAt = Date.now();
-            }
-          );
+          const last = { ...base, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] };
+          response.end(`data: ${JSON.stringify(last)}\n\ndata: [DONE]\n\n`, () => {
+            timings.responseFinishedAt = Date.now();
+          });
           return;
         }
         const content = `${index === 0 ? '' : '\n\n'}${paragraphs[index]}`;
-        response.write(
-          `data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { ...(index === 0 ? { role: 'assistant' } : {}), content }, finish_reason: null }] })}\n\n`
-        );
+        const delta = { ...(index === 0 ? { role: 'assistant' } : {}), content };
+        const chunk = { ...base, choices: [{ index: 0, delta, finish_reason: null }] };
+        response.write(`data: ${JSON.stringify(chunk)}\n\n`);
         index += 1;
       }, 25);
     });
@@ -58,23 +56,19 @@ const { shared } = setupSharedBrowserSuite(test, 'prompt-paul-chat-scroll-', {
 });
 test('a long streamed response finishes promptly and stays scrollable after idle', async () => {
   const endpoint = `http://127.0.0.1:${streamServer.address().port}/chat`;
-  await shared.harness.evaluate(
-    (url) =>
-      chrome.storage.local.set({
-        profiles: [
-          {
-            id: 'scroll-fixture',
-            name: 'Scroll fixture',
-            provider: 'api',
-            llmEndpoint: url,
-            apiKey: 'fixture-placeholder',
-            modelName: 'fixture-model',
-          },
-        ],
-        lastSelectedProfileId: 'scroll-fixture',
-      }),
-    endpoint
-  );
+  await setStorage(shared.harness, {
+    profiles: [
+      {
+        id: 'scroll-fixture',
+        name: 'Scroll fixture',
+        provider: 'api',
+        llmEndpoint: endpoint,
+        apiKey: 'fixture-placeholder',
+        modelName: 'fixture-model',
+      },
+    ],
+    lastSelectedProfileId: 'scroll-fixture',
+  });
   requestCount = 0;
   timings.responseFinishedAt = 0;
   const chat = await shared.context.newPage();
@@ -90,7 +84,7 @@ test('a long streamed response finishes promptly and stays scrollable after idle
   await chat.locator('#user-input').fill('Give me the observations.');
   await chat.locator('#send-button').click();
   await expect(chat.locator('#input-area'))
-    .toHaveAttribute('data-run-state', 'complete', { timeout: 45000 })
+    .toHaveAttribute('data-run-state', 'complete', { timeout: 45_000 })
     .catch(async (error) => {
       throw new Error(
         `${error.message}\nMock requests: ${requestCount}\nPage errors: ${pageErrors.join(' | ')}`
@@ -109,9 +103,6 @@ test('a long streamed response finishes promptly and stays scrollable after idle
     viewport: element.clientHeight,
   }));
   expect(metrics.height).toBeGreaterThan(metrics.viewport + 1000);
-  // The composer is fixed over the transcript, so the reserved bottom padding
-  // must match its real height. A stale reservation hides the end of the answer
-  // behind the composer with no scroll range left to reveal it.
   const reserved = await chat.evaluate(async () => {
     const element = document.getElementById('chat-area');
     const composer = document.getElementById('input-area');
@@ -148,9 +139,6 @@ test('a long streamed response finishes promptly and stays scrollable after idle
     )
     .toBeLessThan(80);
   await scrollBothDirections();
-  // Keep the panel at the bottom, as a reader watching a streamed answer does,
-  // and wait for the layout to stop changing instead of sleeping on it. A late
-  // reflow or scroll-anchoring loop shows up here as an unsettled measurement.
   await transcript.evaluate((element) => {
     element.scrollTop = element.scrollHeight;
   });

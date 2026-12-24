@@ -2,15 +2,12 @@
   const sendRuntimeMessage = (message) =>
     new Promise((resolve) => {
       chrome.runtime.sendMessage(message, (response) => {
-        if (chrome.runtime.lastError) {
-          resolve({
-            success: false,
-            code: 'EXTENSION_MESSAGE_FAILED',
-            error: chrome.runtime.lastError.message,
-          });
-          return;
-        }
-        resolve(response || { success: false, error: 'Empty extension response.' });
+        const error = chrome.runtime.lastError;
+        resolve(
+          error
+            ? { success: false, code: 'EXTENSION_MESSAGE_FAILED', error: error.message }
+            : response || { success: false, error: 'Empty extension response.' }
+        );
       });
     });
   const findTargetTab = (targetUrl) =>
@@ -23,21 +20,19 @@
     new Promise((resolve) => {
       try {
         chrome.tabs.sendMessage(tabId, message, { frameId: 0 }, (response) => {
-          if (chrome.runtime.lastError) {
-            resolve({
-              success: false,
-              code: 'PAGE_ACTION_NO_CONTENT_SCRIPT',
-              error: chrome.runtime.lastError.message,
-            });
-            return;
-          }
-          resolve(response || { success: false, error: 'Empty page-action response.' });
+          const error = chrome.runtime.lastError;
+          resolve(
+            error
+              ? { success: false, code: 'PAGE_ACTION_NO_CONTENT_SCRIPT', error: error.message }
+              : response || { success: false, error: 'Empty page-action response.' }
+          );
         });
       } catch (error) {
         resolve({ success: false, code: 'PAGE_ACTION_NO_CONTENT_SCRIPT', error: error.message });
       }
     });
   const getTabId = async (targetUrl) => (await findTargetTab(targetUrl))?.id || null;
+  const noContentScript = () => ({ success: false, code: 'PAGE_ACTION_NO_CONTENT_SCRIPT' });
   const pendingConfirmations = new Map();
   const pendingManualInterventions = new Map();
   const toolResults = new Map();
@@ -46,38 +41,38 @@
   const pageSnapshots = new Map();
   const runMetrics = new Map();
   const evaluationResults = new Map();
+  const tokenOf = (runId) => runTokens.get(String(runId)) || '';
+  const sourceTabOf = (runId) =>
+    sourceTabs.has(String(runId)) ? sourceTabs.get(String(runId)) : null;
+  const recordRun = (response, sourceTabId) => {
+    if (!response?.runId) return response;
+    const id = String(response.runId);
+    sourceTabs.set(id, sourceTabId ?? null);
+    runTokens.set(id, response.ownerToken || '');
+    return response;
+  };
+  const emptyMetrics = {
+    confirmationCards: 0,
+    progressCards: 0,
+    manualInterventions: 0,
+    userInputRequests: 0,
+  };
   chrome.runtime.onMessage.addListener((request) => {
-    if (request.action === 'orchestratorEvent' && request.runId) {
-      const metrics = runMetrics.get(String(request.runId)) || {
-        confirmationCards: 0,
-        progressCards: 0,
-        manualInterventions: 0,
-        userInputRequests: 0,
-      };
-      if (request.event?.type === 'page_action_confirmation') metrics.confirmationCards += 1;
-      if (request.event?.type === 'page_task_progress') metrics.progressCards += 1;
-      if (request.event?.type === 'page_manual_intervention_request') {
-        metrics.manualInterventions += 1;
+    if (request.action === 'orchestratorEvent') {
+      const type = request.event?.type;
+      if (request.runId) {
+        const metrics = runMetrics.get(String(request.runId)) || { ...emptyMetrics };
+        if (type === 'page_action_confirmation') metrics.confirmationCards += 1;
+        if (type === 'page_task_progress') metrics.progressCards += 1;
+        if (type === 'page_manual_intervention_request') metrics.manualInterventions += 1;
+        if (type === 'page_user_input_request') metrics.userInputRequests += 1;
+        runMetrics.set(String(request.runId), metrics);
       }
-      // A question card is the other way a run stops for a human. Counting it
-      // here makes that path visible to the benchmark instead of letting the
-      // attempt time out with no explanation.
-      if (request.event?.type === 'page_user_input_request') {
-        metrics.userInputRequests += 1;
+      if (type === 'page_action_confirmation')
+        pendingConfirmations.set(request.runId, request.event);
+      if (type === 'page_manual_intervention_request') {
+        pendingManualInterventions.set(request.runId, request.event);
       }
-      runMetrics.set(String(request.runId), metrics);
-    }
-    if (
-      request.action === 'orchestratorEvent' &&
-      request.event?.type === 'page_action_confirmation'
-    ) {
-      pendingConfirmations.set(request.runId, request.event);
-    }
-    if (
-      request.action === 'orchestratorEvent' &&
-      request.event?.type === 'page_manual_intervention_request'
-    ) {
-      pendingManualInterventions.set(request.runId, request.event);
     }
     if (request.action === 'TEST_RUN_TASK_RESULT' && request.taskId) {
       evaluationResults.set(String(request.taskId), request);
@@ -88,16 +83,24 @@
       target: { tabId },
       func: () => Boolean(window.PROMPT_PAUL_PAGE_ACTIONS_LOADED),
     });
-    if (probe?.result) return;
-    await chrome.scripting.executeScript({
-      target: { tabId },
-      files: ['content_script_page_actions.js'],
-    });
+    if (!probe?.result) {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ['content_script_page_actions.js'],
+      });
+    }
   }
+  async function sendPageActionRun(tabId, runId, pageAction, args) {
+    const result = await sendPageAction(tabId, { action: 'pageAction', runId, pageAction, args });
+    if (result?.snapshot) pageSnapshots.set(runId, result.snapshot);
+    return result;
+  }
+  const abortRequest = (runId) =>
+    sendRuntimeMessage({ action: 'abortRun', runId, ownerToken: tokenOf(runId) });
   window.pageActionHarness = Object.freeze({
     async attachSelectionSource(targetUrl, selectedText = 'Previous selection') {
       const tabId = await getTabId(targetUrl);
-      if (!tabId) return { success: false, code: 'PAGE_ACTION_NO_CONTENT_SCRIPT' };
+      if (!tabId) return noContentScript();
       await chrome.storage.session.set({
         pendingPanelAction: {
           action: 'setSelectedText',
@@ -112,7 +115,7 @@
     },
     async ping(targetUrl) {
       const tabId = await getTabId(targetUrl);
-      if (!tabId) return { success: false, code: 'PAGE_ACTION_NO_CONTENT_SCRIPT' };
+      if (!tabId) return noContentScript();
       await ensurePageActionRuntime(tabId);
       return sendPageAction(tabId, { action: 'pageActionPing' });
     },
@@ -139,53 +142,28 @@
     },
     async directAction(targetUrl, runId, pageAction, args = {}) {
       const tabId = await getTabId(targetUrl);
-      if (!tabId) return { success: false, code: 'PAGE_ACTION_NO_CONTENT_SCRIPT' };
+      if (!tabId) return noContentScript();
       await ensurePageActionRuntime(tabId);
       const currentArgs = { ...args };
-      if (pageAction === 'page_get_state') {
-        const result = await sendPageAction(tabId, {
-          action: 'pageAction',
-          runId,
-          pageAction,
-          args: currentArgs,
-        });
-        if (result?.snapshot) pageSnapshots.set(runId, result.snapshot);
-        return result;
-      }
-      if (!currentArgs.elementKey && Number.isInteger(Number(currentArgs.index))) {
+      if (
+        pageAction !== 'page_get_state' &&
+        !currentArgs.elementKey &&
+        Number.isInteger(Number(currentArgs.index))
+      ) {
         const element = pageSnapshots
           .get(runId)
           ?.elements?.find((candidate) => candidate.index === Number(currentArgs.index));
         if (element?.elementKey) currentArgs.elementKey = element.elementKey;
       }
-      const result = await sendPageAction(tabId, {
-        action: 'pageAction',
-        runId,
-        pageAction,
-        args: currentArgs,
-      });
-      if (result?.snapshot) pageSnapshots.set(runId, result.snapshot);
-      return result;
-    },
-    async measureScopeDiff(before, after) {
-      const module = await import(chrome.runtime.getURL('src/utils/pageActionScopeDiff.js'));
-      const diff = module.diffPageActionSnapshots(before, after);
-      return {
-        regions: module.buildIndexedPageRegions(after),
-        diff,
-        metrics: module.measurePageActionScopeDiff(after, diff),
-      };
+      return sendPageActionRun(tabId, runId, pageAction, currentArgs);
     },
     async setTrustedMode(enabled) {
-      // Autonomous (non-strict) mode is the current equivalent of trusted mode.
       await chrome.storage.local.set({ pageActionsStrictMode: !enabled });
       return { success: true };
     },
     async startEvaluationTask(targetUrl, taskId, task, profileId, options = {}) {
       const sourceTabId = await getTabId(targetUrl);
-      if (!sourceTabId) {
-        return { success: false, code: 'PAGE_ACTION_NO_CONTENT_SCRIPT' };
-      }
+      if (!sourceTabId) return noContentScript();
       const response = await sendRuntimeMessage({
         action: 'TEST_RUN_TASK',
         taskId,
@@ -196,23 +174,13 @@
         sourceTabId,
         dryRun: false,
       });
-      if (response?.runId) {
-        sourceTabs.set(String(response.runId), sourceTabId);
-        runTokens.set(String(response.runId), response.ownerToken || '');
-      }
-      return response;
+      return recordRun(response, sourceTabId);
     },
-    getEvaluationResult(taskId) {
-      return evaluationResults.get(String(taskId)) || null;
-    },
-    getRunMetrics(runId) {
-      return { ...(runMetrics.get(String(runId)) || {}) };
-    },
+    getEvaluationResult: (taskId) => evaluationResults.get(String(taskId)) || null,
+    getRunMetrics: (runId) => ({ ...(runMetrics.get(String(runId)) || {}) }),
     async startRun(targetUrl, multiTab = false, extraConfig = {}) {
       const sourceTabId = await getTabId(targetUrl);
-      if (!sourceTabId) {
-        return { success: false, code: 'PAGE_ACTION_NO_CONTENT_SCRIPT' };
-      }
+      if (!sourceTabId) return noContentScript();
       const response = await sendRuntimeMessage({
         action: 'startRun',
         config: {
@@ -224,29 +192,10 @@
           ...extraConfig,
         },
       });
-      if (response?.runId) {
-        sourceTabs.set(String(response.runId), sourceTabId);
-        runTokens.set(String(response.runId), response.ownerToken || '');
-      }
-      return response;
+      return recordRun(response, sourceTabId);
     },
-    async startRunWithoutSource(extraConfig = {}) {
-      const response = await sendRuntimeMessage({
-        action: 'startRun',
-        config: { pageActions: true, tool_choice: 'auto', messages: [], ...extraConfig },
-      });
-      if (response?.runId) {
-        runTokens.set(String(response.runId), response.ownerToken || '');
-        sourceTabs.set(String(response.runId), response.sourceTabId ?? null);
-      }
-      return response;
-    },
-    getConfirmation(runId) {
-      return pendingConfirmations.get(String(runId)) || null;
-    },
-    getManualIntervention(runId) {
-      return pendingManualInterventions.get(String(runId)) || null;
-    },
+    getConfirmation: (runId) => pendingConfirmations.get(String(runId)) || null,
+    getManualIntervention: (runId) => pendingManualInterventions.get(String(runId)) || null,
     async resumeManualIntervention(runId, resume = true) {
       const request = pendingManualInterventions.get(String(runId));
       if (!request) return { success: false, error: 'No pending manual intervention.' };
@@ -254,9 +203,9 @@
         action: 'pageManualInterventionResume',
         runId,
         requestId: request.requestId,
-        ownerToken: runTokens.get(String(runId)) || '',
+        ownerToken: tokenOf(runId),
         resume: Boolean(resume),
-        sourceTabId: sourceTabs.has(String(runId)) ? sourceTabs.get(String(runId)) : null,
+        sourceTabId: sourceTabOf(runId),
       });
       if (response?.success) pendingManualInterventions.delete(String(runId));
       return response;
@@ -274,7 +223,7 @@
         action: 'pageActionDecision',
         runId,
         confirmationId: confirmation.confirmationId,
-        ownerToken: runTokens.get(String(runId)) || '',
+        ownerToken: tokenOf(runId),
         approved: Boolean(approved),
         approveAll: Boolean(approveAll),
         sourceTabId: sourceTabs.has(String(runId))
@@ -285,48 +234,22 @@
       if (response?.success) pendingConfirmations.delete(String(runId));
       return response;
     },
-    async getJournal(runId) {
-      return sendRuntimeMessage({ action: 'getRunJournal', runId });
-    },
-    executeRun(runId, messages) {
-      return sendRuntimeMessage({
-        action: 'executeRun',
-        runId,
-        ownerToken: runTokens.get(String(runId)) || '',
-        requestConfig: { messages },
-      });
-    },
+    getJournal: (runId) => sendRuntimeMessage({ action: 'getRunJournal', runId }),
     executeTool(runId, id, name, args = {}) {
       const request = sendRuntimeMessage({
         action: 'executeTool',
         runId,
-        ownerToken: runTokens.get(String(runId)) || '',
+        ownerToken: tokenOf(runId),
         toolCall: { id, function: { name, arguments: JSON.stringify(args) } },
       });
       request.then((result) => toolResults.set(`${runId}:${id}`, result));
       return request;
     },
-    getToolResult(runId, id) {
-      return toolResults.get(`${runId}:${id}`) || null;
-    },
-    abortRun(runId) {
-      return sendRuntimeMessage({
-        action: 'abortRun',
-        runId,
-        ownerToken: runTokens.get(String(runId)) || '',
-      });
-    },
+    getToolResult: (runId, id) => toolResults.get(`${runId}:${id}`) || null,
+    abortRun: (runId) => abortRequest(runId),
     async abortAllRuns() {
       const results = [];
-      for (const runId of [...runTokens.keys()]) {
-        results.push(
-          await sendRuntimeMessage({
-            action: 'abortRun',
-            runId,
-            ownerToken: runTokens.get(runId) || '',
-          })
-        );
-      }
+      for (const runId of [...runTokens.keys()]) results.push(await abortRequest(runId));
       runTokens.clear();
       return results;
     },

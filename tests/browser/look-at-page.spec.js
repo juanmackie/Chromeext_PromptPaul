@@ -1,8 +1,10 @@
 const { expect, test } = require('@playwright/test');
 const {
   fixtureUrl,
-  setupSharedBrowserSuite,
+  openPage,
   seedBrowserProfile,
+  sendChatMessage,
+  setupSharedBrowserSuite,
 } = require('./browserTestSupport.js');
 const MAX_SCREENSHOT_CHARS = 140_000;
 const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-look-at-page-', {});
@@ -31,32 +33,17 @@ async function stubWorkerCapture({ fail = false } = {}) {
       context2d.fillText('Fixture page for look_at_page', 32, 64);
       const blob = await canvas.convertToBlob({ type: 'image/png' });
       const bytes = new Uint8Array(await blob.arrayBuffer());
-      let binary = '';
-      for (let index = 0; index < bytes.length; index += 1) {
-        binary += String.fromCharCode(bytes[index]);
-      }
-      const dataUrl = `data:image/png;base64,${btoa(binary)}`;
-      chrome.tabs.captureVisibleTab = () => Promise.resolve(dataUrl);
+      const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('');
+      chrome.tabs.captureVisibleTab = () =>
+        Promise.resolve(`data:image/png;base64,${btoa(binary)}`);
     },
     { fail }
   );
 }
-async function sendMessage(chat, text) {
-  await chat.locator('#user-input').fill(text);
-  await chat.locator('#send-button').click();
-  await expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', 'complete', {
-    timeout: 45000,
-  });
-}
-function offeredTools(request) {
-  return (request.body?.tools || []).map((tool) => tool.function?.name);
-}
-function messagesOf(request) {
-  return request.body?.messages || [];
-}
+const offeredTools = (request) => (request.body?.tools || []).map((tool) => tool.function?.name);
+const messagesOf = (request) => request.body?.messages || [];
 async function withVisibleSourcePage(run) {
-  const source = await shared.context.newPage();
-  await source.goto(fixtureUrl(fixtureServer, 'article.html'));
+  const source = await openPage(shared.context, fixtureUrl(fixtureServer, 'article.html'));
   const chat = await shared.openChat();
   try {
     await run({ chat, source });
@@ -70,10 +57,9 @@ test('a model-requested look attaches a bounded screenshot to the follow-up turn
     await stubWorkerCapture();
     fixtureServer.resetMockRequests();
     await source.bringToFront();
-    await sendMessage(chat, 'what do you see on this page');
+    await sendChatMessage(chat, 'what do you see on this page');
     const recorded = fixtureServer.mockRequests();
     expect(recorded.length).toBeGreaterThanOrEqual(2);
-    // The tool is offered to a vision model, and the loop asked for it.
     expect(offeredTools(recorded[0])).toContain('look_at_page');
     const followUp = messagesOf(recorded[recorded.length - 1]);
     const toolMessage = followUp.find((message) => message.role === 'tool');
@@ -92,13 +78,12 @@ test('a refused capture still finishes the run and reports the refusal', async (
     await stubWorkerCapture({ fail: true });
     fixtureServer.resetMockRequests();
     await source.bringToFront();
-    await sendMessage(chat, 'what do you see on this page');
+    await sendChatMessage(chat, 'what do you see on this page');
     const recorded = fixtureServer.mockRequests();
     expect(recorded.length).toBeGreaterThanOrEqual(2);
     const followUp = messagesOf(recorded[recorded.length - 1]);
     const toolMessage = followUp.find((message) => message.role === 'tool');
     expect(toolMessage.content).toContain('SCREENSHOT_UNAVAILABLE');
-    // No image part was invented, and the run still reached a normal answer.
     const lastUser = followUp.filter((message) => message.role === 'user').at(-1);
     expect(lastUser.content).toBe('what do you see on this page');
   });

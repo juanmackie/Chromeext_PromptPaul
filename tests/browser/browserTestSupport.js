@@ -12,8 +12,6 @@ function extensionLoadPath() {
 }
 const fixtureRoot = path.join(__dirname, 'fixtures');
 let diagnosticsCaptureIndex = 0;
-// Extension ids returned by Extensions.loadUnpacked, so a test never has to
-// win a race against a service worker that may start lazily.
 const knownExtensionIds = new WeakMap();
 function shouldCaptureDiagnostics() {
   return process.env.PROMPT_PAUL_CAPTURE_DIAGNOSTICS === 'true';
@@ -26,17 +24,17 @@ function diagnosticsDirectory() {
 }
 async function captureBrowserDiagnostics(context) {
   if (!shouldCaptureDiagnostics()) return;
-  const workers = context.serviceWorkers();
-  for (const worker of workers) {
+  for (const worker of context.serviceWorkers()) {
     if (!(await isPromptPaulWorker(worker))) continue;
     try {
       const trace = await worker.evaluate(async () => globalThis.promptPaulDevDiagnostics?.get?.());
-      fs.mkdirSync(diagnosticsDirectory(), { recursive: true });
-      const fileName = `trace-${process.pid}-${String(++diagnosticsCaptureIndex).padStart(3, '0')}.json`;
-      fs.writeFileSync(
-        path.join(diagnosticsDirectory(), fileName),
-        JSON.stringify(trace || { schemaVersion: 1, entries: [] }, null, 2)
+      const dir = diagnosticsDirectory();
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(
+        dir,
+        `trace-${process.pid}-${String(++diagnosticsCaptureIndex).padStart(3, '0')}.json`
       );
+      fs.writeFileSync(file, JSON.stringify(trace || { schemaVersion: 1, entries: [] }, null, 2));
     } catch (_) {
       // The worker may be gone during browser shutdown; test cleanup remains best effort.
     }
@@ -44,13 +42,11 @@ async function captureBrowserDiagnostics(context) {
   }
 }
 function browserLaunchOptions(userDataDir) {
+  const headless = process.env.PROMPT_PAUL_HEADLESS === 'true';
   return {
-    // Chromium disables extension service workers in legacy headless mode.
-    // Keep headed mode as the default for real extension coverage. Headless
-    // runs use the full Chromium build (new headless mode), which loads
-    // extensions; the default headless shell does not.
-    headless: process.env.PROMPT_PAUL_HEADLESS === 'true' ? true : false,
-    channel: process.env.PROMPT_PAUL_HEADLESS === 'true' ? 'chromium' : undefined,
+    // Chromium needs full headless mode for extensions; headed is the default.
+    headless,
+    channel: headless ? 'chromium' : undefined,
     args: [
       `--disable-extensions-except=${extensionLoadPath()}`,
       `--load-extension=${extensionLoadPath()}`,
@@ -73,20 +69,23 @@ function getFreePort() {
   });
 }
 function getBrandedExecutable(requested) {
-  if (process.env.PROMPT_PAUL_BROWSER_EXECUTABLE) {
-    return process.env.PROMPT_PAUL_BROWSER_EXECUTABLE;
-  }
-  const candidates =
+  if (process.env.PROMPT_PAUL_BROWSER_EXECUTABLE) return process.env.PROMPT_PAUL_BROWSER_EXECUTABLE;
+  const suffix =
     requested === 'edge'
-      ? [
-          'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-          'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-        ]
-      : [
-          'C:/Program Files/Google/Chrome/Application/chrome.exe',
-          'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
-        ];
-  return candidates.find((candidate) => fs.existsSync(candidate));
+      ? 'Microsoft/Edge/Application/msedge.exe'
+      : 'Google/Chrome/Application/chrome.exe';
+  return ['C:/Program Files', 'C:/Program Files (x86)']
+    .map((base) => `${base}/${suffix}`)
+    .find((candidate) => fs.existsSync(candidate));
+}
+function wrapContextClose(context, afterClose) {
+  const closeContext = context.close.bind(context);
+  context.close = async () => {
+    await captureBrowserDiagnostics(context);
+    await closeContext();
+    await afterClose?.();
+  };
+  return context;
 }
 async function launchTestBrowser(userDataDir, options = {}) {
   const requested = String(
@@ -97,31 +96,23 @@ async function launchTestBrowser(userDataDir, options = {}) {
       userDataDir,
       browserLaunchOptions(userDataDir)
     );
-    const closeContext = context.close.bind(context);
-    context.close = async () => {
-      await captureBrowserDiagnostics(context);
-      await closeContext();
-    };
-    return { context };
+    return { context: wrapContextClose(context) };
   }
+  const browserName = requested === 'edge' ? 'edge' : 'chrome';
   const executable =
     !requested && !process.env.PROMPT_PAUL_BROWSER_EXECUTABLE && options.realVisibility
       ? chromium.executablePath()
-      : getBrandedExecutable(requested === 'edge' ? 'edge' : 'chrome');
+      : getBrandedExecutable(browserName);
   if (!executable) {
+    const label = browserName === 'edge' ? 'Microsoft Edge' : 'Google Chrome';
     throw new Error(
-      `No ${requested === 'edge' ? 'Microsoft Edge' : 'Google Chrome'} executable was found. ` +
+      `No ${label} executable was found. ` +
         'Set PROMPT_PAUL_BROWSER_EXECUTABLE to an installed browser.'
     );
   }
   const port = await getFreePort();
-  const headlessArgs =
-    process.env.PROMPT_PAUL_HEADLESS === 'true'
-      ? // No display server (for example a headless Linux box without
-        // Xvfb). Chrome 109+ supports extensions in the new headless
-        // mode, so the benchmark and browser tests can load Prompt Paul.
-        ['--headless=new']
-      : [];
+  // No display server on headless boxes; Chrome 109+ loads extensions in new headless mode.
+  const headlessArgs = process.env.PROMPT_PAUL_HEADLESS === 'true' ? ['--headless=new'] : [];
   const processHandle = spawn(
     executable,
     [
@@ -129,8 +120,7 @@ async function launchTestBrowser(userDataDir, options = {}) {
       `--remote-debugging-port=${port}`,
       '--no-first-run',
       '--no-default-browser-check',
-      // The raw CDP path does not inherit Playwright's launch defaults. CI
-      // containers disable user namespaces and have a small /dev/shm.
+      // Raw CDP lacks Playwright defaults: CI needs no-sandbox and small /dev/shm.
       '--no-sandbox',
       '--disable-dev-shm-usage',
       ...headlessArgs,
@@ -152,33 +142,25 @@ async function launchTestBrowser(userDataDir, options = {}) {
     processHandle.kill();
     throw new Error(`Could not connect to ${executable} over Chrome DevTools Protocol.`);
   }
-  // Chrome 137+ and equivalent Edge builds reject --load-extension for
-  // security reasons. The CDP Extensions domain is the supported path for
-  // loading an unpacked directory in those real browsers.
+  // Chrome/Edge 137+ reject --load-extension, so load unpacked over CDP Extensions.
   const browserCdp = await browser.newBrowserCDPSession();
   const loaded = await browserCdp.send('Extensions.loadUnpacked', { path: extensionLoadPath() });
   const context = browser.contexts()[0];
   if (typeof loaded?.id === 'string' && loaded.id) knownExtensionIds.set(context, loaded.id);
-  const closeContext = context.close.bind(context);
-  context.close = async () => {
-    await captureBrowserDiagnostics(context);
-    await closeContext();
+  wrapContextClose(context, async () => {
     await browser.close();
-    if (process.platform === 'win32') {
-      // Best effort: browser.close() usually exits the process first, and
-      // taskkill reports an already-dead pid as a non-zero status. Teardown
-      // must never fail a test whose assertions already passed.
-      try {
-        execFileSync('taskkill', ['/pid', String(processHandle.pid), '/t', '/f'], {
-          stdio: 'ignore',
-        });
-      } catch (_) {
-        // The browser process is already gone.
-      }
-    } else {
+    if (process.platform !== 'win32') {
       processHandle.kill('SIGKILL');
+      return;
     }
-  };
+    try {
+      execFileSync('taskkill', ['/pid', String(processHandle.pid), '/t', '/f'], {
+        stdio: 'ignore',
+      });
+    } catch (_) {
+      // The browser process is already gone.
+    }
+  });
   return { context };
 }
 const MOCK_CHAT_PATH = '/mock-chat';
@@ -197,58 +179,42 @@ function readMockRequestBody(request) {
     request.on('error', reject);
   });
 }
-function openAiSsePayload(content) {
+function sendJson(response, status, value) {
+  response.writeHead(status, { 'content-type': 'application/json' });
+  response.end(JSON.stringify(value));
+}
+function ssePayload(delta, finishReason) {
   const base = {
     id: 'chatcmpl-mock',
     object: 'chat.completion.chunk',
     created: 1,
     model: 'fixture-model',
   };
-  const first = {
-    ...base,
-    choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }],
-  };
-  const last = { ...base, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] };
-  return `data: ${JSON.stringify(first)}\n\ndata: ${JSON.stringify(last)}\n\ndata: [DONE]\n\n`;
+  const chunk = { ...base, choices: [{ index: 0, delta, finish_reason: null }] };
+  const last = { ...base, choices: [{ index: 0, delta: {}, finish_reason: finishReason }] };
+  return `data: ${JSON.stringify(chunk)}\n\ndata: ${JSON.stringify(last)}\n\ndata: [DONE]\n\n`;
+}
+function openAiSsePayload(content) {
+  return ssePayload({ role: 'assistant', content }, 'stop');
 }
 function openAiToolCallSsePayload(name, rawArguments = '{}') {
-  const base = {
-    id: 'chatcmpl-mock',
-    object: 'chat.completion.chunk',
-    created: 1,
-    model: 'fixture-model',
-  };
   const call = {
-    ...base,
-    choices: [
-      {
-        index: 0,
-        delta: {
-          role: 'assistant',
-          tool_calls: [
-            {
-              index: 0,
-              id: 'call-mock-1',
-              type: 'function',
-              function: { name, arguments: rawArguments },
-            },
-          ],
-        },
-        finish_reason: null,
-      },
-    ],
+    index: 0,
+    id: 'call-mock-1',
+    type: 'function',
+    function: { name, arguments: rawArguments },
   };
-  const last = { ...base, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] };
-  return `data: ${JSON.stringify(call)}\n\ndata: ${JSON.stringify(last)}\n\ndata: [DONE]\n\n`;
+  return ssePayload({ role: 'assistant', tool_calls: [call] }, 'tool_calls');
 }
 function serveMockChat(request, response, state, requestUrl) {
+  const query = requestUrl.searchParams;
   readMockRequestBody(request)
     .then((raw) => {
-      let body;
+      let body = null;
       try {
         body = JSON.parse(raw);
       } catch (_) {
-        body = null;
+        // Malformed body stays null for the recorded request.
       }
       state.mockRequests.push({
         url: requestUrl.pathname + requestUrl.search,
@@ -256,28 +222,21 @@ function serveMockChat(request, response, state, requestUrl) {
         body,
       });
       if (
-        requestUrl.searchParams.get('reject_named_tools') === '1' &&
+        query.get('reject_named_tools') === '1' &&
         body?.tool_choice &&
         typeof body.tool_choice === 'object'
       ) {
-        response.writeHead(400, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ error: { message: 'Named tool choice is unsupported.' } }));
+        sendJson(response, 400, { error: { message: 'Named tool choice is unsupported.' } });
         return;
       }
       response.writeHead(200, { 'content-type': 'text/event-stream' });
-      const scriptedTool = requestUrl.searchParams.get('tool');
+      const scriptedTool = query.get('tool');
       if (scriptedTool && state.toolCallsEmitted === 0) {
-        // One scripted call, then the ordinary reply: the harness exercises the
-        // real loop instead of a single canned turn.
         state.toolCallsEmitted += 1;
-        response.end(
-          openAiToolCallSsePayload(scriptedTool, requestUrl.searchParams.get('tool_args') || '{}')
-        );
+        response.end(openAiToolCallSsePayload(scriptedTool, query.get('tool_args') || '{}'));
         return;
       }
-      if (requestUrl.searchParams.get('hold') === '1') {
-        // Hold the stream open so tests can observe in-flight run state;
-        // releaseMockChat() completes the deterministic reply.
+      if (query.get('hold') === '1') {
         state.holdRelease = () => {
           response.write(openAiSsePayload(MOCK_CHAT_REPLY));
           response.end();
@@ -295,37 +254,27 @@ function serveMockChat(request, response, state, requestUrl) {
       }
     });
 }
+function sendText(response, status, text) {
+  response.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' });
+  response.end(text);
+}
 function serveFixture(request, response, state) {
   const requestUrl = new URL(request.url, 'http://127.0.0.1');
   if (request.method === 'POST' && requestUrl.pathname === MOCK_CHAT_PATH) {
-    serveMockChat(request, response, state, requestUrl);
-    return;
+    return serveMockChat(request, response, state, requestUrl);
   }
-  if (request.method !== 'GET') {
-    response.writeHead(405);
-    response.end('Method not allowed');
-    return;
-  }
+  if (request.method !== 'GET') return sendText(response, 405, 'Method not allowed');
   const requestPath = requestUrl.pathname;
   if (requestPath === '/models') {
-    response.writeHead(200, { 'content-type': 'application/json' });
-    response.end(
-      JSON.stringify({
-        data: [
-          {
-            id: 'fixture-model',
-            name: 'Fixture tool model (simulated)',
-            supported_parameters: ['tools'],
-          },
-          {
-            id: 'fixture-text-only',
-            name: 'Fixture text model (simulated)',
-            supported_parameters: ['temperature'],
-          },
-          { id: 'fixture-unknown', name: 'Fixture unknown model (simulated)' },
-        ],
-      })
+    const models = [
+      ['fixture-model', 'Fixture tool model (simulated)', ['tools']],
+      ['fixture-text-only', 'Fixture text model (simulated)', ['temperature']],
+      ['fixture-unknown', 'Fixture unknown model (simulated)'],
+    ];
+    const data = models.map(([id, name, supported_parameters]) =>
+      supported_parameters ? { id, name, supported_parameters } : { id, name }
     );
+    sendJson(response, 200, { data });
     return;
   }
   if (requestPath === '/act-site-redirect') {
@@ -335,29 +284,15 @@ function serveFixture(request, response, state) {
   }
   const fileName = path.basename(requestPath);
   const filePath = path.join(fixtureRoot, fileName);
-  let isFile;
-  try {
-    isFile =
-      fileName.length > 0 &&
-      filePath.startsWith(fixtureRoot) &&
-      fs.existsSync(filePath) &&
-      fs.statSync(filePath).isFile();
-  } catch (_) {
-    isFile = false;
-  }
-  if (!isFile) {
-    response.writeHead(404);
-    response.end('Not found');
-    return;
-  }
-  if (fileName.endsWith('.json.gz')) {
-    response.writeHead(200, {
-      'content-type': 'application/json; charset=utf-8',
-      'content-encoding': 'gzip',
-    });
-  } else {
-    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-  }
+  const stat =
+    fileName.length > 0 && filePath.startsWith(fixtureRoot)
+      ? fs.statSync(filePath, { throwIfNoEntry: false })
+      : null;
+  if (!stat?.isFile()) return sendText(response, 404, 'Not found');
+  const headers = fileName.endsWith('.json.gz')
+    ? { 'content-type': 'application/json; charset=utf-8', 'content-encoding': 'gzip' }
+    : { 'content-type': 'text/html; charset=utf-8' };
+  response.writeHead(200, headers);
   response.end(fs.readFileSync(filePath));
 }
 async function startFixtureServer() {
@@ -369,10 +304,7 @@ async function startFixtureServer() {
     url: (name) => `http://127.0.0.1:${address.port}/${name}`,
     close: () => new Promise((resolve) => server.close(resolve)),
     mockRequests: () => state.mockRequests.map((entry) => ({ ...entry })),
-    resetMockRequests: () => {
-      state.mockRequests = [];
-      state.toolCallsEmitted = 0;
-    },
+    resetMockRequests: () => Object.assign(state, { mockRequests: [], toolCallsEmitted: 0 }),
     releaseMockChat: () => {
       const release = state.holdRelease;
       state.holdRelease = null;
@@ -402,9 +334,7 @@ async function getExtensionId(context) {
     });
     if (await isPromptPaulWorker(serviceWorker)) return new URL(serviceWorker.url()).hostname;
   }
-  throw new Error(
-    'Prompt Paul service worker did not start; verify the browser loaded the unpacked extension.'
-  );
+  throw new Error('Prompt Paul service worker did not start; check the extension loaded.');
 }
 async function openHarness(context) {
   try {
@@ -413,35 +343,22 @@ async function openHarness(context) {
     await harness.goto(`chrome-extension://${extensionId}/tests/browser/extension-harness.html`);
     await expect(harness.locator('#status')).toHaveAttribute('data-ready', 'true');
     if (shouldCaptureDiagnostics()) {
-      await harness.evaluate(async () => {
-        await chrome.storage.session.set({
-          promptPaulDevDiagnosticsConfigV1: {
-            enabled: true,
-            expiresAt: Date.now() + 24 * 60 * 60 * 1_000,
-          },
-        });
-      });
+      const config = {
+        promptPaulDevDiagnosticsConfigV1: { enabled: true, expiresAt: Date.now() + 86_400_000 },
+      };
+      await setStorage(harness, config, 'session');
     }
     return harness;
   } catch (error) {
-    // A browser whose harness never opened cannot be driven by the test, and
-    // several callers invoke openHarness before their try/finally. Close it
-    // here so one failed test cannot leak a process and starve later launches.
     await context.close().catch(() => {});
     throw error;
   }
 }
-async function startAndInspect(harness, targetUrl, prefix) {
-  const started = await harness.evaluate(
-    ({ targetUrl }) => window.pageActionHarness.startRun(targetUrl),
-    { targetUrl }
-  );
+async function startAndInspect(harness, targetUrl, prefix, options = {}) {
+  const { multiTab = false, config = {} } = options;
+  const started = await harnessCall(harness, 'startRun', targetUrl, multiTab, config);
   expect(started.runId, JSON.stringify(started)).toBeTruthy();
-  const state = await harness.evaluate(
-    ({ runId, prefix }) =>
-      window.pageActionHarness.executeTool(runId, `${prefix}-state`, 'page_get_state', {}),
-    { runId: started.runId, prefix }
-  );
+  const state = await runPageTool(harness, started.runId, `${prefix}-state`, 'page_get_state');
   expect(state.error, JSON.stringify(state)).toBeUndefined();
   expect(state.result?.snapshot, JSON.stringify(state)).toBeTruthy();
   return { runId: started.runId, snapshot: state.result.snapshot };
@@ -454,19 +371,12 @@ function removeUserDataDir(userDataDir) {
   try {
     fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   } catch (_) {
-    // Chrome may release profile locks just after the CDP disconnect. The
-    // profile is disposable test data, so cleanup failure is non-fatal.
+    // Profile lock release may lag CDP disconnect; cleanup failure is non-fatal.
   }
 }
 async function resetExtensionState(context, harness) {
   await harness.evaluate(() => window.pageActionHarness.abortAllRuns()).catch(() => {});
-  // Close first so no closing page writes storage after the clear below.
-  await Promise.all(
-    context
-      .pages()
-      .filter((page) => page !== harness)
-      .map((page) => page.close().catch(() => {}))
-  );
+  for (const page of context.pages()) if (page !== harness) await page.close().catch(() => {});
   await harness.evaluate(async () => {
     await chrome.storage.session.clear();
     await chrome.storage.local.clear();
@@ -488,10 +398,7 @@ async function createSharedBrowserContext(tmpPrefix = 'prompt-paul-shared-', opt
   }
 }
 async function setActStrictMode(harness, enabled = true) {
-  await harness.evaluate(
-    (value) => chrome.storage.local.set({ pageActionsStrictMode: Boolean(value) }),
-    enabled
-  );
+  await setStorage(harness, { pageActionsStrictMode: Boolean(enabled) });
 }
 async function seedBrowserProfile(target, endpoint, options = {}) {
   const {
@@ -505,15 +412,13 @@ async function seedBrowserProfile(target, endpoint, options = {}) {
     ({ profileId, name, endpoint, apiKey, modelName, extra }) =>
       chrome.storage.local.get(['profiles']).then(({ profiles = [] }) => {
         const next = profiles.filter((profile) => profile.id !== profileId);
-        next.push({
-          id: profileId,
-          name,
-          provider: 'api',
-          llmEndpoint: endpoint,
-          apiKey,
-          modelName,
-          ...extra,
-        });
+        next.push(
+          Object.assign(
+            { id: profileId, name, provider: 'api', llmEndpoint: endpoint },
+            { apiKey, modelName },
+            extra
+          )
+        );
         return chrome.storage.local.set({ profiles: next, lastSelectedProfileId: profileId });
       }),
     { profileId, name, endpoint, apiKey, modelName, extra }
@@ -532,96 +437,161 @@ function runDirectPageAction(harness, url, runId, action, args = {}) {
     { url, runId, action, args }
   );
 }
+function pageToolRunner(harness, runId) {
+  const run = (id, name, args = {}) => runPageTool(harness, runId, id, name, args);
+  run.click = (id, snapshot, element, extra) =>
+    run(id, 'page_click', targetArgs(snapshot, element, extra));
+  run.input = (id, snapshot, element, text, extra) =>
+    run(id, 'page_input', targetArgs(snapshot, element, { text, ...extra }));
+  run.setValue = (id, snapshot, element, value, extra) =>
+    run(id, 'page_set_value', targetArgs(snapshot, element, { value, ...extra }));
+  run.keypress = (id, snapshot, element, key, extra) =>
+    run(id, 'page_keypress', targetArgs(snapshot, element, { key, ...extra }));
+  run.launch = (id, name, args = {}) => launchPageTool(harness, runId, id, name, args);
+  run.launchClick = (id, snapshot, element, extra) =>
+    run.launch(id, 'page_click', targetArgs(snapshot, element, extra));
+  run.launchInput = (id, snapshot, element, text, extra) =>
+    run.launch(id, 'page_input', targetArgs(snapshot, element, { text, ...extra }));
+  return run;
+}
+function directRunner(harness, url, runId) {
+  const run = (action, args = {}) => runDirectPageAction(harness, url, runId, action, args);
+  run.state = () => run('page_get_state');
+  run.click = (snapshot, element, extra) => run('page_click', targetArgs(snapshot, element, extra));
+  run.input = (snapshot, element, text, extra) =>
+    run('page_input', targetArgs(snapshot, element, { text, ...extra }));
+  run.setValue = (snapshot, element, value, extra) =>
+    run('page_set_value', targetArgs(snapshot, element, { value, ...extra }));
+  run.keypress = (snapshot, element, key, extra) =>
+    run('page_keypress', targetArgs(snapshot, element, { key, ...extra }));
+  return run;
+}
+function getToolResult(harness, runId, toolId) {
+  return harnessCall(harness, 'getToolResult', runId, toolId);
+}
+function launchPageTool(harness, runId, id, name, args = {}) {
+  return harness.evaluate(
+    ({ runId, id, name, args }) => {
+      void window.pageActionHarness.executeTool(runId, id, name, args);
+      return true;
+    },
+    { runId, id, name, args }
+  );
+}
+async function waitForToolResult(harness, runId, toolId, expected = {}) {
+  await expect.poll(() => getToolResult(harness, runId, toolId)).toMatchObject(expected);
+  return getToolResult(harness, runId, toolId);
+}
 async function startScriptedProvider(options = {}) {
   const {
     reply = 'Fixture reply.',
     recordAuthorization = false,
-    modelsMode = 'ok',
     chatMode = 'ok',
+    path = '/chat',
+    mode = 'normal',
+    buildResponse = null,
+    summarize = null,
   } = options;
   const state = {
-    modelsMode,
     chatMode,
+    mode,
     modelRequests: 0,
     recordAuthorization,
     reply,
     chatRequests: [],
-    sockets: new Set(),
+    requests: [],
   };
+  const held = [];
+  const buildPayload = (entry) =>
+    buildResponse ? buildResponse(entry) : openAiSsePayload(state.reply);
+  const SSE = { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' };
+  function handleChat(body, request, response) {
+    state.chatRequests.push(
+      state.recordAuthorization
+        ? { hasAuthorization: Boolean(request.headers.authorization), body }
+        : body
+    );
+    const entry = { index: state.requests.length, mode: state.mode, body };
+    if (summarize) Object.assign(entry, summarize(body));
+    state.requests.push(entry);
+    if (state.chatMode === 'fail' || state.mode === 'fail') {
+      sendJson(response, 401, { error: { message: 'Simulated provider failure.' } });
+      return;
+    }
+    if (state.mode === 'disconnect') {
+      request.socket.destroy();
+      return;
+    }
+    if (state.mode === 'held') {
+      response.on('error', () => {});
+      response.writeHead(200, { ...SSE, connection: 'keep-alive' });
+      response.flushHeaders?.();
+      held.push({ entry, response, released: false });
+      return;
+    }
+    try {
+      const payload = buildPayload(entry);
+      response.writeHead(200, SSE);
+      response.end(payload);
+    } catch (error) {
+      entry.error = error.message;
+      if (!response.headersSent) sendJson(response, 500, { error: error.message });
+      else response.end();
+    }
+  }
   const server = http.createServer((request, response) => {
     const requestUrl = new URL(request.url, 'http://127.0.0.1');
     if (request.method === 'GET' && requestUrl.pathname === '/models') {
       state.modelRequests += 1;
-      if (state.modelsMode === 'fail') {
-        response.writeHead(401, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ error: { message: 'Invalid API key.' } }));
-        return;
-      }
-      response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(
-        JSON.stringify({
-          data: [{ id: 'fixture-model', supported_parameters: ['tools', 'temperature'] }],
-        })
-      );
-      return;
-    }
-    if (request.method === 'POST' && requestUrl.pathname === '/chat') {
-      let raw = '';
-      request.on('data', (chunk) => {
-        raw += chunk;
-        if (raw.length > 1_000_000) request.destroy();
-      });
-      request.on('end', () => {
-        let body = null;
-        try {
-          body = JSON.parse(raw);
-        } catch (_) {
-          // Malformed fixture requests still record their presence for assertions.
-        }
-        if (state.recordAuthorization) {
-          state.chatRequests.push({
-            hasAuthorization: Boolean(request.headers.authorization),
-            body,
-          });
-        } else {
-          state.chatRequests.push(body);
-        }
-        if (state.chatMode === 'fail') {
-          response.writeHead(401, { 'content-type': 'application/json' });
-          response.end(JSON.stringify({ error: { message: 'Simulated provider failure.' } }));
-          return;
-        }
-        response.writeHead(200, {
-          'content-type': 'text/event-stream',
-          'cache-control': 'no-cache',
-        });
-        response.end(openAiSsePayload(state.reply));
+      sendJson(response, 200, {
+        data: [{ id: 'fixture-model', supported_parameters: ['tools', 'temperature'] }],
       });
       return;
     }
-    response.writeHead(404, { 'content-type': 'application/json' });
-    response.end(JSON.stringify({ error: 'Not found.' }));
-  });
-  server.on('connection', (socket) => {
-    state.sockets.add(socket);
-    socket.once('close', () => state.sockets.delete(socket));
+    if (request.method !== 'POST' || requestUrl.pathname !== path) {
+      sendJson(response, 404, { error: 'Not found.' });
+      return;
+    }
+    readMockRequestBody(request)
+      .then((raw) => handleChat(JSON.parse(raw), request, response))
+      .catch(() => {});
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
-  return {
-    endpoint: `http://127.0.0.1:${port}/chat`,
-    state,
-    close: async () => {
-      for (const socket of state.sockets) {
-        try {
-          socket.destroy();
-        } catch (_) {
-          // Already closed.
-        }
+  function releaseHeld() {
+    let sent = 0;
+    for (const holder of held) {
+      if (holder.released) continue;
+      holder.released = true;
+      const { response } = holder;
+      if (response.destroyed || response.closed || response.writableEnded) continue;
+      try {
+        response.end(buildPayload(holder.entry));
+        sent += 1;
+      } catch (error) {
+        holder.entry.error = error.message;
       }
-      server.closeAllConnections?.();
-      await new Promise((resolve) => server.close(resolve));
-    },
+    }
+    return sent;
+  }
+  async function close() {
+    for (const holder of held) holder.response.destroy();
+    server.closeAllConnections?.();
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 2_000).unref?.();
+      server.close(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+  return {
+    endpoint: `http://127.0.0.1:${port}${path}`,
+    state,
+    requests: state.requests,
+    setMode: (nextMode) => (state.mode = nextMode),
+    releaseHeld,
+    close,
   };
 }
 function harnessCall(harness, method, ...args) {
@@ -630,45 +600,102 @@ function harnessCall(harness, method, ...args) {
     args,
   });
 }
-async function openChatPage(context, harness) {
-  const extensionId = new URL(harness.url()).hostname;
-  const chat = await context.newPage();
-  await chat.goto(`chrome-extension://${extensionId}/chat.html`);
-  await chat.waitForSelector('#user-input', { timeout: 20000 });
-  await chat.waitForFunction(
-    () => {
-      const row = document.querySelector('#quick-actions-row');
-      return Boolean(row && !row.hidden && row.children.length > 0);
-    },
-    { timeout: 20000 }
+async function waitForConfirmation(harness, runId, expected = {}) {
+  await expect.poll(() => harnessCall(harness, 'getConfirmation', runId)).toMatchObject(expected);
+  return harnessCall(harness, 'getConfirmation', runId);
+}
+function resolveConfirmation(
+  harness,
+  url,
+  runId,
+  approved = true,
+  approveAll = false,
+  overrides = {}
+) {
+  return harnessCall(harness, 'resolveConfirmation', url, runId, approved, approveAll, overrides);
+}
+async function openPage(context, url) {
+  const page = await context.newPage();
+  if (url) await page.goto(url);
+  return page;
+}
+async function openOptionsPage(context, harness, tabId = null) {
+  const url = `chrome-extension://${new URL(harness.url()).hostname}/options.html`;
+  const page = await openPage(context, url);
+  if (tabId) await page.locator(`#${tabId}`).click();
+  return page;
+}
+function setStorage(target, values, area = 'local') {
+  return target.evaluate(
+    ({ values, area }) => new Promise((resolve) => chrome.storage[area].set(values, resolve)),
+    { values, area }
   );
+}
+function getStorage(target, keys, area = 'local') {
+  return target.evaluate(({ keys, area }) => chrome.storage[area].get(keys), { keys, area });
+}
+function findElement(snapshot, predicate, message = JSON.stringify(snapshot?.elements)) {
+  const element = snapshot?.elements?.find(predicate);
+  expect(element, message).toBeTruthy();
+  return element;
+}
+function elementByLabel(snapshot, label, message) {
+  return findElement(snapshot, (element) => element.label === label, message);
+}
+function targetArgs(snapshot, element, extra = {}) {
+  return { snapshotId: snapshot.snapshotId, index: element.index, ...extra };
+}
+function waitForChatState(chat, state, timeout) {
+  const options = timeout === undefined ? undefined : { timeout };
+  return expect(chat.locator('#input-area')).toHaveAttribute('data-run-state', state, options);
+}
+async function sendChatMessage(chat, text, { state = 'complete', timeout = 45_000 } = {}) {
+  if (text !== null) await chat.locator('#user-input').fill(text);
+  await chat.locator('#send-button').click();
+  if (state) await waitForChatState(chat, state, timeout);
+}
+function lastUserText(request) {
+  const messages = request.body?.messages || request.messages || [];
+  const content = [...messages].reverse().find((message) => message.role === 'user')?.content;
+  if (typeof content === 'string') return content;
+  return (content || [])
+    .filter((p) => p.type === 'text')
+    .map((p) => p.text)
+    .join('\n');
+}
+function dispatchDocumentDrop(page, files) {
+  return page.evaluate(
+    (payload) => {
+      const dropped = payload.files.map(
+        ({ name, type, text, bytes }) =>
+          new File([typeof bytes === 'number' ? new Uint8Array(bytes) : text], name, { type })
+      );
+      const event = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { files: dropped } });
+      document.dispatchEvent(event);
+    },
+    { files }
+  );
+}
+function seedSkillRecords(count) {
+  return Array.from({ length: count }, (_, index) => ({
+    name: `seed-${index}`,
+    skillMd: `---\nname: seed-${index}\ndescription: Seed skill ${index}\n---\n\nSeed body ${index}.`,
+    lastUpdated: '2026-01-01T00:00:00.000Z',
+  }));
+}
+async function openChatPage(context, harness) {
+  const chat = await openPage(
+    context,
+    `chrome-extension://${new URL(harness.url()).hostname}/chat.html`
+  );
+  await chat.waitForSelector('#user-input', { timeout: 20000 });
+  await expect(chat.locator('#quick-actions-row')).not.toBeHidden({ timeout: 20000 });
+  await expect(chat.locator('#quick-actions-row > *').first()).toBeAttached({ timeout: 20000 });
   return chat;
 }
 function setupSharedBrowserSuite(test, prefix, hooks = {}) {
   const state = { shared: null, fixtureServer: null };
-  const context = {
-    get shared() {
-      return state.shared;
-    },
-    get fixtureServer() {
-      return state.fixtureServer;
-    },
-  };
-  test.beforeAll(async () => {
-    if (hooks.withFixtureServer !== false) state.fixtureServer = await startFixtureServer();
-    state.shared = await createSharedBrowserContext(prefix);
-    await hooks.beforeAll?.(context);
-  });
-  test.afterAll(async () => {
-    await closeSharedBrowserContext(state.shared);
-    await state.fixtureServer?.close();
-    await hooks.afterAll?.(context);
-  });
-  test.beforeEach(async () => {
-    await resetExtensionState(state.shared.context, state.shared.harness);
-    await hooks.beforeEach?.(context);
-  });
-  if (hooks.afterEach) test.afterEach(async () => hooks.afterEach(context));
   const shared = {
     get context() {
       return state.shared.context;
@@ -681,13 +708,26 @@ function setupSharedBrowserSuite(test, prefix, hooks = {}) {
   const fixtureServer =
     hooks.withFixtureServer === false
       ? null
-      : {
-          url: (name) => state.fixtureServer.url(name),
-          mockRequests: () => state.fixtureServer.mockRequests(),
-          resetMockRequests: () => state.fixtureServer.resetMockRequests(),
-          releaseMockChat: () => state.fixtureServer.releaseMockChat(),
-          close: () => state.fixtureServer.close(),
-        };
+      : new Proxy({}, { get: (_, prop) => state.fixtureServer[prop] });
+  const hookContext = { shared, fixtureServer };
+  test.beforeAll(async () => {
+    if (fixtureServer) state.fixtureServer = await startFixtureServer();
+    state.shared = await createSharedBrowserContext(prefix);
+    await hooks.beforeAll?.(hookContext);
+  });
+  test.afterAll(async () => {
+    await closeSharedBrowserContext(state.shared);
+    await state.fixtureServer?.close();
+    await hooks.afterAll?.(hookContext);
+  });
+  test.beforeEach(async () => {
+    await resetExtensionState(state.shared.context, state.shared.harness);
+    await hooks.beforeEach?.(hookContext);
+  });
+  test.afterEach(async () => {
+    await resetExtensionState(state.shared.context, state.shared.harness);
+    await hooks.afterEach?.(hookContext);
+  });
   return { shared, fixtureServer };
 }
 async function closeSharedBrowserContext(shared) {
@@ -697,25 +737,38 @@ async function closeSharedBrowserContext(shared) {
 }
 module.exports = {
   abortRun,
-  closeSharedBrowserContext,
-  createSharedBrowserContext,
-  extensionLoadPath,
+  directRunner,
+  dispatchDocumentDrop,
+  elementByLabel,
+  findElement,
   fixtureUrl: (server, name) => server.url(name),
-  getBrandedExecutable,
+  getStorage,
+  getToolResult,
   harnessCall,
+  lastUserText,
+  launchPageTool,
   launchTestBrowser,
   openAiSsePayload,
   openAiToolCallSsePayload,
-  openChatPage,
   openHarness,
+  openOptionsPage,
+  openPage,
+  pageToolRunner,
   removeUserDataDir,
-  resetExtensionState,
+  resolveConfirmation,
   runDirectPageAction,
   runPageTool,
   seedBrowserProfile,
+  seedSkillRecords,
+  sendChatMessage,
   setActStrictMode,
+  setStorage,
   setupSharedBrowserSuite,
   startAndInspect,
   startScriptedProvider,
   startFixtureServer,
+  targetArgs,
+  waitForChatState,
+  waitForConfirmation,
+  waitForToolResult,
 };
