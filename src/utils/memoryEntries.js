@@ -1,15 +1,8 @@
-/**
- * @fileoverview Bounds, sanitization, and validation for user-visible saved
- * memory. Entries are small, explicit, editable facts or preferences; secrets,
- * dumps, and URL-only content are refused instead of stored or truncated.
- * @module utils/memoryEntries
- */
-
-import { hashString } from '../utils/ids.js';
-
+/** @fileoverview Bounds, sanitization, and validation for user-visible saved memory. Entries are small, explicit facts or preferences; secrets, dumps, and URL-only content are refused instead of stored or truncated.
+ * @module utils */
+import { hashString } from './ids.js';
 export const MEMORY_ENTRIES_KEY = 'memoryEntries';
 export const MEMORY_ENABLED_KEY = 'memoryEnabled';
-
 export const MEMORY_CAPS = Object.freeze({
   maxEntries: 40,
   maxTextChars: 280,
@@ -19,7 +12,6 @@ export const MEMORY_CAPS = Object.freeze({
   maxSelectedEntries: 6,
   maxSelectedChars: 900,
 });
-
 const CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F]/gu; // eslint-disable-line no-control-regex
 const SECRET_PATTERNS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/i,
@@ -50,79 +42,42 @@ const WEAK_SECRET_PATTERN =
 const CODE_VALUE_PATTERN = /\d{3,}|[:=]|\b(?:code|pin)\b\s+[A-Za-z0-9-]{4,}/i;
 const URL_PATTERN = /https?:\/\/\S+/gi;
 const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
-
-function failure(error, message) {
-  return { ok: false, error, message };
-}
-
-/**
- * Collapse whitespace, strip control characters, and trim. Does not truncate.
- * @param {unknown} value
- * @returns {string}
- */
+const failure = (error, message) => ({ ok: false, error, message });
 export function normalizeMemoryText(value) {
   if (typeof value !== 'string') return '';
   return value.replace(CONTROL_CHARS, ' ').replace(/\s+/gu, ' ').trim();
 }
-
-/**
- * Case-insensitive normalized text used to detect duplicate entries.
- * @param {unknown} value
- * @returns {string}
- */
-export function memoryDedupeKey(value) {
-  return normalizeMemoryText(value).toLowerCase();
-}
-
-function containsSecretShape(text) {
-  if (SECRET_PATTERNS.some((pattern) => pattern.test(text))) return true;
-  return WEAK_SECRET_PATTERN.test(text) && CODE_VALUE_PATTERN.test(text);
-}
-
+export const memoryDedupeKey = (value) => normalizeMemoryText(value).toLowerCase();
 function isMostlyUrlOrDump(raw, text) {
   const urls = text.match(URL_PATTERN) || [];
-  if (urls.length >= 2) return true;
-  if (urls.length === 1 && urls[0].length / Math.max(1, text.length) >= 0.5) return true;
-  const lineBreaks = (String(raw).match(/\r?\n/gu) || []).length;
-  if (lineBreaks >= 3) return true;
+  if (urls.length >= 2 || (urls.length === 1 && urls[0].length / Math.max(1, text.length) >= 0.5)) {
+    return true;
+  }
+  if ((String(raw).match(/\r?\n/gu) || []).length >= 3) return true;
   if (text.length >= 80) {
-    const symbols = (text.match(/[^\p{L}\p{N}\s]/gu) || []).length;
-    if (symbols / text.length > 0.4) return true;
+    return (text.match(/[^\p{L}\p{N}\s]/gu) || []).length / text.length > 0.4;
   }
   return false;
 }
-
-/**
- * Validate one memory text candidate.
- * @param {unknown} raw
- * @param {{maxChars?: number}} [options]
- * @returns {{ok: true, text: string}|{ok: false, error: string, message: string}}
- */
 export function validateMemoryText(raw, options = {}) {
+  const rawMax = Number(options.maxChars);
   const maxChars =
-    Number.isFinite(Number(options.maxChars)) && Number(options.maxChars) > 0
-      ? Math.floor(Number(options.maxChars))
-      : MEMORY_CAPS.maxTextChars;
+    Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : MEMORY_CAPS.maxTextChars;
   if (typeof raw !== 'string') {
     return failure('MEMORY_INVALID', 'Enter a fact or preference as text.');
   }
-  if (raw.length > 10_000) {
-    return failure(
-      'MEMORY_TOO_LONG',
-      `Saved memory entries must be ${maxChars} characters or fewer.`
-    );
-  }
+  const tooLong = failure(
+    'MEMORY_TOO_LONG',
+    `Saved memory entries must be ${maxChars} characters or fewer.`
+  );
+  if (raw.length > 10_000) return tooLong;
   const text = normalizeMemoryText(raw);
-  if (!text) {
-    return failure('MEMORY_EMPTY', 'Enter a fact or preference to save.');
-  }
-  if (text.length > maxChars) {
-    return failure(
-      'MEMORY_TOO_LONG',
-      `Saved memory entries must be ${maxChars} characters or fewer.`
-    );
-  }
-  if (containsSecretShape(text)) {
+  if (!text) return failure('MEMORY_EMPTY', 'Enter a fact or preference to save.');
+  if (text.length > maxChars) return tooLong;
+  if (
+    SECRET_PATTERNS.some((pattern) => pattern.test(text)) ||
+    (WEAK_SECRET_PATTERN.test(text) && CODE_VALUE_PATTERN.test(text))
+  ) {
     return failure(
       'MEMORY_SENSITIVE',
       'That looks like a secret, credential, code, or sensitive number and was not saved.'
@@ -136,34 +91,19 @@ export function validateMemoryText(raw, options = {}) {
   }
   return { ok: true, text };
 }
-
-/**
- * Normalize a stored or imported memory identifier.
- * @param {unknown} value
- * @returns {string}
- */
 export function normalizeMemoryId(value) {
   if (typeof value !== 'string') return '';
   const cleaned = value.replace(CONTROL_CHARS, '').trim();
   if (!cleaned || cleaned.length > MEMORY_CAPS.maxIdChars) return '';
   return ID_PATTERN.test(cleaned) ? cleaned : '';
 }
-
-/**
- * Normalize a stored or imported timestamp to an ISO string.
- * @param {unknown} value
- * @param {string} [fallback]
- * @returns {string}
- */
 export function normalizeMemoryTimestamp(value, fallback = '') {
   if (typeof value !== 'string') return fallback;
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > MEMORY_CAPS.maxTimestampChars) return fallback;
   const parsed = Date.parse(trimmed);
-  if (!Number.isFinite(parsed)) return fallback;
-  return new Date(parsed).toISOString();
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : fallback;
 }
-
 function normalizeEntryCandidate(raw, fallbackTimestamp) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const validation = validateMemoryText(raw.text);
@@ -178,7 +118,6 @@ function normalizeEntryCandidate(raw, fallbackTimestamp) {
     `mem_${hashString(`${validation.text}\n${createdAt}`).slice(0, 32)}`;
   return { id, text: validation.text, createdAt, updatedAt };
 }
-
 function normalizeEntryList(raw, fallbackTimestamp) {
   if (!Array.isArray(raw)) return [];
   const entries = [];
@@ -200,26 +139,10 @@ function normalizeEntryList(raw, fallbackTimestamp) {
   }
   return entries;
 }
-
-/**
- * Read stored memory entries defensively. Invalid or secret-shaped records are
- * skipped so corrupted storage can never inject disallowed content.
- * @param {unknown} raw
- * @returns {Array<{id: string, text: string, createdAt: string, updatedAt: string}>}
- */
-export function normalizeStoredMemoryEntries(raw) {
-  return normalizeEntryList(raw, new Date(0).toISOString());
-}
-
-/**
- * Validate and bound imported backup memory entries.
- * @param {unknown} raw
- * @returns {{valid: true, value: Array<object>}|{valid: false, error: string}}
- */
+export const normalizeStoredMemoryEntries = (raw) =>
+  normalizeEntryList(raw, new Date(0).toISOString());
 export function normalizeMemoryEntriesForBackup(raw) {
-  if (!Array.isArray(raw)) {
-    return { valid: false, error: 'Saved memory must be an array.' };
-  }
+  if (!Array.isArray(raw)) return { valid: false, error: 'Saved memory must be an array.' };
   if (raw.length > MEMORY_CAPS.maxEntries) {
     return {
       valid: false,

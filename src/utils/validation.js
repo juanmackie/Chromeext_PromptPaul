@@ -1,105 +1,48 @@
-/**
- * @fileoverview Input and storage validation utilities.
- * @module validation
- */
-
+/** @fileoverview Input and storage validation utilities.
+ * @module validation */
 import { normalizePageActionSitePolicies } from './pageActionSitePolicies.js';
 import { normalizeMemoryEntriesForBackup } from './memoryEntries.js';
-
-const MAX_TOOL_NAME_LENGTH = 64;
-const MAX_TOOL_DESCRIPTION_LENGTH = 1024;
 export const MAX_TOOL_ARGUMENTS_BYTES = 16_384;
-const MAX_TOOL_PARAMETERS_BYTES = 16_384;
-const MAX_ENDPOINT_LENGTH = 2_048;
-const MAX_PROFILE_ID_LENGTH = 128;
-const MAX_PROFILE_NAME_LENGTH = 128;
-const MAX_MODEL_NAME_LENGTH = 256;
 const MAX_API_KEY_LENGTH = 4_096;
-const MAX_SYSTEM_PROMPT_LENGTH = 20_000;
 const MAX_BACKUP_ARRAY_ITEMS = 500;
-const MAX_BACKUP_RECORD_BYTES = 100_000;
-const ALLOWED_REASONING_LEVELS = new Set([
-  'none',
-  'minimal',
-  'low',
-  'medium',
-  'high',
-  'xhigh',
-  'max',
-]);
-
-export const RESERVED_TOOL_NAMES = Object.freeze([
-  'skills_list',
-  'skill_view',
-  'web_search',
-  'page_get_state',
-  'page_find_text',
-  'page_wait',
-  'page_batch',
-  'page_click',
-  'page_hover',
-  'page_input',
-  'page_set_value',
-  'page_keypress',
-  'page_select',
-  'page_scroll',
-  'page_list_tabs',
-  'page_open_tab',
-  'page_open_link',
-  'page_switch_tab',
-  'page_go_back',
-  'page_close_tab',
-  'page_request_user_input',
-  'page_pause_for_user',
-  'page_record_note',
-  'page_update_plan',
-]);
+const ALLOWED_REASONING_LEVELS = new Set('none minimal low medium high xhigh max'.split(' '));
+const THEME_VALUES = ['light', 'dark', 'system'];
+const PLACEMENT_VALUES = ['top', 'right', 'bottom', 'left'];
+const SEARCH_PROVIDER_VALUES = ['exa', 'brave'];
+export const RESERVED_TOOL_NAMES = Object.freeze(
+  (
+    'skills_list skill_view web_search page_get_state page_find_text page_wait page_batch ' +
+    'page_click page_hover page_input page_set_value page_keypress page_select page_scroll ' +
+    'page_list_tabs page_open_tab page_open_link page_switch_tab page_go_back page_close_tab ' +
+    'page_request_user_input page_pause_for_user page_record_note page_update_plan'
+  ).split(' ')
+);
 export const ALLOWED_TOOL_METHODS = Object.freeze(['GET', 'POST', 'PUT', 'DELETE', 'PATCH']);
-
-// Provider credentials (braveSearchApiKey, exaSearchApiKey) are deliberately
-// excluded from backups; providers that need keys are reconfigured on restore.
-export const BACKUP_LOCAL_KEYS = Object.freeze([
-  'profiles',
-  'lastSelectedProfileId',
-  'instructions',
-  'customSkills',
-  'promptPaulTools',
-  'analyticsConsent',
-  'analyticsActConsent',
-  'analyticsInstance',
-  'analyticsRotateAt',
-  'voiceInputEnabled',
-  'voiceInputPermissionState',
-  'voiceInputPermissionLastChecked',
-  'webSearchEnabled',
-  'searchProvider',
-  'pageActionsTrustedMode',
-  'pageActionsStrictMode',
-  'pageActionsPreciseInput',
-  'pageActionSitePolicies',
-  'pageActionsMultiTabEnabled',
-  'notchEnabled',
-  'notchPosition',
-  'notchPlacement',
-  'pinnedQuickActions',
-  'customSiteSuggestions',
-  'memoryEntries',
-  'memoryEnabled',
-  'recentWorkEnabled',
-]);
-
+// Provider credentials are excluded from backups and reconfigured on restore.
+export const BACKUP_LOCAL_KEYS = Object.freeze(
+  (
+    'profiles lastSelectedProfileId instructions customSkills promptPaulTools analyticsConsent ' +
+    'analyticsActConsent analyticsInstance analyticsRotateAt voiceInputEnabled ' +
+    'voiceInputPermissionState voiceInputPermissionLastChecked webSearchEnabled searchProvider ' +
+    'pageActionsTrustedMode pageActionsStrictMode pageActionsPreciseInput pageActionSitePolicies ' +
+    'pageActionsMultiTabEnabled notchEnabled notchPosition notchPlacement pinnedQuickActions ' +
+    'customSiteSuggestions memoryEntries memoryEnabled recentWorkEnabled'
+  ).split(' ')
+);
 export const BACKUP_SYNC_KEYS = Object.freeze(['darkTheme', 'themePreference']);
-
-/**
- * Validate a URL that will be requested by the extension.
- * @param {string} value - Candidate endpoint URL.
- * @returns {boolean} True only for HTTP(S) URLs without excessive length.
- */
+const BOOLEAN_BACKUP_KEYS = new Set(
+  (
+    'analyticsConsent analyticsActConsent voiceInputEnabled webSearchEnabled pageActionsEnabled ' +
+    'notchEnabled pageActionsTrustedMode pageActionsStrictMode pageActionsPreciseInput ' +
+    'pageActionsMultiTabEnabled memoryEnabled recentWorkEnabled darkTheme'
+  ).split(' ')
+);
+const invalid = (error) => ({ valid: false, error });
+const valid = (value) => ({ valid: true, value });
 export function isValidHttpUrl(value) {
-  if (typeof value !== 'string' || value.trim().length === 0) return false;
+  if (typeof value !== 'string') return false;
   const trimmed = value.trim();
-  if (trimmed.length > MAX_ENDPOINT_LENGTH) return false;
-
+  if (!trimmed || trimmed.length > 2_048) return false;
   try {
     const parsed = new URL(trimmed);
     return (
@@ -111,12 +54,6 @@ export function isValidHttpUrl(value) {
     return false;
   }
 }
-
-/**
- * Normalize a configured tool HTTP method.
- * @param {string} method - Optional configured method.
- * @returns {string|null} Uppercase method, empty string for automatic mode, or null when invalid.
- */
 export function normalizeToolHttpMethod(method) {
   const normalized = String(method || '')
     .trim()
@@ -124,57 +61,36 @@ export function normalizeToolHttpMethod(method) {
   if (!normalized) return '';
   return ALLOWED_TOOL_METHODS.includes(normalized) ? normalized : null;
 }
-
-/**
- * Build a user-tool failure message without including endpoint URLs or remote bodies.
- * @param {number|null} status - HTTP response status, when available.
- * @returns {string} Safe user-facing error.
- */
 export function formatToolRequestError(status = null) {
   return Number.isInteger(status) && status > 0
     ? `User tool request failed with HTTP ${status}.`
     : 'User tool request failed.';
 }
-
-/**
- * Normalize and validate a configured tool record.
- * @param {object} tool - Candidate tool record.
- * @returns {{valid: boolean, value?: object, error?: string}}
- */
 export function normalizeToolDefinition(tool) {
   if (!tool || typeof tool !== 'object' || Array.isArray(tool)) {
-    return { valid: false, error: 'Tool must be an object.' };
+    return invalid('Tool must be an object.');
   }
-
   const name = String(tool.name || '').trim();
-  if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name) || name.length > MAX_TOOL_NAME_LENGTH) {
-    return {
-      valid: false,
-      error: 'Tool name must be 1–64 letters, numbers, underscores, or hyphens.',
-    };
-  }
-  if (RESERVED_TOOL_NAMES.includes(name.toLowerCase())) {
-    return { valid: false, error: `Tool name '${name}' is reserved by Prompt Paul.` };
-  }
-
   const description = String(tool.description || '').trim();
-  if (!description || description.length > MAX_TOOL_DESCRIPTION_LENGTH) {
-    return {
-      valid: false,
-      error: 'Tool description is required and must be at most 1,024 characters.',
-    };
-  }
-
   const endpointUrl = String(tool.endpointUrl || '').trim();
-  if (endpointUrl && !isValidHttpUrl(endpointUrl)) {
-    return { valid: false, error: 'Tool endpoint URL must use http or https.' };
-  }
-
   const httpMethod = normalizeToolHttpMethod(tool.httpMethod);
-  if (httpMethod === null) {
-    return { valid: false, error: 'Tool HTTP method is not supported.' };
-  }
-
+  const problems = [
+    [
+      !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name) || name.length > 64,
+      'Tool name must be 1–64 letters, numbers, underscores, or hyphens.',
+    ],
+    [
+      RESERVED_TOOL_NAMES.includes(name.toLowerCase()),
+      `Tool name '${name}' is reserved by Prompt Paul.`,
+    ],
+    [
+      !description || description.length > 1024,
+      'Tool description is required and must be at most 1,024 characters.',
+    ],
+    [endpointUrl && !isValidHttpUrl(endpointUrl), 'Tool endpoint URL must use http or https.'],
+    [httpMethod === null, 'Tool HTTP method is not supported.'],
+  ];
+  for (const [failed, error] of problems) if (failed) return invalid(error);
   let parameters = '';
   if (typeof tool.parameters === 'string') {
     parameters = tool.parameters.trim();
@@ -182,49 +98,32 @@ export function normalizeToolDefinition(tool) {
     try {
       parameters = JSON.stringify(tool.parameters);
     } catch (_) {
-      return { valid: false, error: 'Tool parameters must be valid JSON.' };
+      return invalid('Tool parameters must be valid JSON.');
     }
   }
-
   if (parameters) {
-    if (new TextEncoder().encode(parameters).byteLength > MAX_TOOL_PARAMETERS_BYTES) {
-      return { valid: false, error: 'Tool parameters are too large.' };
+    if (new TextEncoder().encode(parameters).byteLength > 16_384) {
+      return invalid('Tool parameters are too large.');
     }
     try {
       const parsed = JSON.parse(parameters);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return { valid: false, error: 'Tool parameters must be a JSON object.' };
+        return invalid('Tool parameters must be a JSON object.');
       }
     } catch (_) {
-      return { valid: false, error: 'Tool parameters must be valid JSON.' };
+      return invalid('Tool parameters must be valid JSON.');
     }
   }
-
-  const value = {
-    name,
-    description,
-    parameters,
-    endpointUrl,
-    httpMethod,
-  };
+  const value = { name, description, parameters, endpointUrl, httpMethod };
   for (const key of ['id', 'createdAt', 'lastUpdated']) {
     if (typeof tool[key] === 'string' && tool[key].length <= 128) value[key] = tool[key];
   }
-
-  return { valid: true, value };
+  return valid(value);
 }
-
-/**
- * Normalize a profile record for storage or runtime resolution.
- * Incomplete profiles are retained so the Options page can show setup state.
- * @param {object} profile - Candidate profile record.
- * @returns {{valid: boolean, value?: object, error?: string}}
- */
 export function normalizeProfileRecord(profile) {
   if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
-    return { valid: false, error: 'Profile must be an object.' };
+    return invalid('Profile must be an object.');
   }
-
   const id = String(profile.id || '').trim();
   const name = String(profile.name || '').trim();
   const provider = ['api', 'codex', 'hermes'].includes(profile.provider) ? profile.provider : 'api';
@@ -239,30 +138,32 @@ export function normalizeProfileRecord(profile) {
     .trim()
     .toLowerCase();
   const systemPrompt = String(profile.systemPrompt || '');
-
-  if (!id || id.length > MAX_PROFILE_ID_LENGTH || name.length > MAX_PROFILE_NAME_LENGTH) {
-    return { valid: false, error: 'Profile id and name are required and bounded.' };
-  }
-  if (provider === 'api' && endpoint && !isValidHttpUrl(endpoint)) {
-    return { valid: false, error: 'Profile endpoint URL must use http or https.' };
-  }
-  if (provider === 'hermes' && hermesEndpoint && !isValidHttpUrl(hermesEndpoint)) {
-    return { valid: false, error: 'Hermes endpoint URL must use http or https.' };
-  }
-  if (hermesProfile && !/^[A-Za-z0-9._-]{1,64}$/.test(hermesProfile)) {
-    return { valid: false, error: 'Hermes profile name is invalid.' };
-  }
-  if (apiKey.length > MAX_API_KEY_LENGTH || modelName.length > MAX_MODEL_NAME_LENGTH) {
-    return { valid: false, error: 'Profile credential or model name is too large.' };
-  }
-  if (systemPrompt.length > MAX_SYSTEM_PROMPT_LENGTH) {
-    return { valid: false, error: 'Profile system prompt is too large.' };
-  }
-  if (reasoningLevel && !ALLOWED_REASONING_LEVELS.has(reasoningLevel)) {
-    return { valid: false, error: 'Profile reasoning level is not supported.' };
-  }
-
-  const normalizedProfile = {
+  const problems = [
+    [!id || id.length > 128 || name.length > 128, 'Profile id and name are required and bounded.'],
+    [
+      provider === 'api' && endpoint && !isValidHttpUrl(endpoint),
+      'Profile endpoint URL must use http or https.',
+    ],
+    [
+      provider === 'hermes' && hermesEndpoint && !isValidHttpUrl(hermesEndpoint),
+      'Hermes endpoint URL must use http or https.',
+    ],
+    [
+      hermesProfile && !/^[A-Za-z0-9._-]{1,64}$/.test(hermesProfile),
+      'Hermes profile name is invalid.',
+    ],
+    [
+      apiKey.length > MAX_API_KEY_LENGTH || modelName.length > 256,
+      'Profile credential or model name is too large.',
+    ],
+    [systemPrompt.length > 20_000, 'Profile system prompt is too large.'],
+    [
+      reasoningLevel && !ALLOWED_REASONING_LEVELS.has(reasoningLevel),
+      'Profile reasoning level is not supported.',
+    ],
+  ];
+  for (const [failed, error] of problems) if (failed) return invalid(error);
+  const value = {
     id,
     name,
     provider,
@@ -270,83 +171,111 @@ export function normalizeProfileRecord(profile) {
     apiKey: provider === 'api' ? apiKey : '',
     modelName,
     systemPrompt,
-    ...(provider === 'hermes' ? { hermesEndpoint, hermesProfile } : {}),
-    ...(provider === 'hermes' && profile.hermesRemoteConfirmed === true
-      ? { hermesRemoteConfirmed: true }
-      : {}),
-    ...(reasoningLevel ? { reasoningLevel } : {}),
-    ...(profile.modelToolSupport?.modelName === modelName &&
-    profile.modelToolSupport?.endpoint === endpoint &&
-    (typeof profile.modelToolSupport?.supportsTools === 'boolean' ||
-      typeof profile.modelToolSupport?.supportsVision === 'boolean')
-      ? {
-          modelToolSupport: {
-            modelName,
-            endpoint,
-            ...(typeof profile.modelToolSupport.supportsTools === 'boolean'
-              ? { supportsTools: profile.modelToolSupport.supportsTools }
-              : {}),
-            ...(typeof profile.modelToolSupport.supportsVision === 'boolean'
-              ? { supportsVision: profile.modelToolSupport.supportsVision }
-              : {}),
-          },
-        }
-      : {}),
-    ...(typeof profile.lastUpdated === 'string' ? { lastUpdated: profile.lastUpdated } : {}),
   };
-
-  return {
-    valid: true,
-    value: normalizedProfile,
-  };
+  if (provider === 'hermes') {
+    value.hermesEndpoint = hermesEndpoint;
+    value.hermesProfile = hermesProfile;
+    if (profile.hermesRemoteConfirmed === true) value.hermesRemoteConfirmed = true;
+  }
+  if (reasoningLevel) value.reasoningLevel = reasoningLevel;
+  const support = profile.modelToolSupport;
+  if (support?.modelName === modelName && support?.endpoint === endpoint) {
+    const toolSupport = { modelName, endpoint };
+    if (typeof support.supportsTools === 'boolean')
+      toolSupport.supportsTools = support.supportsTools;
+    if (typeof support.supportsVision === 'boolean') {
+      toolSupport.supportsVision = support.supportsVision;
+    }
+    if (Object.keys(toolSupport).length > 2) value.modelToolSupport = toolSupport;
+  }
+  if (typeof profile.lastUpdated === 'string') value.lastUpdated = profile.lastUpdated;
+  return valid(value);
 }
-
 function normalizeRecordArray(value, label) {
   if (!Array.isArray(value) || value.length > MAX_BACKUP_ARRAY_ITEMS) {
-    return { valid: false, error: `${label} must be a bounded array.` };
+    return invalid(`${label} must be a bounded array.`);
   }
-
   const records = [];
   for (const record of value) {
     if (!record || typeof record !== 'object' || Array.isArray(record)) {
-      return { valid: false, error: `${label} contains an invalid record.` };
+      return invalid(`${label} contains an invalid record.`);
     }
     let serialized;
     try {
       serialized = JSON.stringify(record);
     } catch (_) {
-      return { valid: false, error: `${label} contains non-serializable data.` };
+      return invalid(`${label} contains non-serializable data.`);
     }
-    if (new TextEncoder().encode(serialized).byteLength > MAX_BACKUP_RECORD_BYTES) {
-      return { valid: false, error: `${label} contains an oversized record.` };
+    if (new TextEncoder().encode(serialized).byteLength > 100_000) {
+      return invalid(`${label} contains an oversized record.`);
     }
     records.push(JSON.parse(serialized));
   }
-  return { valid: true, value: records };
+  return valid(records);
 }
-
-/** Pinned quick actions are bounded, deduplicated string instruction IDs. */
 function normalizePinArray(value, label) {
   if (!Array.isArray(value) || value.length > MAX_BACKUP_ARRAY_ITEMS) {
-    return { valid: false, error: `${label} must be a bounded array.` };
+    return invalid(`${label} must be a bounded array.`);
   }
-  const ids = [];
-  const seen = new Set();
-  for (const pin of value) {
-    if (typeof pin !== 'string' || !pin.trim() || pin.length > 256 || seen.has(pin)) {
-      continue;
-    }
-    seen.add(pin);
-    ids.push(pin);
-  }
-  return { valid: true, value: ids };
+  const validPins = value.filter(
+    (pin) => typeof pin === 'string' && pin.trim() && pin.length <= 256
+  );
+  return valid([...new Set(validPins)]);
 }
-
+function normalizeTypedList(value, notArrayError, tooLargeError, normalizeEntry) {
+  if (!Array.isArray(value)) return invalid(notArrayError);
+  if (value.length > MAX_BACKUP_ARRAY_ITEMS) return invalid(tooLargeError);
+  const entries = value.map(normalizeEntry);
+  const bad = entries.find((entry) => !entry.valid);
+  return bad ? invalid(bad.error) : valid(entries.map((entry) => entry.value));
+}
+const enumRule = (error, allowed) => (value) =>
+  allowed.includes(value) ? valid(value) : invalid(error);
+const SEARCH_PROVIDER_RULE = enumRule(
+  'searchProvider must be exa or brave.',
+  SEARCH_PROVIDER_VALUES
+);
+const numericRule = (error) => (value) => (Number.isFinite(value) ? valid(value) : invalid(error));
+const listRule = (kind, normalize) => (value) =>
+  normalizeTypedList(
+    value,
+    `${kind} must be an array.`,
+    `${kind} must be a bounded array.`,
+    normalize
+  );
+const STORAGE_KEY_RULES = {
+  profiles: listRule('Profiles', (profile) => normalizeProfileRecord({ ...profile, apiKey: '' })),
+  promptPaulTools: listRule('Tools', normalizeToolDefinition),
+  instructions: (value) => normalizeRecordArray(value, 'instructions'),
+  customSkills: (value) => normalizeRecordArray(value, 'customSkills'),
+  customSiteSuggestions: (value) => normalizeRecordArray(value, 'customSiteSuggestions'),
+  pageActionSitePolicies: normalizePageActionSitePolicies,
+  pinnedQuickActions: (value) => normalizePinArray(value, 'pinnedQuickActions'),
+  memoryEntries: normalizeMemoryEntriesForBackup,
+  themePreference: enumRule('themePreference must be light, dark, or system.', THEME_VALUES),
+  searchProvider: (value) => (value === 'duckduckgo' ? valid('exa') : SEARCH_PROVIDER_RULE(value)),
+  notchPosition: (value) =>
+    Number.isFinite(value) && value >= 0 && value <= 100
+      ? valid(value)
+      : invalid('notchPosition must be a number from 0 to 100.'),
+  notchPlacement: enumRule('notchPlacement must be top, right, bottom, or left.', PLACEMENT_VALUES),
+  analyticsRotateAt: numericRule('analyticsRotateAt must be numeric.'),
+  voiceInputPermissionLastChecked: numericRule('voiceInputPermissionLastChecked must be numeric.'),
+};
+function validateStorageValue(key, value) {
+  if (BOOLEAN_BACKUP_KEYS.has(key)) {
+    return typeof value === 'boolean' ? valid(value) : invalid(`${key} must be boolean.`);
+  }
+  const rule = STORAGE_KEY_RULES[key];
+  if (rule) return rule(value);
+  return typeof value === 'string' && value.length <= MAX_API_KEY_LENGTH
+    ? valid(value)
+    : invalid(`${key} must be a bounded string.`);
+}
 function normalizeStorageArea(area, allowedKeys, areaName) {
   if (!area || typeof area !== 'object' || Array.isArray(area)) {
-    return { valid: false, error: `${areaName} storage must be an object.` };
+    return invalid(`${areaName} storage must be an object.`);
   }
-
   const result = {};
   const warnings = [];
   for (const key of Object.keys(area)) {
@@ -354,124 +283,27 @@ function normalizeStorageArea(area, allowedKeys, areaName) {
       warnings.push(`Skipped unsupported ${areaName} key '${key}'.`);
       continue;
     }
-
-    const value = area[key];
-    if (key === 'profiles') {
-      if (!Array.isArray(value)) return { valid: false, error: 'Profiles must be an array.' };
-      if (value.length > MAX_BACKUP_ARRAY_ITEMS) {
-        return { valid: false, error: 'Profiles must be a bounded array.' };
-      }
-      const profiles = value.map((profile) => normalizeProfileRecord({ ...profile, apiKey: '' }));
-      const invalid = profiles.find((entry) => !entry.valid);
-      if (invalid) return { valid: false, error: invalid.error };
-      result[key] = profiles.map((entry) => entry.value);
-    } else if (key === 'promptPaulTools') {
-      if (!Array.isArray(value)) return { valid: false, error: 'Tools must be an array.' };
-      if (value.length > MAX_BACKUP_ARRAY_ITEMS) {
-        return { valid: false, error: 'Tools must be a bounded array.' };
-      }
-      const tools = value.map(normalizeToolDefinition);
-      const invalid = tools.find((entry) => !entry.valid);
-      if (invalid) return { valid: false, error: invalid.error };
-      result[key] = tools.map((entry) => entry.value);
-    } else if (['instructions', 'customSkills', 'customSiteSuggestions'].includes(key)) {
-      const records = normalizeRecordArray(value, key);
-      if (!records.valid) return records;
-      result[key] = records.value;
-    } else if (key === 'pageActionSitePolicies') {
-      const policies = normalizePageActionSitePolicies(value);
-      if (!policies.valid) return policies;
-      result[key] = policies.value;
-    } else if (key === 'pinnedQuickActions') {
-      const pins = normalizePinArray(value, key);
-      if (!pins.valid) return pins;
-      result[key] = pins.value;
-    } else if (key === 'memoryEntries') {
-      const entries = normalizeMemoryEntriesForBackup(value);
-      if (!entries.valid) return entries;
-      result[key] = entries.value;
-    } else if (
-      [
-        'analyticsConsent',
-        'analyticsActConsent',
-        'voiceInputEnabled',
-        'webSearchEnabled',
-        'pageActionsEnabled',
-        'notchEnabled',
-        'pageActionsTrustedMode',
-        'pageActionsStrictMode',
-        'pageActionsPreciseInput',
-        'pageActionsMultiTabEnabled',
-        'memoryEnabled',
-        'recentWorkEnabled',
-        'darkTheme',
-      ].includes(key)
-    ) {
-      if (typeof value !== 'boolean') return { valid: false, error: `${key} must be boolean.` };
-      result[key] = value;
-    } else if (key === 'themePreference') {
-      if (!['light', 'dark', 'system'].includes(value)) {
-        return { valid: false, error: 'themePreference must be light, dark, or system.' };
-      }
-      result[key] = value;
-    } else if (key === 'searchProvider') {
-      if (value === 'duckduckgo') {
-        // Legacy backup value: restore as 'exa' (both were keyless).
-        result[key] = 'exa';
-      } else if (!['exa', 'brave'].includes(value)) {
-        return { valid: false, error: 'searchProvider must be exa or brave.' };
-      } else {
-        result[key] = value;
-      }
-    } else if (key === 'notchPosition') {
-      if (!Number.isFinite(value) || value < 0 || value > 100) {
-        return { valid: false, error: 'notchPosition must be a number from 0 to 100.' };
-      }
-      result[key] = value;
-    } else if (key === 'notchPlacement') {
-      if (!['top', 'right', 'bottom', 'left'].includes(value)) {
-        return { valid: false, error: 'notchPlacement must be top, right, bottom, or left.' };
-      }
-      result[key] = value;
-    } else if (['analyticsRotateAt', 'voiceInputPermissionLastChecked'].includes(key)) {
-      if (!Number.isFinite(value)) return { valid: false, error: `${key} must be numeric.` };
-      result[key] = value;
-    } else {
-      if (typeof value !== 'string' || value.length > MAX_API_KEY_LENGTH) {
-        return { valid: false, error: `${key} must be a bounded string.` };
-      }
-      result[key] = value;
-    }
+    const validated = validateStorageValue(key, area[key]);
+    if (!validated.valid) return validated;
+    result[key] = validated.value;
   }
-
   return { valid: true, value: result, warnings };
 }
-
-/**
- * Validate and normalize a complete backup before writing it to Chrome storage.
- * Unknown keys are dropped and reported so future storage additions do not become
- * an unbounded import surface.
- * @param {object} backup - Parsed backup file.
- * @returns {{valid: boolean, value?: object, warnings?: string[], error?: string}}
- */
 export function normalizeBackupPayload(backup) {
   if (!backup || typeof backup !== 'object' || Array.isArray(backup)) {
-    return { valid: false, error: 'Backup must be a JSON object.' };
+    return invalid('Backup must be a JSON object.');
   }
   if (!backup.local && !backup.sync) {
-    return { valid: false, error: 'Invalid backup format: missing storage data.' };
+    return invalid('Invalid backup format: missing storage data.');
   }
-
   const local = backup.local
     ? normalizeStorageArea(backup.local, BACKUP_LOCAL_KEYS, 'local')
     : { valid: true, value: {}, warnings: [] };
   if (!local.valid) return local;
-
   const sync = backup.sync
     ? normalizeStorageArea(backup.sync, BACKUP_SYNC_KEYS, 'sync')
     : { valid: true, value: {}, warnings: [] };
   if (!sync.valid) return sync;
-
   return {
     valid: true,
     value: { timestamp: String(backup.timestamp || ''), local: local.value, sync: sync.value },

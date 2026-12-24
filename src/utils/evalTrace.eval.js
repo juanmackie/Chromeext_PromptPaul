@@ -1,18 +1,8 @@
-/**
- * @fileoverview Bounded trace storage used only by the evaluation build.
- * @module evalTraceEvaluation
- */
-
+/** @fileoverview Bounded trace storage used only by the evaluation build.
+ * @module evalTraceEvaluation */
 import { serializePageActionResult } from './pageActionResult.js';
 import { normalizeActOutcome } from '../act/index.js';
-
 export const EVAL_TRACE_STORAGE_KEY = 'promptPaulEvalTraceV1';
-
-const MAX_TASK_CHARS = 4_000;
-const MAX_PROMPT_CHARS = 12_000;
-const MAX_RESPONSE_CHARS = 12_000;
-const MAX_RESULT_CHARS = 12_000;
-const MAX_PROVIDER_MESSAGE_CHARS = 40_000;
 const MAX_OBSERVED_TEXT_CHARS = 24_000;
 const MAX_STEPS = 256;
 const MAX_TRACE_CHARS = 512 * 1024;
@@ -22,32 +12,30 @@ const SECRET_VALUE_PATTERN =
   /(Bearer\s+)[A-Za-z0-9._~+/=-]+|\b(?:sk|pk)-[A-Za-z0-9_-]{16,}\b|\bAIza[A-Za-z0-9_-]{20,}\b/gi;
 const SECRET_ASSIGNMENT_PATTERN =
   /((?:["']?)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|cookie|password|passcode|otp|credential|client[_-]?secret|secret|private[_-]?key|token)(?:["']?\s*[:=]\s*["']?))[^"',}\s]+/gi;
-
+const MUTATING_PAGE_ACTIONS = new Set(
+  (
+    'page_click page_input page_set_value page_keypress page_select page_scroll ' +
+    'page_open_tab page_open_link page_navigate_tab page_switch_tab page_go_back page_close_tab'
+  ).split(' ')
+);
 const traces = new Map();
 const actionCallbacks = new Map();
-const MUTATING_PAGE_ACTIONS = new Set([
-  'page_click',
-  'page_input',
-  'page_set_value',
-  'page_keypress',
-  'page_select',
-  'page_scroll',
-  'page_open_tab',
-  'page_open_link',
-  'page_navigate_tab',
-  'page_switch_tab',
-  'page_go_back',
-  'page_close_tab',
-]);
-
+const textEncoder = new TextEncoder();
+function copyRedacted(step, details, source, target, maxChars) {
+  if (details[source] !== undefined) step[target] = redactString(details[source], maxChars);
+}
+function copyNumber(step, details, key, minimum = 0, fallback = 0) {
+  if (details[key] !== undefined) {
+    step[key] = Math.max(minimum, Number(details[key]) || fallback);
+  }
+}
 function redactString(value, maxChars) {
   return String(value ?? '')
     .replace(SECRET_VALUE_PATTERN, '$1[REDACTED]')
     .replace(SECRET_ASSIGNMENT_PATTERN, '$1[REDACTED]')
     .slice(0, maxChars);
 }
-
-function sanitize(value, key = '', depth = 0, maxStringChars = MAX_RESULT_CHARS) {
+function sanitize(value, key = '', depth = 0, maxStringChars = 12_000) {
   if (SECRET_KEY_PATTERN.test(String(key))) return '[REDACTED]';
   if (value == null || typeof value === 'boolean' || typeof value === 'number') return value;
   if (typeof value === 'string') return redactString(value, maxStringChars);
@@ -62,15 +50,10 @@ function sanitize(value, key = '', depth = 0, maxStringChars = MAX_RESULT_CHARS)
   }
   return result;
 }
-
-function isInitialPageInspectionStep(step) {
-  return step?.kind === 'action' && step.action_taken?.function?.name === 'page_get_state';
-}
-
-function isMutatingPageActionStep(step) {
-  return step?.kind === 'action' && MUTATING_PAGE_ACTIONS.has(step.action_taken?.function?.name);
-}
-
+const isInitialPageInspectionStep = (step) =>
+  step?.kind === 'action' && step.action_taken?.function?.name === 'page_get_state';
+const isMutatingPageActionStep = (step) =>
+  step?.kind === 'action' && MUTATING_PAGE_ACTIONS.has(step.action_taken?.function?.name);
 function protectedTraceStepIndices(steps) {
   const protectedIndices = new Set();
   const firstInspection = steps.findIndex(isInitialPageInspectionStep);
@@ -79,33 +62,16 @@ function protectedTraceStepIndices(steps) {
   if (firstMutation >= 0) protectedIndices.add(firstMutation);
   return protectedIndices;
 }
-
 function boundedTrace(trace) {
   let result = trace;
   while (JSON.stringify(result).length > MAX_TRACE_CHARS && result.steps.length > 1) {
     const protectedIndices = protectedTraceStepIndices(result.steps);
     const dropIndex = result.steps.findIndex((_, index) => !protectedIndices.has(index));
     if (dropIndex < 0) break;
-    result = {
-      ...result,
-      steps: result.steps.filter((_, index) => index !== dropIndex),
-    };
+    result = { ...result, steps: result.steps.filter((_, index) => index !== dropIndex) };
   }
   return result;
 }
-
-/**
- * Extract the page text an agent actually observed for one action step.
- *
- * The generic result envelope truncates every string to 12,000 characters, so a
- * long article's later captions can fall out of the recorded evidence before a
- * grader reads it. This keeps the observed page text separate and wider for the
- * two read-only observation actions that ground an answer.
- *
- * @param {object|undefined} action - tool call that produced the step.
- * @param {object|undefined} actionResult - {success, result} envelope.
- * @returns {string}
- */
 function deriveObservedText(action, actionResult) {
   const name = String(action?.function?.name || actionResult?.result?.name || '');
   if (name !== 'page_get_state' && name !== 'page_find_text') return '';
@@ -117,16 +83,21 @@ function deriveObservedText(action, actionResult) {
     return observed ? redactString(observed, MAX_OBSERVED_TEXT_CHARS) : '';
   }
   const snapshot = inner.snapshot || {};
-  const parts = [snapshot.header, snapshot.content, snapshot.readableContent, snapshot.footer];
-  const text = parts.filter((part) => typeof part === 'string' && part).join('\n');
+  const text = [snapshot.header, snapshot.content, snapshot.readableContent, snapshot.footer]
+    .filter((part) => typeof part === 'string' && part)
+    .join('\n');
   return redactString(text, MAX_OBSERVED_TEXT_CHARS);
 }
-
-/**
- * Start a trace for one evaluation task.
- * @param {object} details
- * @returns {object}
- */
+function buildTerminal(type, content, details) {
+  return sanitize({
+    type: String(type || 'complete').slice(0, 32),
+    content,
+    error: details.error,
+    errorCode: details.errorCode,
+    actOutcome: normalizeActOutcome(details.actOutcome),
+    actDiagnostics: details.actDiagnostics,
+  });
+}
 export function beginEvalTrace(details = {}) {
   const runId = String(details.runId || '').slice(0, 128);
   if (!runId) return null;
@@ -134,7 +105,7 @@ export function beginEvalTrace(details = {}) {
     schemaVersion: 1,
     taskId: redactString(details.taskId, 128),
     runId,
-    task: redactString(details.task, MAX_TASK_CHARS),
+    task: redactString(details.task, 4_000),
     dryRun: details.dryRun !== false,
     startedAt: Date.now(),
     steps: [],
@@ -150,14 +121,6 @@ export function beginEvalTrace(details = {}) {
   traces.set(runId, trace);
   return trace;
 }
-
-/**
- * Register a one-shot callback for the first proposed mutating page action.
- * The callback is runtime-only and is never included in serialized traces.
- * @param {string} runId
- * @param {(details: object) => void} callback
- * @returns {void}
- */
 export function setEvalTraceActionCallback(runId, callback) {
   const key = String(runId);
   if (!traces.has(key) || typeof callback !== 'function') {
@@ -166,13 +129,6 @@ export function setEvalTraceActionCallback(runId, callback) {
   }
   actionCallbacks.set(key, callback);
 }
-
-/**
- * Record one bounded provider or action step.
- * @param {string} runId
- * @param {object} details
- * @returns {object|null}
- */
 export function recordEvalTrace(runId, details = {}) {
   const trace = traces.get(String(runId));
   if (!trace) return null;
@@ -199,52 +155,36 @@ export function recordEvalTrace(runId, details = {}) {
     timestamp: Date.now(),
     kind: String(details.kind || 'event').slice(0, 32),
   };
-  if (details.prompt !== undefined) step.prompt = redactString(details.prompt, MAX_PROMPT_CHARS);
+  copyRedacted(step, details, 'prompt', 'prompt', 12_000);
   if (Array.isArray(details.providerMessages)) {
-    step.providerMessages = sanitize(
-      details.providerMessages.slice(0, 8),
-      '',
-      0,
-      MAX_PROVIDER_MESSAGE_CHARS
-    );
+    step.providerMessages = sanitize(details.providerMessages.slice(0, 8), '', 0, 40_000);
   }
-  if (details.llmResponse !== undefined) {
-    step.llm_response = redactString(details.llmResponse, MAX_RESPONSE_CHARS);
-  }
+  copyRedacted(step, details, 'llmResponse', 'llm_response', 12_000);
   if (details.action !== undefined) step.action_taken = sanitize(details.action);
   if (details.actionResult !== undefined) step.action_result = sanitize(details.actionResult);
   if (details.kind === 'action') {
     const observedText = deriveObservedText(details.action, details.actionResult);
     if (observedText) step.observedText = observedText;
   }
-  if (details.messageCount !== undefined)
-    step.messageCount = Math.max(0, Number(details.messageCount) || 0);
-  if (details.payloadChars !== undefined)
-    step.payloadChars = Math.max(0, Number(details.payloadChars) || 0);
-  if (details.toolCount !== undefined) step.toolCount = Math.max(0, Number(details.toolCount) || 0);
+  copyNumber(step, details, 'messageCount');
+  copyNumber(step, details, 'payloadChars');
+  copyNumber(step, details, 'toolCount');
   const snapshot = details.actionResult?.result?.snapshot || details.actionResult?.snapshot;
   if (snapshot) {
     step.snapshotBytes = {
-      before: new TextEncoder().encode(JSON.stringify({ snapshot })).length,
-      after: new TextEncoder().encode(serializePageActionResult({ snapshot })).length,
+      before: textEncoder.encode(JSON.stringify({ snapshot })).length,
+      after: textEncoder.encode(serializePageActionResult({ snapshot })).length,
     };
   }
   if (details.eventType) step.eventType = String(details.eventType).slice(0, 64);
-  if (details.providerCallIndex !== undefined) {
-    step.providerCallIndex = Math.max(1, Number(details.providerCallIndex) || 1);
-  }
-  if (details.servedModelId !== undefined) {
-    step.servedModelId = redactString(details.servedModelId, 120);
-  }
-  if (details.actionName !== undefined) {
-    step.actionName = redactString(details.actionName, 80);
-  }
+  copyNumber(step, details, 'providerCallIndex', 1, 1);
+  copyRedacted(step, details, 'servedModelId', 'servedModelId', 120);
+  copyRedacted(step, details, 'actionName', 'actionName', 80);
   if (Array.isArray(details.toolNames)) {
     step.toolNames = details.toolNames.slice(0, 16).map((name) => redactString(name, 80));
   }
   if (details.error) step.error = redactString(details.error, 1_000);
-  if (details.durationMs !== undefined)
-    step.durationMs = Math.max(0, Number(details.durationMs) || 0);
+  copyNumber(step, details, 'durationMs');
   if (details.tokenUsage && typeof details.tokenUsage === 'object') {
     step.tokenUsage = sanitize(details.tokenUsage);
   }
@@ -266,14 +206,7 @@ export function recordEvalTrace(runId, details = {}) {
   }
   if (details.kind === 'terminal') {
     actionCallbacks.delete(String(runId));
-    trace.terminal = sanitize({
-      type: String(details.terminalType || 'complete').slice(0, 32),
-      content: details.llmResponse,
-      error: details.error,
-      errorCode: details.errorCode,
-      actOutcome: normalizeActOutcome(details.actOutcome),
-      actDiagnostics: details.actDiagnostics,
-    });
+    trace.terminal = buildTerminal(details.terminalType, details.llmResponse, details);
   }
   const bounded = boundedTrace(trace);
   traces.set(String(runId), bounded);
@@ -281,31 +214,15 @@ export function recordEvalTrace(runId, details = {}) {
     try {
       callback({ runId: String(runId), step, actionName: step.action_taken?.function?.name });
     } catch (_) {
-      // Evaluation callbacks are best-effort controls and must not break trace recording.
+      // Evaluation callbacks are best-effort and must not break trace recording.
     }
   }
   return step;
 }
-
-/**
- * Mark a trace terminal and return it for the test bridge.
- * @param {string} runId
- * @param {object} terminal
- * @returns {object|null}
- */
 export function finishEvalTrace(runId, terminal = {}) {
   const trace = traces.get(String(runId));
   if (!trace) return null;
-  if (!trace.terminal) {
-    trace.terminal = sanitize({
-      type: String(terminal.type || 'complete').slice(0, 32),
-      content: terminal.content,
-      error: terminal.error,
-      errorCode: terminal.errorCode,
-      actOutcome: normalizeActOutcome(terminal.actOutcome),
-      actDiagnostics: terminal.actDiagnostics,
-    });
-  }
+  if (!trace.terminal) trace.terminal = buildTerminal(terminal.type, terminal.content, terminal);
   trace.finishedAt = Date.now();
   trace.measurement = {
     ...trace.measurement,
@@ -319,11 +236,7 @@ export function finishEvalTrace(runId, terminal = {}) {
   traces.set(String(runId), bounded);
   return bounded;
 }
-
-export function getEvalTrace(runId) {
-  return traces.get(String(runId)) || null;
-}
-
+export const getEvalTrace = (runId) => traces.get(String(runId)) || null;
 export function clearEvalTrace(runId) {
   actionCallbacks.delete(String(runId));
   traces.delete(String(runId));

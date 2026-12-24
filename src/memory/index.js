@@ -1,9 +1,5 @@
-/**
- * @fileoverview Public entry for user-visible saved memory: bounded store,
- * validation, injection context entry, and the `remember` model tool.
- * @module memory
- */
-
+/** @fileoverview Public entry for user-visible saved memory: bounded store, validation, injection context entry, and the `remember` model tool.
+ * @module memory */
 export {
   MEMORY_CAPS,
   MEMORY_ENABLED_KEY,
