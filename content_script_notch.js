@@ -1,13 +1,8 @@
-/**
- * @fileoverview Optional top-centered Prompt Paul quick-action notch.
- * @module contentScriptNotch
- */
-
+/** @fileoverview Optional top-centered Prompt Paul quick-action notch. @module contentScriptNotch */
 (() => {
   if (window.top !== window || window.__promptPaulNotchRuntimeInstalled === true) return;
   window.__promptPaulNotchRuntimeInstalled = true;
   if (document.querySelector('[data-prompt-paul-notch-host]')) return;
-
   const STORAGE_KEY = 'notchEnabled';
   const POSITION_STORAGE_KEY = 'notchPosition';
   const PLACEMENT_STORAGE_KEY = 'notchPlacement';
@@ -33,7 +28,6 @@
     SEND_INSTRUCTION: 'sendInstruction',
     OPEN_OPTIONS: 'openOptions',
   });
-
   let host = null;
   let shadow = null;
   let expanded = false;
@@ -60,7 +54,6 @@
   let dragClickResetTimer = null;
   let notchResizeObserver = null;
   const systemThemeMediaQuery = window.matchMedia?.(SYSTEM_THEME_QUERY) || null;
-
   const styleText = `
     :host {
       all: initial;
@@ -107,7 +100,11 @@
         rgba(164, 184, 255, 0.14),
         transparent 46%
       );
-      --notch-mark-fill: radial-gradient(circle at 68% 28%, rgba(255, 230, 140, 0.55), transparent 42%);
+      --notch-mark-fill: radial-gradient(
+        circle at 68% 28%,
+        rgba(255, 230, 140, 0.55),
+        transparent 42%
+      );
       --notch-brand-foreground: #10152a;
       --notch-surface-pinned: rgba(246, 247, 255, 0.038);
       --notch-shadow: rgba(16, 21, 42, 0.48);
@@ -176,7 +173,11 @@
         rgba(34, 73, 233, 0.1),
         transparent 46%
       );
-      --notch-mark-fill: radial-gradient(circle at 68% 28%, rgba(255, 202, 51, 0.5), transparent 42%);
+      --notch-mark-fill: radial-gradient(
+        circle at 68% 28%,
+        rgba(255, 202, 51, 0.5),
+        transparent 42%
+      );
       --notch-brand-foreground: #ffffff;
       --notch-surface-pinned: rgba(17, 25, 51, 0.035);
       --notch-shadow: rgba(21, 31, 60, 0.2);
@@ -304,10 +305,16 @@
       letter-spacing: -0.005em;
     }
 
-    .notch-mark {
-      position: relative;
+    .notch-mark,
+    .notch-close,
+    .notch-act-submit,
+    .notch-action-icon {
       display: grid;
       place-items: center;
+    }
+
+    .notch-mark {
+      position: relative;
       width: 19px;
       height: 19px;
       border: 1px solid var(--notch-brand-border);
@@ -363,7 +370,9 @@
       backdrop-filter: blur(28px) saturate(1.22);
     }
 
-    .notch-panel[hidden] {
+    .notch-panel[hidden],
+    .notch-act-form[hidden],
+    .notch-pinned-section[hidden] {
       display: none;
     }
 
@@ -453,8 +462,6 @@
     }
 
     .notch-close {
-      display: grid;
-      place-items: center;
       width: 30px;
       height: 30px;
       padding: 0 0 2px;
@@ -511,7 +518,10 @@
       gap: 7px;
     }
 
-    .notch-primary-actions {
+    .notch-primary-actions,
+    .notch-utility-actions,
+    .notch-secondary-actions {
+      display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
@@ -560,8 +570,6 @@
     }
 
     .notch-utility-actions {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 6px;
       margin-top: 6px;
     }
@@ -599,10 +607,6 @@
       box-shadow: 0 0 16px var(--notch-brand-soft);
     }
 
-    .notch-act-form[hidden] {
-      display: none;
-    }
-
     .notch-act-input {
       min-width: 0;
       flex: 1 1 auto;
@@ -621,8 +625,6 @@
     }
 
     .notch-act-submit {
-      display: grid;
-      place-items: center;
       width: 31px;
       height: 31px;
       flex: 0 0 auto;
@@ -644,8 +646,6 @@
     }
 
     .notch-secondary-actions {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 6px;
       margin-top: 8px;
       padding-top: 8px;
@@ -677,8 +677,6 @@
     }
 
     .notch-action-icon {
-      display: grid;
-      place-items: center;
       width: 28px;
       height: 28px;
       flex: 0 0 auto;
@@ -729,10 +727,6 @@
       margin-top: 12px;
       padding-top: 11px;
       border-top: 1px solid var(--notch-edge-soft);
-    }
-
-    .notch-pinned-section[hidden] {
-      display: none;
     }
 
     .notch-section-heading {
@@ -891,6 +885,7 @@
       }
     }
 
+    @keyframes notch-energy-flow {
       from {
         background-position: 0% 50%;
       }
@@ -966,32 +961,26 @@
       }
     }
   `;
-
   function normalizeNotchPosition(position) {
     const numericPosition = Number(position);
     if (!Number.isFinite(numericPosition)) return DEFAULT_NOTCH_POSITION;
     return Math.min(100, Math.max(0, numericPosition));
   }
-
   function normalizeNotchPlacement(placement) {
     return PLACEMENTS.includes(placement) ? placement : DEFAULT_NOTCH_PLACEMENT;
   }
-
   function isVerticalPlacement() {
     return notchPlacement === 'left' || notchPlacement === 'right';
   }
-
   function applyNotchPlacement(placement = notchPlacement) {
     notchPlacement = normalizeNotchPlacement(placement);
     const shell = shadow?.querySelector('.notch-shell');
     if (shell) shell.dataset.placement = notchPlacement;
     applyNotchPosition();
   }
-
   function applyNotchPosition(position = notchPosition) {
     notchPosition = normalizeNotchPosition(position);
     if (!host) return;
-
     const vertical = isVerticalPlacement();
     const mainSize = vertical ? window.innerHeight || 1 : window.innerWidth || 1;
     const box = host.getBoundingClientRect();
@@ -1005,50 +994,36 @@
       maximumCenter < minimumCenter
         ? mainSize / 2
         : Math.min(maximumCenter, Math.max(minimumCenter, requestedCenter));
-
+    const cross = vertical
+      ? notchPlacement === 'left'
+        ? 'left'
+        : 'right'
+      : notchPlacement === 'bottom'
+        ? 'bottom'
+        : 'top';
     host.style.left = '';
     host.style.top = '';
     host.style.right = '';
     host.style.bottom = '';
-    host.style.transform = '';
-
-    if (notchPlacement === 'top') {
-      host.style.top = 'max(0px, env(safe-area-inset-top))';
-      host.style.left = `${center}px`;
-      host.style.transform = 'translateX(-50%)';
-    } else if (notchPlacement === 'bottom') {
-      host.style.bottom = '0px';
-      host.style.left = `${center}px`;
-      host.style.transform = 'translateX(-50%)';
-    } else if (notchPlacement === 'left') {
-      host.style.left = '0px';
-      host.style.top = `${center}px`;
-      host.style.transform = 'translateY(-50%)';
-    } else {
-      host.style.right = '0px';
-      host.style.top = `${center}px`;
-      host.style.transform = 'translateY(-50%)';
-    }
+    host.style.transform = vertical ? 'translateY(-50%)' : 'translateX(-50%)';
+    host.style[cross] =
+      !vertical && notchPlacement === 'top' ? 'max(0px, env(safe-area-inset-top))' : '0px';
+    host.style[vertical ? 'top' : 'left'] = `${center}px`;
   }
-
   function persistNotchPosition() {
     try {
       chrome.storage.local.set({
         [POSITION_STORAGE_KEY]: notchPosition,
         [PLACEMENT_STORAGE_KEY]: notchPlacement,
       });
-    } catch (_) {
-      // The extension context may be unavailable while the page is closing.
-    }
+    } catch (_) {} // eslint-disable-line no-empty
   }
-
   function updateNotchPositionFromDrag(center) {
     const vertical = isVerticalPlacement();
     const mainSize = vertical ? window.innerHeight || 1 : window.innerWidth || 1;
     notchPositionDirty = true;
     applyNotchPosition((center / mainSize) * 100);
   }
-
   function loadNotchPosition() {
     try {
       chrome.storage.local.get([POSITION_STORAGE_KEY, PLACEMENT_STORAGE_KEY], (result) => {
@@ -1056,16 +1031,12 @@
         applyNotchPlacement(result?.[PLACEMENT_STORAGE_KEY]);
         applyNotchPosition(result?.[POSITION_STORAGE_KEY]);
       });
-    } catch (_) {
-      // Keep the default position if local storage is unavailable.
-    }
+    } catch (_) {} // eslint-disable-line no-empty
   }
-
   function normalizeThemePreference(preference, legacyDarkTheme = false) {
     if (['light', 'dark', 'system'].includes(preference)) return preference;
     return legacyDarkTheme === true ? 'dark' : 'light';
   }
-
   function applyThemePreference(preference, legacyDarkTheme = false) {
     themePreference = normalizeThemePreference(preference, legacyDarkTheme);
     const isDark =
@@ -1076,7 +1047,6 @@
     shell.dataset.themePreference = themePreference;
     shell.dataset.theme = isDark ? 'dark' : 'light';
   }
-
   function loadThemePreference() {
     try {
       chrome.storage.sync.get(
@@ -1086,53 +1056,81 @@
           applyThemePreference(result?.[THEME_PREFERENCE_KEY], result?.[LEGACY_DARK_THEME_KEY]);
         }
       );
-    } catch (_) {
-      // Keep the light fallback if sync storage is unavailable.
-    }
+    } catch (_) {} // eslint-disable-line no-empty
   }
-
   function handleSystemThemeChange() {
     if (themePreference === 'system') applyThemePreference('system');
   }
-
   if (systemThemeMediaQuery?.addEventListener) {
     systemThemeMediaQuery.addEventListener('change', handleSystemThemeChange);
   } else if (systemThemeMediaQuery?.addListener) {
     systemThemeMediaQuery.addListener(handleSystemThemeChange);
   }
-
   const icons = {
-    chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H11l-4.5 3v-3H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z"/><path d="M7 10h10M7 13h6"/></svg>',
-    page: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20Z"/><path d="M14 3.5V8h4M8.5 12h7M8.5 15h5"/></svg>',
-    selection:
-      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4H5a1 1 0 0 0-1 1v2M17 4h2a1 1 0 0 1 1 1v2M7 20H5a1 1 0 0 1-1-1v-2M17 20h2a1 1 0 0 0 1-1v-2"/><path d="M8 8h8v8H8z"/></svg>',
-    settings:
-      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.1 1.9 2.2.5.2 2.2 1.7 1.4-1.2 1.9.5 2.2-2 .9-.5 2.2-2.1.5L10 21l-1.1-1.9-2.2-.5-.2-2.2-1.7-1.4 1.2-1.9-.5-2.2 2-.9.5-2.2 2.1-.5Z"/><circle cx="12" cy="12" r="2.5"/></svg>',
-    mic: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="12" rx="4"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6"/></svg>',
-    act: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 3 4 14 3.5-5L18 18l2-2-5.5-6L20 8 5 3Z"/></svg>',
-    send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 16 7-16 7 3-7-3-7Z"/><path d="M7 12h13"/></svg>',
-    pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 4 8 0 1.5 5-2.5 2.5v3H9v-3L6.5 9 8 4Z"/><path d="M12 14.5V21"/></svg>',
+    chat: [
+      '<svg viewBox="0 0 24 24" aria-hidden="true">',
+      '<path d="M5 5.5h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H11l-4.5 3v-3H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z"/>',
+      '<path d="M7 10h10M7 13h6"/>',
+      '</svg>',
+    ].join(''),
+    page: [
+      '<svg viewBox="0 0 24 24" aria-hidden="true">',
+      '<path d="M6 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20Z"/>',
+      '<path d="M14 3.5V8h4M8.5 12h7M8.5 15h5"/>',
+      '</svg>',
+    ].join(''),
+    selection: [
+      '<svg viewBox="0 0 24 24" aria-hidden="true">',
+      '<path d="M7 4H5a1 1 0 0 0-1 1v2M17 4h2a1 1 0 0 1 1 1v2M7 20H5a1 1 0 0 1-1-1v-2M17 20h2a1 1 0 0 0 1-1v-2"/>',
+      '<path d="M8 8h8v8H8z"/>',
+      '</svg>',
+    ].join(''),
+    settings: [
+      '<svg viewBox="0 0 24 24" aria-hidden="true">',
+      '<path d="m12 3 1.1 1.9 2.2.5.2 2.2 1.7 1.4-1.2 1.9.5 2.2-2 .9-.5 2.2-2.1.5L10 21l-1.1-1.9-2.2-.5-.2-2.2-1.7-1.4 1.2-1.9-.5-2.2 2-.9.5-2.2 2.1-.5Z"/>',
+      '<circle cx="12" cy="12" r="2.5"/>',
+      '</svg>',
+    ].join(''),
+    mic: [
+      '<svg viewBox="0 0 24 24" aria-hidden="true">',
+      '<rect x="8" y="3" width="8" height="12" rx="4"/>',
+      '<path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6"/>',
+      '</svg>',
+    ].join(''),
+    act: [
+      '<svg viewBox="0 0 24 24" aria-hidden="true">',
+      '<path d="m5 3 4 14 3.5-5L18 18l2-2-5.5-6L20 8 5 3Z"/>',
+      '</svg>',
+    ].join(''),
+    send: [
+      '<svg viewBox="0 0 24 24" aria-hidden="true">',
+      '<path d="m4 5 16 7-16 7 3-7-3-7Z"/>',
+      '<path d="M7 12h13"/>',
+      '</svg>',
+    ].join(''),
+    pin: [
+      '<svg viewBox="0 0 24 24" aria-hidden="true">',
+      '<path d="m8 4 8 0 1.5 5-2.5 2.5v3H9v-3L6.5 9 8 4Z"/>',
+      '<path d="M12 14.5V21"/>',
+      '</svg>',
+    ].join(''),
   };
-
   function getSelectedText() {
     return String(window.getSelection?.()?.toString() || '')
       .trim()
       .slice(0, MAX_SELECTION_CHARS);
   }
-
   function removeNotchDragListeners() {
     window.removeEventListener('pointermove', handleNotchDragMove, true);
     window.removeEventListener('pointerup', endNotchDrag, true);
     window.removeEventListener('pointercancel', endNotchDrag, true);
   }
-
   function endNotchDrag(event) {
     if (!dragState || (event && event.pointerId !== dragState.pointerId)) return;
     const moved = dragState.moved;
     dragState = null;
     removeNotchDragListeners();
     if (!moved) return;
-
     persistNotchPosition();
     dragClickSuppressed = true;
     clearTimeout(dragClickResetTimer);
@@ -1141,7 +1139,6 @@
       dragClickResetTimer = null;
     }, 0);
   }
-
   function handleNotchDragMove(event) {
     if (!dragState || event.pointerId !== dragState.pointerId) return;
     const vertical = isVerticalPlacement();
@@ -1152,7 +1149,6 @@
     event.preventDefault();
     updateNotchPositionFromDrag(dragState.startCenter + delta);
   }
-
   function beginNotchDrag(event) {
     if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
     clearTimeout(hoverTimer);
@@ -1173,7 +1169,6 @@
     window.addEventListener('pointerup', endNotchDrag, true);
     window.addEventListener('pointercancel', endNotchDrag, true);
   }
-
   function cancelNotchDrag() {
     dragState = null;
     removeNotchDragListeners();
@@ -1181,39 +1176,24 @@
     dragClickResetTimer = null;
     dragClickSuppressed = false;
   }
-
   function handleViewportResize() {
     applyNotchPosition(notchPosition);
   }
-
   function siteLabel() {
     return String(location.hostname || 'Current page')
       .replace(/^www\./i, '')
       .slice(0, 120);
   }
-
-  function formatProfileMode(provider) {
-    const normalizedProvider = String(provider || '')
-      .trim()
-      .toLowerCase();
-    if (normalizedProvider === 'codex') return 'Codex';
-    if (normalizedProvider === 'hermes') return 'Hermes';
-    if (normalizedProvider === 'api') return 'API';
-    return normalizedProvider ? normalizedProvider.toUpperCase() : 'API';
+  const PROFILE_MODE_LABELS = { codex: 'Codex', hermes: 'Hermes', api: 'API' };
+  const OPEN_ERROR = 'Prompt Paul could not open. Try the extension icon.';
+  const RELOAD_ERROR = 'Reload this page to reconnect Prompt Paul.';
+  function reportRuntimeError(error) {
+    const message = String(error?.message || error);
+    setFeedback(
+      /extension context invalidated/i.test(message) ? RELOAD_ERROR : OPEN_ERROR,
+      'error'
+    );
   }
-
-  function formatProfileModel(modelName) {
-    const normalizedModel = String(modelName || '').trim();
-    return normalizedModel || 'Not set';
-  }
-
-  function formatProfileReasoning(level) {
-    const normalizedLevel = String(level || '')
-      .trim()
-      .toLowerCase();
-    return normalizedLevel || 'Auto';
-  }
-
   function refreshProfileStatus() {
     const status = shadow?.querySelector('.notch-model-status');
     if (!status) return;
@@ -1224,22 +1204,26 @@
         const profile =
           profiles.find((candidate) => candidate.id === result?.lastSelectedProfileId) ||
           profiles.find((candidate) => candidate.id === 'default');
-        const mode = profile ? formatProfileMode(profile.provider) : ' - ';
-        const model = formatProfileModel(profile?.modelName);
-        const reasoning = formatProfileReasoning(profile?.reasoningLevel);
-        const summary = `${mode} · ${model} · ${reasoning}`;
-        status.textContent = summary;
+        const provider = String(profile?.provider || '')
+          .trim()
+          .toLowerCase();
+        const mode = profile
+          ? PROFILE_MODE_LABELS[provider] || (provider ? provider.toUpperCase() : 'API')
+          : ' - ';
+        const model = String(profile?.modelName || '').trim() || 'Not set';
+        const reasoning =
+          String(profile?.reasoningLevel || '')
+            .trim()
+            .toLowerCase() || 'Auto';
+        status.textContent = `${mode} · ${model} · ${reasoning}`;
         status.title = `Current mode: ${mode}. Model: ${model}. Reasoning level: ${reasoning}.`;
         status.setAttribute(
           'aria-label',
           `Current mode: ${mode}, model: ${model}, reasoning level: ${reasoning}`
         );
       });
-    } catch (_) {
-      // Keep the initial status if local storage is unavailable.
-    }
+    } catch (_) {} // eslint-disable-line no-empty
   }
-
   function setFeedback(message, tone = '') {
     const feedback = shadow?.querySelector('.notch-feedback');
     if (!feedback) return;
@@ -1247,7 +1231,6 @@
     if (tone) feedback.dataset.tone = tone;
     else delete feedback.dataset.tone;
   }
-
   function readPinnedActions() {
     return new Promise((resolve) => {
       try {
@@ -1256,7 +1239,6 @@
             resolve({ items: [], total: 0 });
             return;
           }
-
           const pinnedIds = Array.isArray(result?.[PINNED_ACTIONS_KEY])
             ? result[PINNED_ACTIONS_KEY]
             : [];
@@ -1268,20 +1250,18 @@
           );
           const seen = new Set();
           const items = [];
-
           for (const rawId of pinnedIds) {
-            const id = String(rawId || '').trim();
-            const instruction = byId.get(id);
-            if (!id || !instruction || seen.has(id)) continue;
-            seen.add(id);
+            const instructionId = String(rawId || '').trim();
+            const instruction = byId.get(instructionId);
+            if (!instructionId || !instruction || seen.has(instructionId)) continue;
+            seen.add(instructionId);
             items.push({
-              id,
+              id: instructionId,
               label: String(instruction.name || 'Untitled prompt')
                 .trim()
                 .slice(0, 80),
             });
           }
-
           resolve({ items: items.slice(0, MAX_PINNED_ACTIONS), total: items.length });
         });
       } catch (_) {
@@ -1289,7 +1269,6 @@
       }
     });
   }
-
   function createPinnedAction(item) {
     const button = document.createElement('button');
     button.className = 'notch-action notch-pinned-action';
@@ -1297,11 +1276,9 @@
     button.dataset.notchAction = ACTIONS.RUN_PINNED_INSTRUCTION;
     button.dataset.instructionId = item.id;
     button.title = item.label;
-
     const icon = document.createElement('span');
     icon.className = 'notch-action-icon';
     icon.innerHTML = icons.pin;
-
     const copy = document.createElement('span');
     copy.className = 'notch-action-copy';
     const label = document.createElement('span');
@@ -1314,14 +1291,12 @@
     );
     return button;
   }
-
   async function renderPinnedActions() {
     const section = shadow?.querySelector('.notch-pinned-section');
     const container = shadow?.querySelector('.notch-pinned-actions');
     const count = shadow?.querySelector('.notch-section-count');
     const more = shadow?.querySelector('.notch-pinned-more');
     if (!section || !container) return;
-
     const { items, total } = await readPinnedActions();
     if (!shadow || !section.isConnected) return;
     container.replaceChildren(...items.map(createPinnedAction));
@@ -1332,103 +1307,71 @@
       more.textContent = more.hidden ? '' : `+ ${total - items.length} more in All actions`;
     }
   }
-
   function updateActModeUI() {
     const toggle = shadow?.querySelector('.notch-act-toggle');
     const form = shadow?.querySelector('.notch-act-form');
     const input = shadow?.querySelector('.notch-act-input');
     if (!toggle || !form) return;
-
     toggle.setAttribute('aria-pressed', String(actEnabled));
     toggle.title = actEnabled ? 'Turn off Act mode' : 'Enable Act mode';
     toggle.classList.toggle('notch-act-enabled', actEnabled);
     form.hidden = !actEnabled;
     if (!actEnabled && input) input.value = '';
   }
-
   function setActEnabled(next) {
     actEnabled = Boolean(next);
     updateActModeUI();
     if (actEnabled) shadow?.querySelector('.notch-act-input')?.focus();
   }
-
   function updateDictationUI() {
     const button = shadow?.querySelector('.notch-dictation-action');
     const icon = button?.querySelector('.notch-action-icon');
     const label = button?.querySelector('.notch-action-label');
     if (!button || !icon || !label) return;
-
     button.classList.toggle('notch-dictation-active', dictationListening);
     button.setAttribute('aria-pressed', String(dictationListening));
     button.title = dictationListening ? 'Stop dictation' : 'Dictate an instruction';
     icon.innerHTML = dictationListening ? icons.send : icons.mic;
     label.textContent = dictationListening ? 'Send' : 'Dictate';
   }
-
   function prepareDictationPanel() {
-    const ready = new Promise((resolve) => {
+    dictationPanelReady = new Promise((resolve) => {
       try {
         chrome.runtime.sendMessage(
           { action: 'notchAction', notchAction: ACTIONS.PREPARE_DICTATION },
           (response) => {
             if (chrome.runtime.lastError || !response?.success || !response.panelToken) {
-              setFeedback(
-                response?.error || 'Prompt Paul could not open. Try the extension icon.',
-                'error'
-              );
+              setFeedback(response?.error || OPEN_ERROR, 'error');
               resolve(null);
-              return;
+            } else {
+              resolve(String(response.panelToken));
             }
-            resolve(String(response.panelToken));
           }
         );
       } catch (error) {
-        const message = String(error?.message || error);
-        setFeedback(
-          /extension context invalidated/i.test(message)
-            ? 'Reload this page to reconnect Prompt Paul.'
-            : 'Prompt Paul could not open. Try the extension icon.',
-          'error'
-        );
+        reportRuntimeError(error);
         resolve(null);
       }
     });
-    dictationPanelReady = ready;
-    return ready;
+    return dictationPanelReady;
   }
-
   function cancelDictation() {
     const recognition = dictationRecognition;
-    dictationRecognition = null;
-    dictationPanelReady = null;
-    dictationListening = false;
+    dictationRecognition = dictationPanelReady = null;
+    dictationListening = dictationHadError = false;
     dictationFinalText = '';
-    dictationHadError = false;
     if (recognition) {
-      recognition.onend = null;
-      recognition.onerror = null;
-      recognition.onresult = null;
+      recognition.onend = recognition.onerror = recognition.onresult = null;
       try {
         recognition.stop();
-      } catch (_) {
-        // The recognition may already be stopping.
-      }
+      } catch (_) {} // eslint-disable-line no-empty
     }
     updateDictationUI();
   }
-
   function startDictation() {
-    if (dictationListening) {
-      dictationRecognition?.stop();
-      return;
-    }
-
+    if (dictationListening) return dictationRecognition?.stop();
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Recognition) {
-      setFeedback('Dictation is not available in this browser.', 'error');
-      return;
-    }
-
+    if (!Recognition) return setFeedback('Dictation is not available in this browser.', 'error');
     const recognition = new Recognition();
     dictationRecognition = recognition;
     dictationListening = true;
@@ -1440,7 +1383,6 @@
     recognition.lang = navigator.language || 'en-US';
     updateDictationUI();
     setFeedback('Listening…');
-
     recognition.onresult = (event) => {
       let finalText = '';
       let interimText = '';
@@ -1455,19 +1397,16 @@
       if (input && actEnabled) input.value = preview;
       setFeedback(preview ? `Listening: ${preview}` : 'Listening…');
     };
-
     recognition.onerror = (event) => {
-      if (event.error !== 'aborted') {
-        dictationHadError = true;
-        setFeedback(
-          event.error === 'not-allowed'
-            ? 'Microphone permission is required for dictation.'
-            : 'Dictation could not start.',
-          'error'
-        );
-      }
+      if (event.error === 'aborted') return;
+      dictationHadError = true;
+      setFeedback(
+        event.error === 'not-allowed'
+          ? 'Microphone permission is required for dictation.'
+          : 'Dictation could not start.',
+        'error'
+      );
     };
-
     recognition.onend = async () => {
       if (dictationRecognition !== recognition) return;
       dictationRecognition = null;
@@ -1491,7 +1430,6 @@
         includePageContext: true,
       });
     };
-
     try {
       recognition.start();
       prepareDictationPanel();
@@ -1500,7 +1438,6 @@
       setFeedback('Dictation could not start.', 'error');
     }
   }
-
   function submitActInstruction(event) {
     event.preventDefault();
     const input = shadow?.querySelector('.notch-act-input');
@@ -1512,7 +1449,6 @@
     }
     sendAction(ACTIONS.SEND_INSTRUCTION, { textPrompt, act: true });
   }
-
   function updateSelectionState() {
     const button = shadow?.querySelector('[data-notch-action="explainSelection"]');
     if (!button) return;
@@ -1522,12 +1458,10 @@
       ? 'Use the text currently selected on this page'
       : 'Select text to enable';
   }
-
   function updatePinnedStyle() {
     const shell = shadow?.querySelector('.notch-shell');
     if (shell) shell.dataset.pinned = String(pinned);
   }
-
   function setExpanded(next) {
     expanded = Boolean(next);
     if (!expanded) {
@@ -1546,12 +1480,10 @@
       shell.dataset.expanded = 'true';
       panel.hidden = false;
     } else if (!panel.hidden) {
-      const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-      if (reducedMotion) {
-        shell.dataset.expanded = 'false';
+      shell.dataset.expanded = 'false';
+      if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
         panel.hidden = true;
       } else {
-        shell.dataset.expanded = 'false';
         panel.classList.add('notch-collapsing');
         collapseTimer = setTimeout(() => {
           panel.classList.remove('notch-collapsing');
@@ -1568,45 +1500,39 @@
       void renderPinnedActions();
     }
   }
-
   function setPinned(next) {
     pinned = Boolean(next);
     updatePinnedStyle();
     setExpanded(pinned);
   }
-
   function sendAction(notchAction, details = {}) {
     const payload = { action: 'notchAction', notchAction, ...details };
-    if (
+    const includeSelection =
       notchAction === ACTIONS.EXPLAIN_SELECTION ||
       notchAction === ACTIONS.RUN_PINNED_INSTRUCTION ||
-      (notchAction === ACTIONS.SEND_INSTRUCTION && payload.includePageContext !== true)
-    ) {
-      payload.selectedText = getSelectedText();
-    }
+      (notchAction === ACTIONS.SEND_INSTRUCTION && payload.includePageContext !== true);
+    if (includeSelection) payload.selectedText = getSelectedText();
     if (notchAction === ACTIONS.EXPLAIN_SELECTION && !payload.selectedText) {
       setFeedback('Select text first.', 'error');
       updateSelectionState();
       return;
     }
     if (notchAction === ACTIONS.SEND_INSTRUCTION) {
-      const textPrompt = String(payload.textPrompt || '')
+      payload.textPrompt = String(payload.textPrompt || '')
         .trim()
         .slice(0, 20_000);
-      if (!textPrompt) {
+      if (!payload.textPrompt) {
         setFeedback('Describe the task first.', 'error');
         return;
       }
-      payload.textPrompt = textPrompt;
     }
-
     setFeedback(
       notchAction === ACTIONS.SEND_INSTRUCTION ? 'Sending instruction…' : 'Opening Prompt Paul…'
     );
     try {
       chrome.runtime.sendMessage(payload, (response) => {
         if (chrome.runtime.lastError) {
-          setFeedback('Prompt Paul could not open. Try the extension icon.', 'error');
+          setFeedback(OPEN_ERROR, 'error');
           return;
         }
         if (!response?.success) {
@@ -1617,16 +1543,9 @@
         if (notchAction !== ACTIONS.OPEN_OPTIONS) setExpanded(false);
       });
     } catch (error) {
-      const message = String(error?.message || error);
-      setFeedback(
-        /extension context invalidated/i.test(message)
-          ? 'Reload this page to reconnect Prompt Paul.'
-          : 'Prompt Paul could not open. Try the extension icon.',
-        'error'
-      );
+      reportRuntimeError(error);
     }
   }
-
   function destroy() {
     clearTimeout(collapseTimer);
     collapseTimer = null;
@@ -1648,7 +1567,6 @@
     shadow = null;
     expanded = false;
   }
-
   function mount() {
     if (host || !document.documentElement) return;
     host = document.createElement('div');
@@ -1676,8 +1594,7 @@
                 class="notch-model-status"
                 aria-label="Current mode, model, and reasoning level"
                 title="Current mode, model, and reasoning level"
-                >Loading model…</span
-              >
+                >Loading model…</span>
             </div>
             <button class="notch-close" type="button" title="Collapse notch" aria-label="Collapse notch">×</button>
           </div>
@@ -1688,15 +1605,24 @@
           <div class="notch-actions notch-primary-actions" role="toolbar" aria-label="Primary Prompt Paul actions">
             <button class="notch-action" type="button" data-notch-action="openChat">
               <span class="notch-action-icon">${icons.chat}</span>
-              <span class="notch-action-copy"><span class="notch-action-label">Open chat</span><span class="notch-action-hint">Ask anything about this page</span></span>
+              <span class="notch-action-copy">
+                <span class="notch-action-label">Open chat</span>
+                <span class="notch-action-hint">Ask anything about this page</span>
+              </span>
             </button>
             <button class="notch-action" type="button" data-notch-action="summarizePage">
               <span class="notch-action-icon">${icons.page}</span>
-              <span class="notch-action-copy"><span class="notch-action-label">Summarize</span><span class="notch-action-hint">Read and summarize this page</span></span>
+              <span class="notch-action-copy">
+                <span class="notch-action-label">Summarize</span>
+                <span class="notch-action-hint">Read and summarize this page</span>
+              </span>
             </button>
             <button class="notch-action" type="button" data-notch-action="explainSelection" disabled>
               <span class="notch-action-icon">${icons.selection}</span>
-              <span class="notch-action-copy"><span class="notch-action-label">Explain</span><span class="notch-action-hint">Select text to enable</span></span>
+              <span class="notch-action-copy">
+                <span class="notch-action-label">Explain</span>
+                <span class="notch-action-hint">Select text to enable</span>
+              </span>
             </button>
           </div>
           <div class="notch-utility-actions" role="toolbar" aria-label="Voice and page actions">
@@ -1707,7 +1633,9 @@
               title="Dictate an instruction"
             >
               <span class="notch-action-icon">${icons.mic}</span>
-              <span class="notch-action-copy"><span class="notch-action-label">Dictate</span></span>
+              <span class="notch-action-copy">
+                <span class="notch-action-label">Dictate</span>
+              </span>
             </button>
             <button
               class="notch-action notch-utility-action notch-act-toggle"
@@ -1716,7 +1644,9 @@
               title="Enable Act mode"
             >
               <span class="notch-action-icon">${icons.act}</span>
-              <span class="notch-action-copy"><span class="notch-action-label">Act</span></span>
+              <span class="notch-action-copy">
+                <span class="notch-action-label">Act</span>
+              </span>
             </button>
           </div>
           <form class="notch-act-form" aria-label="Act task" hidden>
@@ -1744,11 +1674,17 @@
           <div class="notch-secondary-actions" role="toolbar" aria-label="More Prompt Paul actions">
             <button class="notch-action" type="button" data-notch-action="openActions">
               <span class="notch-action-icon">${icons.selection}</span>
-              <span class="notch-action-copy"><span class="notch-action-label">All actions</span><span class="notch-action-hint">Open the full action menu</span></span>
+              <span class="notch-action-copy">
+                <span class="notch-action-label">All actions</span>
+                <span class="notch-action-hint">Open the full action menu</span>
+              </span>
             </button>
             <button class="notch-action" type="button" data-notch-action="openOptions">
               <span class="notch-action-icon">${icons.settings}</span>
-              <span class="notch-action-copy"><span class="notch-action-label">Settings</span><span class="notch-action-hint">Manage Prompt Paul</span></span>
+              <span class="notch-action-copy">
+                <span class="notch-action-label">Settings</span>
+                <span class="notch-action-hint">Manage Prompt Paul</span>
+              </span>
             </button>
           </div>
           <div class="notch-feedback" role="status" aria-live="polite"></div>
@@ -1771,9 +1707,9 @@
     const site = shadow.querySelector('.notch-site');
     if (site) site.textContent = siteLabel();
     refreshProfileStatus();
-
-    const rail = shadow.querySelector('.notch-rail');
-    rail?.addEventListener('pointerdown', beginNotchDrag);
+    const addShadowListener = (selector, type, handler, options) =>
+      shadow.querySelector(selector)?.addEventListener(type, handler, options);
+    addShadowListener('.notch-rail', 'pointerdown', beginNotchDrag);
     const shell = shadow.querySelector('.notch-shell');
     shell?.addEventListener('pointerenter', () => {
       if (pinned) return;
@@ -1788,7 +1724,7 @@
       hoverTimer = null;
       if (!pinned && expanded) setExpanded(false);
     });
-    shadow.querySelector('.notch-toggle')?.addEventListener('click', (event) => {
+    addShadowListener('.notch-toggle', 'click', (event) => {
       if (dragClickSuppressed) {
         event.preventDefault();
         dragClickSuppressed = false;
@@ -1796,17 +1732,16 @@
       }
       setPinned(!pinned);
     });
-    shadow.querySelector('.notch-close')?.addEventListener('click', () => setExpanded(false));
-    shadow.querySelectorAll('[data-notch-action]').forEach((button) => {
-      button.addEventListener('click', () => sendAction(button.dataset.notchAction));
-    });
-    shadow.querySelector('.notch-dictation-action')?.addEventListener('click', startDictation);
+    addShadowListener('.notch-close', 'click', () => setExpanded(false));
     shadow
-      .querySelector('.notch-act-toggle')
-      ?.addEventListener('click', () => setActEnabled(!actEnabled));
-    shadow.querySelector('.notch-act-form')?.addEventListener('submit', submitActInstruction);
-
-    selectionListener = () => updateSelectionState();
+      .querySelectorAll('[data-notch-action]')
+      .forEach((button) =>
+        button.addEventListener('click', () => sendAction(button.dataset.notchAction))
+      );
+    addShadowListener('.notch-dictation-action', 'click', startDictation);
+    addShadowListener('.notch-act-toggle', 'click', () => setActEnabled(!actEnabled));
+    addShadowListener('.notch-act-form', 'submit', submitActInstruction);
+    selectionListener = updateSelectionState;
     document.addEventListener('selectionchange', selectionListener);
     documentClickListener = (event) => {
       if (expanded && host && !host.contains(event.target)) setExpanded(false);
@@ -1822,18 +1757,15 @@
     updateSelectionState();
     void renderPinnedActions();
   }
-
   function applyEnabled(enabled) {
     if (enabled) mount();
     else destroy();
   }
-
   chrome.storage.local.get([STORAGE_KEY, POSITION_STORAGE_KEY, PLACEMENT_STORAGE_KEY], (result) => {
     notchPosition = normalizeNotchPosition(result?.[POSITION_STORAGE_KEY]);
     notchPlacement = normalizeNotchPlacement(result?.[PLACEMENT_STORAGE_KEY]);
     applyEnabled(result?.[STORAGE_KEY] === true);
   });
-
   storageListener = (changes, area) => {
     if (area === 'sync' && (changes[THEME_PREFERENCE_KEY] || changes[LEGACY_DARK_THEME_KEY])) {
       const preference = changes[THEME_PREFERENCE_KEY]

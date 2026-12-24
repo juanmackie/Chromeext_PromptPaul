@@ -1,10 +1,7 @@
-/**
- * @fileoverview Act activity indicator shared by the optional notch and on-demand injection.
- */
+/** @fileoverview Act activity indicator shared by the optional notch and on-demand injection. */
 (() => {
   if (window.top !== window || window.__promptPaulActFeedbackInstalled === true) return;
   window.__promptPaulActFeedbackInstalled = true;
-
   const GLOW_HOST_ATTRIBUTE = 'data-prompt-paul-act-glow';
   const GLOW_STYLE = `
     :host {
@@ -33,22 +30,25 @@
 
     @keyframes act-glow-breathe {
       0%,
-      100% { opacity: 0.82; }
-      50% { opacity: 1; }
+      100% {
+        opacity: 0.82;
+      }
+      50% {
+        opacity: 1;
+      }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .act-glow-frame { animation: none; }
+      .act-glow-frame {
+        animation: none;
+      }
     }
   `;
-
   const GLOW_LEASE_MS = 90_000;
   const GLOW_LEASE_CHECK_TIMEOUT_MS = 5_000;
-
   let glowHost = null;
   let glowRunId = null;
   let glowExpiryTimer = null;
-
   // The notch can mount or unmount during an active run. Only update its own
   // shell, never a page element that happens to have the same selector.
   let shell = null;
@@ -56,7 +56,6 @@
     shell = element;
     shell?.setAttribute('data-act-running', String(Boolean(glowRunId)));
   };
-
   // The glow lasts as long as the run owns the page, so a lease is renewed
   // from the background instead of dropping the glow mid-run. A missing
   // answer is a bounded failure and clears it.
@@ -64,7 +63,6 @@
     clearTimeout(glowExpiryTimer);
     glowExpiryTimer = setTimeout(() => renewGlowLease(runId), GLOW_LEASE_MS);
   }
-
   function renewGlowLease(runId) {
     glowExpiryTimer = null;
     if (glowRunId !== runId) return;
@@ -87,7 +85,6 @@
       finish(false);
     }
   }
-
   function setActGlow(active, runId) {
     const nextRunId = String(runId || '').slice(0, 128);
     if (!active) {
@@ -113,11 +110,9 @@
     glowRunId = nextRunId;
     armGlowLease(nextRunId);
   }
-
   chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
-    if (request?.action === 'notchActRunState') {
-      setActGlow(request.active === true, request.runId);
-      sendResponse?.({ received: true });
-    }
+    if (request?.action !== 'notchActRunState') return;
+    setActGlow(request.active === true, request.runId);
+    sendResponse?.({ received: true });
   });
 })();

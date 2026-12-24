@@ -1,48 +1,27 @@
-/**
- * @fileoverview Development-only main-world console diagnostics bridge.
- *
- * This script observes page JavaScript errors and console output. The
- * production build replaces it with a no-op file. It cannot access extension
- * APIs; events are relayed by the isolated-world diagnostics bridge.
- *
- * @module pageDiagnostics
- */
-
+/** @fileoverview Development-only main-world console diagnostics bridge. @module pageDiagnostics */
 (function installPromptPaulPageDiagnostics() {
   if (window.__PROMPT_PAUL_PAGE_DIAGNOSTICS__) return;
   window.__PROMPT_PAUL_PAGE_DIAGNOSTICS__ = true;
-
+  const CONSOLE_LEVELS = ['debug', 'info', 'log', 'warn', 'error'];
   let enabled = false;
   let expiresAt = 0;
   let originals = null;
-
-  const active = () => {
+  function emit(event, data) {
     if (!enabled || expiresAt <= Date.now()) {
       enabled = false;
-      return false;
+      return;
     }
-    return true;
-  };
-
-  const emit = (event, data) => {
-    if (!active()) return;
-    window.dispatchEvent(
-      new CustomEvent('promptPaulDevPageConsole', {
-        detail: { event, data },
-      })
-    );
-  };
-
-  const restoreConsole = () => {
+    window.dispatchEvent(new CustomEvent('promptPaulDevPageConsole', { detail: { event, data } }));
+  }
+  function restoreConsole() {
     if (!originals) return;
     for (const [level, original] of Object.entries(originals)) console[level] = original;
     originals = null;
-  };
-
-  const installConsole = () => {
+  }
+  function installConsole() {
     if (originals) return;
     originals = {};
-    for (const level of ['debug', 'info', 'log', 'warn', 'error']) {
+    for (const level of CONSOLE_LEVELS) {
       const original = console[level];
       if (typeof original !== 'function') continue;
       originals[level] = original;
@@ -51,8 +30,7 @@
         emit('page_console', { level, args });
       };
     }
-  };
-
+  }
   window.addEventListener('promptPaulDevDiagnosticsConfig', (event) => {
     const config = event.detail || {};
     expiresAt = Number(config.expiresAt || 0);
