@@ -18,16 +18,11 @@ const EXECUTION_METHOD_MODULES = [
   ActTabExecutionMethods,
   ActPromptMethods,
 ];
-export class ActExecutionMethods {}
-for (const Methods of EXECUTION_METHOD_MODULES) {
-  const descriptors = Object.getOwnPropertyDescriptors(Methods.prototype);
+const copyMethods = (target, source) => {
+  const descriptors = Object.getOwnPropertyDescriptors(source.prototype);
   delete descriptors.constructor;
-  Object.defineProperties(ActExecutionMethods.prototype, descriptors);
-}
-// prettier-ignore
-export function installActExecutionMethods(target) {
-  for (const name of Object.getOwnPropertyNames(ActExecutionMethods.prototype)) {
-    if (name === 'constructor') continue;
-    Object.defineProperty(target.prototype, name, Object.getOwnPropertyDescriptor(ActExecutionMethods.prototype, name));
-  }
-}
+  Object.defineProperties(target.prototype, descriptors);
+};
+export class ActExecutionMethods {}
+for (const Methods of EXECUTION_METHOD_MODULES) copyMethods(ActExecutionMethods, Methods);
+export const installActExecutionMethods = (target) => copyMethods(target, ActExecutionMethods);

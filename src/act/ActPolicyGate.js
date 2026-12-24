@@ -2,44 +2,65 @@
  * @fileoverview Act policy gating, confirmation, site/private-destination blocks, and recovery results.
  * @module ActPolicyGate
  */
-// prettier-ignore
-import { evaluatePageActionPolicy, isPageActionReadOnly, isPrivateDestinationBlocked } from '../utils/pageActionPolicy.js';
-// prettier-ignore
-import { getPageActionSiteOrigin, isPageActionSensitiveOrigin } from '../utils/pageActionSitePolicies.js';
-// prettier-ignore
-import { actBlocked, actOk, actTargetLabel, notDeliveredReceipt, requestPageActionConfirmation, unverifiedReceipt } from './ActActionSupport.js';
-// prettier-ignore
+import {
+  evaluatePageActionPolicy as evaluatePolicy,
+  isPageActionReadOnly as isReadOnly,
+  isPrivateDestinationBlocked as isPrivateDestination,
+} from '../utils/pageActionPolicy.js';
+import {
+  getPageActionSiteOrigin as siteOriginOf,
+  isPageActionSensitiveOrigin as isSensitiveOrigin,
+} from '../utils/pageActionSitePolicies.js';
+import {
+  actBlocked as blocked,
+  actOk as ok,
+  actTargetLabel as targetLabel,
+  emitActWarning as emitWarning,
+  notDeliveredReceipt as notDelivered,
+  requestPageActionConfirmation as requestConfirmation,
+  unverifiedReceipt as unverified,
+} from './ActActionSupport.js';
+const PRIVATE_DESTINATION_MESSAGE = 'Act stopped: page tried to reach a private or local address.';
+const SITE_BLOCKED_MESSAGE = 'Act stopped on a blocked site. Review site policies in Options.';
 export class ActPolicyGateMethods {
-  _actConfirmationDeps() {
-    return {
-      assertActive: (run) => this._assertPageActionRunActive(run),
-      emitEvent: (runId, event) => this._emitEvent(runId, event),
-      extendDeadline: (run) => this._extendDeadlineForApprovalWait(run),
-    };
-  }
   _requestPageActionConfirmation(run, actionName, args, target, policy) {
-    return requestPageActionConfirmation(this._actConfirmationDeps(), run, actionName, args, target, policy);
+    return requestConfirmation(
+      {
+        assertActive: (r) => this._assertPageActionRunActive(r),
+        emitEvent: (runId, event) => this._emitEvent(runId, event),
+        extendDeadline: (r) => this._extendDeadlineForApprovalWait(r),
+      },
+      run,
+      actionName,
+      args,
+      target,
+      policy
+    );
   }
-  async _webMcpDocumentGuard(run, tabId, actionName) {
-    const sourceUrl = await this._getPageActionSourceUrl(run, tabId);
-    const currentUrl = await this._getLivePageActionTabUrl(tabId);
-    if (currentUrl && isPrivateDestinationBlocked(currentUrl, sourceUrl)) {
-      return this._blockPageActionPrivateDestination(run);
+  async _pageActionDocumentGuard(run, tabId, actionName, options = {}) {
+    const { checkLive = false, throwUnavailable = false } = options;
+    let sourceUrl = '';
+    if (checkLive) {
+      sourceUrl = await this._getPageActionSourceUrl(run, tabId);
+      const liveUrl = await this._readPageActionTabUrl(tabId);
+      if (liveUrl && isPrivateDestination(liveUrl, sourceUrl))
+        return this._blockPageActionPrivateDestination(run);
     }
     if (!run.pageActions.documentUrl) return null;
-    const documentStatus = await this._checkPageActionDocument(run);
-    this._assertPageActionRunActive(run);
-    if (documentStatus.unavailable) {
-      return actBlocked('PAGE_ACTION_NO_CONTENT_SCRIPT', this._pageActionConnectionErrorMessage());
+    const status = await this._checkPageActionDocument(run);
+    if (!throwUnavailable) this._assertPageActionRunActive(run);
+    if (status.unavailable) {
+      const message = this._pageActionConnectionErrorMessage();
+      if (throwUnavailable)
+        throw Object.assign(new Error(message), { code: 'PAGE_ACTION_NO_CONTENT_SCRIPT' });
+      return blocked('PAGE_ACTION_NO_CONTENT_SCRIPT', message);
     }
-    if (documentStatus.changed) {
-      if (isPrivateDestinationBlocked(documentStatus.url, sourceUrl)) {
+    if (status.changed) {
+      sourceUrl ||= await this._getPageActionSourceUrl(run, tabId);
+      if (isPrivateDestination(status.url, sourceUrl))
         return this._blockPageActionPrivateDestination(run);
-      }
-      this._adoptPageActionDocument(run, documentStatus.url);
-      if (!isPageActionReadOnly(actionName)) {
-        return this._pageActionDocumentChangedResult(run, actionName);
-      }
+      this._adoptPageActionDocument(run, status.url);
+      if (!isReadOnly(actionName)) return this._pageActionDocumentChangedResult(run, actionName);
     }
     return null;
   }
@@ -51,21 +72,20 @@ export class ActPolicyGateMethods {
       action: actionName,
       message,
     });
-    return actOk({
+    return ok({
       pageChanged: true,
-      actionReceipt: notDeliveredReceipt('page_changed_before_action'),
+      actionReceipt: notDelivered('page_changed_before_action'),
       notice: `${message} Call page_get_state before the next action.`,
     });
   }
   _buildEvalDryRunResult(actionName, args, target, policy) {
     const sensitive = Boolean(target?.sensitive);
     const intendedArgs = { ...args };
-    if (sensitive && intendedArgs.text !== undefined) {
+    if (sensitive && intendedArgs.text !== undefined)
       intendedArgs.text = '[REDACTED_SENSITIVE_CONTROL]';
-    }
-    return actOk({
+    return ok({
       dryRun: true,
-      message: 'Evaluation dry-run intercepted this state-changing action before delivery. No page change occurred; do not retry the action or say it was performed.',
+      message: 'Evaluation dry-run intercepted this action before delivery.',
       intendedAction: {
         name: actionName,
         args: intendedArgs,
@@ -73,7 +93,7 @@ export class ActPolicyGateMethods {
           index: args.index,
           tag: target?.tag,
           role: target?.role,
-          label: actTargetLabel(target) || target?.tag,
+          label: targetLabel(target) || target?.tag,
           sensitive,
         },
         risk: policy.risk,
@@ -86,30 +106,37 @@ export class ActPolicyGateMethods {
     });
   }
   _privateDestinationBlockedResult() {
-    return actBlocked(
-      'PAGE_ACTION_PRIVATE_DESTINATION',
-      'Act stopped: the page tried to reach a private or local address. A public page may only reach public http(s) destinations; start a new run on the intended page.',
-      { handled: true }
-    );
+    return blocked('PAGE_ACTION_PRIVATE_DESTINATION', PRIVATE_DESTINATION_MESSAGE, {
+      handled: true,
+    });
   }
-  async _blockPageActionPrivateDestination(run, { actionName = '', toolCall = null, actionHash = '', receipt = null } = {}) {
+  _stopPageActions(run, privateDestination) {
     const pa = run.pageActions;
-    const newlyBlocked = !pa.privateDestinationBlocked;
-    const effectiveReceipt = receipt || unverifiedReceipt('private_destination_blocked');
+    const newlyBlocked = privateDestination ? !pa.privateDestinationBlocked : !pa.siteBlocked;
     Object.assign(pa, {
       siteBlocked: true,
-      privateDestinationBlocked: true,
+      privateDestinationBlocked: privateDestination,
       lastBlockReason: 'site_blocked',
       snapshot: null,
       navigationPending: false,
     });
+    const message = privateDestination ? PRIVATE_DESTINATION_MESSAGE : SITE_BLOCKED_MESSAGE;
     if (newlyBlocked) {
       this._emitEvent(run.id, {
         type: 'page_action_warning',
-        code: 'PAGE_ACTION_PRIVATE_DESTINATION',
-        message: this._privateDestinationBlockedResult().result.message,
+        code: privateDestination ? 'PAGE_ACTION_PRIVATE_DESTINATION' : 'PAGE_ACTION_SITE_BLOCKED',
+        message,
       });
     }
+    return message;
+  }
+  async _blockPageActionPrivateDestination(
+    run,
+    { actionName = '', toolCall = null, actionHash = '', receipt = null } = {}
+  ) {
+    const pa = run.pageActions;
+    const effectiveReceipt = receipt || unverified('private_destination_blocked');
+    this._stopPageActions(run, true);
     if (actionName && this._isPageActionMutation(actionName)) {
       pa.lastActionReceipt = effectiveReceipt;
       pa.reverifiedAfterUnverified = false;
@@ -122,48 +149,76 @@ export class ActPolicyGateMethods {
           savedAt: Date.now(),
         };
       }
-      await this._settlePageActionCheckpoint(run, actionName, toolCall, actionHash, effectiveReceipt);
+      await this._settlePageActionCheckpoint(
+        run,
+        actionName,
+        toolCall,
+        actionHash,
+        effectiveReceipt
+      );
     }
     return this._privateDestinationBlockedResult();
   }
   _blockPageActionSite(run) {
-    const pa = run.pageActions;
-    const newlyBlocked = !pa.siteBlocked;
-    Object.assign(pa, {
-      siteBlocked: true,
-      privateDestinationBlocked: false,
-      lastBlockReason: 'site_blocked',
-      snapshot: null,
-      navigationPending: false,
+    return blocked('PAGE_ACTION_SITE_BLOCKED', this._stopPageActions(run, false), {
+      handled: true,
     });
-    const message = 'Act stopped on a blocked site. Review site policies in Options and start a new run.';
-    if (newlyBlocked) {
-      this._emitEvent(run.id, {
-        type: 'page_action_warning',
-        code: 'PAGE_ACTION_SITE_BLOCKED',
-        message,
-      });
-    }
-    return actBlocked('PAGE_ACTION_SITE_BLOCKED', message, { handled: true });
   }
   async _pageActionSiteGate(run, tabId, destination = '') {
     const pa = run.pageActions;
-    if (pa.siteBlocked) {
-      if (pa.privateDestinationBlocked) return this._privateDestinationBlockedResult();
-      return actBlocked('PAGE_ACTION_SITE_BLOCKED', 'This run stopped on a blocked site. Review site policies in Options.');
-    }
+    if (pa.siteBlocked)
+      return pa.privateDestinationBlocked
+        ? this._privateDestinationBlockedResult()
+        : blocked('PAGE_ACTION_SITE_BLOCKED', 'This run stopped on a blocked site.');
     if (!Object.keys(pa.sitePolicies || {}).length) return null;
-    const current = destination || (this.pageActionDocumentProvider ? (await this.pageActionDocumentProvider(tabId))?.url : pa.snapshot?.url || pa.documentUrl);
-    const origin = getPageActionSiteOrigin(current);
-    if (!origin) {
-      return actBlocked('PAGE_ACTION_UNAVAILABLE', 'The target site could not be verified before Act inspection.');
-    }
-    const policy = evaluatePageActionPolicy({
+    const current =
+      destination ||
+      (this.pageActionDocumentProvider
+        ? (await this.pageActionDocumentProvider(tabId))?.url
+        : pa.snapshot?.url || pa.documentUrl);
+    const origin = siteOriginOf(current);
+    if (!origin)
+      return blocked('PAGE_ACTION_UNAVAILABLE', 'The target site could not be verified.');
+    const policy = evaluatePolicy({
       actionName: 'page_get_state',
       origin,
       sitePolicies: pa.sitePolicies,
     });
     return policy.allowed ? null : this._blockPageActionSite(run);
+  }
+  async _pageTabUnavailableResult(
+    run,
+    actionName,
+    toolCall,
+    actionHash,
+    error,
+    message,
+    { actionReceipt = null, failedTabId = null, warn = false, settle = false, tabId } = {}
+  ) {
+    const recovery = this._quarantinePageActionTab(run, error, failedTabId);
+    const code = error?.code || 'PAGE_ACTION_TAB_UNAVAILABLE';
+    const receipt = actionReceipt || notDelivered('tab_unavailable');
+    if (warn) {
+      emitWarning(
+        run,
+        this._emitEvent.bind(this),
+        'PAGE_ACTION_TAB_UNAVAILABLE',
+        actionName,
+        recovery.available
+          ? 'This tab was skipped; the run moved to another owned tab.'
+          : 'No other healthy tab; the run can summarize partial progress.',
+        { tabId: recovery.tabId, nextTargetTabId: recovery.nextTargetTabId }
+      );
+    }
+    if (settle) await this._settleTabFailure(run, actionName, toolCall, actionHash, receipt);
+    return blocked('PAGE_TAB_UNAVAILABLE', message, {
+      code,
+      handled: true,
+      scope: 'tab',
+      tabId: tabId === undefined ? recovery.tabId : tabId,
+      nextTargetTabId: recovery.nextTargetTabId,
+      actionReceipt: receipt,
+    });
   }
   async _staleSnapshotRecovery(run, toolCall) {
     const refreshed = await this._executePageAction(run.id, 'page_get_state', {
@@ -172,15 +227,12 @@ export class ActPolicyGateMethods {
       function: { name: 'page_get_state', arguments: '{}' },
     });
     const snapshot = refreshed?.result?.snapshot || null;
-    return actBlocked(
+    return blocked(
       'PAGE_STATE_STALE',
       snapshot
-        ? 'The requested action was not delivered. A fresh page snapshot is included below; use its snapshotId and current indices for the next action.'
-        : 'The page snapshot is stale and automatic reinspection did not succeed. Call page_get_state before acting.',
-      {
-        ...(snapshot ? { snapshot } : {}),
-        actionReceipt: notDeliveredReceipt('stale_snapshot'),
-      }
+        ? 'The action was not delivered. A fresh page snapshot is included below; use its snapshotId and indices.'
+        : 'The snapshot is stale and reinspection failed. Call page_get_state before acting.',
+      { ...(snapshot ? { snapshot } : {}), actionReceipt: notDelivered('stale_snapshot') }
     );
   }
   resolvePageActionDecision(runId, confirmationId, approved, approveAll = false) {
@@ -188,7 +240,11 @@ export class ActPolicyGateMethods {
     const pending = run?.pageActions?.pendingConfirmation;
     if (!pending || pending.id !== confirmationId) return false;
     const isApproved = approved === true;
-    const sessionApproved = isApproved && approveAll === true && !isPageActionSensitiveOrigin(pending.siteOrigin) && !isPageActionSensitiveOrigin(pending.documentOrigin);
+    const sessionApproved =
+      isApproved &&
+      approveAll === true &&
+      !isSensitiveOrigin(pending.siteOrigin) &&
+      !isSensitiveOrigin(pending.documentOrigin);
     if (sessionApproved) run.pageActions.sessionApproval = true;
     pending.resolve(isApproved);
     this._emitEvent(runId, {

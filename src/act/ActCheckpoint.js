@@ -2,23 +2,42 @@
  * @fileoverview Run-local Act mission checkpoints and pause/resume bookkeeping.
  * @module ActCheckpoint
  */
-// prettier-ignore
-import { clearPageActionCheckpoint, getPageActionCheckpoint, resolveResumeInstruction, safeTabOrigin, savePageActionCheckpoint } from '../utils/pageActionCheckpoint.js';
+import {
+  clearPageActionCheckpoint as clearCheckpoint,
+  getPageActionCheckpoint as getCheckpoint,
+  resolveResumeInstruction as resolveResume,
+  safeTabOrigin as tabOrigin,
+  savePageActionCheckpoint as saveCheckpoint,
+} from '../utils/pageActionCheckpoint.js';
 import { isLiveRunStatus } from '../utils/runState.js';
 import { resolveUserInstruction } from '../prompts.js';
-import { ACT_PROCEDURE_LIMITS, PROCEDURE_VALUE_ARGUMENTS } from './ActProcedure.js';
-// prettier-ignore
+import {
+  ACT_PROCEDURE_LIMITS as LIMITS,
+  PROCEDURE_VALUE_ARGUMENTS as VALUE_ARGS,
+} from './ActProcedure.js';
+const RISK_CLASSES = ['low', 'medium', 'high'];
+const quotaRecord = (quota) =>
+  quota
+    ? {
+        target: quota.target,
+        done: (quota.done || []).map(({ key, status, evidenceVersion }) => ({
+          key,
+          status,
+          evidenceVersion,
+        })),
+      }
+    : null;
 export class ActCheckpointMethods {
   _getPageActionInstruction(run) {
-    const plannerInstruction = run?.pageActions?.planner?.originalInstruction;
-    if (plannerInstruction) return resolveResumeInstruction(plannerInstruction).slice(0, 2_000);
-    return resolveResumeInstruction(resolveUserInstruction(run?.config, run?.conversationHistory)).slice(0, 2_000);
+    const instruction =
+      run?.pageActions?.planner?.originalInstruction ||
+      resolveUserInstruction(run?.config, run?.conversationHistory);
+    return resolveResume(instruction).slice(0, 2_000);
   }
   _buildActMissionRecord(run, overrides = {}) {
     const pa = run.pageActions;
     const planner = pa.planner;
     const targetTabId = Number(pa.targetTabId || (pa.errand ? 0 : run.sourceTabId) || 0) || null;
-    const sourceTabId = pa.errand === true ? targetTabId : Number(run.sourceTabId) || null;
     const plannerRecord = planner
       ? {
           active: planner.active,
@@ -26,23 +45,19 @@ export class ActCheckpointMethods {
           replanCount: planner.replanCount,
           subGoals: planner.subGoals,
           notesCount: pa.notes?.length || 0,
-          quota: planner.quota
-            ? {
-                target: planner.quota.target,
-                done: (planner.quota.done || []).map(({ key, status, evidenceVersion }) => ({
-                  key,
-                  status,
-                  evidenceVersion,
-                })),
-              }
-            : null,
+          quota: quotaRecord(planner.quota),
         }
       : null;
+    const sourceUrl =
+      pa.documentUrl ||
+      pa.snapshot?.url ||
+      (pa.errand === true ? pa.trustedSourceUrl : '') ||
+      run.config?.sourceTabOrigin;
     return {
       runId: run.id,
-      sourceTabId,
+      sourceTabId: pa.errand === true ? targetTabId : Number(run.sourceTabId) || null,
       targetTabId,
-      sourceTabOrigin: safeTabOrigin(pa.documentUrl || pa.snapshot?.url || (pa.errand === true ? pa.trustedSourceUrl : '') || run.config?.sourceTabOrigin),
+      sourceTabOrigin: tabOrigin(sourceUrl),
       profileId: run.config?.profileId,
       provider: run.config?.provider,
       instruction: this._getPageActionInstruction(run),
@@ -54,61 +69,54 @@ export class ActCheckpointMethods {
       ...overrides,
     };
   }
-  async _savePageActionCheckpoint(run, actionName, toolCall, actionHash) {
-    if (!run?.pageActions?.enabled || !this._isPageActionMutation(actionName)) return;
-    if (!this._errandHasLiveTarget(run)) return;
-    run.pageActions.inFlightAction = {
-      actionName: String(actionName).slice(0, 64),
-      toolCallId: String(toolCall?.id || '').slice(0, 128),
-    };
-    await savePageActionCheckpoint(
+  _persistMission(run, actionName, toolCall, actionHash, extra = {}) {
+    return saveCheckpoint(
       this._buildActMissionRecord(run, {
         actionName,
         toolCallId: toolCall?.id,
         actionHash,
         snapshotId: run.pageActions.snapshot?.snapshotId,
+        ...extra,
       })
     );
   }
+  async _savePageActionCheckpoint(run, actionName, toolCall, actionHash) {
+    if (
+      !run?.pageActions?.enabled ||
+      !this._isPageActionMutation(actionName) ||
+      !this._errandHasLiveTarget(run)
+    )
+      return;
+    run.pageActions.inFlightAction = {
+      actionName: String(actionName).slice(0, 64),
+      toolCallId: String(toolCall?.id || '').slice(0, 128),
+    };
+    await this._persistMission(run, actionName, toolCall, actionHash);
+  }
   async _settlePageActionCheckpoint(run, actionName, toolCall, actionHash, receipt) {
     if (!run?.id) return;
+    const persist = (extra) => this._persistMission(run, actionName, toolCall, actionHash, extra);
     try {
-      if (!this._errandHasLiveTarget(run)) {
-        await clearPageActionCheckpoint(run.id);
-        return;
-      }
-      if (actionName === 'page_get_state') {
-        const existing = await getPageActionCheckpoint(run.id);
-        if (existing || this._shouldKeepActMission(run)) {
+      if (!this._errandHasLiveTarget(run)) await clearCheckpoint(run.id);
+      else if (actionName === 'page_get_state') {
+        const existing = await getCheckpoint(run.id);
+        if (existing || this._shouldKeepActMission(run))
           await this._saveActMissionSnapshot(run, existing);
-        } else await clearPageActionCheckpoint(run.id);
-        return;
+        else await clearCheckpoint(run.id);
+      } else if (this._isPageActionMutation(actionName)) {
+        if (receipt?.disposition === 'delivered_unverified')
+          await persist({ status: 'uncertain_delivery', receipt });
+        else if (this._shouldKeepActMission(run)) await this._saveActMissionSnapshot(run);
+        else await clearCheckpoint(run.id);
       }
-      if (!this._isPageActionMutation(actionName)) return;
-      if (receipt?.disposition === 'delivered_unverified') {
-        await savePageActionCheckpoint(
-          this._buildActMissionRecord(run, {
-            actionName,
-            toolCallId: toolCall?.id,
-            actionHash,
-            snapshotId: run.pageActions.snapshot?.snapshotId,
-            status: 'uncertain_delivery',
-            receipt,
-          })
-        );
-        return;
-      }
-      if (this._shouldKeepActMission(run)) await this._saveActMissionSnapshot(run);
-      else await clearPageActionCheckpoint(run.id);
     } finally {
       this._clearPageActionInFlight(run, actionName, toolCall);
     }
   }
   _clearPageActionInFlight(run, actionName, toolCall) {
     const inFlight = run?.pageActions?.inFlightAction;
-    if (inFlight && inFlight.actionName === actionName && inFlight.toolCallId === String(toolCall?.id || '')) {
+    if (inFlight?.actionName === actionName && inFlight.toolCallId === String(toolCall?.id || ''))
       run.pageActions.inFlightAction = null;
-    }
   }
   async _settleTabFailure(run, actionName, toolCall, actionHash, actionReceipt) {
     run.pageActions.lastActionReceipt = actionReceipt;
@@ -116,19 +124,22 @@ export class ActCheckpointMethods {
   }
   _recordProcedureStep(run, { tool, target, riskClass, receipt, navigationObserved } = {}) {
     const steps = (run.pageActions.procedureSteps ||= []);
-    if (steps.length >= ACT_PROCEDURE_LIMITS.maxSteps) {
+    if (steps.length >= LIMITS.maxSteps) {
       run.pageActions.procedureOverflow = true;
       return;
     }
     const label = String(target?.label || target?.name || '')
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, ACT_PROCEDURE_LIMITS.maxLabelChars);
+      .slice(0, LIMITS.maxLabelChars);
     if (!label) return;
-    let expect;
-    if (navigationObserved) expect = { type: 'url_change' };
-    else if (receipt?.evidence?.matched === true && PROCEDURE_VALUE_ARGUMENTS[tool]) expect = { type: 'value_set' };
-    else if (receipt?.evidence?.changed === true) expect = { type: 'state_change' };
+    const expect = navigationObserved
+      ? { type: 'url_change' }
+      : receipt?.evidence?.matched === true && VALUE_ARGS[tool]
+        ? { type: 'value_set' }
+        : receipt?.evidence?.changed === true
+          ? { type: 'state_change' }
+          : null;
     steps.push({
       tool,
       disposition: 'delivered_verified',
@@ -136,7 +147,7 @@ export class ActCheckpointMethods {
       label,
       sensitive: target?.sensitive === true,
       inputType: String(target?.type || ''),
-      riskClass: ['low', 'medium', 'high'].includes(riskClass) ? riskClass : 'low',
+      riskClass: RISK_CLASSES.includes(riskClass) ? riskClass : 'low',
       ...(expect ? { expect } : {}),
     });
   }
@@ -148,45 +159,63 @@ export class ActCheckpointMethods {
     if (!pa?.enabled || !run?.sourceTabId || !this._errandHasLiveTarget(run)) return false;
     if (pa.pausedForCorrection === true) return true;
     if (pa.procedureCompleted === true) return false;
-    const uncertain = pa.reverifiedAfterUnverified !== true && ['in_flight', 'delivered_unverified'].includes(pa.lastActionReceipt?.disposition);
-    if (uncertain) return true;
+    if (
+      pa.reverifiedAfterUnverified !== true &&
+      ['in_flight', 'delivered_unverified'].includes(pa.lastActionReceipt?.disposition)
+    )
+      return true;
     if (!pa.planner?.active) return Boolean(pa.actOutcome && pa.actOutcome.status !== 'done');
     return !pa.planner.completedAt || pa.actOutcome?.status !== 'done';
   }
   _saveActMissionSnapshot(run, checkpointHint = null) {
     if (!this._errandHasLiveTarget(run)) {
-      return clearPageActionCheckpoint(run.id).then(() => ({ cleared: true }));
+      return clearCheckpoint(run.id).then(() => ({ cleared: true }));
     }
     const pa = run.pageActions;
     const recovery = pa.recoveryCheckpoint;
     const settled = pa.reverifiedAfterUnverified === true;
-    return savePageActionCheckpoint(
+    const pending = !settled && (recovery || checkpointHint);
+    const receipt = settled
+      ? null
+      : pa.lastActionReceipt ||
+        (recovery
+          ? { disposition: 'delivered_unverified', evidence: { kind: recovery.evidence } }
+          : null);
+    return saveCheckpoint(
       this._buildActMissionRecord(run, {
         status: 'paused',
         outcome: pa.actOutcome,
-        ...(!settled && (recovery || checkpointHint)
+        ...(pending
           ? {
               actionName: recovery?.actionName || checkpointHint?.actionName,
               toolCallId: recovery?.toolCallId || checkpointHint?.toolCallId,
             }
           : {}),
-        receipt: settled ? null : pa.lastActionReceipt || (recovery ? { disposition: 'delivered_unverified', evidence: { kind: recovery.evidence } } : null),
+        receipt,
       })
     );
   }
   async pauseActRunForChange(runId) {
     const run = this.activeRuns.get(runId);
-    if (!run?.pageActions?.enabled || !isLiveRunStatus(run.status) || run.status === 'stopping') {
+    if (!run?.pageActions?.enabled || !isLiveRunStatus(run.status) || run.status === 'stopping')
       return { success: false, expired: true, error: 'This Act task is no longer running.' };
-    }
     const pa = run.pageActions;
     const instruction = this._getPageActionInstruction(run);
     const inFlight = pa.inFlightAction || null;
     const liveReceipt = String(pa.lastActionReceipt?.disposition || '');
-    const uncertain = Boolean(inFlight) || (pa.reverifiedAfterUnverified !== true && ['in_flight', 'delivered_unverified'].includes(liveReceipt)) || Boolean(pa.recoveryCheckpoint);
+    const uncertain =
+      Boolean(inFlight) ||
+      Boolean(pa.recoveryCheckpoint) ||
+      (pa.reverifiedAfterUnverified !== true &&
+        ['in_flight', 'delivered_unverified'].includes(liveReceipt));
     if (uncertain) {
       const actionName =
-        String(inFlight?.actionName || pa.recoveryCheckpoint?.actionName || pa.currentActivityAction || 'page action')
+        String(
+          inFlight?.actionName ||
+            pa.recoveryCheckpoint?.actionName ||
+            pa.currentActivityAction ||
+            'page action'
+        )
           .trim()
           .slice(0, 64) || 'page action';
       const toolCallId = String(inFlight?.toolCallId || pa.recoveryCheckpoint?.toolCallId || '')

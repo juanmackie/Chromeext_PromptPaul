@@ -3,207 +3,230 @@
  * observation handling, and recovery branches.
  * @module ActPageExecution
  */
-import { ACT_ACTION_BUDGETS } from './ActLimits.js';
 import {
-  PAGE_ACTION_OCCLUSION_CODE,
-  PAGE_ACTION_RISKS,
-  buildPageActionOcclusionFailure,
-  evaluatePageActionPolicy,
-  isPageActionPreDispatchFailure,
-  isPageActionReadOnly,
-  isPrivateDestinationBlocked,
-  normalizePageActionArgs,
+  PAGE_ACTION_OCCLUSION_CODE as OCCLUSION_CODE,
+  PAGE_ACTION_RISKS as RISKS,
+  buildPageActionOcclusionFailure as buildOcclusionFailure,
+  evaluatePageActionPolicy as evaluatePolicy,
+  isPageActionPreDispatchFailure as isPreDispatchFailure,
+  isPageActionReadOnly as isReadOnly,
+  isPrivateDestinationBlocked as isPrivateDestination,
+  normalizePageActionArgs as normalizeArgs,
 } from '../utils/pageActionPolicy.js';
-import { normalizePageSnapshot, sanitizePageActionUrl } from '../utils/pageDom.js';
-// prettier-ignore
-import { getPageActionSiteOrigin, isPageActionSensitiveOrigin } from '../utils/pageActionSitePolicies.js';
-import { buildIndexedPageRegions, diffPageActionSnapshots } from '../utils/pageActionScopeDiff.js';
-import { recordDevDiagnostic } from '../utils/devDiagnostics.js';
-import { WEBMCP_PAGE_ACTION_CALL, WEBMCP_PAGE_ACTION_LIST } from './WebMcpTools.js';
-// prettier-ignore
-import { createActWorkingMemory, makeActTargetKey, markActVisited, recordActAction } from './ActWorkingMemory.js';
-import { pageScrollVisitKey } from './ActScrollState.js';
-import { hasReceiptConsistentProgress } from './ActPlanner.js';
 import {
-  actBlocked,
-  actOk,
-  actTargetLabel,
-  actTargetSummary,
-  buildPageActionReceipt,
-  consumePageActionBudget,
-  emitActState,
-  emitActWarning,
-  isAlreadySatisfiedPageAction,
-  notDeliveredReceipt,
-  refundPageActionBudget,
-  unverifiedReceipt,
+  normalizePageSnapshot as normalizeSnapshot,
+  sanitizePageActionUrl as sanitizeUrl,
+} from '../utils/pageDom.js';
+import {
+  getPageActionSiteOrigin as siteOriginOf,
+  isPageActionSensitiveOrigin as isSensitiveOrigin,
+} from '../utils/pageActionSitePolicies.js';
+import {
+  buildIndexedPageRegions as buildRegions,
+  diffPageActionSnapshots as diffSnapshots,
+} from '../utils/pageActionScopeDiff.js';
+import { recordDevDiagnostic as recordDiagnostic } from '../utils/devDiagnostics.js';
+import { WEBMCP_PAGE_ACTION_CALL, WEBMCP_PAGE_ACTION_LIST } from './WebMcpTools.js';
+import {
+  createActWorkingMemory as createMemory,
+  makeActTargetKey as makeTargetKey,
+  markActVisited as markVisited,
+  recordActAction as recordAction,
+} from './ActWorkingMemory.js';
+import { pageScrollVisitKey as scrollVisitKey } from './ActScrollState.js';
+import { hasReceiptConsistentProgress as hasConsistentProgress } from './ActPlanner.js';
+import {
+  actBlocked as blocked,
+  actOk as ok,
+  actTargetLabel as targetLabel,
+  actTargetSummary as targetSummary,
+  buildPageActionReceipt as buildReceipt,
+  consumePageActionBudget as consumeBudget,
+  emitActState as emitState,
+  emitActWarning as emitWarning,
+  isAlreadySatisfiedPageAction as alreadySatisfied,
+  notDeliveredReceipt as notDelivered,
+  refundPageActionBudget as refundBudget,
+  unverifiedReceipt as unverified,
 } from './ActActionSupport.js';
 import { pageChangeSignals } from './ActPageSignals.js';
 import {
-  buildScrollGuardState,
-  clearScrollStall,
-  evaluateMutationGuards,
-  evaluateQueryGuards,
-  evaluateScrollGuards,
-  normalizeActQueryKey,
-  pageActionSignature,
-  routePageInputAction,
-  updatePageActionLoopState,
-  updateQueryLoopState,
-  updateScrollLoopState,
+  buildScrollGuardState as buildScrollState,
+  clearScrollStall as clearScrollState,
+  evaluateMutationGuards as evaluateMutation,
+  evaluateQueryGuards as evaluateQuery,
+  evaluateScrollGuards as evaluateScroll,
+  normalizeActQueryKey as queryKeyFor,
+  pageActionSignature as actionSignature,
+  routePageInputAction as routeInput,
+  updatePageActionLoopState as updateLoopState,
+  updateQueryLoopState as updateQuery,
+  updateScrollLoopState as updateScroll,
 } from './ActLoopGuards.js';
-const ACTIONABLE_HINT_TEXT =
-  'This page exposes no interactive controls. You can read the content above, but you cannot click, type, or select here. If the task needs a form or app, ask the user to open the target page.';
-// prettier-ignore
-const ACTIONABLE_HINT_EMPTY = 'This page is empty: no content and no interactive controls, so there is nothing to act on. Ask the user to open the page they want you to work on.';
-// prettier-ignore
-const NAVIGATION_NOTICE = 'Navigation completed in the current tab. Call page_get_state before the next action to inspect the new page.';
-const SNAPSHOT_NOTICE =
-  'Action completed and the page snapshot was refreshed with a new snapshotId. Re-read the current snapshot before your next action and use the latest index numbers.';
-function attachActionableHint(snapshot) {
+const ACTIONABLE_HINT_TEXT = 'No interactive controls here; ask the user to open the target page.';
+const ACTIONABLE_HINT_EMPTY = 'This page is empty; ask the user to open the page to work on.';
+const NAVIGATION_NOTICE = 'Navigation completed. Call page_get_state before the next action.';
+const SNAPSHOT_NOTICE = 'Snapshot refreshed with a new snapshotId; re-read it before acting.';
+const UNRESPONSIVE_QUESTION =
+  'The page stopped responding after the last action. It may show a browser dialog (alert, confirmation, or Leave site?). Answer it, then press Resume.';
+const attachActionableHint = (snapshot) => {
   if (Array.isArray(snapshot.elements) && snapshot.elements.length > 0) return;
-  const hasText = Boolean(snapshot.header || snapshot.content || snapshot.footer);
-  snapshot.actionableHint = hasText ? ACTIONABLE_HINT_TEXT : ACTIONABLE_HINT_EMPTY;
-}
-// prettier-ignore
-function applyFinalVerification(run, result) {
-  const pa = run.pageActions;
+  snapshot.actionableHint =
+    snapshot.header || snapshot.content || snapshot.footer
+      ? ACTIONABLE_HINT_TEXT
+      : ACTIONABLE_HINT_EMPTY;
+};
+const applyFinalVerification = (run, result) => {
   if (!result) return;
-  const receipt = result.actionReceipt;
+  const pa = run.pageActions;
   const planner = pa.planner;
-  const consistent = !planner?.active || hasReceiptConsistentProgress(planner);
-  if (receipt?.disposition === 'delivered_verified' && consistent && result.snapshot) {
+  const consistent = !planner?.active || hasConsistentProgress(planner);
+  if (result.actionReceipt?.disposition === 'delivered_verified' && consistent && result.snapshot) {
     pa.finalVerificationCompleted = true;
-    if (planner?.active) {
+    if (planner?.active)
       planner.finalVerificationEvidence = {
         disposition: 'delivered_verified',
-        evidenceKind: String(receipt.evidence?.kind || '').slice(0, 64),
+        evidenceKind: String(result.actionReceipt.evidence?.kind || '').slice(0, 64),
       };
-    }
   } else {
     result.finalVerification = {
       verified: false,
-      reason: consistent ? 'A fresh verified snapshot is required before the final summary.' : 'Resolved sub-goals lack verified completion evidence; do not finalize the task.',
+      reason: consistent
+        ? 'A fresh verified snapshot is required before the final summary.'
+        : 'Resolved sub-goals lack verified evidence; do not finalize.',
     };
   }
-}
-// prettier-ignore
+};
 export class ActPageExecutionMethods {
   async _executePageAction(runId, requestedActionName, toolCall) {
     let actionName = requestedActionName;
-    const actionStartedAt = Date.now();
+    const startedAt = Date.now();
     const run = this.activeRuns.get(runId);
     const toolCallId = toolCall?.id;
-    const diag = (event, data, options) => recordDevDiagnostic(event, { runId, toolCallId, action: actionName, ...data }, options);
-    diag('page_action_requested', {
-      targetTabId: this._currentPageActionTabId(run),
-      enabled: Boolean(run?.pageActions?.enabled),
-    });
-    if (!run || !run.pageActions?.enabled) {
-      return actBlocked('PAGE_ACTIONS_DISABLED', 'Page actions are not enabled for this run.');
-    }
-    if (actionName === WEBMCP_PAGE_ACTION_LIST || actionName === WEBMCP_PAGE_ACTION_CALL) {
+    if (!run || !run.pageActions?.enabled)
+      return blocked('PAGE_ACTIONS_DISABLED', 'Page actions are not enabled for this run.');
+    if (actionName === WEBMCP_PAGE_ACTION_LIST || actionName === WEBMCP_PAGE_ACTION_CALL)
       return this._executeWebMcpPageAction(runId, actionName, toolCall);
-    }
     const pa = run.pageActions;
     const emit = this._emitEvent.bind(this);
     const tabId = this._currentPageActionTabId(run);
+    const signal = run.abortController.signal;
+    const executorOptions = { runId, signal };
     pa.currentActivityAction = actionName;
     if (actionName === 'page_get_state') pa.lastDeniedAction = null;
-    if (pa.pendingManualIntervention) {
-      return actBlocked('PAGE_MANUAL_INTERVENTION_PENDING', 'Resume the manual step before using page actions.');
-    }
-    const siteBlock = await this._pageActionSiteGate(run, tabId);
-    this._assertPageActionRunActive(run);
+    if (pa.pendingManualIntervention)
+      return blocked('PAGE_MANUAL_INTERVENTION_PENDING', 'Resume the manual step first.');
+    const siteBlock = await this._guardedPageActionSite(run, tabId);
     if (siteBlock) return siteBlock;
     const targetUnavailable = pa.unavailableTabs?.has(tabId);
-    if (!tabId || (targetUnavailable && actionName !== 'page_get_state')) {
-      return actBlocked('PAGE_TASK_NO_HEALTHY_TABS', 'No healthy owned tab is available for this page action. Continue with recorded findings or ask the user to restore a tab.', {
-        handled: true,
-        scope: 'tab',
-        actionReceipt: notDeliveredReceipt('no_healthy_tab'),
-      });
-    }
-    if (targetUnavailable && actionName === 'page_get_state') {
-      pa.unavailableTabs.delete(tabId);
-    }
-    const normalized = normalizePageActionArgs(actionName, this._parseToolArguments(toolCall.function.arguments));
-    if (!normalized.valid) return actBlocked('PAGE_ACTION_INVALID', normalized.error);
+    if (!tabId || (targetUnavailable && actionName !== 'page_get_state'))
+      return blocked(
+        'PAGE_TASK_NO_HEALTHY_TABS',
+        'No healthy owned tab is available for this action.',
+        { handled: true, scope: 'tab', actionReceipt: notDelivered('no_healthy_tab') }
+      );
+    if (targetUnavailable && actionName === 'page_get_state') pa.unavailableTabs.delete(tabId);
+    const normalized = normalizeArgs(
+      actionName,
+      this._parseToolArguments(toolCall.function.arguments)
+    );
+    if (!normalized.valid) return blocked('PAGE_ACTION_INVALID', normalized.error);
     const args = normalized.value;
-    const readOnly = isPageActionReadOnly(actionName);
-    const indexedObservation = actionName === 'page_hover' || (actionName === 'page_scroll' && args.index != null);
+    const readOnly = isReadOnly(actionName);
+    const indexedObservation =
+      actionName === 'page_hover' || (actionName === 'page_scroll' && args.index != null);
     if (actionName === 'page_keypress' && args.index == null) {
       args.snapshotId ||= pa.snapshot?.snapshotId;
       args.focused = true;
     }
-    pa.currentActionTitle = typeof args?.title === 'string' && args.title.trim() ? String(args.title).slice(0, 80) : null;
-    if ((!readOnly || indexedObservation) && args.snapshotId !== pa.snapshot?.snapshotId) {
+    pa.currentActionTitle =
+      typeof args?.title === 'string' && args.title.trim() ? String(args.title).slice(0, 80) : null;
+    if ((!readOnly || indexedObservation) && args.snapshotId !== pa.snapshot?.snapshotId)
       return this._staleSnapshotRecovery(run, toolCall);
-    }
     const isMutation = !readOnly;
-    let actionTarget = null;
-    if (args.focused) actionTarget = pa.snapshot?.focusedElement;
-    else if (!readOnly || indexedObservation) actionTarget = this._resolvePageActionElement(run, args.index);
-    if (actionTarget?.elementKey) args.elementKey = actionTarget.elementKey;
-    const routedAction = routePageInputAction(actionName, args, actionTarget);
-    if (routedAction !== actionName) {
-      actionName = routedAction;
+    let target = null;
+    if (args.focused) target = pa.snapshot?.focusedElement;
+    else if (!readOnly || indexedObservation)
+      target = this._resolvePageActionElement(run, args.index);
+    if (target?.elementKey) args.elementKey = target.elementKey;
+    const routed = routeInput(actionName, args, target);
+    if (routed !== actionName) {
+      actionName = routed;
       pa.currentActivityAction = actionName;
     }
-    pa.memory ||= createActWorkingMemory();
-    const stableTargetKey = actionTarget ? makeActTargetKey(actionTarget) : '';
-    const { scrollProgressKey, scrollObservationStateKey } = buildScrollGuardState(run, actionName, args, stableTargetKey);
-    // prettier-ignore
-    const scrollBlock = evaluateScrollGuards(run, { actionName, scrollProgressKey, scrollObservationStateKey });
+    pa.memory ||= createMemory();
+    const targetKey = target ? makeTargetKey(target) : '';
+    const { scrollProgressKey, scrollObservationStateKey } = buildScrollState(
+      run,
+      actionName,
+      args,
+      targetKey
+    );
+    const scrollBlock = evaluateScroll(
+      run,
+      actionName,
+      scrollProgressKey,
+      scrollObservationStateKey
+    );
     if (scrollBlock) return scrollBlock;
-    const repeatedQueryKey = normalizeActQueryKey(actionName, args);
+    const repeatedQueryKey = queryKeyFor(actionName, args);
     const searchAction = actionName === 'page_input' && args.submit === true;
-    // prettier-ignore
-    const queryBlock = evaluateQueryGuards(run, { actionName, repeatedQueryKey, searchAction }, emit);
+    const queryBlock = evaluateQuery(run, actionName, repeatedQueryKey, searchAction, emit);
     if (queryBlock) return queryBlock;
-    const actionHash = pageActionSignature(run, actionName, args, actionTarget);
-    const repeatsPreviousAction = isMutation && actionHash === pa.lastActionHash;
-    // prettier-ignore
-    const mutationBlock = evaluateMutationGuards(run, { actionName, isMutation, repeatsPreviousAction, stableTargetKey }, emit);
+    const actionHash = actionSignature(run, actionName, args, target);
+    const repeatsAction = isMutation && actionHash === pa.lastActionHash;
+    const mutationBlock = evaluateMutation(
+      run,
+      actionName,
+      isMutation,
+      repeatsAction,
+      targetKey,
+      emit
+    );
     if (mutationBlock) return mutationBlock;
-    const target = actionTarget;
-    if ((!readOnly || actionName === 'page_hover') && !target) {
-      return actBlocked('PAGE_STATE_STALE', 'The target is not in the current page snapshot. Call page_get_state again.');
-    }
-    if (isMutation && this._needsFreshPageInspection(run)) return this._pageActionInspectionRequiredResult();
-    const actionOrigin = getPageActionSiteOrigin(actionTarget?.frameOrigin || pa.snapshot?.url || pa.documentUrl);
-    const documentOrigin = getPageActionSiteOrigin(pa.snapshot?.url || pa.documentUrl);
-    const sensitiveOrigin = isPageActionSensitiveOrigin(actionOrigin) || isPageActionSensitiveOrigin(documentOrigin);
+    if ((!readOnly || actionName === 'page_hover') && !target)
+      return blocked(
+        'PAGE_STATE_STALE',
+        'Target missing from snapshot; call page_get_state again.'
+      );
+    if (isMutation && this._needsFreshPageInspection(run))
+      return this._pageActionInspectionRequiredResult();
+    const actionOrigin = siteOriginOf(target?.frameOrigin || pa.snapshot?.url || pa.documentUrl);
+    const documentOrigin = siteOriginOf(pa.snapshot?.url || pa.documentUrl);
+    const sensitiveOrigin = isSensitiveOrigin(actionOrigin) || isSensitiveOrigin(documentOrigin);
     const sessionApproval = pa.sessionApproval && !sensitiveOrigin;
-    // prettier-ignore
-    const policy = evaluatePageActionPolicy({ actionName, target, args, strictMode: pa.strictMode === true, origin: actionOrigin, documentOrigin, sitePolicies: pa.sitePolicies });
-    // prettier-ignore
-    const diagnosticTarget = target
-      ? { index: args.index, tag: target.tag, role: target.role, sensitive: Boolean(target.sensitive), disabled: target.disabled === true, hasHref: Boolean(target.href), valuePresent: Boolean(target.valuePresent) }
-      : null;
-    // prettier-ignore
-    diag('page_action_policy_detail', { tabId, args: target?.sensitive ? { ...args, text: '[REDACTED_SENSITIVE_CONTROL]' } : args, target: diagnosticTarget, policy }, { persist: false });
-    diag('page_action_policy', { tabId, target: diagnosticTarget, policy });
-    if (!policy.allowed) {
-      return actBlocked(policy.code || 'PAGE_ACTION_BLOCKED', policy.reason, { risk: policy.risk });
-    }
-    const sourceUrlBeforeAction = await this._getPageActionSourceUrl(run, tabId);
-    const liveTabUrl = await this._getLivePageActionTabUrl(tabId);
-    if (liveTabUrl && isPrivateDestinationBlocked(liveTabUrl, sourceUrlBeforeAction)) {
+    const policy = evaluatePolicy({
+      actionName,
+      target,
+      args,
+      strictMode: pa.strictMode === true,
+      origin: actionOrigin,
+      documentOrigin,
+      sitePolicies: pa.sitePolicies,
+    });
+    if (!policy.allowed)
+      return blocked(policy.code || 'PAGE_ACTION_BLOCKED', policy.reason, { risk: policy.risk });
+    const sourceUrl = await this._getPageActionSourceUrl(run, tabId);
+    const liveTabUrl = await this._readPageActionTabUrl(tabId);
+    if (liveTabUrl && isPrivateDestination(liveTabUrl, sourceUrl))
       return this._blockPageActionPrivateDestination(run);
-    }
-    if (target?.href && (actionName === 'page_click' || (actionName === 'page_keypress' && args.key === 'Enter'))) {
-      const destinationBlock = await this._pageActionSiteGate(run, tabId, target.href);
-      this._assertPageActionRunActive(run);
+    if (
+      target?.href &&
+      (actionName === 'page_click' || (actionName === 'page_keypress' && args.key === 'Enter'))
+    ) {
+      const destinationBlock = await this._guardedPageActionSite(run, tabId, target.href);
       if (destinationBlock) return destinationBlock;
     }
-    const mayNavigate = actionName === 'page_click' || (actionName === 'page_keypress' && args.key === 'Enter') || (actionName === 'page_input' && args.submit === true);
+    const mayNavigate =
+      actionName === 'page_click' ||
+      (actionName === 'page_keypress' && args.key === 'Enter') ||
+      (actionName === 'page_input' && args.submit === true);
     if (mayNavigate) {
       for (const destination of [target?.href, target?.formActionOrigin]) {
-        if (destination && isPrivateDestinationBlocked(destination, sourceUrlBeforeAction)) {
-          return actBlocked(
+        if (destination && isPrivateDestination(destination, sourceUrl)) {
+          return blocked(
             'PAGE_ACTION_PRIVATE_DESTINATION',
-            'Act cannot navigate from this page to a private or local address. Use a public http(s) destination or open it yourself.'
+            'Act cannot navigate to a private or local address.'
           );
         }
       }
@@ -213,52 +236,51 @@ export class ActPageExecutionMethods {
       pa.evalDryRunMutationIntercepted = true;
       pa.evalDryRunFinalInspectionComplete = false;
       pa.lastActionReceipt = dryRunResult.result.actionReceipt;
-      emitActState(run, emit, 'complete', actionName, {
+      emitState(run, emit, 'complete', actionName, {
         receipt: dryRunResult.result.actionReceipt,
-        target: actTargetSummary(target, policy.risk),
+        target: targetSummary(target, policy.risk),
       });
       return dryRunResult;
     }
-    if (actionName === 'page_click' && (args.newTab === true || String(target?.target || '').toLowerCase() === '_blank')) {
-      return this._executePageTabAction(runId, 'page_open_link', {
+    if (
+      actionName === 'page_click' &&
+      (args.newTab === true || String(target?.target || '').toLowerCase() === '_blank')
+    ) {
+      const linkCall = {
         ...toolCall,
         function: {
           ...toolCall.function,
           name: 'page_open_link',
           arguments: JSON.stringify({ snapshotId: args.snapshotId, index: args.index }),
         },
-      });
+      };
+      return this._executePageTabAction(runId, 'page_open_link', linkCall);
     }
-    if (pa.documentUrl) {
-      const documentStatus = await this._checkPageActionDocument(run);
-      if (documentStatus.unavailable) {
-        const error = new Error(this._pageActionConnectionErrorMessage());
-        error.code = 'PAGE_ACTION_NO_CONTENT_SCRIPT';
-        throw error;
-      }
-      if (documentStatus.changed) {
-        if (isPrivateDestinationBlocked(documentStatus.url, sourceUrlBeforeAction)) {
-          return this._blockPageActionPrivateDestination(run);
-        }
-        this._adoptPageActionDocument(run, documentStatus.url);
-        if (!readOnly) {
-          return this._pageActionDocumentChangedResult(run, actionName);
-        }
-      }
-    }
-    if (isMutation && isAlreadySatisfiedPageAction(actionName, args, target)) {
+    const blockPrivate = () =>
+      this._blockPageActionPrivateDestination(run, { actionName, toolCall, actionHash });
+    const documentGuard = await this._pageActionDocumentGuard(run, tabId, actionName, {
+      throwUnavailable: true,
+    });
+    if (documentGuard) return documentGuard;
+    if (isMutation && alreadySatisfied(actionName, args, target)) {
       let probe;
       try {
-        // prettier-ignore
-        probe = await this.pageActionExecutor(tabId, actionName, args, { runId, signal: run.abortController.signal, expectNavigation: false, skipIfSatisfied: true });
+        probe = await this.pageActionExecutor(tabId, actionName, args, {
+          ...executorOptions,
+          expectNavigation: false,
+          skipIfSatisfied: true,
+        });
       } catch (error) {
         if (error?.code === 'PAGE_STATE_STALE') return this._staleSnapshotRecovery(run, toolCall);
         probe = null;
       }
       if (probe?.alreadySatisfied === true) {
-        // prettier-ignore
-        return actOk({ alreadySatisfied: true, pageChanged: false, actionReceipt: notDeliveredReceipt('already_satisfied'),
-          message: 'The live control already has the requested value. No page action was dispatched and no approval was needed. Continue with the next step, or call page_get_state after other actions.' });
+        return ok({
+          alreadySatisfied: true,
+          pageChanged: false,
+          actionReceipt: notDelivered('already_satisfied'),
+          message: 'No action sent: the control already has the requested value.',
+        });
       }
       if (probe) return this._staleSnapshotRecovery(run, toolCall);
     }
@@ -270,165 +292,171 @@ export class ActPageExecutionMethods {
         safeLinkNavigation = false;
       }
     }
-    const requiresConfirmation = policy.risk === PAGE_ACTION_RISKS.HIGH || (policy.requiresConfirmation && (sensitiveOrigin || (!safeLinkNavigation && !sessionApproval)));
+    const requiresConfirmation =
+      policy.risk === RISKS.HIGH ||
+      (policy.requiresConfirmation &&
+        (sensitiveOrigin || (!safeLinkNavigation && !sessionApproval)));
+    const confirm = this._requestPageActionConfirmation.bind(this);
     if (requiresConfirmation) {
-      diag('page_action_approval_requested', { risk: policy.risk, reason: policy.reason });
-      // prettier-ignore
-      const approved = await this._requestPageActionConfirmation(run, actionName, args, target, policy);
-      diag('page_action_approval_decision', { approved, risk: policy.risk });
-      if (!approved) {
-        return actBlocked('PAGE_ACTION_DENIED', 'The user denied this page action.', {
+      const approved = await confirm(run, actionName, args, target, policy);
+      if (!approved)
+        return blocked('PAGE_ACTION_DENIED', 'The user denied this page action.', {
           risk: policy.risk,
         });
-      }
     }
     const budgetBucket = this._pageActionBudgetBucket(actionName, target, policy);
-    const budget = consumePageActionBudget(run, budgetBucket, actionName, emit);
-    // prettier-ignore
-    diag('page_action_budget', { bucket: budgetBucket, result: budget, used: pa.budgets?.[budgetBucket], limits: ACT_ACTION_BUDGETS });
+    const budget = consumeBudget(run, budgetBucket, actionName, emit);
     if (!budget.ok) return budget;
     if (isMutation) {
       await this._savePageActionCheckpoint(run, actionName, toolCall, actionHash);
       this._assertPageActionRunActive(run);
     }
-    emitActState(run, emit, 'running', actionName, {
-      target: actTargetSummary(target, policy.risk),
-    });
+    emitState(run, emit, 'running', actionName, { target: targetSummary(target, policy.risk) });
     const expectedNavigation = policy.navigation === true;
     pa.navigationPending = expectedNavigation;
     let result;
-    const previousSnapshot = pa.snapshot;
-    const previousDocumentUrl = pa.documentUrl;
+    const prevSnapshot = pa.snapshot;
+    const prevDocumentUrl = pa.documentUrl;
     try {
       result = await this.pageActionExecutor(tabId, actionName, args, {
-        runId,
-        signal: run.abortController.signal,
+        ...executorOptions,
         expectNavigation: expectedNavigation,
       });
-      const landedUrl = sanitizePageActionUrl(result?.navigationUrl || result?.snapshot?.url || '');
-      if (landedUrl && isPrivateDestinationBlocked(landedUrl, sourceUrlBeforeAction)) {
-        return this._blockPageActionPrivateDestination(run, {
-          actionName,
-          toolCall,
-          actionHash,
-        });
-      }
-      const landedBlock = await this._pageActionSiteGate(run, tabId, result?.navigationUrl || result?.snapshot?.url || '');
+      const landedUrl = sanitizeUrl(result?.navigationUrl || result?.snapshot?.url || '');
+      if (landedUrl && isPrivateDestination(landedUrl, sourceUrl)) return blockPrivate();
+      const landedBlock = await this._pageActionSiteGate(
+        run,
+        tabId,
+        result?.navigationUrl || result?.snapshot?.url || ''
+      );
       if (landedBlock) return landedBlock;
-      const reportedNavigationUrl = sanitizePageActionUrl(result?.navigationUrl || '');
-      const normalizedSnapshot = result?.snapshot ? normalizePageSnapshot(result.snapshot) : null;
-      if (normalizedSnapshot?.url && isPrivateDestinationBlocked(normalizedSnapshot.url, sourceUrlBeforeAction)) {
-        return this._blockPageActionPrivateDestination(run, {
-          actionName,
-          toolCall,
-          actionHash,
-        });
-      }
-      const snapshotChangedDocument = Boolean(normalizedSnapshot?.url && previousDocumentUrl && normalizedSnapshot.url !== previousDocumentUrl);
-      const navigationObserved = Boolean(result?.navigated || snapshotChangedDocument);
-      const unexpectedNavigation = navigationObserved && !expectedNavigation && actionName !== 'page_get_state';
-      if (navigationObserved) {
-        const nextDocumentUrl = reportedNavigationUrl || normalizedSnapshot?.url || '';
+      const reportedUrl = sanitizeUrl(result?.navigationUrl || '');
+      const nextSnapshot = result?.snapshot ? normalizeSnapshot(result.snapshot) : null;
+      if (nextSnapshot?.url && isPrivateDestination(nextSnapshot.url, sourceUrl))
+        return blockPrivate();
+      const documentChanged = Boolean(
+        nextSnapshot?.url && prevDocumentUrl && nextSnapshot.url !== prevDocumentUrl
+      );
+      const navObserved = Boolean(result?.navigated || documentChanged);
+      const unexpectedNav = navObserved && !expectedNavigation && actionName !== 'page_get_state';
+      if (navObserved) {
+        const nextDocumentUrl = reportedUrl || nextSnapshot?.url || '';
         if (!nextDocumentUrl) {
-          const navigationError = new Error('The approved page navigation completed without a readable destination.');
-          navigationError.code = 'PAGE_ACTION_NAVIGATION_FAILED';
-          throw navigationError;
+          const err = new Error('Navigation ended without a readable destination.');
+          err.code = 'PAGE_ACTION_NAVIGATION_FAILED';
+          throw err;
         }
-        if (isPrivateDestinationBlocked(nextDocumentUrl, sourceUrlBeforeAction)) {
-          return this._blockPageActionPrivateDestination(run, {
-            actionName,
-            toolCall,
-            actionHash,
-          });
-        }
-        if (unexpectedNavigation) {
-          this._adoptPageActionDocument(run, nextDocumentUrl);
+        if (isPrivateDestination(nextDocumentUrl, sourceUrl)) return blockPrivate();
+        this._adoptPageActionDocument(run, nextDocumentUrl);
+        if (unexpectedNav) {
           result.navigated = true;
           result.pageChanged = true;
           result.snapshot = undefined;
           result.notice = `${this._pageActionNavigationRecoveryMessage()} Call page_get_state before the next action.`;
         } else {
-          this._adoptPageActionDocument(run, nextDocumentUrl);
-          const snapshotMatchesNavigation = Boolean(normalizedSnapshot?.url) && normalizedSnapshot.url === nextDocumentUrl;
-          pa.snapshot = snapshotMatchesNavigation ? normalizedSnapshot : null;
-          if (snapshotMatchesNavigation) {
-            this._mergePageActionElements(run, normalizedSnapshot);
-            result.snapshot = normalizedSnapshot;
-          } else result.snapshot = undefined;
+          const matches = Boolean(nextSnapshot?.url) && nextSnapshot.url === nextDocumentUrl;
+          pa.snapshot = matches ? nextSnapshot : null;
+          result.snapshot = matches ? nextSnapshot : undefined;
+          if (matches) this._mergePageActionElements(run, nextSnapshot);
         }
-      } else if (normalizedSnapshot) {
-        pa.snapshot = normalizedSnapshot;
-        this._mergePageActionElements(run, normalizedSnapshot);
-        result.snapshot = normalizedSnapshot;
-        this._capturePageTaskTarget(run, normalizedSnapshot);
+      } else if (nextSnapshot) {
+        pa.snapshot = nextSnapshot;
+        this._mergePageActionElements(run, nextSnapshot);
+        result.snapshot = nextSnapshot;
+        this._capturePageTaskTarget(run, nextSnapshot);
         if (actionName === 'page_get_state') {
           pa.scrollPositionVisits ||= new Map();
-          if (pa.scrollPositionVisits.size === 0) {
-            pa.scrollPositionVisits.set(pageScrollVisitKey(normalizedSnapshot), 1);
+          if (pa.scrollPositionVisits.size === 0)
+            pa.scrollPositionVisits.set(scrollVisitKey(nextSnapshot), 1);
+        }
+        if (nextSnapshot.url) {
+          if (!pa.documentUrl) pa.documentUrl = nextSnapshot.url;
+          pa.trustedSourceUrl = nextSnapshot.url;
+          try {
+            pa.allowedOrigins.add(new URL(nextSnapshot.url).origin);
+          } catch (_) {
+            /* invalid URL ignored */
           }
         }
-        if (!pa.documentUrl && normalizedSnapshot.url) pa.documentUrl = normalizedSnapshot.url;
-        if (normalizedSnapshot.url) {
-          pa.trustedSourceUrl = normalizedSnapshot.url;
-          try {
-            pa.allowedOrigins.add(new URL(normalizedSnapshot.url).origin);
-          } catch (_) { /* invalid URL ignored */ }
-        }
       }
-      if (actionName === 'page_find_text' && result && typeof result === 'object') {
+      if (actionName === 'page_find_text' && result && typeof result === 'object')
         result.snapshotId = pa.snapshot?.snapshotId || null;
-      }
-      const receipt = buildPageActionReceipt(actionName, result, previousSnapshot, normalizedSnapshot, navigationObserved, unexpectedNavigation);
+      const receipt = buildReceipt(
+        actionName,
+        result,
+        prevSnapshot,
+        nextSnapshot,
+        navObserved,
+        unexpectedNav
+      );
       result.actionReceipt = receipt;
-      const verifiedActProgress =
+      const verifiedProgress =
         (actionName === 'page_find_text' && result?.found === true) ||
-        (navigationObserved && !unexpectedNavigation) ||
+        (navObserved && !unexpectedNav) ||
         (isMutation && receipt?.disposition === 'delivered_verified');
-      if (verifiedActProgress) clearScrollStall(run);
-      // prettier-ignore
-      updateQueryLoopState(run, { repeatedQueryKey, searchAction, receipt, navigationObserved, unexpectedNavigation });
-      // prettier-ignore
-      updateScrollLoopState(run, { actionName, receipt, previousSnapshot, normalizedSnapshot, scrollProgressKey, scrollObservationStateKey });
-      const mutationScopeDiff =
-        isMutation && previousSnapshot && normalizedSnapshot
-          ? {
-              ...diffPageActionSnapshots(previousSnapshot, normalizedSnapshot),
-              regions: buildIndexedPageRegions(normalizedSnapshot),
-            }
+      if (verifiedProgress) clearScrollState(run);
+      updateQuery(run, repeatedQueryKey, searchAction, receipt, navObserved, unexpectedNav);
+      updateScroll(
+        run,
+        actionName,
+        receipt,
+        prevSnapshot,
+        nextSnapshot,
+        scrollProgressKey,
+        scrollObservationStateKey
+      );
+      const scopeDiff =
+        isMutation && prevSnapshot && nextSnapshot
+          ? { ...diffSnapshots(prevSnapshot, nextSnapshot), regions: buildRegions(nextSnapshot) }
           : null;
-      if (mutationScopeDiff) result.scopeDiff = mutationScopeDiff;
-      const changeSignals = isMutation || actionName === 'page_get_state' ? pageChangeSignals(previousSnapshot, normalizedSnapshot, mutationScopeDiff) : null;
-      // prettier-ignore
-      updatePageActionLoopState(run, { actionName, isMutation, receipt, normalizedSnapshot, navigationObserved, unexpectedNavigation, repeatsPreviousAction, actionHash, result, changeSignals });
-      if (actionName === 'page_get_state' && result?.snapshot && (pa.identicalObservationStreak || 0) >= 3 && !result.notice) {
+      if (scopeDiff) result.scopeDiff = scopeDiff;
+      const signals =
+        isMutation || actionName === 'page_get_state'
+          ? pageChangeSignals(prevSnapshot, nextSnapshot, scopeDiff)
+          : null;
+      updateLoopState(run, {
+        actionName,
+        isMutation,
+        receipt,
+        normalizedSnapshot: nextSnapshot,
+        navigationObserved: navObserved,
+        actionHash,
+        result,
+        changeSignals: signals,
+      });
+      if (
+        actionName === 'page_get_state' &&
+        result?.snapshot &&
+        (pa.identicalObservationStreak || 0) >= 3 &&
+        !result.notice
+      ) {
         const message =
-          'You observed the identical page state three times in a row. Do not observe again: act on an observed control, adjust a prior action, or finish with a summary of verified work.';
+          'You observed the same page state three times. Act on an observed control, adjust a prior action, or summarize verified work.';
         result.notice = message;
         result.message = `${result.message || ''} ${message}`.trim();
       }
-      if (actionName === 'page_get_state' && normalizedSnapshot?.routeId) {
-        markActVisited(pa.memory, 'route', normalizedSnapshot.routeId);
-      }
-      if (isMutation && receipt?.disposition === 'delivered_verified' && actionTarget) {
+      if (actionName === 'page_get_state' && nextSnapshot?.routeId)
+        markVisited(pa.memory, 'route', nextSnapshot.routeId);
+      if (isMutation && receipt?.disposition === 'delivered_verified' && target) {
         this._recordProcedureStep(run, {
           tool: actionName,
-          target: actionTarget,
+          target,
           riskClass: policy.risk,
           receipt,
-          navigationObserved,
+          navigationObserved: navObserved,
         });
       }
-      const memoryResult = recordActAction(pa.memory, {
+      const memoryResult = recordAction(pa.memory, {
         action: actionName,
-        target: actionTarget,
-        targetKey: stableTargetKey,
+        target,
+        targetKey,
         receipt,
         scopeDiff: result.scopeDiff,
-        navigated: Boolean(result?.navigated || navigationObserved),
-        routeChanged: normalizedSnapshot?.routeChanged === true,
-        routeId: normalizedSnapshot?.routeId,
-        beforeFingerprint: previousSnapshot?.fingerprint,
-        afterFingerprint: normalizedSnapshot?.fingerprint,
+        navigated: Boolean(result?.navigated || navObserved),
+        routeChanged: nextSnapshot?.routeChanged === true,
+        routeId: nextSnapshot?.routeId,
+        beforeFingerprint: prevSnapshot?.fingerprint,
+        afterFingerprint: nextSnapshot?.fingerprint,
       });
       if (memoryResult.toggleDetected) {
         const addedIndices = (result.scopeDiff?.changes || [])
@@ -437,181 +465,162 @@ export class ActPageExecutionMethods {
           .filter((index) => Number.isInteger(index) && index >= 0)
           .slice(0, 8);
         const message =
-          'This control toggles its state and has now restored the earlier page state. Do not activate it again; choose one of the newly visible controls or ask for guidance.' +
+          'This control toggled back to its previous state. Do not activate it again; choose another control or ask for guidance.' +
           (addedIndices.length ? ` Newly visible controls: [${addedIndices.join('] [')}].` : '');
         pa.loopWarnings += 1;
         result.toggleDetected = true;
         result.notice = message;
         result.message = `${result.message || ''} ${message}`.trim();
-        emitActWarning(run, emit, 'PAGE_ACTION_TOGGLE_DETECTED', actionName, message);
+        emitWarning(run, emit, 'PAGE_ACTION_TOGGLE_DETECTED', actionName, message);
       }
-      if (actionName === 'page_get_state' && (pa.planner?.completedAt || pa.finalVerificationRequested)) {
+      if (
+        actionName === 'page_get_state' &&
+        (pa.planner?.completedAt || pa.finalVerificationRequested)
+      )
         applyFinalVerification(run, result);
-      }
-      if (actionName === 'page_get_state' && result?.snapshot && !result.snapshot.actionableHint) {
+      if (actionName === 'page_get_state' && result?.snapshot && !result.snapshot.actionableHint)
         attachActionableHint(result.snapshot);
-      }
       if (actionName !== 'page_get_state' && !result?.notice) {
         if (result?.navigated) result.notice = NAVIGATION_NOTICE;
         else if (result?.snapshot) result.notice = SNAPSHOT_NOTICE;
       }
       if (result && typeof result === 'object') result.tabId = tabId;
       pa.navigationPending = false;
-      await this._settlePageActionCheckpoint(run, actionName, toolCall, actionHash, result?.actionReceipt);
-      // prettier-ignore
-      diag('page_action_result_detail', { result }, { persist: false });
-      // prettier-ignore
-      diag('page_action_result', {
-        tabId, navigated: Boolean(result?.navigated), pageChanged: Boolean(result?.pageChanged), receipt: result?.actionReceipt || null, scopeDiff: result?.scopeDiff || null, durationMs: Date.now() - actionStartedAt,
-        snapshot: result?.snapshot ? { snapshotId: result.snapshot.snapshotId, fingerprint: result.snapshot.fingerprint, url: result.snapshot.url, elementCount: Array.isArray(result.snapshot.elements) ? result.snapshot.elements.length : 0, contentChars: String(result.snapshot.content || '').length } : null,
-      });
+      await this._settlePageActionCheckpoint(
+        run,
+        actionName,
+        toolCall,
+        actionHash,
+        result?.actionReceipt
+      );
     } catch (error) {
       pa.navigationPending = false;
       const tabFailure = this._isPageActionTabFailure(error);
       const message = tabFailure
-        ? `${this._pageActionConnectionErrorMessage()} This tab is unavailable for the moment; continuing with any other tabs in the task.`
+        ? `${this._pageActionConnectionErrorMessage()} This tab is unavailable for now.`
         : error.message || 'The page action failed.';
-      // prettier-ignore
-      recordDevDiagnostic('page_action_error', { runId, toolCallId, action: actionName, error, handled: tabFailure, durationMs: Date.now() - actionStartedAt });
-      emitActState(run, emit, 'error', actionName, { error: message });
-      if (error?.code === 'PAGE_ACTION_PRIVATE_DESTINATION') {
-        return this._blockPageActionPrivateDestination(run, {
-          actionName,
-          toolCall,
-          actionHash,
-        });
-      }
-      if (error.code === 'PAGE_ACTION_UNRESPONSIVE' && isMutation) {
+      recordDiagnostic('page_action_error', {
+        runId,
+        toolCallId,
+        action: actionName,
+        error,
+        handled: tabFailure,
+        durationMs: Date.now() - startedAt,
+      });
+      emitState(run, emit, 'error', actionName, { error: message });
+      if (error?.code === 'PAGE_ACTION_PRIVATE_DESTINATION') return blockPrivate();
+      if (error.code === 'PAGE_ACTION_UNRESPONSIVE' && isMutation)
         return this._recoverUnresponsiveAction(runId, run, toolCall, error);
-      }
-      if (isMutation && isPageActionPreDispatchFailure(error)) {
+      if (isMutation && isPreDispatchFailure(error)) {
         return this._handlePreDispatchFailure(run, {
           actionName,
           toolCall,
           error,
           target,
-          stableTargetKey,
+          stableTargetKey: targetKey,
           budgetBucket,
           emit,
         });
       }
       if (tabFailure) {
-        const recovery = this._quarantinePageActionTab(run, error);
-        const actionReceipt = {
-          disposition: actionName === 'page_get_state' ? 'not_delivered' : 'delivered_unverified',
-          evidence: { kind: 'tab_unavailable', code: error.code || 'PAGE_TAB_UNAVAILABLE' },
-        };
-        emitActWarning(
+        return this._pageTabUnavailableResult(
           run,
-          emit,
-          'PAGE_ACTION_TAB_UNAVAILABLE',
           actionName,
-          recovery.available
-            ? 'This tab was skipped and the run moved to another owned tab.'
-            : 'No other healthy owned tab is available; the run can still summarize partial progress.',
-          { tabId: recovery.tabId, nextTargetTabId: recovery.nextTargetTabId }
+          toolCall,
+          actionHash,
+          error,
+          message,
+          {
+            actionReceipt: {
+              disposition:
+                actionName === 'page_get_state' ? 'not_delivered' : 'delivered_unverified',
+              evidence: { kind: 'tab_unavailable', code: error.code || 'PAGE_TAB_UNAVAILABLE' },
+            },
+            warn: true,
+          }
         );
-        return actBlocked('PAGE_TAB_UNAVAILABLE', message, {
-          code: error.code || 'PAGE_ACTION_TAB_UNAVAILABLE',
-          handled: true,
-          scope: 'tab',
-          tabId: recovery.tabId,
-          nextTargetTabId: recovery.nextTargetTabId,
-          actionReceipt,
-        });
       }
       throw error;
     }
-    emitActState(run, emit, 'complete', actionName, {
+    emitState(run, emit, 'complete', actionName, {
       receipt: result?.actionReceipt || null,
-      target: actTargetSummary(target, policy.risk),
+      target: targetSummary(target, policy.risk),
     });
-    return actOk(result);
+    return ok(result);
   }
   async _recoverUnresponsiveAction(runId, run, toolCall, error) {
     const pause = await this._executePageManualIntervention(runId, {
       id: `unresponsive-${toolCall?.id || Date.now()}`,
       function: {
         name: 'page_pause_for_user',
-        arguments: JSON.stringify({
-          question:
-            'The page stopped responding after the last action. It may be showing a browser dialog (alert, confirmation, or Leave site?). Switch to the tab, answer it, then press Resume.',
-        }),
+        arguments: JSON.stringify({ question: UNRESPONSIVE_QUESTION }),
       },
     });
-    const unresponsiveReceipt = unverifiedReceipt('page_unresponsive');
+    const receipt = unverified('page_unresponsive');
     if (pause?.result?.error === 'PAGE_MANUAL_INTERVENTION_TIMEOUT') {
       const recovery = this._quarantinePageActionTab(run, error);
-      return actBlocked('PAGE_ACTION_UNRESPONSIVE', 'The page did not resume before the manual-intervention timeout; the tab was quarantined.', {
+      return blocked('PAGE_ACTION_UNRESPONSIVE', 'Page did not resume; tab quarantined.', {
         tabId: recovery.tabId,
-        actionReceipt: unresponsiveReceipt,
+        actionReceipt: receipt,
       });
     }
     if (pause?.result?.resumed !== true) {
-      return actBlocked(
-        pause?.result?.error || 'PAGE_ACTION_UNRESPONSIVE',
-        pause?.result?.message
-          ? `Manual intervention did not resume: ${pause.result.message} The previous action was not replayed and remains unverified.`
-          : 'Manual intervention did not resume. The previous action was not replayed and remains unverified.',
-        { actionReceipt: unresponsiveReceipt }
-      );
+      const message = pause?.result?.message
+        ? `${pause.result.message} The action was not replayed.`
+        : 'Manual intervention stopped; the action was not replayed.';
+      return blocked(pause?.result?.error || 'PAGE_ACTION_UNRESPONSIVE', message, {
+        actionReceipt: receipt,
+      });
     }
     const inspected = await this._executePageAction(runId, 'page_get_state', {
       id: `unresponsive-inspect-${toolCall?.id || Date.now()}`,
       function: { name: 'page_get_state', arguments: '{}' },
     });
-    const hasFreshSnapshot = Boolean(inspected?.result?.snapshot);
     return {
       ...inspected,
       result: {
         ...inspected?.result,
-        message: hasFreshSnapshot
-          ? 'The user resumed. Use this fresh snapshot; the previous action was not replayed.'
-          : 'The user resumed, but fresh inspection failed. Inspect the page again before acting; the previous action was not replayed.',
-        actionReceipt: unresponsiveReceipt,
+        message: inspected?.result?.snapshot
+          ? 'Resumed; use this fresh snapshot. The previous action was not replayed.'
+          : 'Resumed, but inspection failed. Inspect again; the previous action was not replayed.',
+        actionReceipt: receipt,
       },
     };
   }
-  async _handlePreDispatchFailure(run, { actionName, toolCall, error, target, stableTargetKey, budgetBucket, emit }) {
+  async _handlePreDispatchFailure(
+    run,
+    { actionName, toolCall, error, target, stableTargetKey, budgetBucket, emit }
+  ) {
     const pa = run.pageActions;
     this._clearPageActionInFlight(run, actionName, toolCall);
-    refundPageActionBudget(run, budgetBucket);
+    refundBudget(run, budgetBucket);
     if (error.code === 'PAGE_STATE_STALE') return this._staleSnapshotRecovery(run, toolCall);
-    const label = actTargetLabel(target);
-    const failure = buildPageActionOcclusionFailure({
-      occluder: error.occluder,
-      targetLabel: label || '',
-    });
-    if (failure.code === PAGE_ACTION_OCCLUSION_CODE && stableTargetKey) {
-      const occludedKey = `${stableTargetKey}|${pa.snapshot?.fingerprint || ''}`;
-      if (pa.occludedTargetKey === occludedKey) {
-        pa.occludedRepeatCount = (pa.occludedRepeatCount || 0) + 1;
-      } else {
-        pa.occludedTargetKey = occludedKey;
-        pa.occludedRepeatCount = 1;
-      }
+    const label = targetLabel(target);
+    const failure = buildOcclusionFailure({ occluder: error.occluder, targetLabel: label || '' });
+    if (failure.code === OCCLUSION_CODE && stableTargetKey) {
+      const key = `${stableTargetKey}|${pa.snapshot?.fingerprint || ''}`;
+      pa.occludedRepeatCount = pa.occludedTargetKey === key ? (pa.occludedRepeatCount || 0) + 1 : 1;
+      pa.occludedTargetKey = key;
       if (pa.occludedRepeatCount >= 3) {
         pa.loopWarnings += 1;
         const redirectMessage =
-          `The target "${label || 'control'}" is still ` +
-          'covered after repeated attempts, so this click was not dispatched again. Do not click ' +
-          'it again on this page state: use page_keypress Enter on the focused input, search with ' +
-          'page_find_text, or choose a different observed control. Call page_get_state if the page changed.';
-        emitActWarning(run, emit, 'PAGE_ACTION_OCCLUDED_REPEATED', actionName, redirectMessage, {
+          `The target "${label || 'control'}" is still covered; the click was not dispatched. ` +
+          'Use page_keypress Enter, page_find_text, or another control.';
+        emitWarning(run, emit, 'PAGE_ACTION_OCCLUDED_REPEATED', actionName, redirectMessage, {
           occluder: failure.occluder,
         });
-        return actBlocked('PAGE_ACTION_OCCLUDED_REPEATED', redirectMessage, {
-          suggestion: 'Use page_keypress Enter on the focused input, page_find_text, or a different observed control.',
+        return blocked('PAGE_ACTION_OCCLUDED_REPEATED', redirectMessage, {
+          suggestion: 'Use page_keypress Enter, page_find_text, or another control.',
           occluder: failure.occluder,
-          actionReceipt: notDeliveredReceipt('occluded_target_repeated'),
+          actionReceipt: notDelivered('occluded_target_repeated'),
         });
       }
     }
-    const actionReceipt = notDeliveredReceipt('pre_dispatch_blocked', { code: failure.code });
-    emitActWarning(run, emit, failure.code, actionName, failure.message, {
+    const actionReceipt = notDelivered('pre_dispatch_blocked', { code: failure.code });
+    emitWarning(run, emit, failure.code, actionName, failure.message, {
       occluder: failure.occluder,
     });
-    return actBlocked(failure.code, failure.message, {
+    return blocked(failure.code, failure.message, {
       suggestion: failure.suggestion,
       occluder: failure.occluder,
       actionReceipt,

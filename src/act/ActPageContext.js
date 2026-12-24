@@ -2,36 +2,34 @@
  * @fileoverview Run-local Act page/session context and target resolution helpers.
  * @module ActPageContext
  */
-// prettier-ignore
-import { isPageActionName, isPageActionReadOnly, isPageTabActionName } from '../utils/pageActionPolicy.js';
+import {
+  isPageActionName,
+  isPageActionReadOnly,
+  isPageTabActionName,
+} from '../utils/pageActionPolicy.js';
 import { normalizePageActionHttpUrl, sanitizePageActionUrl } from '../utils/pageDom.js';
 import { recordDevDiagnostic } from '../utils/devDiagnostics.js';
 import { recordPlannerEvidence } from './ActPlanner.js';
 import { recordActOutcomeResult } from './ActOutcome.js';
 import { actBlocked, notDeliveredReceipt } from './ActActionSupport.js';
-const TAB_FAILURE_CODES = new Set([
-  'PAGE_ACTION_NO_CONTENT_SCRIPT',
-  'PAGE_ACTION_MESSAGE_FAILED',
-  'PAGE_ACTION_TIMEOUT',
-  'PAGE_ACTION_NAVIGATION_FAILED',
-  'PAGE_ACTION_NAVIGATION_TIMEOUT',
-  'PAGE_ACTION_TAB_UNAVAILABLE',
-  'PAGE_ACTION_INJECTION_FAILED',
-]);
-const NAV_ACTIONS = new Set(['page_open_tab', 'page_open_link', 'page_switch_tab', 'page_go_back']);
-// prettier-ignore
+const TAB_FAILURE_CODES = new Set(
+  'PAGE_ACTION_NO_CONTENT_SCRIPT PAGE_ACTION_MESSAGE_FAILED PAGE_ACTION_TIMEOUT PAGE_ACTION_NAVIGATION_FAILED PAGE_ACTION_NAVIGATION_TIMEOUT PAGE_ACTION_TAB_UNAVAILABLE PAGE_ACTION_INJECTION_FAILED'.split(
+    ' '
+  )
+);
+const NAV_ACTIONS = new Set('page_open_tab page_open_link page_switch_tab page_go_back'.split(' '));
 export class ActPageContextMethods {
   _isPageActionTabFailure(error) {
-    return Boolean(error && TAB_FAILURE_CODES.has(String(error.code || '')));
+    return TAB_FAILURE_CODES.has(String(error?.code || ''));
   }
   _assertPageActionRunActive(run) {
-    if (run.abortController.signal.aborted || !this.activeRuns.has(run.id)) throw new DOMException('The run was aborted.', 'AbortError');
+    if (run.abortController.signal.aborted || !this.activeRuns.has(run.id))
+      throw new DOMException('The run was aborted.', 'AbortError');
   }
   _currentPageActionTabId(run) {
     const target = Number(run?.pageActions?.targetTabId || 0);
     if (target > 0) return target;
-    if (run?.pageActions?.errand === true) return null;
-    return Number(run?.sourceTabId || 0) || null;
+    return run?.pageActions?.errand === true ? null : Number(run?.sourceTabId || 0) || null;
   }
   _isPageActionMutation(actionName) {
     if (isPageActionName(actionName)) return !isPageActionReadOnly(actionName);
@@ -42,22 +40,39 @@ export class ActPageContextMethods {
     if (!pa) return false;
     if (pa.recoveryCheckpoint) return true;
     return (
-      ['delivered_unverified', 'in_flight'].includes(pa.lastActionReceipt?.disposition) && pa.reverifiedAfterUnverified !== true && pa.freshActionSnapshotAfterUnverified !== true
+      ['delivered_unverified', 'in_flight'].includes(pa.lastActionReceipt?.disposition) &&
+      pa.reverifiedAfterUnverified !== true &&
+      pa.freshActionSnapshotAfterUnverified !== true
     );
   }
   _pageActionInspectionRequiredResult() {
-    return actBlocked(
-      'PAGE_ACTION_INSPECTION_REQUIRED',
-      'The previous mutation was not verified. Inspect the current page with page_get_state before taking another state-changing action.',
-      { actionReceipt: notDeliveredReceipt('inspection_required') }
-    );
+    const actionReceipt = notDeliveredReceipt('inspection_required');
+    return actBlocked('PAGE_ACTION_INSPECTION_REQUIRED', 'Inspect page first.', { actionReceipt });
   }
   _recordPlannerActionResult(run, actionName, outcome) {
     const result = outcome?.result;
     const kind = result?.actionReceipt?.evidence?.kind;
-    const plannerResult = kind === 'loop_blocked' || kind === 'no_progress_blocked' ? { ...result, snapshot: undefined } : result;
-    recordPlannerEvidence(run?.pageActions?.planner, actionName, plannerResult);
+    recordPlannerEvidence(
+      run?.pageActions?.planner,
+      actionName,
+      kind === 'loop_blocked' || kind === 'no_progress_blocked'
+        ? { ...result, snapshot: undefined }
+        : result
+    );
     recordActOutcomeResult(run?.pageActions, result);
+  }
+  _resetPageActionObservation(pa, overrides = {}) {
+    Object.assign(pa, {
+      documentUrl: null,
+      snapshot: null,
+      elementIndex: new Map(),
+      elementIndexDocumentUrl: null,
+      lastActionHash: '',
+      lastActionReceipt: null,
+      reverifiedAfterUnverified: false,
+      freshActionSnapshotAfterUnverified: false,
+      ...overrides,
+    });
   }
   _quarantinePageActionTab(run, error, failedTabId = null) {
     const pa = run.pageActions;
@@ -71,18 +86,11 @@ export class ActPageContextMethods {
           code: error?.code,
           message: error?.message,
         }) || recovery;
-    } catch (_) { /* tab registry failure */ }
+    } catch (_) {
+      /* tab registry failure */
+    }
     recordDevDiagnostic('page_action_tab_quarantined', { runId: run.id, tabId, error, recovery });
-    Object.assign(pa, {
-      documentUrl: null,
-      snapshot: null,
-      elementIndex: new Map(),
-      elementIndexDocumentUrl: null,
-      lastActionHash: '',
-      lastActionReceipt: null,
-      reverifiedAfterUnverified: false,
-      freshActionSnapshotAfterUnverified: false,
-    });
+    this._resetPageActionObservation(pa);
     if (recovery.nextTargetTabId) pa.targetTabId = recovery.nextTargetTabId;
     else if (pa.errand === true) pa.targetTabId = null;
     else pa.targetTabId = tabId === run.sourceTabId ? tabId : null;
@@ -90,41 +98,42 @@ export class ActPageContextMethods {
   }
   _pageActionBudgetBucket(actionName, target, policy = {}) {
     if (isPageActionReadOnly(actionName) || actionName === 'page_list_tabs') return 'observation';
-    if (NAV_ACTIONS.has(actionName) || policy.navigation === true || (actionName === 'page_click' && target?.href)) return 'navigation';
-    return 'mutation';
+    return NAV_ACTIONS.has(actionName) ||
+      policy.navigation === true ||
+      (actionName === 'page_click' && target?.href)
+      ? 'navigation'
+      : 'mutation';
   }
   _pageActionConnectionErrorMessage() {
-    return 'The page stopped responding to page actions (the Prompt Paul content script is disconnected). Reload the tab and try again.';
+    return 'The page stopped responding (content script disconnected). Reload the tab and try again.';
   }
   _pageActionNavigationRecoveryMessage() {
-    return 'The page changed during this run. The previous snapshot was discarded and the current page will be inspected before continuing.';
+    return 'The page changed during this run; the previous snapshot was discarded.';
+  }
+  async _readPageActionTabUrl(tabId) {
+    if (!this.pageActionDocumentProvider || !tabId) return '';
+    try {
+      return normalizePageActionHttpUrl((await this.pageActionDocumentProvider(tabId))?.url || '');
+    } catch (_) {
+      return '';
+    }
   }
   async _checkPageActionDocument(run) {
-    if (!this.pageActionDocumentProvider || !run.pageActions?.documentUrl) return { changed: false };
-    let current;
-    try {
-      current = await this.pageActionDocumentProvider(this._currentPageActionTabId(run));
-    } catch (_) {
-      current = null;
-    }
-    const url = normalizePageActionHttpUrl(current?.url || '');
-    if (!url) return { changed: false, unavailable: true };
-    return { changed: url !== run.pageActions.documentUrl, url };
+    if (!this.pageActionDocumentProvider || !run.pageActions?.documentUrl)
+      return { changed: false };
+    const url = await this._readPageActionTabUrl(this._currentPageActionTabId(run));
+    return url
+      ? { changed: url !== run.pageActions.documentUrl, url }
+      : { changed: false, unavailable: true };
   }
   _adoptPageActionDocument(run, url) {
     const nextUrl = normalizePageActionHttpUrl(url);
     if (!nextUrl) return;
     const pa = run.pageActions;
-    Object.assign(pa, {
+    this._resetPageActionObservation(pa, {
       documentUrl: nextUrl,
       trustedSourceUrl: nextUrl,
-      snapshot: null,
-      elementIndex: new Map(),
       elementIndexDocumentUrl: nextUrl,
-      lastActionHash: '',
-      lastActionReceipt: null,
-      reverifiedAfterUnverified: false,
-      freshActionSnapshotAfterUnverified: false,
       repeatedActionCount: 0,
       noProgressMutationCount: 0,
       occludedTargetKey: '',
@@ -132,7 +141,9 @@ export class ActPageContextMethods {
     });
     try {
       pa.allowedOrigins.add(new URL(nextUrl).origin);
-    } catch (_) { /* invalid URL ignored */ }
+    } catch (_) {
+      /* invalid URL ignored */
+    }
   }
   _mergePageActionElements(run, snapshot) {
     const pa = run?.pageActions;
@@ -149,44 +160,30 @@ export class ActPageContextMethods {
   _resolvePageActionElement(run, index) {
     const pa = run?.pageActions;
     if (!pa) return null;
-    return pa.elementIndex?.get(index) || pa.snapshot?.elements?.find((element) => element?.index === index) || null;
-  }
-  async _getLivePageActionTabUrl(tabId) {
-    if (!this.pageActionDocumentProvider || !tabId) return '';
-    try {
-      return normalizePageActionHttpUrl((await this.pageActionDocumentProvider(tabId))?.url || '');
-    } catch (_) {
-      return '';
-    }
+    return (
+      pa.elementIndex?.get(index) ||
+      pa.snapshot?.elements?.find((element) => element?.index === index) ||
+      null
+    );
   }
   async _getPageActionSourceUrl(run, tabId) {
     const pa = run.pageActions;
     const stored = normalizePageActionHttpUrl(pa.trustedSourceUrl || '');
     if (stored) return stored;
     const known = normalizePageActionHttpUrl(pa.documentUrl || pa.snapshot?.url || '');
-    if (known) {
-      pa.trustedSourceUrl = known;
-      return known;
-    }
-    if (!this.pageActionDocumentProvider || !tabId) return '';
-    try {
-      const current = normalizePageActionHttpUrl((await this.pageActionDocumentProvider(tabId))?.url || '');
-      if (current) {
-        pa.trustedSourceUrl = current;
-        return current;
-      }
-    } catch (_) { /* unknown source stays empty */ }
-    return '';
+    if (known) return (pa.trustedSourceUrl = known);
+    const current = await this._readPageActionTabUrl(tabId);
+    if (current) pa.trustedSourceUrl = current;
+    return current;
   }
   async _getSettledPageTabUrl(result, fallbackTabId) {
     const fromResult = normalizePageActionHttpUrl(result?.tab?.url || result?.navigationUrl || '');
     if (fromResult) return fromResult;
-    const tabId = result?.openedTabId || result?.targetTabId || fallbackTabId;
-    if (!this.pageActionDocumentProvider || !tabId) return '';
-    try {
-      return normalizePageActionHttpUrl((await this.pageActionDocumentProvider(tabId))?.url || '');
-    } catch (_) {
-      return '';
-    }
+    return this._readPageActionTabUrl(result?.openedTabId || result?.targetTabId || fallbackTabId);
+  }
+  async _guardedPageActionSite(run, tabId, destination = '') {
+    const block = await this._pageActionSiteGate(run, tabId, destination);
+    this._assertPageActionRunActive(run);
+    return block;
   }
 }

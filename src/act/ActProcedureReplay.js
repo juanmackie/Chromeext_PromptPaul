@@ -9,21 +9,30 @@ const normalizeName = (value) =>
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
-// prettier-ignore
-const isProvidedValue = (value) => typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value));
-// prettier-ignore
+const isProvidedValue = (value) =>
+  typeof value === 'string' ||
+  typeof value === 'boolean' ||
+  (typeof value === 'number' && Number.isFinite(value));
+const invalid = (message) => {
+  throw new TypeError(message);
+};
 function assertProcedure(procedure) {
-  if (!procedure || procedure.version !== PROCEDURE_VERSION) throw new TypeError('ActProcedure must use version 1');
-  if (typeof procedure.origin !== 'string' || !procedure.origin) throw new TypeError('ActProcedure requires an origin');
-  if (!Array.isArray(procedure.steps)) throw new TypeError('ActProcedure requires steps');
+  if (!procedure || procedure.version !== PROCEDURE_VERSION)
+    invalid('ActProcedure must use version 1');
+  if (typeof procedure.origin !== 'string' || !procedure.origin)
+    invalid('ActProcedure needs an origin');
+  if (!Array.isArray(procedure.steps)) invalid('ActProcedure needs steps');
   const indexes = new Set();
   for (const step of procedure.steps) {
-    if (!step || !Number.isInteger(step.index) || step.index < 0 || indexes.has(step.index)) throw new TypeError('ActProcedure steps need unique non-negative indexes');
+    if (!step || !Number.isInteger(step.index) || step.index < 0 || indexes.has(step.index))
+      invalid('ActProcedure step indexes must be unique non-negative integers');
     indexes.add(step.index);
-    if (typeof step.tool !== 'string' || !step.tool) throw new TypeError('ActProcedure steps need a tool');
-    if (typeof step.role !== 'string' || typeof step.label !== 'string') throw new TypeError('ActProcedure steps need a role and label');
-    if (!RISK_CLASSES.has(step.riskClass)) throw new TypeError('ActProcedure steps need a known riskClass');
-    if (step.valueSlot != null && (typeof step.valueSlot.key !== 'string' || !step.valueSlot.key)) throw new TypeError('ActProcedure valueSlots need a key');
+    if (typeof step.tool !== 'string' || !step.tool) invalid('ActProcedure steps need a tool');
+    if (typeof step.role !== 'string' || typeof step.label !== 'string')
+      invalid('ActProcedure steps need a role and label');
+    if (!RISK_CLASSES.has(step.riskClass)) invalid('ActProcedure steps need a known riskClass');
+    if (step.valueSlot != null && (typeof step.valueSlot.key !== 'string' || !step.valueSlot.key))
+      invalid('ActProcedure valueSlots need a key');
   }
   return procedure;
 }
@@ -35,6 +44,11 @@ function originOf(value) {
     return '';
   }
 }
+const matchesOrigin = (state, expected) => {
+  if (!expected) return false;
+  const origins = [state?.origin, state?.url].filter((value) => value != null && value !== '');
+  return origins.length > 0 && origins.every((value) => originOf(value) === expected);
+};
 const slotPreview = (slot, values) => ({
   key: slot.key,
   label: typeof slot.label === 'string' && slot.label ? slot.label : slot.key,
@@ -64,16 +78,21 @@ export function buildReplayPreview(procedure, values = {}) {
     steps,
   };
 }
-// prettier-ignore
 export function matchSemanticTarget(elements, step) {
   const role = normalizeName(step?.role);
   const label = normalizeName(step?.label);
-  const candidates = (Array.isArray(elements) ? elements : []).filter((element) => element && element.sensitive !== true && Number.isInteger(element.index) && element.index >= 0);
-  const byRole = candidates.filter((element) => !role || normalizeName(element.role) === role);
+  const candidates = (Array.isArray(elements) ? elements : []).filter(
+    (e) => e && e.sensitive !== true && Number.isInteger(e.index) && e.index >= 0
+  );
+  const byRole = candidates.filter((e) => !role || normalizeName(e.role) === role);
   let matches = [];
   if (label) {
-    const exact = byRole.filter((element) => normalizeName(element.label) === label);
-    matches = exact.length ? exact : byRole.filter((element) => normalizeName(element.ariaLabel) === label || normalizeName(element.text) === label);
+    const exact = byRole.filter((e) => normalizeName(e.label) === label);
+    matches = exact.length
+      ? exact
+      : byRole.filter(
+          (e) => normalizeName(e.ariaLabel) === label || normalizeName(e.text) === label
+        );
   } else if (role) matches = byRole;
   if (matches.length === 1) return { ok: true, element: matches[0] };
   return {
@@ -82,10 +101,10 @@ export function matchSemanticTarget(elements, step) {
     matchCount: matches.length,
   };
 }
-// prettier-ignore
 export async function replayActProcedure({ procedure, values = {}, deps, signal } = {}) {
   assertProcedure(procedure);
-  if (!deps || typeof deps.getState !== 'function' || typeof deps.executeAction !== 'function') throw new TypeError('replayActProcedure requires getState and executeAction');
+  if (!deps || typeof deps.getState !== 'function' || typeof deps.executeAction !== 'function')
+    invalid('replayActProcedure requires getState and executeAction');
   const startedAt = Date.now();
   const totalSteps = procedure.steps.length;
   const results = [];
@@ -110,11 +129,7 @@ export async function replayActProcedure({ procedure, values = {}, deps, signal 
     if (signal?.aborted) return bail('aborted', position);
     const state = await deps.getState();
     lastState = state;
-    const hasOrigin = state?.origin != null && state.origin !== '';
-    const hasUrl = state?.url != null && state.url !== '';
-    if (!expectedOrigin || (!hasOrigin && !hasUrl) || (hasOrigin && originOf(state.origin) !== expectedOrigin) || (hasUrl && originOf(state.url) !== expectedOrigin)) {
-      return bail('origin_mismatch', position);
-    }
+    if (!matchesOrigin(state, expectedOrigin)) return bail('origin_mismatch', position);
     const target = matchSemanticTarget(state?.elements, step);
     if (!target.ok) return bail(target.reason, position);
     const element = target.element;
@@ -124,11 +139,14 @@ export async function replayActProcedure({ procedure, values = {}, deps, signal 
       if (!isProvidedValue(value)) return bail('missing_value', position);
     }
     const requested = (await deps.policyCheck?.(step, element, value))?.decision ?? 'allow';
-    const decision = deps.confirmInExecutor === true ? requested : step.riskClass === 'high' ? 'confirm' : requested;
+    const decision =
+      deps.confirmInExecutor === true || step.riskClass !== 'high' ? requested : 'confirm';
     if (decision !== 'allow' && decision !== 'confirm') return bail('policy_blocked', position);
     if (decision === 'confirm') {
-      if (typeof deps.requestConfirmation !== 'function') return bail('confirmation_unavailable', position);
-      if ((await deps.requestConfirmation(step, element, value)) !== true) return bail('user_declined', position);
+      if (typeof deps.requestConfirmation !== 'function')
+        return bail('confirmation_unavailable', position);
+      if ((await deps.requestConfirmation(step, element, value)) !== true)
+        return bail('user_declined', position);
     }
     if (signal?.aborted) return bail('aborted', position);
     const outcome = await deps.executeAction({
