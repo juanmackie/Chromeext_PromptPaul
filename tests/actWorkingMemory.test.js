@@ -4,59 +4,37 @@ import {
   makeActTargetKey,
   recordActAction,
 } from '../src/act/ActWorkingMemory.js';
-describe('makeActTargetKey', () => {
-  it('separates same-label controls by their stable hint', () => {
-    const rowA = makeActTargetKey({
-      tag: 'button',
-      role: 'button',
-      label: 'Toggle',
-      domId: 'row-a',
-    });
-    const rowB = makeActTargetKey({
-      tag: 'button',
-      role: 'button',
-      label: 'Toggle',
-      domId: 'row-b',
-    });
-    expect(rowA).not.toBe(rowB);
+it('separates same-label controls by their stable hint', () => {
+  const rowA = makeActTargetKey({ tag: 'button', role: 'button', label: 'Toggle', domId: 'row-a' });
+  const rowB = makeActTargetKey({ tag: 'button', role: 'button', label: 'Toggle', domId: 'row-b' });
+  expect(rowA).not.toBe(rowB);
+});
+it('keeps the key when only the label changes', () => {
+  const before = makeActTargetKey({ tag: 'button', role: 'button', label: 'Open', domId: 'row-a' });
+  const after = makeActTargetKey({ tag: 'button', role: 'button', label: 'Close', domId: 'row-a' });
+  expect(after).toBe(before);
+});
+it('falls back to the label when no stable hint exists', () => {
+  const open = makeActTargetKey({ tag: 'button', label: 'Open' });
+  const close = makeActTargetKey({ tag: 'button', label: 'Close' });
+  expect(open).not.toBe(close);
+});
+it('separates radio controls sharing a name by their label', () => {
+  const monthly = makeActTargetKey({
+    tag: 'input',
+    type: 'radio',
+    role: 'radio',
+    name: 'plan',
+    label: 'Monthly',
   });
-  it('keeps the key when only the label changes', () => {
-    const before = makeActTargetKey({
-      tag: 'button',
-      role: 'button',
-      label: 'Open',
-      domId: 'row-a',
-    });
-    const after = makeActTargetKey({
-      tag: 'button',
-      role: 'button',
-      label: 'Close',
-      domId: 'row-a',
-    });
-    expect(after).toBe(before);
+  const annual = makeActTargetKey({
+    tag: 'input',
+    type: 'radio',
+    role: 'radio',
+    name: 'plan',
+    label: 'Annual',
   });
-  it('falls back to the label when no stable hint exists', () => {
-    const open = makeActTargetKey({ tag: 'button', label: 'Open' });
-    const close = makeActTargetKey({ tag: 'button', label: 'Close' });
-    expect(open).not.toBe(close);
-  });
-  it('separates radio controls sharing a name by their label', () => {
-    const monthly = makeActTargetKey({
-      tag: 'input',
-      type: 'radio',
-      role: 'radio',
-      name: 'plan',
-      label: 'Monthly',
-    });
-    const annual = makeActTargetKey({
-      tag: 'input',
-      type: 'radio',
-      role: 'radio',
-      name: 'plan',
-      label: 'Annual',
-    });
-    expect(monthly).not.toBe(annual);
-  });
+  expect(monthly).not.toBe(annual);
 });
 describe('recordActAction toggle detection', () => {
   const click = (memory, overrides = {}) =>
@@ -84,15 +62,13 @@ describe('recordActAction toggle detection', () => {
       afterFingerprint: 'dddd',
       scopeDiff: { changes: [{ kind: 'added' }] },
     });
-    expect(third.toggleDetected).toBe(false);
-    expect(memory.toggleBlockedTargetKey).toBe('');
+    expect([third.toggleDetected, memory.toggleBlockedTargetKey]).toEqual([false, '']);
   });
   it('blocks a real toggle that returns to the prior state', () => {
     const memory = createActWorkingMemory();
     click(memory, { beforeFingerprint: 'aaaa', afterFingerprint: 'bbbb' });
     const second = click(memory, { beforeFingerprint: 'bbbb', afterFingerprint: 'aaaa' });
-    expect(second.toggleDetected).toBe(true);
-    expect(memory.toggleBlockedTargetKey).toBe('target-1');
+    expect([second.toggleDetected, memory.toggleBlockedTargetKey]).toEqual([true, 'target-1']);
   });
   it('blocks a before/after pair repeated three times', () => {
     const memory = createActWorkingMemory();

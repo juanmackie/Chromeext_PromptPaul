@@ -18,100 +18,95 @@ import {
   getSuggestionsForSite,
   removeSuggestion,
 } from '../src/utils/suggestionStorage.js';
-describe('instruction records', () => {
-  it('normalizes tags, removes case-insensitive duplicates, and enforces bounds', () => {
-    expect(normalizeInstructionTags('  Research   Notes, research notes; Planning ')).toEqual([
-      'Research Notes',
-      'Planning',
-    ]);
-    expect(
-      normalizeInstructionTags(Array.from({ length: 14 }, (_, index) => `tag-${index}`))
-    ).toHaveLength(12);
-    expect(normalizeInstructionTags(['x'.repeat(55)])[0]).toHaveLength(40);
+it('normalizes tags, removes case-insensitive duplicates, and enforces bounds', () => {
+  expect(normalizeInstructionTags('  Research   Notes, research notes; Planning ')).toEqual([
+    'Research Notes',
+    'Planning',
+  ]);
+  expect(
+    normalizeInstructionTags(Array.from({ length: 14 }, (_, index) => `tag-${index}`))
+  ).toHaveLength(12);
+  expect(normalizeInstructionTags(['x'.repeat(55)])[0]).toHaveLength(40);
+});
+it('rejects empty or over-limit records and assigns stable normalized fields', () => {
+  expect(normalizeInstructionRecord({ name: 'Missing content' })).toBeNull();
+  expect(
+    normalizeInstructionRecord({ name: 'x'.repeat(MAX_INSTRUCTION_NAME_CHARS + 1), content: 'b' })
+  ).toBeNull();
+  expect(
+    normalizeInstructionRecord({
+      name: 'Valid',
+      content: 'x'.repeat(MAX_INSTRUCTION_CONTENT_CHARS + 1),
+    })
+  ).toBeNull();
+  const record = normalizeInstructionRecord({
+    id: ' My Instruction! ',
+    name: '  A useful title  ',
+    content: '  Keep this context bounded.  ',
+    tags: 'Research, Planning',
+    tool_choice: ['auto', '  '],
+    modalities: ['text', 'unknown', 'image', 'text'],
+    createdAt: '2026-01-02T03:04:05.000Z',
   });
-  it('rejects empty or over-limit records and assigns stable normalized fields', () => {
-    expect(normalizeInstructionRecord({ name: 'Missing content' })).toBeNull();
-    expect(
-      normalizeInstructionRecord({ name: 'x'.repeat(MAX_INSTRUCTION_NAME_CHARS + 1), content: 'b' })
-    ).toBeNull();
-    expect(
-      normalizeInstructionRecord({
-        name: 'Valid',
-        content: 'x'.repeat(MAX_INSTRUCTION_CONTENT_CHARS + 1),
-      })
-    ).toBeNull();
-    const record = normalizeInstructionRecord({
-      id: ' My Instruction! ',
-      name: '  A useful title  ',
-      content: '  Keep this context bounded.  ',
-      tags: 'Research, Planning',
-      tool_choice: ['auto', '  '],
-      modalities: ['text', 'unknown', 'image', 'text'],
-      createdAt: '2026-01-02T03:04:05.000Z',
-    });
-    expect(record).toMatchObject({
-      id: 'my-instruction',
-      name: 'A useful title',
-      content: 'Keep this context bounded.',
-      tags: ['Research', 'Planning'],
-      tool_choice: ['auto'],
-      modalities: ['text', 'image'],
-      lastUpdated: '2026-01-02T03:04:05.000Z',
-    });
-    expect(
-      normalizeInstructionRecord({ name: 'Title', content: 'Body', createdAt: record.createdAt }).id
-    ).toMatch(/^inst_[a-z0-9]+$/);
+  expect(record).toMatchObject({
+    id: 'my-instruction',
+    name: 'A useful title',
+    content: 'Keep this context bounded.',
+    tags: ['Research', 'Planning'],
+    tool_choice: ['auto'],
+    modalities: ['text', 'image'],
+    lastUpdated: '2026-01-02T03:04:05.000Z',
   });
-  it('requires every normalized search term to match across instruction fields', () => {
-    const instruction = {
-      name: 'Team report',
-      content: 'Summarize the weekly progress',
-      tool_choice: 'auto',
-      tags: ['planning', 'work'],
-    };
-    const terms = getInstructionSearchTerms('  TEAM   AUTO  ');
-    expect(terms).toEqual(['team', 'auto']);
-    expect(matchesInstructionSearch(instruction, terms)).toBe(true);
-    expect(matchesInstructionSearch(instruction, ['team', 'missing'])).toBe(false);
-    expect(matchesInstructionSearch(instruction, [])).toBe(true);
+  expect(
+    normalizeInstructionRecord({ name: 'Title', content: 'Body', createdAt: record.createdAt }).id
+  ).toMatch(/^inst_[a-z0-9]+$/);
+});
+it('requires every normalized search term to match across instruction fields', () => {
+  const instruction = {
+    name: 'Team report',
+    content: 'Summarize the weekly progress',
+    tool_choice: 'auto',
+    tags: ['planning', 'work'],
+  };
+  const terms = getInstructionSearchTerms('  TEAM   AUTO  ');
+  expect([terms, matchesInstructionSearch(instruction, terms)]).toEqual([['team', 'auto'], true]);
+  expect(matchesInstructionSearch(instruction, ['team', 'missing'])).toBe(false);
+  expect(matchesInstructionSearch(instruction, [])).toBe(true);
+});
+it('keeps valid tools and counts invalid or reserved entries for the user notice', () => {
+  expect(
+    normalizeToolsForImport([
+      {
+        id: 'tool-1',
+        name: 'lookup_weather',
+        description: 'Look up current weather.',
+        parameters: { type: 'object', properties: {} },
+        endpointUrl: 'https://api.example.test/weather',
+        httpMethod: 'POST',
+      },
+      { name: 'web_search', description: 'Reserved tool name' },
+      { name: 'missing-description' },
+    ])
+  ).toEqual({
+    valid: true,
+    tools: [
+      {
+        id: 'tool-1',
+        name: 'lookup_weather',
+        description: 'Look up current weather.',
+        parameters: '{"type":"object","properties":{}}',
+        endpointUrl: 'https://api.example.test/weather',
+        httpMethod: 'POST',
+      },
+    ],
+    skippedCount: 2,
   });
 });
-describe('tool imports', () => {
-  it('keeps valid tools and counts invalid or reserved entries for the user notice', () => {
-    expect(
-      normalizeToolsForImport([
-        {
-          id: 'tool-1',
-          name: 'lookup_weather',
-          description: 'Look up current weather.',
-          parameters: { type: 'object', properties: {} },
-          endpointUrl: 'https://api.example.test/weather',
-          httpMethod: 'POST',
-        },
-        { name: 'web_search', description: 'Reserved tool name' },
-        { name: 'missing-description' },
-      ])
-    ).toEqual({
-      valid: true,
-      tools: [
-        {
-          id: 'tool-1',
-          name: 'lookup_weather',
-          description: 'Look up current weather.',
-          parameters: '{"type":"object","properties":{}}',
-          endpointUrl: 'https://api.example.test/weather',
-          httpMethod: 'POST',
-        },
-      ],
-      skippedCount: 2,
-    });
-  });
-  it('rejects malformed and over-limit imports before merging them', () => {
-    expect(normalizeToolsForImport(null)).toEqual({ valid: false, reason: 'format' });
-    expect(normalizeToolsForImport(Array.from({ length: MAX_IMPORTED_RECORDS + 1 }))).toEqual({
-      valid: false,
-      reason: 'too_many',
-    });
+it('rejects malformed and over-limit imports before merging them', () => {
+  expect(normalizeToolsForImport(null)).toEqual({ valid: false, reason: 'format' });
+  expect(normalizeToolsForImport(Array.from({ length: MAX_IMPORTED_RECORDS + 1 }))).toEqual({
+    valid: false,
+    reason: 'too_many',
   });
 });
 describe('site suggestions', () => {
@@ -142,8 +137,7 @@ describe('site suggestions', () => {
     expect(extractSiteKey('https://www.Example.com/path?q=1')).toBe('example.com');
     expect(extractSiteKey('example.com')).toBe('example.com');
     expect(extractSiteKey('  sub.example.org  ')).toBe('sub.example.org');
-    expect(extractSiteKey('')).toBeNull();
-    expect(extractSiteKey('   ')).toBeNull();
+    expect([extractSiteKey(''), extractSiteKey('   ')]).toEqual([null, null]);
   });
   it('keeps a bare store hostname across add, reload, and removal', async () => {
     const added = await addSuggestion('https://www.example.com', 'Example', '/go', 'Do the thing');

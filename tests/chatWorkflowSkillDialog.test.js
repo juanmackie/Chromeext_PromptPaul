@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { openWorkflowSkillDialog } from '../src/chat/ChatWorkflowSkillDialog.js';
 import { buildReplayPreview } from '../src/act/ActProcedureReplay.js';
 import { FakeElement, fakeDocument, findByAttribute } from './helpers/fakeDom.js';
@@ -40,41 +40,39 @@ function draft() {
 afterEach(() => {
   vi.unstubAllGlobals();
 });
-describe('openWorkflowSkillDialog verified fast path', () => {
-  it('embeds the step summary and carries the toggle in the saved draft', async () => {
-    vi.stubGlobal('document', fakeDocument);
-    const host = new FakeElement('div');
-    const onSave = vi.fn(async () => ({ success: true, name: 'archive-builds' }));
-    openWorkflowSkillDialog({
-      host,
-      draft: draft(),
-      permissionPreview: 'Tools this workflow used: page_click, page_input.',
-      procedurePreview: buildReplayPreview(procedure()),
-      onSave,
-    });
-    const toggle = findByAttribute(host, 'data-skill-include-procedure');
-    expect(toggle.checked).toBe(true);
-    expect(host.text()).toContain('2 steps');
-    expect(host.text()).toContain('uses "Search query"');
-    expect(findByAttribute(host, 'data-skill-capture-note').textContent).toContain(
-      'verified fast path are saved'
-    );
-    toggle.checked = false;
-    await findByAttribute(host, 'data-skill-save').click();
-    expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onSave.mock.calls[0][0].includeProcedure).toBe(false);
+it('embeds the step summary and carries the toggle in the saved draft', async () => {
+  vi.stubGlobal('document', fakeDocument);
+  const host = new FakeElement('div');
+  const onSave = vi.fn(async () => ({ success: true, name: 'archive-builds' }));
+  openWorkflowSkillDialog({
+    host,
+    draft: draft(),
+    permissionPreview: 'Tools this workflow used: page_click, page_input.',
+    procedurePreview: buildReplayPreview(procedure()),
+    onSave,
   });
-  it('omits the fast-path section when the run has no procedure', () => {
-    vi.stubGlobal('document', fakeDocument);
-    const host = new FakeElement('div');
-    const dialog = openWorkflowSkillDialog({
-      host,
-      draft: draft(),
-      permissionPreview: 'Tools this workflow used: page_click.',
-      onSave: async () => ({ success: true }),
-    });
-    expect(findByAttribute(host, 'data-skill-procedure')).toBeNull();
-    expect(dialog.getDraft().includeProcedure).toBe(false);
-    expect(findByAttribute(host, 'data-skill-capture-note').textContent).not.toContain('fast path');
+  const toggle = findByAttribute(host, 'data-skill-include-procedure');
+  expect(toggle.checked).toBe(true);
+  expect(host.text()).toContain('2 steps');
+  expect(host.text()).toContain('uses "Search query"');
+  expect(findByAttribute(host, 'data-skill-capture-note').textContent).toContain(
+    'verified fast path are saved'
+  );
+  toggle.checked = false;
+  await findByAttribute(host, 'data-skill-save').click();
+  expect(onSave).toHaveBeenCalledTimes(1);
+  expect(onSave.mock.calls[0][0].includeProcedure).toBe(false);
+});
+it('omits the fast-path section when the run has no procedure', () => {
+  vi.stubGlobal('document', fakeDocument);
+  const host = new FakeElement('div');
+  const dialog = openWorkflowSkillDialog({
+    host,
+    draft: draft(),
+    permissionPreview: 'Tools this workflow used: page_click.',
+    onSave: async () => ({ success: true }),
   });
+  expect(findByAttribute(host, 'data-skill-procedure')).toBeNull();
+  expect(dialog.getDraft().includeProcedure).toBe(false);
+  expect(findByAttribute(host, 'data-skill-capture-note').textContent).not.toContain('fast path');
 });

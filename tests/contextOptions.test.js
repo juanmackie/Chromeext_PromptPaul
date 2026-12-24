@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { FakeElement, fakeDocument } from './helpers/fakeDom.js';
 import { setupRecentWorkHandlers } from '../src/options/OptionsRecentWork.js';
 import {
@@ -45,62 +45,57 @@ function setup(overrides = {}) {
   });
   return { container, storage, controller, toasts };
 }
-describe('OptionsRecentWork', () => {
-  it('renders the privacy explanation, toggle, bounded list, and empty state', async () => {
-    const { container, controller } = setup();
-    await controller.refresh();
-    const toggle = findById(container, 'recentWorkEnabledToggle');
-    const list = findById(container, 'recentWorkList');
-    const empty = findById(container, 'recentWorkEmpty');
-    const clear = findById(container, 'recentWorkClear');
-    const text = container.text();
-    expect(toggle.checked).toBe(true);
-    expect(clear.disabled).toBe(false);
-    expect(list.hidden).toBe(false);
-    expect(empty.hidden).toBe(true);
-    expect(list.children).toHaveLength(1);
-    expect(list.text()).toContain('Stripe Invoices');
-    expect(list.text()).toContain('stripe.com');
-    expect(list.text()).not.toContain('secret');
-    expect(text).toContain('Page text is never recorded');
-    expect(text).toContain('incognito');
+it('renders the privacy explanation, toggle, bounded list, and empty state', async () => {
+  const { container, controller } = setup();
+  await controller.refresh();
+  const toggle = findById(container, 'recentWorkEnabledToggle');
+  const list = findById(container, 'recentWorkList');
+  const empty = findById(container, 'recentWorkEmpty');
+  const clear = findById(container, 'recentWorkClear');
+  const text = container.text();
+  expect([toggle.checked, clear.disabled, list.hidden]).toEqual([true, false, false]);
+  expect(empty.hidden).toBe(true);
+  expect(list.children).toHaveLength(1);
+  expect(list.text()).toContain('Stripe Invoices');
+  expect(list.text()).toContain('stripe.com');
+  expect(list.text()).not.toContain('secret');
+  expect(text).toContain('Page text is never recorded');
+  expect(text).toContain('incognito');
+});
+it('saves the enable/pause toggle and shows an empty state when no entries exist', async () => {
+  const { container, storage, controller } = setup({ storage: createFakeStorage() });
+  await controller.refresh();
+  const toggle = findById(container, 'recentWorkEnabledToggle');
+  const empty = findById(container, 'recentWorkEmpty');
+  const list = findById(container, 'recentWorkList');
+  expect([empty.hidden, list.hidden]).toEqual([false, true]);
+  expect(findById(container, 'recentWorkClear').disabled).toBe(true);
+  toggle.checked = false;
+  toggle.dispatch('change');
+  await vi.waitFor(() => expect(storage.data[RECENT_WORK_ENABLED_KEY]).toBe(false));
+  await vi.waitFor(() =>
+    expect(findById(container, 'recentWorkStatus').textContent).toContain('paused')
+  );
+  expect(toggle.disabled).toBe(false);
+});
+it('requires confirmation before clearing all stored entries', async () => {
+  let confirmed = false;
+  const confirmations = [];
+  const { container, storage, controller, toasts } = setup({
+    confirm: (message) => {
+      confirmations.push(message);
+      return confirmed;
+    },
   });
-  it('saves the enable/pause toggle and shows an empty state when no entries exist', async () => {
-    const { container, storage, controller } = setup({ storage: createFakeStorage() });
-    await controller.refresh();
-    const toggle = findById(container, 'recentWorkEnabledToggle');
-    const empty = findById(container, 'recentWorkEmpty');
-    const list = findById(container, 'recentWorkList');
-    expect(empty.hidden).toBe(false);
-    expect(list.hidden).toBe(true);
-    expect(findById(container, 'recentWorkClear').disabled).toBe(true);
-    toggle.checked = false;
-    toggle.dispatch('change');
-    await vi.waitFor(() => expect(storage.data[RECENT_WORK_ENABLED_KEY]).toBe(false));
-    await vi.waitFor(() =>
-      expect(findById(container, 'recentWorkStatus').textContent).toContain('paused')
-    );
-    expect(toggle.disabled).toBe(false);
-  });
-  it('requires confirmation before clearing all stored entries', async () => {
-    let confirmed = false;
-    const confirmations = [];
-    const { container, storage, controller, toasts } = setup({
-      confirm: (message) => {
-        confirmations.push(message);
-        return confirmed;
-      },
-    });
-    await controller.refresh();
-    const clear = findById(container, 'recentWorkClear');
-    await clear.click();
-    expect(confirmations).toHaveLength(1);
-    expect(storage.data[RECENT_WORK_ENTRIES_KEY]).toHaveLength(1);
-    confirmed = true;
-    await clear.click();
-    await vi.waitFor(() => expect(storage.data[RECENT_WORK_ENTRIES_KEY]).toEqual([]));
-    await vi.waitFor(() => expect(findById(container, 'recentWorkList').hidden).toBe(true));
-    expect(findById(container, 'recentWorkEmpty').hidden).toBe(false);
-    expect(toasts.at(-1)).toEqual({ message: 'Recent work cleared.', type: 'success' });
-  });
+  await controller.refresh();
+  const clear = findById(container, 'recentWorkClear');
+  await clear.click();
+  expect(confirmations).toHaveLength(1);
+  expect(storage.data[RECENT_WORK_ENTRIES_KEY]).toHaveLength(1);
+  confirmed = true;
+  await clear.click();
+  await vi.waitFor(() => expect(storage.data[RECENT_WORK_ENTRIES_KEY]).toEqual([]));
+  await vi.waitFor(() => expect(findById(container, 'recentWorkList').hidden).toBe(true));
+  expect(findById(container, 'recentWorkEmpty').hidden).toBe(false);
+  expect(toasts.at(-1)).toEqual({ message: 'Recent work cleared.', type: 'success' });
 });

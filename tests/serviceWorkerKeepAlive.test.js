@@ -81,8 +81,7 @@ describe('executing run worker lifetime', () => {
       const callsAtCompletion = getPlatformInfo.mock.calls.length;
       await vi.advanceTimersByTimeAsync(60_000);
       expect(getPlatformInfo).toHaveBeenCalledTimes(callsAtCompletion);
-      expect(orch.getRun(runId)).toBeUndefined();
-      expect(vi.getTimerCount()).toBe(0);
+      expect([orch.getRun(runId), vi.getTimerCount()]).toEqual([undefined, 0]);
     }
   );
   it('keeps concurrent runs independent when one completes', async () => {

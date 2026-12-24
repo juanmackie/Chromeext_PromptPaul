@@ -19,7 +19,6 @@ const validProfile = (overrides = {}) => ({
   modelName: 'new-model',
   ...overrides,
 });
-// A usable API profile: valid http(s) endpoint, non-empty key, non-empty model.
 const usableApi = (id, modelName) => ({
   id,
   provider: 'api',
@@ -27,46 +26,44 @@ const usableApi = (id, modelName) => ({
   apiKey: 'sk-test',
   modelName,
 });
-describe('profile routing', () => {
-  it('imports ChatAPI when a chrome.storage mock has no onChanged', async () => {
-    const previousChrome = globalThis.chrome;
-    globalThis.chrome = { storage: { local: {} } };
-    try {
-      vi.resetModules();
-      const mod = await import('../src/chat/ChatAPI.js');
-      expect(typeof mod.selectOptimalProfile).toBe('function');
-    } finally {
-      if (previousChrome === undefined) delete globalThis.chrome;
-      else globalThis.chrome = previousChrome;
-      vi.resetModules();
-    }
-  });
-  it('accepts complete HTTP(S) and auth-connected Codex profiles', () => {
-    expect(isProfileUsable(validProfile())).toBe(true);
-    expect(isProfileUsable({ id: 'codex', provider: 'codex', modelName: 'gpt-5.4' })).toBe(true);
-    expect(isProfileUsable(validProfile({ apiKey: '' }))).toBe(false);
-  });
-  it('falls back to a valid Default profile when the selected profile is incomplete', () => {
-    const selectedProfile = validProfile({ apiKey: '', modelName: 'broken-profile-model' });
-    const defaultProfile = validProfile({ id: 'default', modelName: 'default-model' });
-    expect(resolvePreferredProfile({ selectedProfile, defaultProfile })).toBe(defaultProfile);
-    expect(
-      resolvePreferredProfile({
-        selectedProfile: validProfile({ modelName: 'selected-model' }),
-        defaultProfile,
-      }).id
-    ).toBe('profile');
-  });
-  it('uses the legacy endpoint field for existing Hermes profiles', () => {
-    const profile = {
-      id: 'hermes',
-      provider: 'hermes',
-      llmEndpoint: 'https://100.126.237.111:30433',
-      hermesEndpoint: '',
-    };
-    expect(getHermesEndpoint(profile)).toBe('https://100.126.237.111:30433');
-    expect(isProfileUsable(profile)).toBe(true);
-  });
+it('imports ChatAPI when a chrome.storage mock has no onChanged', async () => {
+  const previousChrome = globalThis.chrome;
+  globalThis.chrome = { storage: { local: {} } };
+  try {
+    vi.resetModules();
+    const mod = await import('../src/chat/ChatAPI.js');
+    expect(typeof mod.selectOptimalProfile).toBe('function');
+  } finally {
+    if (previousChrome === undefined) delete globalThis.chrome;
+    else globalThis.chrome = previousChrome;
+    vi.resetModules();
+  }
+});
+it('accepts complete HTTP(S) and auth-connected Codex profiles', () => {
+  expect(isProfileUsable(validProfile())).toBe(true);
+  expect(isProfileUsable({ id: 'codex', provider: 'codex', modelName: 'gpt-5.4' })).toBe(true);
+  expect(isProfileUsable(validProfile({ apiKey: '' }))).toBe(false);
+});
+it('falls back to a valid Default profile when the selected profile is incomplete', () => {
+  const selectedProfile = validProfile({ apiKey: '', modelName: 'broken-profile-model' });
+  const defaultProfile = validProfile({ id: 'default', modelName: 'default-model' });
+  expect(resolvePreferredProfile({ selectedProfile, defaultProfile })).toBe(defaultProfile);
+  expect(
+    resolvePreferredProfile({
+      selectedProfile: validProfile({ modelName: 'selected-model' }),
+      defaultProfile,
+    }).id
+  ).toBe('profile');
+});
+it('uses the legacy endpoint field for existing Hermes profiles', () => {
+  const profile = {
+    id: 'hermes',
+    provider: 'hermes',
+    llmEndpoint: 'https://100.126.237.111:30433',
+    hermesEndpoint: '',
+  };
+  expect(getHermesEndpoint(profile)).toBe('https://100.126.237.111:30433');
+  expect(isProfileUsable(profile)).toBe(true);
 });
 describe('model vision support', () => {
   const endpoint = 'https://api.example.com/v1/chat/completions';
@@ -80,7 +77,6 @@ describe('model vision support', () => {
     expect(
       modelSupportsVision('acme-private-model', profileWithMetadata('acme-private-model', true))
     ).toBe(true);
-    // The name matches the vision heuristic, but the endpoint says text-only.
     expect(modelSupportsVision('gpt-4o', profileWithMetadata('gpt-4o', false))).toBe(false);
   });
   it('falls back to the name heuristic when the endpoint declares nothing', () => {
@@ -151,28 +147,25 @@ describe('sidebar model status', () => {
     }
   });
 });
-describe('selectOptimalProfile vision rerouting (P2-04)', () => {
-  it('reroutes to a usable vision-capable alternate profile', async () => {
-    const current = usableApi('current', 'gpt-3.5-turbo');
-    const alt = usableApi('alt', 'gpt-4o');
-    const result = await selectOptimalProfile([current, alt], 'current', { type: 'image' });
-    expect(result.rerouted).toBe(true);
-    expect(result.config.id).toBe('alt');
-  });
-  it('keeps the current profile when no usable vision alternative exists', async () => {
-    const current = usableApi('current', 'gpt-3.5-turbo');
-    const incompleteVision = { id: 'alt', provider: 'api', modelName: 'gpt-4o' };
-    for (const media of [{ type: 'image' }, { type: 'video' }]) {
-      const result = await selectOptimalProfile([current, incompleteVision], 'current', media);
-      expect(result).toMatchObject({ rerouted: false, config: { id: 'current' } });
-    }
-  });
-  it('does not reroute when no vision is needed or the current profile already has it', async () => {
-    expect(
-      await selectOptimalProfile([usableApi('current', 'gpt-4o-mini')], 'current', { type: 'text' })
-    ).toMatchObject({ rerouted: false });
-    expect(
-      await selectOptimalProfile([usableApi('current', 'gpt-4o')], 'current', { type: 'image' })
-    ).toMatchObject({ rerouted: false, config: { id: 'current' } });
-  });
+it('reroutes to a usable vision-capable alternate profile', async () => {
+  const current = usableApi('current', 'gpt-3.5-turbo');
+  const alt = usableApi('alt', 'gpt-4o');
+  const result = await selectOptimalProfile([current, alt], 'current', { type: 'image' });
+  expect([result.rerouted, result.config.id]).toEqual([true, 'alt']);
+});
+it('keeps the current profile when no usable vision alternative exists', async () => {
+  const current = usableApi('current', 'gpt-3.5-turbo');
+  const incompleteVision = { id: 'alt', provider: 'api', modelName: 'gpt-4o' };
+  for (const media of [{ type: 'image' }, { type: 'video' }]) {
+    const result = await selectOptimalProfile([current, incompleteVision], 'current', media);
+    expect(result).toMatchObject({ rerouted: false, config: { id: 'current' } });
+  }
+});
+it('does not reroute when no vision is needed or the current profile already has it', async () => {
+  expect(
+    await selectOptimalProfile([usableApi('current', 'gpt-4o-mini')], 'current', { type: 'text' })
+  ).toMatchObject({ rerouted: false });
+  expect(
+    await selectOptimalProfile([usableApi('current', 'gpt-4o')], 'current', { type: 'image' })
+  ).toMatchObject({ rerouted: false, config: { id: 'current' } });
 });

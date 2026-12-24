@@ -7,54 +7,46 @@ import {
   readFileAsDocumentText,
   validateDroppedFile,
 } from '../src/chat/ChatMedia.js';
+import { same } from './helpers/assertions.js';
 function makeFile(overrides = {}) {
   return { name: 'file.txt', type: 'text/plain', size: 10, ...overrides };
 }
 describe('chat document attachments', () => {
-  describe('getDocumentExtension', () => {
-    it('returns the lowercase extension', () => {
-      expect(getDocumentExtension('Notes.MD')).toBe('.md');
-      expect(getDocumentExtension('data.export.json')).toBe('.json');
-    });
-    it('returns empty for files without an extension or with junk names', () => {
-      expect(getDocumentExtension('noext')).toBe('');
-      expect(getDocumentExtension('')).toBe('');
-      expect(getDocumentExtension(null)).toBe('');
+  it('returns the lowercase extension', () => {
+    expect(getDocumentExtension('Notes.MD')).toBe('.md');
+    expect(getDocumentExtension('data.export.json')).toBe('.json');
+  });
+  it('returns empty for files without an extension or with junk names', () => {
+    expect([getDocumentExtension('noext'), getDocumentExtension('')]).toEqual(['', '']);
+    expect(getDocumentExtension(null)).toBe('');
+  });
+  it('accepts the documented allowlist regardless of MIME type', () => {
+    for (const name of ['a.txt', 'b.md', 'c.markdown', 'd.csv', 'e.json']) {
+      expect(isDocumentFile(makeFile({ name, type: '' }))).toBe(true);
+    }
+  });
+  it('rejects non-allowlisted and binary files even with empty MIME', () => {
+    expect(isDocumentFile(makeFile({ name: 'virus.exe' }))).toBe(false);
+    expect(isDocumentFile(makeFile({ name: 'archive.zip' }))).toBe(false);
+    expect(isDocumentFile({})).toBe(false);
+  });
+  it('accepts documents within the size ceiling', () => {
+    same(validateDroppedFile(makeFile({ name: 'notes.md', size: 100 })), { valid: true });
+  });
+  it('rejects oversized documents with a readable error', () => {
+    const result = validateDroppedFile(makeFile({ name: 'big.csv', size: 21 * 1024 * 1024 }));
+    expect(result.valid).toBe(false);
+    for (const expected of ['big.csv', 'max 20 MB']) expect(result.error).toContain(expected);
+  });
+  it('still accepts media by MIME prefix', () => {
+    expect(validateDroppedFile(makeFile({ name: 'shot.png', type: 'image/png' }))).toEqual({
+      valid: true,
     });
   });
-  describe('isDocumentFile', () => {
-    it('accepts the documented allowlist regardless of MIME type', () => {
-      for (const name of ['a.txt', 'b.md', 'c.markdown', 'd.csv', 'e.json']) {
-        expect(isDocumentFile(makeFile({ name, type: '' }))).toBe(true);
-      }
-    });
-    it('rejects non-allowlisted and binary files even with empty MIME', () => {
-      expect(isDocumentFile(makeFile({ name: 'virus.exe' }))).toBe(false);
-      expect(isDocumentFile(makeFile({ name: 'archive.zip' }))).toBe(false);
-      expect(isDocumentFile({})).toBe(false);
-    });
-  });
-  describe('validateDroppedFile', () => {
-    it('accepts documents within the size ceiling', () => {
-      expect(validateDroppedFile(makeFile({ name: 'notes.md', size: 100 }))).toEqual({
-        valid: true,
-      });
-    });
-    it('rejects oversized documents with a readable error', () => {
-      const result = validateDroppedFile(makeFile({ name: 'big.csv', size: 21 * 1024 * 1024 }));
-      expect(result.valid).toBe(false);
-      for (const expected of ['big.csv', 'max 20 MB']) expect(result.error).toContain(expected);
-    });
-    it('still accepts media by MIME prefix', () => {
-      expect(validateDroppedFile(makeFile({ name: 'shot.png', type: 'image/png' }))).toEqual({
-        valid: true,
-      });
-    });
-    it('rejects unsupported binaries with updated guidance', () => {
-      const result = validateDroppedFile(makeFile({ name: 'app.exe', type: '' }));
-      expect(result.valid).toBe(false);
-      expect(result.error).toContain('.txt/.md/.csv/.json');
-    });
+  it('rejects unsupported binaries with updated guidance', () => {
+    const result = validateDroppedFile(makeFile({ name: 'app.exe', type: '' }));
+    expect(result.valid).toBe(false);
+    expect(result.error).toContain('.txt/.md/.csv/.json');
   });
   describe('readFileAsDocumentText', () => {
     const originalFileReader = globalThis.FileReader;
@@ -72,9 +64,7 @@ describe('chat document attachments', () => {
     it('normalizes CRLF, strips NUL bytes, and reports file metadata', async () => {
       stubFileReader('line1\r\nline2\u0000\n');
       const doc = await readFileAsDocumentText(makeFile({ name: 'notes.txt', size: 15 }));
-      expect(doc.text).toBe('line1\nline2');
-      expect(doc.name).toBe('notes.txt');
-      expect(doc.size).toBe(15);
+      expect([doc.text, doc.name, doc.size]).toEqual(['line1\nline2', 'notes.txt', 15]);
       expect(doc.truncated).toBe(false);
     });
     it('hard-truncates beyond MAX_DOCUMENT_CHARS with a marker', async () => {
@@ -121,8 +111,7 @@ describe('chat document attachments', () => {
         }
       };
       const plan = await prepareDroppedFile(makeFile({ name: 'data.csv', size: 8 }));
-      expect(plan.kind).toBe('document');
-      expect(plan.text).toBe('a,b\n1,2');
+      expect([plan.kind, plan.text]).toEqual(['document', 'a,b\n1,2']);
       expect(plan.instruction).toBe('Analyze this attached document.');
       expect(plan.preview).toMatchObject({ type: 'text', name: 'data.csv', lineCount: 2 });
       expect(JSON.stringify(plan)).not.toContain('base64');
