@@ -4,11 +4,23 @@ import { createThinkParser } from '../src/utils/inlineReasoning.js';
 import { buildCodexInput } from '../src/orchestrator/CodexTransport.js';
 import {
   createStubSkillManager,
-  createTestOrchestrator,
+  createTestOrchestrator as testOrch,
   pageActionReceipt,
-  makeToolCall as makeCall,
+  makeToolCall as callOf,
 } from './helpers/runOrchestrator.js';
-import { fetchStreamResponse, sseFetchResponse as streamingResponse } from './helpers/fetch.js';
+import { fetchStreamResponse, sseFetchResponse as sse } from './helpers/fetch.js';
+const fnTool = (name, description, parameters = { type: 'object', properties: {} }) => ({
+  type: 'function',
+  function: { name, description, parameters },
+});
+const match = (actual, expected) => expect(actual).toMatchObject(expected);
+const lookupTool = fnTool('lookup', 'Lookup');
+const webSearchTool = fnTool('web_search', 'Search', {
+  type: 'object',
+  properties: {},
+  required: [],
+});
+const echoTool = (orch, run) => orch._executeOpenAI(run, [lookupTool]);
 function runParser(deltas) {
   const parser = createThinkParser();
   let content = '';
@@ -26,14 +38,12 @@ const humanizerSkill = {
   description: 'Makes text sound natural',
   instructions: 'Rewrite AI text to sound human.',
 };
-function providerConfig(overrides = {}) {
-  return {
-    llmEndpoint: 'https://api.openai.com/v1/chat/completions',
-    apiKey: 'sk-test',
-    modelName: 'gpt-4o',
-    ...overrides,
-  };
-}
+const providerConfig = (overrides = {}) => ({
+  llmEndpoint: 'https://api.openai.com/v1/chat/completions',
+  apiKey: 'sk-test',
+  modelName: 'gpt-4o',
+  ...overrides,
+});
 function makeProviderRun({ config = {}, ...overrides } = {}) {
   return {
     id: 'provider-run',
@@ -53,14 +63,21 @@ function makeProviderRun({ config = {}, ...overrides } = {}) {
     ...overrides,
   };
 }
+const streamingRun = (overrides = {}) =>
+  makeProviderRun({
+    webSearch: { enabled: true, attempts: 0, sources: [], outcome: 'idle' },
+    ...overrides,
+  });
 describe('system prompt assembly', () => {
+  const skillOrch = () =>
+    new RunOrchestrator(
+      createStubSkillManager({
+        eligibleSkills: [humanizerSkill, { name: 'other-skill', description: 'Other' }],
+        resolveSkill: (name) => (name === 'humanizer' ? humanizerSkill : null),
+      })
+    );
   it('injects a requested skill and drops the discovery catalog', async () => {
-    const skillManager = createStubSkillManager({
-      eligibleSkills: [humanizerSkill, { name: 'other-skill', description: 'Other' }],
-      resolveSkill: (name) => (name === 'humanizer' ? humanizerSkill : null),
-    });
-    const orch = new RunOrchestrator(skillManager);
-    const prompt = orch._buildSystemPrompt({ config: { requestedSkill: 'humanizer' } }, [
+    const prompt = skillOrch()._buildSystemPrompt({ config: { requestedSkill: 'humanizer' } }, [
       { name: 'other-skill', description: 'Other' },
     ]);
     expect(prompt).toContain('SKILL: humanizer');
@@ -69,11 +86,7 @@ describe('system prompt assembly', () => {
     expect(prompt).not.toContain('Available skills');
   });
   it('advertises the catalog until a skill is loaded, then warns against reloading', () => {
-    const skillManager = createStubSkillManager({
-      eligibleSkills: [humanizerSkill],
-      resolveSkill: (name) => (name === 'humanizer' ? humanizerSkill : null),
-    });
-    const orch = new RunOrchestrator(skillManager);
+    const orch = skillOrch();
     const eligible = [{ name: 'humanizer', description: 'Makes text sound natural' }];
     const fresh = orch._buildSystemPrompt({ config: {} }, eligible);
     expect(fresh).toContain('Available skills');
@@ -87,17 +100,21 @@ describe('system prompt assembly', () => {
     );
     expect(loaded).toContain('SKILL: humanizer');
     expect(loaded).toContain('already loaded');
-    const missing = orch._buildSystemPrompt({ config: { requestedSkill: 'nonexistent' } }, []);
-    expect(missing).not.toContain('SKILL:');
+    expect(
+      orch._buildSystemPrompt({ config: { requestedSkill: 'nonexistent' } }, [])
+    ).not.toContain('SKILL:');
   });
   it('directs Act runs to perform page tasks and omits the block when Act is off', () => {
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     const prompt = orch._buildSystemPrompt({ config: {}, pageActions: { enabled: true } }, []);
-    expect(prompt).toContain('ACT MODE: Page tools are enabled and callable for this run.');
-    expect(prompt).toContain('PERFORM it with the tools');
-    expect(prompt).toContain('page_request_user_input');
-    expect(prompt).toContain('A not_delivered receipt means no change occurred');
-    expect(prompt).toContain('answer normally; never fake an action');
+    for (const text of [
+      'ACT MODE: Page tools are enabled and callable for this run.',
+      'PERFORM it with the tools',
+      'page_request_user_input',
+      'A not_delivered receipt means no change occurred',
+      'answer normally; never fake an action',
+    ])
+      expect(prompt).toContain(text);
     expect(prompt).not.toContain('terminal or OS');
     expect(orch._buildSystemPrompt({ config: {} }, [])).not.toContain('PAGE ACTIONS:');
   });
@@ -110,25 +127,13 @@ describe('provider payloads', () => {
     let request;
     global.fetch = async (url, options) => {
       request = { url, options, body: JSON.parse(options.body) };
-      return streamingResponse({ choices: [{ delta: { content: 'answer' } }] });
+      return sse({ choices: [{ delta: { content: 'answer' } }] });
     };
-    const orch = createTestOrchestrator();
-    const run = makeProviderRun({
+    const run = streamingRun({
       id: 'openai-sequence',
       config: { llmEndpoint: 'https://openrouter.ai/api/v1/chat/completions' },
-      webSearch: { enabled: true, attempts: 0, sources: [], outcome: 'idle' },
     });
-    await orch._executeOpenAI(run, [
-      {
-        type: 'function',
-        function: {
-          name: 'web_search',
-          description: 'Search',
-          parameters: { type: 'object', properties: {}, required: [] },
-        },
-      },
-    ]);
-    // Web enabled is permission, not mandate: the model may answer directly.
+    await testOrch()._executeOpenAI(run, [webSearchTool]);
     expect(request.body.tool_choice).toBe('auto');
     expect(request.body.tools[0].function.name).toBe('web_search');
     expect(request.options.headers['HTTP-Referer']).toBe('https://promptpaul.juanmackie.com');
@@ -138,28 +143,19 @@ describe('provider payloads', () => {
     const bodies = [];
     global.fetch = async (_url, options) => {
       bodies.push(JSON.parse(options.body));
-      return streamingResponse({ type: 'message_stop' });
+      return sse({ type: 'message_stop' });
     };
-    const orch = createTestOrchestrator();
-    const baseRun = (toolChoiceState, toolChoice) =>
-      makeProviderRun({
-        id: `anthropic-${toolChoice}`,
+    const orch = testOrch();
+    const baseRun = (toolChoiceState, tool_choice) =>
+      streamingRun({
+        id: `anthropic-${tool_choice}`,
         config: {
           llmEndpoint: 'https://api.anthropic.com/v1/messages',
           modelName: 'anthropic:claude-sonnet-4-5',
-          tool_choice: toolChoice,
+          tool_choice,
         },
-        webSearch: { enabled: true, attempts: 0, sources: [], outcome: 'idle' },
         toolChoiceState,
       });
-    const lookupTool = {
-      type: 'function',
-      function: {
-        name: 'lookup',
-        description: 'Lookup',
-        parameters: { type: 'object', properties: {} },
-      },
-    };
     await orch._executeAnthropic(
       baseRun({ original: 'auto', forcedUserTool: null, forcedUserToolSatisfied: true }, 'auto'),
       [lookupTool]
@@ -180,7 +176,7 @@ describe('provider payloads', () => {
     const bodies = [];
     global.fetch = async (_url, options) => {
       bodies.push(JSON.parse(options.body));
-      if (bodies.length === 1) {
+      if (bodies.length === 1)
         return fetchStreamResponse(
           [
             JSON.stringify({
@@ -189,10 +185,9 @@ describe('provider payloads', () => {
           ],
           { ok: false, status: 400 }
         );
-      }
-      return streamingResponse({ choices: [{ delta: { content: 'answer' } }] });
+      return sse({ choices: [{ delta: { content: 'answer' } }] });
     };
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     const run = makeProviderRun({
       id: 'forced-choice-downgrade',
       config: { modelName: 'deepseek/deepseek-v4.1-flash-fast' },
@@ -202,9 +197,7 @@ describe('provider payloads', () => {
         forcedUserToolSatisfied: false,
       },
     });
-    await orch._executeOpenAI(run, [
-      { type: 'function', function: { name: 'lookup', description: 'Look up.', parameters: {} } },
-    ]);
+    await echoTool(orch, run);
     expect(bodies).toHaveLength(2);
     expect(bodies[0].tool_choice).toEqual({ type: 'function', function: { name: 'lookup' } });
     expect(bodies[1].tool_choice).toBe('auto');
@@ -221,7 +214,7 @@ describe('provider payloads', () => {
         status: 400,
       });
     };
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     const run = makeProviderRun({
       id: 'unrelated-rejection',
       toolChoiceState: {
@@ -230,11 +223,7 @@ describe('provider payloads', () => {
         forcedUserToolSatisfied: false,
       },
     });
-    await expect(
-      orch._executeOpenAI(run, [
-        { type: 'function', function: { name: 'lookup', description: 'Look up.', parameters: {} } },
-      ])
-    ).rejects.toThrow(/API error 400/);
+    await expect(echoTool(orch, run)).rejects.toThrow(/API error 400/);
     expect(calls).toBe(1);
     expect(run.providerToolChoiceUnsupported).toBeUndefined();
   });
@@ -271,7 +260,7 @@ describe('completion metadata', () => {
       'max_tokens',
     ],
   ])('captures %s finish and stop reasons with reasoning usage', async (provider, feed, reason) => {
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     const run = {
       id: `completion-${provider}`,
       accumulatedText: '',
@@ -286,7 +275,7 @@ describe('completion metadata', () => {
     expect(orch._getCompletionMetadata(run).usage).toBeDefined();
   });
   it('merges partial Anthropic usage snapshots without summing them', async () => {
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     const run = {
       id: 'usage-merge',
       config: {},
@@ -302,7 +291,6 @@ describe('completion metadata', () => {
       delta: { stop_reason: 'end_turn' },
       usage: { output_tokens: 42 },
     });
-    // The delta corrects the output count; input and cost are kept, never added.
     expect(orch._getCompletionMetadata(run).usage).toEqual({
       inputTokens: 1234,
       outputTokens: 42,
@@ -311,7 +299,7 @@ describe('completion metadata', () => {
     });
   });
   it('rejects malformed usage amounts but keeps explicit zero', () => {
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     const run = { id: 'usage-validation', config: {} };
     orch._recordCompletionUsage(run, { input_tokens: '10', output_tokens: 2, cost: '0.5' });
     expect(run.completionUsage).toEqual({ inputTokens: 10, outputTokens: 2, cost: 0.5 });
@@ -326,7 +314,7 @@ describe('completion metadata', () => {
     expect(run.completionUsage).toEqual({ inputTokens: 0, outputTokens: 0, cost: 0 });
   });
   it('reserves explicit output capacity only for reasoning models', () => {
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     const openAiBody = {};
     const legacyBody = {};
     const standardBody = {};
@@ -340,7 +328,7 @@ describe('completion metadata', () => {
   it('retries one reasoning-only OpenAI response without tools', async () => {
     const requests = [];
     const events = [];
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     orch._emitEvent = (_runId, event) => events.push(event);
     global.fetch = async (_url, options) => {
       requests.push(JSON.parse(options.body));
@@ -355,8 +343,9 @@ describe('completion metadata', () => {
                 choices: [{ delta: { content: 'Recovered answer.' }, finish_reason: 'stop' }],
               }),
             ];
-      const text = [...lines.map((line) => `data: ${line}\n`), 'data: [DONE]\n'].join('');
-      return fetchStreamResponse([text]);
+      return fetchStreamResponse([
+        [...lines.map((line) => `data: ${line}\n`), 'data: [DONE]\n'].join(''),
+      ]);
     };
     await orch._executeOpenAI(
       {
@@ -378,51 +367,47 @@ describe('completion metadata', () => {
     expect(requests[1].tools).toBeUndefined();
     expect(requests[1].messages.at(-1).content).toContain('previous response');
     expect(complete?.content).toBe('Recovered answer.');
-    expect(complete?.completion).toMatchObject({
-      hasReasoning: true,
-      recovered: true,
-      exhausted: false,
-    });
+    match(complete?.completion, { hasReasoning: true, recovered: true, exhausted: false });
   });
 });
 describe('inline reasoning parser', () => {
   it.each([
-    {
-      name: 'splits tag boundaries across deltas and flushes an unclosed block',
-      deltas: ['<thi', 'nk>plan</thi', 'nk>answer', '<think>left'],
-      content: 'answer',
-      reasoning: 'planleft',
-      inThink: true,
-    },
-    {
-      name: 'passes HTML and a held trailing < through as content',
-      deltas: ['<!DOCTYPE html>\n<div>hi</div>', 'value <', ' 3 is true'],
-      content: '<!DOCTYPE html>\n<div>hi</div>value < 3 is true',
-      reasoning: '',
-      inThink: false,
-    },
-    {
-      name: 'splits a leading inline reasoning block from the answer',
-      deltas: ['<thi', 'nk>plan</thi', 'nk>answer'],
-      content: 'answer',
-      reasoning: 'plan',
-      inThink: false,
-    },
-    {
-      name: 'keeps prose that mentions a thinking tag as content',
-      deltas: ['Use <thinking> to hide notes.', ' Then continue.'],
-      content: 'Use <thinking> to hide notes. Then continue.',
-      reasoning: '',
-      inThink: false,
-    },
-    {
-      name: 'keeps a think tag mentioned after normal text as content',
-      deltas: ['Answer first. <think> not a delimiter'],
-      content: 'Answer first. <think> not a delimiter',
-      reasoning: '',
-      inThink: false,
-    },
-  ])('$name', ({ deltas, content, reasoning, inThink }) => {
+    [
+      'splits tag boundaries across deltas and flushes an unclosed block',
+      ['<thi', 'nk>plan</thi', 'nk>answer', '<think>left'],
+      'answer',
+      'planleft',
+      true,
+    ],
+    [
+      'passes HTML and a held trailing < through as content',
+      ['<!DOCTYPE html>\n<div>hi</div>', 'value <', ' 3 is true'],
+      '<!DOCTYPE html>\n<div>hi</div>value < 3 is true',
+      '',
+      false,
+    ],
+    [
+      'splits a leading inline reasoning block from the answer',
+      ['<thi', 'nk>plan</thi', 'nk>answer'],
+      'answer',
+      'plan',
+      false,
+    ],
+    [
+      'keeps prose that mentions a thinking tag as content',
+      ['Use <thinking> to hide notes.', ' Then continue.'],
+      'Use <thinking> to hide notes. Then continue.',
+      '',
+      false,
+    ],
+    [
+      'keeps a think tag mentioned after normal text as content',
+      ['Answer first. <think> not a delimiter'],
+      'Answer first. <think> not a delimiter',
+      '',
+      false,
+    ],
+  ])('%s', (_name, deltas, content, reasoning, inThink) => {
     const result = runParser(deltas);
     expect(result.content).toBe(content);
     expect(result.reasoning).toBe(reasoning);
@@ -437,7 +422,7 @@ describe('conversation history persistence', () => {
     delete global.chrome;
   });
   it('absorbs requestConfig.messages into run history and clears the request copy', async () => {
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     let capturedHistory = null;
     orch._executeOpenAI = async (run) => {
       capturedHistory = run.conversationHistory.map((message) => ({ ...message }));
@@ -461,7 +446,7 @@ describe('conversation history persistence', () => {
     expect(requestConfig.messages).toHaveLength(0);
   });
   it('preserves loaded page content and its internal marker across tool continuations', async () => {
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     const captured = [];
     orch._executeOpenAI = async (run) => {
       captured.push(run.conversationHistory.map((message) => ({ ...message })));
@@ -497,8 +482,6 @@ describe('conversation history persistence', () => {
       );
       expect(persisted.content).toContain(pageBody);
     }
-    // The marker keeps protecting the content locally and is stripped only
-    // when a provider payload is built.
     const live = run.conversationHistory.find((message) =>
       message.content?.includes('--- Page content ---')
     );
@@ -508,7 +491,7 @@ describe('conversation history persistence', () => {
     expect(payload[0]._promptPaulContext).toBeUndefined();
   });
   it('resets provider usage at each turn instead of merging across turns', async () => {
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     const seen = [];
     let turn = 0;
     orch._executeOpenAI = async (run) => {
@@ -524,8 +507,6 @@ describe('conversation history persistence', () => {
     const runId = await orch.startRun(providerConfig());
     await orch.execute(runId, { messages: [{ role: 'user', content: 'First turn' }] });
     await orch.execute(runId, { messages: [{ role: 'user', content: 'Second turn' }] }, true);
-    // Each turn starts clean, so the second turn's usage is not merged with the
-    // first turn's tokens or cost.
     expect(seen).toEqual([null, null]);
     expect(orch.getRun(runId).completionUsage).toEqual({ inputTokens: 200, outputTokens: 20 });
   });
@@ -552,18 +533,17 @@ describe('conversation history persistence', () => {
       messages: [{ role: 'user', content: 'Rewrite this using humanizer' }],
     });
     expect(seenBodies.length).toBeGreaterThanOrEqual(2);
-    for (const body of seenBodies) {
+    for (const body of seenBodies)
       expect(body.messages.find((message) => message.role === 'user').content).toBe(
         'Rewrite this using humanizer'
       );
-    }
   });
 });
 describe('tool execution and journal boundaries', () => {
   it('auto-loads a known skill by tool name and records it once', async () => {
     const orch = new RunOrchestrator(createStubSkillManager({ eligibleSkills: [humanizerSkill] }));
     const run = { loadedSkills: new Set() };
-    const toolCall = makeCall('tc_1', 'humanizer', '{}');
+    const toolCall = callOf('tc_1', 'humanizer', '{}');
     const result = await orch.executeTool('run-1', toolCall);
     expect(result.skill).toMatchObject({ name: 'humanizer' });
     orch._recordLoadedSkill(run, toolCall, result);
@@ -571,7 +551,7 @@ describe('tool execution and journal boundaries', () => {
     expect([...run.loadedSkills]).toEqual(['humanizer']);
   });
   it('rejects malformed tool arguments instead of salvaging an inner object', () => {
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     let malformed;
     try {
       orch._parseToolArguments(
@@ -580,10 +560,8 @@ describe('tool execution and journal boundaries', () => {
     } catch (error) {
       malformed = error;
     }
-    expect(malformed).toMatchObject({
-      message: expect.stringMatching(/Invalid tool arguments format/u),
-      code: 'MALFORMED_TOOL_ARGUMENTS',
-    });
+    match(malformed, { message: expect.stringMatching(/Invalid tool arguments format/u) });
+    match(malformed, { code: 'MALFORMED_TOOL_ARGUMENTS' });
     expect(orch._parseToolArguments('arguments: {"query":"Economics"}')).toEqual({
       query: 'Economics',
     });
@@ -631,8 +609,7 @@ describe('tool execution and journal boundaries', () => {
       ['collapses an exact replay', ['{"a":1}', '{"a":1}'], '{"a":1}'],
       ['collapses a cumulative snapshot', ['{"a":', '{"a":1}'], '{"a":1}'],
     ])('%s', (_name, fragments, expected, parsed) => {
-      const orch = createTestOrchestrator();
-      const merged = mergeAll(orch, fragments);
+      const merged = mergeAll(testOrch(), fragments);
       if (expected !== undefined) expect(merged).toBe(expected);
       if (parsed !== undefined) expect(JSON.parse(merged)).toEqual(parsed);
     });
@@ -665,16 +642,11 @@ describe('tool execution and journal boundaries', () => {
     const safe = new RunOrchestrator(createStubSkillManager(), {
       pageActionPolicyProvider: async () => true,
       pageActionAvailabilityProvider: async () => true,
-    })._journalEvent({
-      type,
-      sequence: 3,
-      timestamp: 1_000,
-      ...event,
-    });
+    })._journalEvent({ type, sequence: 3, timestamp: 1_000, ...event });
     expect(safe).toMatchObject(expected);
   });
   it('does not leak pending-interaction fields into ordinary events', () => {
-    const safe = createTestOrchestrator()._journalEvent({
+    const safe = testOrch()._journalEvent({
       type: 'tool_start',
       toolCall: { function: { name: 'page_get_state', arguments: '{}' } },
       sequence: 2,
@@ -698,7 +670,7 @@ describe('deterministic initial Act observation', () => {
           elements: [{ index: 0, tag: 'button', label: 'Inspect' }],
         },
       }));
-      const orch = createTestOrchestrator({ pageActionExecutor: executor });
+      const orch = testOrch({ pageActionExecutor: executor });
       let observed = false;
       const inspect = async (run) => {
         expect(executor).toHaveBeenCalledOnce();
@@ -706,16 +678,11 @@ describe('deterministic initial Act observation', () => {
         const [call, result] = run.conversationHistory.slice(-2);
         expect(call.tool_calls[0].function.name).toBe('page_get_state');
         expect(result.tool_call_id).toBe(call.tool_calls[0].id);
-        if (provider === 'anthropic') {
-          const messages = orch._buildAnthropicMessages(run);
-          expect(messages.at(-1).content[0]).toMatchObject({ type: 'tool_result' });
-        } else if (provider === 'codex') {
-          const input = buildCodexInput(run.conversationHistory);
-          expect(input.at(-1)).toMatchObject({
-            type: 'function_call_output',
-            call_id: result.tool_call_id,
-          });
-        }
+        if (provider === 'anthropic')
+          match(orch._buildAnthropicMessages(run).at(-1).content[0], { type: 'tool_result' });
+        else if (provider === 'codex')
+          match(buildCodexInput(run.conversationHistory).at(-1), { type: 'function_call_output' });
+        match(buildCodexInput(run.conversationHistory).at(-1), { call_id: result.tool_call_id });
         observed = true;
         run.accumulatedText = 'Inspection completed.';
       };
@@ -740,7 +707,7 @@ describe('deterministic initial Act observation', () => {
 describe('evaluation dry-run recovery', () => {
   it('allows one final inspection after an intercepted mutation, then removes every tool', async () => {
     const executor = vi.fn(async () => ({ success: true }));
-    const orch = createTestOrchestrator({ pageActionExecutor: executor });
+    const orch = testOrch({ pageActionExecutor: executor });
     const runId = await orch.startRun({
       pageActions: true,
       evalDryRun: true,
@@ -762,7 +729,7 @@ describe('evaluation dry-run recovery', () => {
     ]);
     const blocked = await orch.executeTool(
       runId,
-      makeCall('repeat-dry-run-mutation', 'page_click', '{}')
+      callOf('repeat-dry-run-mutation', 'page_click', '{}')
     );
     expect(blocked.result).toMatchObject({
       error: 'EVAL_DRY_RUN_ACTION_BLOCKED',
@@ -775,7 +742,7 @@ describe('evaluation dry-run recovery', () => {
     await orch.abort(runId);
   });
   it('adds a factual dry-run status when the model omits the intercepted outcome', async () => {
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     orch.activeRuns = new Map();
     orch._emitEvent = (_runId, event) => (orch.lastEvent = event);
     const run = {
@@ -796,7 +763,7 @@ describe('evaluation dry-run recovery', () => {
     expect(orch.lastEvent.content).toContain('Pasta Primavera');
   });
   it('recovers once when a live turn emits tool-call markup instead of a tool call', () => {
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     const run = {
       accumulatedText: '<tool_call><function=page_record_note></function></tool_call>',
       recoveryAttempted: false,
@@ -832,7 +799,7 @@ describe('evaluation dry-run recovery', () => {
       true,
     ],
   ])('%s', (_name, text, expected) => {
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     expect(
       orch._shouldRecoverToolMarkup({
         accumulatedText: text,
@@ -847,8 +814,7 @@ describe('Anthropic content parts', () => {
   const png =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AF+g6wAAAAASUVORK5CYII=';
   it('converts supported image parts and drops what Anthropic cannot accept', () => {
-    const orch = createTestOrchestrator();
-    const messages = orch._buildAnthropicMessages({
+    const messages = testOrch()._buildAnthropicMessages({
       conversationHistory: [
         {
           role: 'user',
@@ -873,7 +839,7 @@ describe('Anthropic content parts', () => {
 });
 describe('local run timing', () => {
   it('summarizes bounded durations and counts without content', () => {
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     const run = {
       timing: {
         startedAt: Date.now() - 1500,
@@ -888,28 +854,20 @@ describe('local run timing', () => {
       resilience: { apiCallCount: 3, providerRetries: 0 },
     };
     const timing = orch._getRunTiming(run);
-    expect(timing).toMatchObject({
-      providerMs: 900,
-      toolMs: 101,
-      firstTokenMs: 250,
-      providerCalls: 3,
-      toolCalls: 1,
-      retries: 2,
-      failures: 1,
-    });
+    match(timing, { providerMs: 900, toolMs: 101, firstTokenMs: 250, providerCalls: 3 });
+    match(timing, { toolCalls: 1, retries: 2, failures: 1 });
     expect(timing.totalMs).toBeGreaterThanOrEqual(1500);
     expect(JSON.stringify(timing)).not.toMatch(/[a-z]{3,}\s[a-z]{3,}/i);
   });
   it('counts a provider dispatch the budget never claimed', () => {
-    const orch = createTestOrchestrator();
-    const run = {
+    const timing = testOrch()._getRunTiming({
       timing: { startedAt: Date.now(), providerCalls: 1 },
       resilience: { apiCallCount: 0, providerRetries: 0 },
-    };
-    expect(orch._getRunTiming(run).providerCalls).toBe(1);
+    });
+    expect(timing.providerCalls).toBe(1);
   });
   it('keeps an unknown first token honest and counts a failed dispatch', async () => {
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     const run = {
       timing: { startedAt: Date.now(), providerMs: 0, providerCalls: 0, firstTokenMs: null },
     };
@@ -923,7 +881,7 @@ describe('local run timing', () => {
     expect(run.timing.providerMs).toBeGreaterThanOrEqual(0);
   });
   it('records the first visible answer token once', () => {
-    const orch = createTestOrchestrator();
+    const orch = testOrch();
     const run = {
       accumulatedText: '',
       timing: { startedAt: Date.now() - 100, firstTokenMs: null },
