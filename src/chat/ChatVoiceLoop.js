@@ -1,20 +1,8 @@
-/**
- * @fileoverview Chat Voice Loop - Hands-free listen/send/speak state machine
- *
- * Responsibilities:
- * - Persist the hands-free toggle (`handsFreeVoiceEnabled`, default false)
- * - Drive listenOnce -> sendInstruction -> onRunFinished -> speakText -> listen
- * - Prevent listening while thinking/speaking, double submissions, and
- *   infinite error loops
- * - Report bounded UI state for the chat panel toggle and status line
- *
- * @module ChatVoiceLoop
- */
-
+/** @fileoverview Hands-free voice loop state machine: persists the toggle and */
+/** @module ChatVoiceLoop */
+import { callSafely, chromeStorageGet, chromeStorageSet } from './ChatDom.js';
 import { prepareTextForSpeech } from './ChatSpeech.js';
-
 export const HANDS_FREE_ENABLED_KEY = 'handsFreeVoiceEnabled';
-
 export const VOICE_LOOP_STATES = Object.freeze({
   IDLE: 'idle',
   LISTENING: 'listening',
@@ -22,7 +10,6 @@ export const VOICE_LOOP_STATES = Object.freeze({
   SPEAKING: 'speaking',
   PAUSED: 'paused',
 });
-
 const STATUS_TEXT = {
   idle: 'Hands-free off',
   listening: 'Listening...',
@@ -30,89 +17,28 @@ const STATUS_TEXT = {
   speaking: 'Speaking...',
   paused: 'Hands-free paused',
 };
-
 const MAX_SPEECH_ERRORS = 2;
-
-function getStorageLocal() {
-  if (typeof chrome === 'undefined' || !chrome) return null;
-  if (!chrome.storage || !chrome.storage.local) return null;
-  return chrome.storage.local;
-}
-
-/**
- * Read the persisted hands-free preference (default false).
- * @returns {Promise<boolean>}
- */
-export function getHandsFreeEnabled() {
-  return new Promise((resolve) => {
-    const local = getStorageLocal();
-    if (!local || typeof local.get !== 'function') {
-      resolve(false);
-      return;
-    }
-    try {
-      local.get([HANDS_FREE_ENABLED_KEY], (result) => {
-        try {
-          void chrome.runtime?.lastError;
-        } catch (_) {
-          resolve(false);
-          return;
-        }
-        resolve(Boolean(result?.[HANDS_FREE_ENABLED_KEY]));
-      });
-    } catch (_) {
-      resolve(false);
-    }
-  });
-}
-
-/**
- * Persist the hands-free preference.
- * @param {boolean} enabled
- * @returns {Promise<void>}
- */
-export function setHandsFreeEnabled(enabled) {
-  return new Promise((resolve, reject) => {
-    const local = getStorageLocal();
-    if (!local || typeof local.set !== 'function') {
-      resolve();
-      return;
-    }
-    try {
-      local.set({ [HANDS_FREE_ENABLED_KEY]: Boolean(enabled) }, () => {
-        try {
-          const lastError = chrome.runtime?.lastError;
-          if (lastError) {
-            reject(new Error(lastError.message || 'Failed to save hands-free setting'));
-            return;
-          }
-          resolve();
-        } catch (error) {
-          reject(error);
-        }
-      });
-    } catch (error) {
-      reject(error);
-    }
-  });
-}
-
-/**
- * Describe loop state for chat panel button/status rendering.
- * @param {{state?: string, enabled?: boolean, status?: string}} [snapshot]
- * @returns {{label: string, ariaPressed: string, statusText: string}}
- */
+const ACTIVE_STATES = [
+  VOICE_LOOP_STATES.LISTENING,
+  VOICE_LOOP_STATES.THINKING,
+  VOICE_LOOP_STATES.SPEAKING,
+];
+const isActiveState = (state) => ACTIVE_STATES.includes(state);
+export const getHandsFreeEnabled = async () => {
+  const result = await chromeStorageGet('local', [HANDS_FREE_ENABLED_KEY]);
+  return Boolean(result?.[HANDS_FREE_ENABLED_KEY]);
+};
+export const setHandsFreeEnabled = (enabled) =>
+  chromeStorageSet('local', { [HANDS_FREE_ENABLED_KEY]: Boolean(enabled) });
 export function describeVoiceLoopState(snapshot = {}) {
   const enabled = Boolean(snapshot?.enabled);
   const state = snapshot?.state || VOICE_LOOP_STATES.IDLE;
-  const statusText = snapshot?.status || STATUS_TEXT[state] || STATUS_TEXT.idle;
   return {
     label: enabled ? 'Hands-free on' : 'Hands-free off',
     ariaPressed: enabled ? 'true' : 'false',
-    statusText,
+    statusText: snapshot?.status || STATUS_TEXT[state] || STATUS_TEXT.idle,
   };
 }
-
 function errorMessage(error, fallback) {
   if (!error) return fallback;
   if (typeof error === 'string' && error.trim()) return error;
@@ -120,30 +46,10 @@ function errorMessage(error, fallback) {
   if (typeof error?.error === 'string' && error.error.trim()) return error.error;
   return fallback;
 }
-
 function isUnavailableError(error) {
   const code = String(error?.code || error?.error || '').toLowerCase();
-  return (
-    code === 'unavailable' ||
-    code === 'unsupported' ||
-    code === 'not-supported' ||
-    code === 'not_supported'
-  );
+  return ['unavailable', 'unsupported', 'not-supported', 'not_supported'].includes(code);
 }
-
-/**
- * Create a hands-free voice loop manager.
- *
- * @param {Object} deps
- * @param {Function} deps.listenOnce - One-shot recognizer returning a stop fn.
- * @param {Function} deps.speakText - TTS wrapper accepting callbacks.
- * @param {Function} [deps.stopSpeaking] - Cancel active TTS.
- * @param {Function} deps.sendInstruction - Submit transcript as user prompt.
- * @param {Function} [deps.onStateChange] - Receives `{state, enabled, status, error}`.
- * @param {Function} [deps.setListeningUI] - Receives boolean listening flag.
- * @returns {Object} Loop manager with toggleHandsFree, onRunFinished, stop,
- *   getState, getSnapshot.
- */
 export function createVoiceLoop({
   listenOnce,
   speakText,
@@ -161,62 +67,24 @@ export function createVoiceLoop({
   let speechToken = 0;
   let speechErrorCount = 0;
   let persistQueue = Promise.resolve();
-
   function getSnapshot() {
     const base = STATUS_TEXT[state] || STATUS_TEXT.idle;
-    return {
-      state,
-      enabled,
-      status: error ? `${base}: ${error}` : base,
-      error,
-    };
+    return { state, enabled, status: error ? `${base}: ${error}` : base, error };
   }
-
   function emit() {
-    const snapshot = getSnapshot();
-    if (typeof onStateChange === 'function') {
-      try {
-        onStateChange(snapshot);
-      } catch (_) {
-        // UI callback failure must not break the loop.
-      }
-    }
-    if (typeof setListeningUI === 'function') {
-      try {
-        setListeningUI(state === VOICE_LOOP_STATES.LISTENING);
-      } catch (_) {
-        // UI callback failure must not break the loop.
-      }
-    }
+    callSafely(onStateChange, getSnapshot());
+    callSafely(setListeningUI, state === VOICE_LOOP_STATES.LISTENING);
   }
-
-  function safeStopSpeaking() {
-    if (typeof stopSpeaking !== 'function') return;
-    try {
-      stopSpeaking();
-    } catch (_) {
-      // Ignore TTS cancellation failures.
-    }
-  }
-
   function cancelActiveListen() {
     listenToken += 1;
     const cancel = listenCancel;
     listenCancel = null;
-    if (typeof cancel === 'function') {
-      try {
-        cancel();
-      } catch (_) {
-        // Ignore recognition cancellation failures.
-      }
-    }
+    callSafely(cancel);
   }
-
   function cancelActiveSpeech() {
     speechToken += 1;
-    safeStopSpeaking();
+    callSafely(stopSpeaking);
   }
-
   function persistEnabled(value) {
     persistQueue = persistQueue
       .catch(() => {})
@@ -224,7 +92,6 @@ export function createVoiceLoop({
       .catch(() => {});
     return persistQueue;
   }
-
   function pauseWithError(message) {
     cancelActiveListen();
     cancelActiveSpeech();
@@ -235,32 +102,21 @@ export function createVoiceLoop({
     emit();
     persistEnabled(false);
   }
-
   function handleSendError(token, failure) {
     if (token !== runToken || state !== VOICE_LOOP_STATES.THINKING || !enabled) return;
     pauseWithError(errorMessage(failure, 'Failed to send voice instruction'));
   }
-
   function startListening() {
-    if (!enabled) return;
-    if (
-      state === VOICE_LOOP_STATES.LISTENING ||
-      state === VOICE_LOOP_STATES.THINKING ||
-      state === VOICE_LOOP_STATES.SPEAKING
-    ) {
-      return;
-    }
+    if (!enabled || isActiveState(state)) return;
     if (typeof listenOnce !== 'function') {
       pauseWithError('Speech recognition is not available');
       return;
     }
-
     cancelActiveListen();
     const token = listenToken;
     error = null;
     state = VOICE_LOOP_STATES.LISTENING;
     emit();
-
     let stop;
     try {
       stop = listenOnce({
@@ -274,78 +130,56 @@ export function createVoiceLoop({
       handleListenError(token, failure);
       return;
     }
-
     if (token !== listenToken || state !== VOICE_LOOP_STATES.LISTENING || !enabled) {
-      if (typeof stop === 'function') {
-        try {
-          stop();
-        } catch (_) {
-          // Ignore stale recognition cancellation failures.
-        }
-      }
+      callSafely(stop);
       return;
     }
     listenCancel = typeof stop === 'function' ? stop : null;
   }
-
   function handleFinal(token, transcript) {
     if (token !== listenToken || state !== VOICE_LOOP_STATES.LISTENING || !enabled) return;
     const text = typeof transcript === 'string' ? transcript.trim() : '';
     if (!text) return;
-
     const cancelListen = listenCancel;
     listenCancel = null;
     listenToken += 1;
-    if (typeof cancelListen === 'function') {
-      try {
-        cancelListen();
-      } catch (_) {
-        // Ignore recognition cancellation failures.
-      }
-    }
-
+    callSafely(cancelListen);
     const thisRun = ++runToken;
     state = VOICE_LOOP_STATES.THINKING;
     error = null;
     emit();
-
     if (typeof sendInstruction !== 'function') {
       handleSendError(thisRun, new Error('Cannot send voice instruction'));
       return;
     }
     try {
       const result = sendInstruction(text);
-      if (result && typeof result.then === 'function') {
+      if (result && typeof result.then === 'function')
         result.catch((failure) => handleSendError(thisRun, failure));
-      }
     } catch (failure) {
       handleSendError(thisRun, failure);
     }
   }
-
   function handleListenError(token, failure) {
     if (token !== listenToken) return;
     listenCancel = null;
     if (!enabled) return;
     pauseWithError(errorMessage(failure, 'Voice input failed'));
   }
-
   function handleListenEnd(token) {
     if (token !== listenToken) return;
     listenCancel = null;
     if (!enabled) return;
     pauseWithError('No speech detected');
   }
-
   function onRunFinished(text) {
     if (!enabled || state !== VOICE_LOOP_STATES.THINKING) return;
     runToken += 1;
-
-    let cleaned;
+    let cleaned = '';
     try {
       cleaned = prepareTextForSpeech(text);
     } catch (_) {
-      cleaned = '';
+      /* ignore */
     }
     if (!cleaned || !cleaned.trim()) {
       state = VOICE_LOOP_STATES.IDLE;
@@ -356,27 +190,22 @@ export function createVoiceLoop({
       pauseWithError('Text-to-speech is not available');
       return;
     }
-
     error = null;
     state = VOICE_LOOP_STATES.SPEAKING;
     emit();
     const token = ++speechToken;
     let settled = false;
-
+    const isCurrent = () =>
+      !settled && token === speechToken && state === VOICE_LOOP_STATES.SPEAKING && enabled;
     const finishSpeech = () => {
-      if (settled || token !== speechToken || state !== VOICE_LOOP_STATES.SPEAKING || !enabled) {
-        return;
-      }
+      if (!isCurrent()) return;
       settled = true;
       speechErrorCount = 0;
       state = VOICE_LOOP_STATES.IDLE;
       startListening();
     };
-
     const failSpeech = (failure) => {
-      if (settled || token !== speechToken || state !== VOICE_LOOP_STATES.SPEAKING || !enabled) {
-        return;
-      }
+      if (!isCurrent()) return;
       settled = true;
       speechErrorCount += 1;
       const message = errorMessage(failure, 'Speech playback failed');
@@ -387,21 +216,17 @@ export function createVoiceLoop({
       state = VOICE_LOOP_STATES.IDLE;
       startListening();
     };
-
     try {
       const maybePromise = speakText(cleaned, {
         onStart: () => {},
         onEnd: finishSpeech,
         onError: failSpeech,
       });
-      if (maybePromise && typeof maybePromise.then === 'function') {
-        maybePromise.catch(failSpeech);
-      }
+      if (maybePromise && typeof maybePromise.then === 'function') maybePromise.catch(failSpeech);
     } catch (failure) {
       failSpeech(failure);
     }
   }
-
   function stopInternal(persist) {
     cancelActiveListen();
     cancelActiveSpeech();
@@ -414,19 +239,10 @@ export function createVoiceLoop({
     if (persist) persistEnabled(false);
     return getSnapshot();
   }
-
   function stop() {
     return stopInternal(true);
   }
-
-  /**
-   * Cancel active recognition and speech without changing the persisted toggle.
-   * Used when the panel unloads so reopening resumes the user's chosen setting.
-   */
-  function dispose() {
-    return stopInternal(false);
-  }
-
+  const dispose = () => stopInternal(false);
   async function toggleHandsFree(forceEnabled) {
     const nextEnabled = typeof forceEnabled === 'boolean' ? forceEnabled : !enabled;
     if (!nextEnabled) {
@@ -434,15 +250,7 @@ export function createVoiceLoop({
       await persistQueue;
       return getSnapshot();
     }
-    if (
-      enabled &&
-      (state === VOICE_LOOP_STATES.LISTENING ||
-        state === VOICE_LOOP_STATES.THINKING ||
-        state === VOICE_LOOP_STATES.SPEAKING)
-    ) {
-      return getSnapshot();
-    }
-
+    if (enabled && isActiveState(state)) return getSnapshot();
     enabled = true;
     error = null;
     speechErrorCount = 0;
@@ -453,7 +261,6 @@ export function createVoiceLoop({
     await persistQueue;
     return getSnapshot();
   }
-
   return {
     toggleHandsFree,
     onRunFinished,

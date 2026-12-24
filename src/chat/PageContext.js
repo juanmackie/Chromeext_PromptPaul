@@ -1,18 +1,7 @@
-/**
- * @fileoverview Page-context preparation for loaded page and PDF content.
- * @module PageContext
- */
-
+/** @fileoverview Page-context preparation for loaded page and PDF content. */
+/** @module PageContext */
 import { composeUserPrompt } from '../prompts.js';
 import { resolveDomContextBudget, fitTextToTokenBudget } from '../utils/contextBudget.js';
-
-/**
- * Prepare all derived page-context data before the chat UI or history changes.
- * @param {Object} response - Extracted page or PDF response.
- * @param {Object} [options] - Context preparation options.
- * @param {boolean} [options.hasMediaContext=false] - Whether media is attached.
- * @returns {Object} Prepared display metadata, fitted text, and history message.
- */
 export function prepareLoadedPageContext(response = {}, options = {}) {
   let sourceInfo = response.title;
   if (response.siteName) sourceInfo = `${response.title} (${response.siteName})`;
@@ -33,10 +22,8 @@ export function prepareLoadedPageContext(response = {}, options = {}) {
   });
   const fitted = fitTextToTokenBudget(response.content, budget.perContextDomTokens);
   const contextNotes = [];
-
-  if (pageContext.readStrategy !== 'auto') {
+  if (pageContext.readStrategy !== 'auto')
     contextNotes.push(`Read strategy: ${pageContext.readStrategy}.`);
-  }
   if (pageContext.extractionSource !== 'auto') {
     const extractionNote = `Extraction source: ${pageContext.extractionSource}.`;
     contextNotes.push(
@@ -45,10 +32,8 @@ export function prepareLoadedPageContext(response = {}, options = {}) {
         : extractionNote
     );
   }
-  if (pageContext.hasMediaContext) {
+  if (pageContext.hasMediaContext)
     contextNotes.push('Additional media attachment context is active.');
-  }
-
   const loadedContextInstruction = [
     `I have loaded the content from the page "${response.title}" (${response.url}).`,
     `Source: ${response.siteName || 'Unknown'}`,
@@ -58,7 +43,6 @@ export function prepareLoadedPageContext(response = {}, options = {}) {
   ]
     .filter(Boolean)
     .join('\n');
-
   return {
     sourceInfo,
     pageContext,
@@ -68,10 +52,7 @@ export function prepareLoadedPageContext(response = {}, options = {}) {
       role: 'user',
       content: composeUserPrompt({
         instruction: loadedContextInstruction,
-        context: {
-          type: 'page_content',
-          text: fitted.text,
-        },
+        context: { type: 'page_content', text: fitted.text },
       }),
       _promptPaulContext: { type: 'page_content' },
     },

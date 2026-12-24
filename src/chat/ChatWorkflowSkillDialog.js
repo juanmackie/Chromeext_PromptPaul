@@ -1,38 +1,14 @@
-/**
- * @fileoverview Inline dialog for saving one finished workflow as a custom
- * skill. It edits only the name, description, and instruction text; the tool
- * list is a read-only permission preview. Nothing is captured from the page,
- * the conversation context, or earlier approvals, and credential-shaped text
- * is warned about and refused at save time.
- * @module ChatWorkflowSkillDialog
- */
-
+/** @fileoverview Inline dialog for saving one finished workflow as a custom */
+/** @module ChatWorkflowSkillDialog */
 import {
   MAX_WORKFLOW_DESCRIPTION_CHARS,
   MAX_WORKFLOW_INSTRUCTION_CHARS,
+  MAX_WORKFLOW_NAME_CHARS,
   containsWorkflowSecret,
+  formatProcedureStep,
+  formatStepCount,
 } from './ChatWorkflowSkills.js';
-
-function makeField(documentRef, tag, attributes = {}) {
-  const element = documentRef.createElement(tag);
-  for (const [name, value] of Object.entries(attributes)) {
-    if (name === 'text') element.textContent = value;
-    else element.setAttribute(name, value);
-  }
-  return element;
-}
-
-/**
- * Open the save-as-skill dialog inside `host`.
- * @param {object} options
- * @param {HTMLElement} options.host Element that receives the dialog.
- * @param {{name:string,description:string,instructions:string,tools:Array<string>}} options.draft
- * @param {string} options.permissionPreview
- * @param {object|null} [options.procedurePreview] Value-free fast-path summary.
- * @param {(draft:object) => Promise<{success:boolean,error?:string,name?:string}>} options.onSave
- * @param {(draft:object, saved:object, runInput:string) => Promise<void>} [options.onRun] Called after a successful save.
- * @returns {{close:Function,getDraft:Function,showError:Function}|null}
- */
+import { actionBtn, el, pEl, spanEl } from './ChatDom.js';
 export function openWorkflowSkillDialog({
   host,
   draft,
@@ -43,163 +19,117 @@ export function openWorkflowSkillDialog({
 } = {}) {
   if (!host || typeof document === 'undefined' || !draft) return null;
   host.querySelector?.('[data-workflow-skill-dialog]')?.remove();
-
-  const section = makeField(document, 'section', {
+  const section = el('section', {
     class: 'workflow-skill-dialog',
     'data-workflow-skill-dialog': 'true',
     role: 'dialog',
     'aria-label': 'Save workflow as skill',
   });
-  section.appendChild(makeField(document, 'h2', { text: 'Save workflow as skill' }));
-
+  section.appendChild(el('h2', { text: 'Save workflow as skill' }));
   const addLabeled = (labelText, field) => {
-    const label = makeField(document, 'label', { class: 'workflow-skill-field' });
-    label.appendChild(makeField(document, 'span', { text: labelText }));
-    label.appendChild(field);
-    section.appendChild(label);
+    section.appendChild(
+      el('label', { class: 'workflow-skill-field' }, el('span', { text: labelText }), field)
+    );
     return field;
   };
-
+  const textInput = (attrs, maxLength) =>
+    el('input', { type: 'text', maxlength: String(maxLength), ...attrs });
   const nameInput = addLabeled(
     'Name',
-    makeField(document, 'input', {
-      type: 'text',
-      'data-skill-name': 'true',
-      maxlength: '64',
-    })
+    textInput({ 'data-skill-name': 'true' }, MAX_WORKFLOW_NAME_CHARS)
   );
   nameInput.value = draft.name;
   const descriptionInput = addLabeled(
     'Description',
-    makeField(document, 'input', {
-      type: 'text',
-      'data-skill-description': 'true',
-      maxlength: String(MAX_WORKFLOW_DESCRIPTION_CHARS),
-    })
+    textInput({ 'data-skill-description': 'true' }, MAX_WORKFLOW_DESCRIPTION_CHARS)
   );
   descriptionInput.value = draft.description;
   const instructionsInput = addLabeled(
     'Instructions',
-    makeField(document, 'textarea', {
+    el('textarea', {
       'data-skill-instructions': 'true',
       rows: '4',
       maxlength: String(MAX_WORKFLOW_INSTRUCTION_CHARS),
     })
   );
   instructionsInput.value = draft.instructions;
-
   let procedureToggle = null;
   if (procedurePreview) {
-    const box = makeField(document, 'fieldset', {
-      class: 'workflow-skill-procedure',
-      'data-skill-procedure': 'true',
-    });
-    box.appendChild(makeField(document, 'legend', { text: 'Verified fast path' }));
-    const toggleLabel = makeField(document, 'label', {
-      class: 'workflow-skill-procedure-toggle',
-    });
-    procedureToggle = makeField(document, 'input', {
+    procedureToggle = el('input', {
       type: 'checkbox',
       'data-skill-include-procedure': 'true',
     });
     procedureToggle.checked = true;
-    toggleLabel.appendChild(procedureToggle);
-    toggleLabel.appendChild(
-      makeField(document, 'span', {
-        text: `Include verified fast path (${procedurePreview.stepCount} step${procedurePreview.stepCount === 1 ? '' : 's'})`,
-      })
+    const stepList = el('ol', { class: 'workflow-skill-procedure-steps' });
+    for (const step of procedurePreview.steps)
+      stepList.appendChild(el('li', { text: formatProcedureStep(step) }));
+    section.appendChild(
+      el(
+        'fieldset',
+        { class: 'workflow-skill-procedure', 'data-skill-procedure': 'true' },
+        el('legend', { text: 'Verified fast path' }),
+        el(
+          'label',
+          { class: 'workflow-skill-procedure-toggle' },
+          procedureToggle,
+          spanEl(`Include verified fast path (${formatStepCount(procedurePreview.stepCount)})`)
+        ),
+        pEl(
+          `Repeats the saved semantic steps on ${procedurePreview.origin}. It stores no input values, and high-risk steps still ask each time.`,
+          'workflow-skill-capture-note'
+        ),
+        stepList
+      )
     );
-    box.appendChild(toggleLabel);
-    box.appendChild(
-      makeField(document, 'p', {
-        class: 'workflow-skill-capture-note',
-        text: `Repeats the saved semantic steps on ${procedurePreview.origin}. It stores no input values, and high-risk steps still ask each time.`,
-      })
-    );
-    const stepList = makeField(document, 'ol', { class: 'workflow-skill-procedure-steps' });
-    for (const step of procedurePreview.steps) {
-      stepList.appendChild(
-        makeField(document, 'li', {
-          text: `${step.tool} - ${step.label} (${step.riskClass} risk)${
-            step.valueSlot ? ` - uses "${step.valueSlot.label}"` : ''
-          }`,
-        })
-      );
-    }
-    box.appendChild(stepList);
-    section.appendChild(box);
   }
-
-  // Per-run text is deliberately separate from the saved instructions: the
-  // skill already carries its own instructions, so reusing them as the user
-  // message would send the same instruction twice. It is never persisted.
   const runInput = addLabeled(
     'Run input (optional, not saved)',
-    makeField(document, 'input', {
-      type: 'text',
-      'data-skill-run-input': 'true',
-      maxlength: String(MAX_WORKFLOW_INSTRUCTION_CHARS),
-      placeholder: 'Extra text for this run only',
+    textInput(
+      {
+        'data-skill-run-input': 'true',
+        placeholder: 'Extra text for this run only',
+      },
+      MAX_WORKFLOW_INSTRUCTION_CHARS
+    )
+  );
+  section.appendChild(
+    el('div', {
+      class: 'workflow-skill-permissions',
+      'data-skill-permissions': 'true',
+      text: String(permissionPreview || ''),
     })
   );
-
-  const permissions = makeField(document, 'div', {
-    class: 'workflow-skill-permissions',
-    'data-skill-permissions': 'true',
-    text: String(permissionPreview || ''),
-  });
-  section.appendChild(permissions);
   section.appendChild(
-    makeField(document, 'p', {
-      class: 'workflow-skill-capture-note',
-      'data-skill-capture-note': 'true',
-      text: procedurePreview
+    pEl(
+      procedurePreview
         ? 'The instruction text, tool names, and the verified fast path are saved. The fast path keeps semantic step labels only: no page text, input values, or approvals. Name and description are generated with URLs and credentials removed.'
         : 'The instruction text and tool names are saved. Name and description are generated with URLs and credentials removed. Page content, attachments, and approvals are not captured.',
-    })
+      'workflow-skill-capture-note',
+      { 'data-skill-capture-note': 'true' }
+    )
   );
-  const secretWarning = makeField(document, 'p', {
-    class: 'workflow-skill-error',
-    'data-skill-secret-warning': 'true',
-    text: 'This instruction looks like it contains a credential or secret. Remove it before saving; skills are stored as plain text.',
-    hidden: 'hidden',
-  });
+  const secretWarning = pEl(
+    'This instruction looks like it contains a credential or secret. Remove it before saving; skills are stored as plain text.',
+    'workflow-skill-error',
+    { 'data-skill-secret-warning': 'true', hidden: 'hidden' }
+  );
   section.appendChild(secretWarning);
   const refreshSecretWarning = () => {
     secretWarning.hidden = containsWorkflowSecret(instructionsInput.value) ? false : 'hidden';
   };
   instructionsInput.addEventListener('input', refreshSecretWarning);
   refreshSecretWarning();
-
-  const errorLine = makeField(document, 'p', {
-    class: 'workflow-skill-error',
+  const errorLine = pEl('', 'workflow-skill-error', {
     'data-skill-error': 'true',
     hidden: 'hidden',
   });
   section.appendChild(errorLine);
-
-  const actions = makeField(document, 'div', { class: 'workflow-skill-actions' });
-  const saveButton = makeField(document, 'button', {
-    type: 'button',
-    class: 'ext-btn ext-btn--sm ext-btn--primary',
-    'data-skill-save': 'true',
-    text: 'Save',
-  });
-  const runButton = makeField(document, 'button', {
-    type: 'button',
-    class: 'ext-btn ext-btn--sm ext-btn--primary',
-    'data-skill-save-run': 'true',
-    text: 'Save & run',
-  });
-  const cancelButton = makeField(document, 'button', {
-    type: 'button',
-    class: 'ext-btn ext-btn--sm ext-btn--ghost',
-    'data-skill-cancel': 'true',
-    text: 'Cancel',
-  });
-  actions.append(saveButton, runButton, cancelButton);
-  section.appendChild(actions);
-
+  const saveButton = actionBtn('Save', 'primary', null, { 'data-skill-save': 'true' });
+  const runButton = actionBtn('Save & run', 'primary', null, { 'data-skill-save-run': 'true' });
+  const cancelButton = actionBtn('Cancel', 'ghost', null, { 'data-skill-cancel': 'true' });
+  section.appendChild(
+    el('div', { class: 'workflow-skill-actions' }, saveButton, runButton, cancelButton)
+  );
   let busy = false;
   const getDraft = () => ({
     name: String(nameInput.value || '').trim(),
@@ -219,7 +149,6 @@ export function openWorkflowSkillDialog({
   const close = () => {
     if (typeof section.remove === 'function') section.remove();
   };
-
   const submit = async (runAfter) => {
     if (busy) return;
     showError('');
@@ -239,11 +168,9 @@ export function openWorkflowSkillDialog({
       setBusy(false);
     }
   };
-
   saveButton.addEventListener('click', () => void submit(false));
   runButton.addEventListener('click', () => void submit(true));
   cancelButton.addEventListener('click', close);
-
   host.appendChild(section);
   nameInput.focus?.();
   return { close, getDraft, showError };
