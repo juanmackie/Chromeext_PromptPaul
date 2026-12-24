@@ -1,86 +1,90 @@
-/**
- * @fileoverview Current-tab page-action opt-in state and sidebar toggle.
- * @module ChatPageAutomation
- */
-
+/** @fileoverview Page-action opt-in state, toggle, approval/clarification cards, Act progress/activity */
+/** @module ChatPageAutomation */
 import { isLiveRunStatus } from '../utils/runState.js';
 import { selectActRecoveryOutcome } from './ChatRunRecovery.js';
-
-const PAGE_ACTIONS_ENABLED_KEY = 'pageActionsEnabled';
-const PAGE_ACTIONS_STORAGE = 'local';
-// Older builds stored the permission in session storage. It is honored read
-// only until the next toggle writes the persisted local value.
-const PAGE_ACTIONS_LEGACY_STORAGE = 'session';
-
-let pageActionsToggleElement = null;
-let pageActionsArmed = false;
-let pageActionsRunActive = false;
-let pageActionsStateVersion = 0;
-
-function getPageActionsStorage(area = PAGE_ACTIONS_STORAGE) {
-  return chrome.storage[area];
+import { el, btn, pEl, strongEl, divEl, qs, setText, setHidden, setDisabled } from './ChatDom.js';
+const KEY = 'pageActionsEnabled';
+const AREA = 'local';
+const LEGACY_AREA = 'session';
+const INPUT_WINDOW_MS = 120_000;
+const P = 'page-task-progress-';
+const A = 'page-action-';
+const DISPOSITIONS = {
+  delivered_verified: 'Verified',
+  delivered_unverified: 'Performed - verification unavailable',
+  not_delivered: 'Not performed',
+};
+const WAITING = {
+  approval: 'Approval needed',
+  answer: 'Answer needed',
+  manual: 'Manual step required',
+};
+const REASONS = {
+  sign_in_required: 'Sign-in required',
+  captcha: 'CAPTCHA requires manual work',
+  needs_confirmation: 'Confirmation needed',
+  declined: 'User declined',
+  ambiguous: 'Completion not verified',
+  loop_detected: 'Repeated-action guard stopped work',
+  budget_exhausted: 'Run budget exhausted',
+  site_blocked: 'Site policy blocked work',
+};
+let toggleElement = null,
+  armed = false,
+  runActive = false,
+  stateVersion = 0;
+const activityCache = new WeakMap(),
+  progressCache = new WeakMap();
+const scrollIfNearBottom = (area) => {
+  const remaining = area.scrollHeight - area.scrollTop - (area.clientHeight || 0);
+  if (!Number.isFinite(remaining) || remaining <= 40) area.scrollTop = area.scrollHeight;
+};
+function showError(card, message) {
+  let error = qs(card, `.${A}inline-error`);
+  if (!error) {
+    error = pEl('', `${A}inline-error`, { role: 'alert' });
+    card.appendChild(error);
+  }
+  setText(error, message);
 }
-
-function readPageActionsStorage(area) {
+const storageFor = (area = AREA) => chrome.storage[area];
+function readStorage(area) {
   return new Promise((resolve) => {
-    const storage = getPageActionsStorage(area);
-    if (!storage?.get) {
-      resolve({ present: false, value: undefined });
-      return;
-    }
-    storage.get([PAGE_ACTIONS_ENABLED_KEY], (result) => {
+    const storage = storageFor(area);
+    if (!storage?.get) return resolve({ present: false, value: undefined });
+    storage.get([KEY], (result) => {
       resolve({
-        present: Boolean(
-          result && Object.prototype.hasOwnProperty.call(result, PAGE_ACTIONS_ENABLED_KEY)
-        ),
-        value: result?.[PAGE_ACTIONS_ENABLED_KEY],
+        present: Boolean(result && Object.prototype.hasOwnProperty.call(result, KEY)),
+        value: result?.[KEY],
       });
     });
   });
 }
-
-function storageError() {
+const storageError = () => {
   const error = chrome.runtime?.lastError;
   return error ? new Error(error.message || 'Act permission storage failed.') : null;
-}
-
-function renderPageActionsToggle() {
-  if (!pageActionsToggleElement) return;
-  applyPageActionsToggle(pageActionsToggleElement, pageActionsArmed);
-}
-
-/**
- * Read the persisted page-action opt-in state without consuming it. Honors a
- * legacy session value only when no local value has been written yet.
- * @returns {Promise<boolean>}
- */
+};
+const renderToggle = () => toggleElement && applyToggle(toggleElement, armed);
+/** Read persisted page-action opt-in state (legacy session fallback). */
 export async function isPageActionsEnabled() {
-  const local = await readPageActionsStorage(PAGE_ACTIONS_STORAGE);
+  const local = await readStorage(AREA);
   if (local.present) return Boolean(local.value);
-  const legacy = await readPageActionsStorage(PAGE_ACTIONS_LEGACY_STORAGE);
+  const legacy = await readStorage(LEGACY_AREA);
   return legacy.present ? Boolean(legacy.value) : false;
 }
-
-/**
- * Enable or disable page actions persistently in extension local storage.
- * @param {boolean} enabled
- * @returns {Promise<string>} Bounded tool-support warning, or an empty string.
- */
+/** Enable/disable page actions persistently; returns tool-support warning or ''. */
 export function setPageActionsEnabled(enabled, feedback = null) {
-  pageActionsStateVersion += 1;
-  pageActionsArmed = Boolean(enabled);
-  renderPageActionsToggle();
+  stateVersion += 1;
+  armed = Boolean(enabled);
+  renderToggle();
   return new Promise((resolve, reject) => {
-    getPageActionsStorage().set({ [PAGE_ACTIONS_ENABLED_KEY]: pageActionsArmed }, () => {
+    storageFor().set({ [KEY]: armed }, () => {
       const error = storageError();
-      if (error) {
-        reject(error);
-        return;
-      }
+      if (error) return reject(error);
       try {
-        chrome.storage?.[PAGE_ACTIONS_LEGACY_STORAGE]?.remove?.([PAGE_ACTIONS_ENABLED_KEY]);
+        chrome.storage?.[LEGACY_AREA]?.remove?.([KEY]);
       } catch (_) {
-        // A stale legacy value cannot override the persisted local value.
+        /* ignore */
       }
       resolve();
     });
@@ -91,7 +95,7 @@ export function setPageActionsEnabled(enabled, feedback = null) {
       support = (await chrome.runtime.sendMessage?.({ action: 'getActModelSupport' }))
         ?.supportsTools;
     } catch (_) {
-      /* Warning must not undo saved permission. */
+      /* ignore */
     }
     if (support === true) return '';
     const warning =
@@ -102,518 +106,277 @@ export function setPageActionsEnabled(enabled, feedback = null) {
     return warning;
   });
 }
-
-/**
- * Keep the sidebar Act toggle visually active for the lifetime of an
- * accepted page-action run.
- * @param {boolean} active
- */
 export function setPageActionsRunActive(active) {
-  pageActionsRunActive = Boolean(active);
-  renderPageActionsToggle();
+  runActive = Boolean(active);
+  renderToggle();
 }
-
-const activityCardCache = new WeakMap();
-const progressCardCache = new WeakMap();
-
-function getCachedRunCard(chatArea, runId, selector, cacheByArea) {
-  if (!chatArea) return null;
-  let cache = cacheByArea.get(chatArea);
-  if (!cache) {
-    cache = new Map();
-    cacheByArea.set(chatArea, cache);
-  }
+// prettier-ignore
+function getCachedCard(area, runId, selector, cacheByArea) {
+  if (!area) return null;
+  let cache = cacheByArea.get(area);
+  if (!cache) cacheByArea.set(area, (cache = new Map()));
   const cached = cache.get(runId);
-  if (cached?.parentElement === chatArea) return cached;
+  if (cached?.parentElement === area) return cached;
   cache.delete(runId);
-  const card = Array.from(chatArea.querySelectorAll(selector)).find(
-    (candidate) => candidate.dataset.pageActionRunId === runId
-  );
-  if (card) rememberRunCard(cache, runId, card);
+  const card = Array.from(area.querySelectorAll(selector)).find((c) => c.dataset.pageActionRunId === runId);
+  if (card) rememberCard(cache, runId, card);
   return card || null;
 }
-
-function rememberRunCard(cache, runId, card) {
+function rememberCard(cache, runId, card) {
   cache.delete(runId);
   cache.set(runId, card);
   while (cache.size > 64) cache.delete(cache.keys().next().value);
 }
-
-function findConfirmationCard(chatArea, confirmationId) {
-  return Array.from(chatArea?.querySelectorAll?.('[data-page-action-confirmation]') || []).find(
-    (card) => card.dataset.pageActionConfirmation === confirmationId
-  );
-}
-
-function getActivityCard(chatArea, runId = '') {
-  return getCachedRunCard(chatArea, runId, '[data-page-action-activity]', activityCardCache);
-}
-
-/**
- * Translate an Act delivery disposition into plain language, preserving the
- * distinction between a verified single action and whole-task completion.
- * @param {string|null} disposition
- * @returns {string}
- */
-export function formatPlainLanguageDisposition(disposition) {
-  switch (disposition) {
-    case 'delivered_verified':
-      return 'Verified';
-    case 'delivered_unverified':
-      return 'Performed - verification unavailable';
-    case 'not_delivered':
-      return 'Not performed';
-    default:
-      return '';
-  }
-}
-
-function getProgressCard(chatArea, runId = '') {
-  return getCachedRunCard(chatArea, runId, '[data-page-task-progress]', progressCardCache);
-}
-
-const WAITING_LABELS = {
-  approval: 'Approval needed',
-  answer: 'Answer needed',
-  manual: 'Manual step required',
-};
-
-/**
- * Render/update the run-scoped readable Act progress card from bounded
- * page_task_progress events. The card shows the current step and target page,
- * pending-interaction waiting states, plain-language delivery for the current
- * action, and — only when a planner exists — completed/current/blocked steps.
- * Runs without a planner show the current action only and never invent a plan
- * or a completion percentage. A collapsed technical log (fed separately by
- * page_action_state events) is available for troubleshooting.
- * @param {HTMLElement|null} chatArea
- * @param {object} event
- * @param {string} [runId]
- * @param {object} [handlers] - { onResumeMission(missionRunId), onStop(runId),
- *   onChangeTask(runId) }. onResumeMission continues a mission the run left
- *   behind; onStop stops the current run; onChangeTask pauses it so the user
- *   can edit the instruction. Clicks are the user's explicit choice.
- * @returns {HTMLElement|null}
- */
-export function updatePageTaskProgress(chatArea, event = {}, runId = '', handlers = {}) {
-  if (!chatArea) return null;
+// prettier-ignore
+const findConfirmation = (area, id) =>
+  Array.from(area?.querySelectorAll?.('[data-page-action-confirmation]') || []).find((c) => c.dataset.pageActionConfirmation === id);
+const getActivity = (area, runId = '') =>
+  getCachedCard(area, runId, '[data-page-action-activity]', activityCache);
+const getProgress = (area, runId = '') =>
+  getCachedCard(area, runId, '[data-page-task-progress]', progressCache);
+export const formatPlainLanguageDisposition = (disposition) => DISPOSITIONS[disposition] || '';
+/** Render/update the run-scoped readable Act progress card. */
+// prettier-ignore
+export function updatePageTaskProgress(area, event = {}, runId = '', handlers = {}) {
+  if (!area) return null;
   const runKey = String(runId || event.runId || '').slice(0, 128);
-  let card = getProgressCard(chatArea, runKey);
+  let card = getProgress(area, runKey);
   if (!card) {
-    card = document.createElement('div');
-    card.className = 'message system-message page-task-progress';
-    card.dataset.pageTaskProgress = 'true';
-    card.dataset.pageActionRunId = runKey;
-    card.setAttribute('role', 'status');
-    card.setAttribute('aria-live', 'polite');
-    const cache = progressCardCache.get(chatArea) || new Map();
-    progressCardCache.set(chatArea, cache);
-    rememberRunCard(cache, runKey, card);
-
-    const heading = document.createElement('strong');
-    heading.textContent = 'Act progress';
-    card.appendChild(heading);
-
-    const status = document.createElement('p');
-    status.className = 'page-task-progress-status';
-    card.appendChild(status);
-
-    const waiting = document.createElement('p');
-    waiting.className = 'page-task-progress-waiting';
-    card.appendChild(waiting);
-
-    const controls = document.createElement('div');
-    controls.className = 'page-task-progress-controls';
-    const stopButton = document.createElement('button');
-    stopButton.type = 'button';
-    stopButton.className = 'btn btn-outline-danger btn-sm page-task-progress-stop';
-    stopButton.textContent = 'Stop';
-    stopButton.title = 'Stop this task';
-    stopButton.addEventListener('click', () => {
-      const current = card._pageTaskProgressHandlers || {};
-      stopButton.disabled = true;
-      changeTaskButton.disabled = true;
-      if (typeof current.onStop === 'function') current.onStop(runKey);
-    });
-    const changeTaskButton = document.createElement('button');
-    changeTaskButton.type = 'button';
-    changeTaskButton.className = 'btn btn-outline-primary btn-sm page-task-progress-change-task';
-    changeTaskButton.textContent = 'Change task';
-    changeTaskButton.title =
-      'Stop this task and edit the instruction before sending a corrected task';
-    changeTaskButton.addEventListener('click', () => {
-      const current = card._pageTaskProgressHandlers || {};
-      stopButton.disabled = true;
-      changeTaskButton.disabled = true;
-      if (typeof current.onChangeTask === 'function') current.onChangeTask(runKey);
-    });
-    controls.appendChild(stopButton);
-    controls.appendChild(changeTaskButton);
-    card.appendChild(controls);
-
-    const receipt = document.createElement('p');
-    receipt.className = 'page-task-progress-receipt';
-    card.appendChild(receipt);
-
-    const outcome = document.createElement('div');
-    outcome.className = 'page-task-progress-outcome';
-    card.appendChild(outcome);
-
-    const workSummary = document.createElement('p');
-    workSummary.className = 'page-task-progress-work-summary';
-    card.appendChild(workSummary);
-
-    const steps = document.createElement('ol');
-    steps.className = 'page-task-progress-steps';
-    steps.setAttribute('aria-label', 'Planner steps');
-    card.appendChild(steps);
-
-    const history = document.createElement('details');
-    history.className = 'page-task-progress-history';
-    const summary = document.createElement('summary');
-    summary.textContent = 'Activity details';
-    const historyList = document.createElement('ol');
-    historyList.className = 'page-action-activity-list';
-    history.append(summary, historyList);
-    card.appendChild(history);
-
-    chatArea.appendChild(card);
+    const stop = btn(
+      'Stop',
+      `btn btn-outline-danger btn-sm ${P}stop`,
+      () => {
+        const cur = card._handlers || {};
+        setDisabled(stop, true);
+        setDisabled(change, true);
+        if (typeof cur.onStop === 'function') cur.onStop(runKey);
+      },
+      { title: 'Stop this task' }
+    );
+    const change = btn(
+      'Change task',
+      `btn btn-outline-primary btn-sm ${P}change-task`,
+      () => {
+        const cur = card._handlers || {};
+        setDisabled(stop, true);
+        setDisabled(change, true);
+        if (typeof cur.onChangeTask === 'function') cur.onChangeTask(runKey);
+      },
+      { title: 'Stop this task and edit the instruction before sending a corrected task' }
+    );
+    const cache = progressCache.get(area) || new Map();
+    progressCache.set(area, cache);
+    card = el(
+      'div',
+      {
+        className: 'message system-message page-task-progress',
+        dataset: { pageTaskProgress: 'true', pageActionRunId: runKey },
+        role: 'status',
+        'aria-live': 'polite',
+      },
+      strongEl('Act progress'),
+      pEl('', `${P}status`),
+      pEl('', `${P}waiting`),
+      divEl(`${P}controls`, stop, change),
+      pEl('', `${P}receipt`),
+      divEl(`${P}outcome`),
+      pEl('', `${P}work-summary`),
+      el('ol', { className: `${P}steps`, 'aria-label': 'Planner steps' }),
+      el('details', { className: `${P}history` }, el('summary', { text: 'Activity details' }), el('ol', { className: 'page-action-activity-list' }))
+    );
+    rememberCard(cache, runKey, card);
+    area.appendChild(card);
   }
-
-  const status = card.querySelector('.page-task-progress-status');
-  const waiting = card.querySelector('.page-task-progress-waiting');
-  const controls = card.querySelector('.page-task-progress-controls');
-  const stopButton = card.querySelector('.page-task-progress-stop');
-  const changeTaskButton = card.querySelector('.page-task-progress-change-task');
-  const receipt = card.querySelector('.page-task-progress-receipt');
-  const outcome = card.querySelector('.page-task-progress-outcome');
-  const workSummary = card.querySelector('.page-task-progress-work-summary');
-  const steps = card.querySelector('.page-task-progress-steps');
-  const historyList = card.querySelector('.page-task-progress-history .page-action-activity-list');
-
-  // Current step + target page (sanitized label only).
-  if (status) {
-    const parts = [];
-    const step =
-      String(event.title || event.currentStep || event.currentAction || '').replace(/^page_/, '') ||
-      'Inspecting page';
-    parts.push(`Current: ${step}`);
-    if (event.target?.label) {
-      parts.push(
-        event.target.origin ? `Target: ${event.target.label}` : `On: ${event.target.label}`
-      );
-    }
-    status.textContent = parts.join(' · ');
-  }
-
-  // Waiting state maps from existing pending-interaction events.
-  if (waiting) {
-    waiting.textContent = event.waiting
-      ? `⏳ ${WAITING_LABELS[event.waiting] || event.waiting}`
-      : '';
-    waiting.hidden = !event.waiting;
-  }
-
-  // Run controls: Stop and Change task stay available only while the run is
-  // live, and only when their handler exists. Reads the latest handlers object
-  // stored on the card so replay and live updates share one controls row.
-  card._pageTaskProgressHandlers = handlers || {};
-  if (controls) {
-    const current = card._pageTaskProgressHandlers;
-    const canStop = typeof current.onStop === 'function';
-    const canChangeTask = typeof current.onChangeTask === 'function';
-    const showControls = isLiveRunStatus(event.status) && (canStop || canChangeTask);
-    controls.hidden = !showControls;
-    if (stopButton) stopButton.disabled = !showControls || !canStop;
-    if (changeTaskButton) changeTaskButton.disabled = !showControls || !canChangeTask;
-  }
-
-  // Plain-language delivery for the current action. A verified single action is
-  // NOT reported as whole-task completion.
-  if (receipt) {
-    const disposition = formatPlainLanguageDisposition(event.receipt?.disposition);
-    let text = '';
-    if (disposition) {
-      const action = String(event.receipt.actionName || 'page action').replace(/^page_/, '');
-      text = `Last action (${action}): ${disposition}`;
-    } else if (event.taskComplete) {
-      text = event.hasPlanner ? 'All planner steps resolved.' : 'Task complete.';
-    }
-    receipt.textContent = text;
-    receipt.hidden = !text;
-  }
-
-  // Deterministic Act outcome: verified work, unresolved work, and the single
-  // best next recovery action, selected from ACTUAL runtime state. Rendered in
-  // the run-scoped activity card and routed onto existing controls (approval /
-  // clarification / manual Resume / Watch run / checkpoint Resume) rather than
-  // a parallel recovery UI. Bounded facts arrive in event.outcome.
+  const status = qs(card, `.${P}status`),
+    waiting = qs(card, `.${P}waiting`),
+    controls = qs(card, `.${P}controls`),
+    stop = qs(card, `.${P}stop`),
+    change = qs(card, `.${P}change-task`),
+    receipt = qs(card, `.${P}receipt`),
+    outcome = qs(card, `.${P}outcome`),
+    summary = qs(card, `.${P}work-summary`),
+    steps = qs(card, `.${P}steps`),
+    history = qs(card, `.${P}history .page-action-activity-list`);
+  const parts = [`Current: ${String(event.title || event.currentStep || event.currentAction || '').replace(/^page_/, '') || 'Inspecting page'}`];
+  if (event.target?.label) parts.push(event.target.origin ? `Target: ${event.target.label}` : `On: ${event.target.label}`);
+  setText(status, parts.join(' · '));
+  setText(waiting, event.waiting ? `⏳ ${WAITING[event.waiting] || event.waiting}` : '');
+  setHidden(waiting, !event.waiting);
+  card._handlers = handlers || {};
+  const canStop = typeof card._handlers.onStop === 'function',
+    canChange = typeof card._handlers.onChangeTask === 'function',
+    live = isLiveRunStatus(event.status) && (canStop || canChange);
+  setHidden(controls, !live);
+  setDisabled(stop, !live || !canStop);
+  setDisabled(change, !live || !canChange);
+  const disposition = formatPlainLanguageDisposition(event.receipt?.disposition);
+  let receiptText = '';
+  if (disposition) {
+    receiptText = `Last action (${String(event.receipt.actionName || 'page action').replace(/^page_/, '')}): ${disposition}`;
+  } else if (event.taskComplete) receiptText = event.hasPlanner ? 'All planner steps resolved.' : 'Task complete.';
+  setText(receipt, receiptText);
+  setHidden(receipt, !receiptText);
   if (outcome && event.outcome && typeof event.outcome === 'object') {
     const computed = selectActRecoveryOutcome(event.outcome);
     outcome.textContent = '';
     const lines = [];
     if (event.actOutcome && ['done', 'blocked', 'failed'].includes(event.actOutcome.status)) {
-      const reasons = {
-        sign_in_required: 'Sign-in required',
-        captcha: 'CAPTCHA requires manual work',
-        needs_confirmation: 'Confirmation needed',
-        declined: 'User declined',
-        ambiguous: 'Completion not verified',
-        loop_detected: 'Repeated-action guard stopped work',
-        budget_exhausted: 'Run budget exhausted',
-        site_blocked: 'Site policy blocked work',
-      };
-      const reason = reasons[event.actOutcome.reason];
-      const label = event.errand === true ? 'Errand result' : 'Result';
-      lines.push(`${label}: ${event.actOutcome.status}${reason ? ` — ${reason}` : ''}.`);
+      const reason = REASONS[event.actOutcome.reason];
+      lines.push(`${event.errand === true ? 'Errand result' : 'Result'}: ${event.actOutcome.status}${reason ? ` — ${reason}` : ''}.`);
     } else if (event.errand === true && !isLiveRunStatus(event.status)) {
       lines.push(`Errand result: ${String(event.status || 'finished').slice(0, 24)}.`);
     }
-    if (computed.hasVerifiedWork) {
-      lines.push(
-        `Verified work: ${computed.verifiedCount} step${computed.verifiedCount === 1 ? '' : 's'} confirmed.`
-      );
-    } else {
-      lines.push('Verified work: none.');
-    }
-    if (computed.unresolved.length > 0) {
-      lines.push(`Unresolved: ${computed.unresolved.join(', ')}.`);
-    } else {
-      lines.push('Unresolved: none.');
-    }
+    lines.push(
+      computed.hasVerifiedWork ? `Verified work: ${computed.verifiedCount} step${computed.verifiedCount === 1 ? '' : 's'} confirmed.` : 'Verified work: none.'
+    );
+    lines.push(computed.unresolved.length ? `Unresolved: ${computed.unresolved.join(', ')}.` : 'Unresolved: none.');
     lines.push(`Next: ${computed.recoveryMessage}`);
-    const body = document.createElement('p');
-    body.className = 'page-task-progress-outcome-body';
-    const arrow = document.createElement('strong');
-    arrow.textContent = 'Outcome — ';
-    body.appendChild(arrow);
+    const body = el('p', { className: `${P}outcome-body` }, strongEl('Outcome — '));
     body.appendChild(document.createTextNode(lines.join(' ')));
     outcome.appendChild(body);
-
-    // Distinct declined marker when the user denied the last requested action:
-    // a change of approach (or a fresh inspection) is in flight, not a retry
-    // of the rejected control.
-    let declined = outcome.querySelector('.page-task-progress-outcome-declined');
+    let declined = qs(outcome, `.${P}outcome-declined`);
     if (!declined) {
-      declined = document.createElement('p');
-      declined.className = 'page-task-progress-outcome-declined';
-      declined.setAttribute('role', 'status');
+      declined = pEl('', `${P}outcome-declined`, { role: 'status' });
       outcome.appendChild(declined);
     }
-    declined.textContent = event.outcome.declined
-      ? 'Declined: the user denied the last requested action. The task is changing approach instead of repeating it.'
-      : '';
-    declined.hidden = !event.outcome.declined;
-    // One explicit way to keep a long task going after this run ends. The
-    // mission record holds bounded metadata only; the resumed run inspects the
-    // page fresh and never replays an uncertain action.
+    setText(
+      declined,
+      event.outcome.declined ? 'Declined: the user denied the last requested action. The task is changing approach instead of repeating it.' : ''
+    );
+    setHidden(declined, !event.outcome.declined);
     if (event.outcome.hasMission && typeof handlers.onResumeMission === 'function') {
-      const continueButton = document.createElement('button');
-      continueButton.type = 'button';
-      continueButton.className = 'btn btn-primary btn-sm';
-      continueButton.textContent = 'Continue task';
-      continueButton.title =
-        'Continue this task in a new run. The page is inspected fresh before any action.';
-      continueButton.addEventListener('click', async () => {
-        continueButton.disabled = true;
-        try {
-          await handlers.onResumeMission(String(event.runId || '').slice(0, 128));
-        } catch (_) {
-          continueButton.disabled = false;
-        }
-      });
-      outcome.appendChild(continueButton);
+      const cont = btn(
+        'Continue task',
+        'btn btn-primary btn-sm',
+        async () => {
+          setDisabled(cont, true);
+          try {
+            await handlers.onResumeMission(String(event.runId || '').slice(0, 128));
+          } catch (_) {
+            setDisabled(cont, false);
+          }
+        },
+        { title: 'Continue this task in a new run. The page is inspected fresh before any action.' }
+      );
+      outcome.appendChild(cont);
     }
-    outcome.hidden = false;
-  } else if (outcome && outcome.childElementCount === 0) {
-    outcome.hidden = true;
-  }
-
-  // Explicit completed versus remaining work summary. Labels come from the
-  // bounded planner event; never invent a plan for runs without one.
-  if (workSummary) {
+    setHidden(outcome, false);
+  } else if (outcome && outcome.childElementCount === 0) setHidden(outcome, true);
+  if (summary) {
     if (event.hasPlanner && Array.isArray(event.steps) && event.steps.length > 0) {
       const compact = (list, limit = 3) => {
-        const labels = list.map((step) => String(step.label || '').trim()).filter(Boolean);
+        const labels = list.map((s) => String(s.label || '').trim()).filter(Boolean);
         const shown = labels.slice(0, limit).join('; ');
         return labels.length > limit ? `${shown} (+${labels.length - limit} more)` : shown;
       };
-      const completed = event.steps.filter((step) => step.status === 'completed');
-      const remaining = event.steps.filter(
-        (step) => step.status === 'pending' || step.status === 'current'
-      );
-      const blocked = event.steps.filter((step) => step.status === 'blocked');
-      const parts = [
+      const completed = event.steps.filter((s) => s.status === 'completed'),
+        remaining = event.steps.filter((s) => s.status === 'pending' || s.status === 'current'),
+        blocked = event.steps.filter((s) => s.status === 'blocked');
+      const items = [
         `Completed ${completed.length}/${event.steps.length}${completed.length ? `: ${compact(completed)}` : ''}`,
         `Remaining ${remaining.length ? `${remaining.length}: ${compact(remaining)}` : 'none'}`,
       ];
-      if (blocked.length) parts.push(`Blocked/skipped ${blocked.length}: ${compact(blocked)}`);
-      workSummary.textContent = parts.join(' · ').slice(0, 500);
-      workSummary.hidden = false;
+      if (blocked.length) items.push(`Blocked/skipped ${blocked.length}: ${compact(blocked)}`);
+      summary.textContent = items.join(' · ').slice(0, 500);
+      summary.hidden = false;
     } else {
-      workSummary.textContent = '';
-      workSummary.hidden = true;
+      summary.textContent = '';
+      summary.hidden = true;
     }
   }
-
-  // Planner steps rendered only when a planner exists.
-  if (steps && historyList) {
+  if (steps && history) {
     steps.textContent = '';
     if (event.hasPlanner && Array.isArray(event.steps)) {
       steps.hidden = false;
-      for (const step of event.steps.slice(0, 12)) {
-        const li = document.createElement('li');
-        li.dataset.stepStatus = step.status || 'pending';
-        const marker =
-          step.status === 'completed'
-            ? '✓'
-            : step.status === 'blocked'
-              ? '✗'
-              : step.status === 'current'
-                ? '●'
-                : '○';
-        li.textContent = `${marker} ${String(step.label || '').slice(0, 220)}`;
-        steps.appendChild(li);
+      for (const s of event.steps.slice(0, 12)) {
+        const marker = s.status === 'completed' ? '✓' : s.status === 'blocked' ? '✗' : s.status === 'current' ? '●' : '○';
+        steps.appendChild(
+          el('li', {
+            dataset: { stepStatus: s.status || 'pending' },
+            text: `${marker} ${String(s.label || '').slice(0, 220)}`,
+          })
+        );
       }
-    } else {
-      steps.hidden = true;
-    }
-
-    // Append a technical line to the collapsed troubleshooting log.
+    } else steps.hidden = true;
     if (event.currentAction || event.currentStep) {
-      const entry = document.createElement('li');
-      entry.dataset.activityKey = `task-progress:${String(event.sequence || 'update')}`;
       const target = event.target?.label ? ` on ${event.target.label}` : '';
-      const disposition = formatPlainLanguageDisposition(event.receipt?.disposition);
-      entry.textContent = `${String(event.currentAction || event.currentStep || 'progress').replace(
-        /^page_/,
-        ''
-      )}${target}${disposition ? ` - ${disposition}` : ''}`;
-      historyList.appendChild(entry);
-      while (historyList.children.length > 12) {
-        historyList.removeChild(historyList.firstElementChild);
-      }
+      const disp = formatPlainLanguageDisposition(event.receipt?.disposition);
+      history.appendChild(
+        el('li', {
+          dataset: { activityKey: `task-progress:${String(event.sequence || 'update')}` },
+          text: `${String(event.currentAction || event.currentStep || 'progress').replace(/^page_/, '')}${target}${disp ? ` - ${disp}` : ''}`,
+        })
+      );
+      while (history.children.length > 12) history.removeChild(history.firstElementChild);
     }
   }
-
-  // Preserve reader scroll position unless already near the bottom.
-  const remaining = chatArea.scrollHeight - chatArea.scrollTop - (chatArea.clientHeight || 0);
-  if (!Number.isFinite(remaining) || remaining <= 40) chatArea.scrollTop = chatArea.scrollHeight;
+  scrollIfNearBottom(area);
   return card;
 }
-
-/**
- * Append one raw page-action line to the collapsed troubleshooting log inside
- * the run-scoped progress card. Used when page_action_state events arrive
- * without a matching page_task_progress event in the same batch.
- * @param {HTMLElement|null} chatArea
- * @param {object} event
- * @returns {void}
- */
-/**
- * Render/update one compact activity card for the current page-action run.
- * Repeated tool events update this card instead of adding one system message
- * per action, keeping the chat readable and reducing DOM churn.
- * @param {HTMLElement|null} chatArea
- * @param {object} event
- * @returns {HTMLElement|null}
- */
-export function updatePageActionActivity(chatArea, event = {}) {
-  if (!chatArea) return null;
+/** Render/update one compact activity card for the current page-action run. */
+// prettier-ignore
+export function updatePageActionActivity(area, event = {}) {
+  if (!area) return null;
   const runId = String(event.runId || '').slice(0, 128);
-  let card = getActivityCard(chatArea, runId);
+  let card = getActivity(area, runId);
   if (!card) {
-    card = document.createElement('div');
-    card.className = 'message system-message page-action-activity';
-    card.dataset.pageActionActivity = 'true';
-    card.dataset.pageActionRunId = runId;
-    card.setAttribute('role', 'status');
-    card.setAttribute('aria-live', 'polite');
-    const cache = activityCardCache.get(chatArea) || new Map();
-    activityCardCache.set(chatArea, cache);
-    rememberRunCard(cache, runId, card);
-    const heading = document.createElement('strong');
-    heading.textContent = 'Page activity';
-    card.appendChild(heading);
-    const details = document.createElement('details');
-    details.className = 'page-action-activity-details';
-    const summary = document.createElement('summary');
-    summary.textContent = 'Activity details';
-    const list = document.createElement('ol');
-    list.className = 'page-action-activity-list';
-    details.append(summary, list);
-    card.appendChild(details);
-    chatArea.appendChild(card);
+    const cache = activityCache.get(area) || new Map();
+    activityCache.set(area, cache);
+    card = el(
+      'div',
+      {
+        className: `message system-message ${A}activity`,
+        dataset: { pageActionActivity: 'true', pageActionRunId: runId },
+        role: 'status',
+        'aria-live': 'polite',
+      },
+      strongEl('Page activity'),
+      el('details', { className: `${A}activity-details` }, el('summary', { text: 'Activity details' }), el('ol', { className: 'page-action-activity-list' }))
+    );
+    rememberCard(cache, runId, card);
+    area.appendChild(card);
   }
-
-  const list = card.querySelector('.page-action-activity-list');
+  const list = qs(card, '.page-action-activity-list');
   if (!list) return card;
   const key = `${runId}:${String(event.sequence || `${event.action || 'action'}-${event.state || 'update'}`)}`;
-  let item = Array.from(list.children).find((entry) => entry.dataset.activityKey === key);
+  let item = Array.from(list.children).find((e) => e.dataset.activityKey === key);
   if (!item) {
-    item = document.createElement('li');
-    item.dataset.activityKey = key;
+    item = el('li', { dataset: { activityKey: key } });
     list.appendChild(item);
   }
   const action = String(event.action || 'page action').replace(/^page_/, '');
   const target = event.target?.label ? `, ${event.target.label}` : '';
   const state = event.state || (event.type === 'page_action_warning' ? 'warning' : 'updated');
   const disposition = String(event.receipt?.disposition || '').replaceAll('_', ' ');
-  const receiptText = disposition ? `, ${disposition}` : '';
-  item.textContent = `${action}${target}: ${state}${receiptText}${event.message ? `, ${event.message}` : ''}`;
+  item.textContent = `${action}${target}: ${state}${disposition ? `, ${disposition}` : ''}${event.message ? `, ${event.message}` : ''}`;
   while (list.children.length > 12) list.removeChild(list.firstElementChild);
-  const remaining = chatArea.scrollHeight - chatArea.scrollTop - (chatArea.clientHeight || 0);
-  if (!Number.isFinite(remaining) || remaining <= 40) chatArea.scrollTop = chatArea.scrollHeight;
+  scrollIfNearBottom(area);
   return card;
 }
-
-/** Background clarification wait; keep aligned with RunOrchestrator's timeout. */
-const PAGE_USER_INPUT_WINDOW_MS = 120_000;
-
-export function renderPageUserInputRequest(chatArea, event, onSubmit) {
-  if (!chatArea || !event?.requestId) return null;
-  const card = document.createElement('div');
-  card.className = 'message system-message page-user-input-request';
-  card.dataset.pageUserInput = event.requestId;
-  const question = document.createElement('p');
-  question.textContent = String(event.question || 'Please provide clarification.').slice(0, 600);
-  card.appendChild(question);
-  const controls = document.createElement('div');
-  controls.className = 'page-action-confirmation-controls';
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.maxLength = 2_000;
-  input.className = 'form-control';
-  input.setAttribute('aria-label', 'Answer');
-  controls.appendChild(input);
+export function renderPageUserInputRequest(area, event, onSubmit) {
+  if (!area || !event?.requestId) return null;
+  const card = el('div', {
+    className: 'message system-message page-user-input-request',
+    dataset: { pageUserInput: event.requestId },
+  });
+  card.appendChild(pEl(String(event.question || 'Please provide clarification.').slice(0, 600)));
+  const input = el('input', {
+    type: 'text',
+    maxLength: 2_000,
+    className: 'form-control',
+    'aria-label': 'Answer',
+  });
+  const controls = divEl(`${A}confirmation-controls`, input);
   for (const option of Array.isArray(event.options) ? event.options.slice(0, 6) : []) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn btn-outline-secondary btn-sm';
-    button.textContent = String(option).slice(0, 120);
-    button.addEventListener('click', () => {
-      input.value = button.textContent;
+    const optionBtn = btn(String(option).slice(0, 120), 'btn btn-outline-secondary btn-sm', () => {
+      input.value = optionBtn.textContent;
       input.focus();
     });
-    controls.appendChild(button);
+    controls.appendChild(optionBtn);
   }
-  const submit = document.createElement('button');
-  submit.type = 'button';
-  submit.className = 'btn btn-primary btn-sm';
-  submit.textContent = 'Send';
-  const showError = (message) => {
-    let error = card.querySelector('.page-action-inline-error');
-    if (!error) {
-      error = document.createElement('p');
-      error.className = 'page-action-inline-error';
-      error.setAttribute('role', 'alert');
-      card.appendChild(error);
-    }
-    error.textContent = message;
-  };
-  submit.addEventListener('click', async () => {
-    submit.disabled = true;
-    input.disabled = true;
+  const submit = btn('Send', 'btn btn-primary btn-sm', async () => {
+    setDisabled(submit, true);
+    setDisabled(input, true);
     try {
       const response = await onSubmit?.(event.requestId, input.value);
       if (response?.success === false) {
@@ -624,54 +387,34 @@ export function renderPageUserInputRequest(chatArea, event, onSubmit) {
       card.dataset.decision = 'sent';
       card._clearExpiryTimer?.();
     } catch (error) {
-      // An expired question can never accept an answer, so keep the card
-      // closed instead of inviting retries that cannot succeed.
-      if (error.expired) {
-        card.dataset.decision = 'expired';
-      } else {
-        input.disabled = false;
-        submit.disabled = false;
+      if (error.expired) card.dataset.decision = 'expired';
+      else {
+        setDisabled(input, false);
+        setDisabled(submit, false);
       }
-      showError(error.message || 'The answer could not be sent. Try again.');
+      showError(card, error.message || 'The answer could not be sent. Try again.');
     }
   });
   controls.appendChild(submit);
   card.appendChild(controls);
-  chatArea.appendChild(card);
+  area.appendChild(card);
   input.focus();
-  // The background stops waiting after 120 s; close the card at the same point
-  // so it cannot invite an answer that can no longer be delivered.
-  const expiryTimer = setTimeout(() => {
+  const timer = setTimeout(() => {
     if (card.dataset.decision) return;
     card.dataset.decision = 'expired';
-    input.disabled = true;
-    submit.disabled = true;
-    showError('This question timed out. Send a new message to continue.');
-  }, PAGE_USER_INPUT_WINDOW_MS);
-  card._clearExpiryTimer = () => clearTimeout(expiryTimer);
+    setDisabled(input, true);
+    setDisabled(submit, true);
+    showError(card, 'This question timed out. Send a new message to continue.');
+  }, INPUT_WINDOW_MS);
+  card._clearExpiryTimer = () => clearTimeout(timer);
   return card;
 }
-
-/**
- * Render a clarification or manual-intervention card.
- * @param {HTMLElement} chatArea
- * @param {object} event - Orchestrator request event.
- * @param {string} runId
- * @param {number|null} sourceTabId
- * @param {(() => Promise<{ownerToken: string, sourceTabId: number|null}>)} [resolveAuth] -
- *   Resolves the current run auth at send time so a token adopted after the
- *   card was drawn (panel reconnect) is still used.
- * @returns {HTMLElement|null}
- */
-export function handlePageUserInputRequest(chatArea, event, runId, sourceTabId, resolveAuth) {
+export function handlePageUserInputRequest(area, event, runId, sourceTabId, resolveAuth) {
   if (event?.type === 'page_manual_intervention_request') {
-    return handlePageManualInterventionRequest(chatArea, event, runId, sourceTabId, resolveAuth);
+    return handlePageManualInterventionRequest(area, event, runId, sourceTabId, resolveAuth);
   }
-  return renderPageUserInputRequest(chatArea, event, async (requestId, answer) => {
-    const auth = (await resolveAuth?.()) || {
-      ownerToken: event.ownerToken || '',
-      sourceTabId,
-    };
+  return renderPageUserInputRequest(area, event, async (requestId, answer) => {
+    const auth = (await resolveAuth?.()) || { ownerToken: event.ownerToken || '', sourceTabId };
     return chrome.runtime.sendMessage({
       action: 'pageUserInputResponse',
       runId,
@@ -682,78 +425,37 @@ export function handlePageUserInputRequest(chatArea, event, runId, sourceTabId, 
     });
   });
 }
-
-export function handlePageManualInterventionRequest(
-  chatArea,
-  event,
-  runId,
-  sourceTabId,
-  resolveAuth
-) {
-  if (!chatArea || !event?.requestId) return null;
-  const existing = chatArea.querySelector(`[data-page-manual-intervention="${event.requestId}"]`);
+// prettier-ignore
+export function handlePageManualInterventionRequest(area, event, runId, sourceTabId, resolveAuth) {
+  if (!area || !event?.requestId) return null;
+  const existing = area.querySelector(`[data-page-manual-intervention="${event.requestId}"]`);
   if (existing) return existing;
   const previousFocus = document.activeElement;
-  const card = document.createElement('div');
-  card.className = 'message system-message page-action-confirmation';
-  card.dataset.pageManualIntervention = event.requestId;
-  card.setAttribute('role', 'alertdialog');
-  card.setAttribute('aria-live', 'assertive');
-  card.setAttribute('aria-modal', 'true');
-  const title = document.createElement('strong');
-  title.textContent = 'Manual step needed';
-  card.appendChild(title);
-  const question = document.createElement('p');
-  question.textContent = String(
-    event.question || 'Complete the safe step in the visible tab.'
-  ).slice(0, 600);
-  card.appendChild(question);
+  const card = el('div', {
+    className: `message system-message ${A}confirmation`,
+    dataset: { pageManualIntervention: event.requestId },
+    role: 'alertdialog',
+    'aria-live': 'assertive',
+    'aria-modal': 'true',
+  });
+  card.appendChild(strongEl('Manual step needed'));
+  card.appendChild(pEl(String(event.question || 'Complete the safe step in the visible tab.').slice(0, 600)));
   if (event.activeTab) {
-    const activeTab = document.createElement('p');
-    activeTab.className = 'page-action-confirmation-context';
-    const activeTitle = String(event.activeTab.title || '').trim();
-    const activeOrigin = String(event.activeTab.origin || '').trim();
-    const tabId = Number.isInteger(event.activeTab.tabId)
-      ? `tab ${event.activeTab.tabId}`
-      : 'active tab';
-    activeTab.textContent = `Active ${tabId}${activeTitle ? `, ${activeTitle}` : ''}${
-      activeOrigin ? ` (${activeOrigin})` : ''
-    }`;
-    card.appendChild(activeTab);
+    const title = String(event.activeTab.title || '').trim();
+    const origin = String(event.activeTab.origin || '').trim();
+    const tab = Number.isInteger(event.activeTab.tabId) ? `tab ${event.activeTab.tabId}` : 'active tab';
+    card.appendChild(pEl(`Active ${tab}${title ? `, ${title}` : ''}${origin ? ` (${origin})` : ''}`, `${A}confirmation-context`));
   }
-  const controls = document.createElement('div');
-  controls.className = 'page-action-confirmation-controls';
-  const resume = document.createElement('button');
-  resume.type = 'button';
-  resume.className = 'btn btn-primary btn-sm';
-  resume.textContent = 'Resume';
-  const stop = document.createElement('button');
-  stop.type = 'button';
-  stop.className = 'btn btn-outline-danger btn-sm';
-  stop.textContent = 'Stop';
-  const showError = (message) => {
-    let error = card.querySelector('.page-action-inline-error');
-    if (!error) {
-      error = document.createElement('p');
-      error.className = 'page-action-inline-error';
-      error.setAttribute('role', 'alert');
-      card.appendChild(error);
-    }
-    error.textContent = message;
-  };
-  const restoreFocus = () => {
-    if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus();
-  };
+  const restoreFocus = () => previousFocus?.focus?.();
   const settle = (state) => {
-    resume.disabled = true;
-    stop.disabled = true;
+    setDisabled(resume, true);
+    setDisabled(stop, true);
     card.dataset.decision = state;
     restoreFocus();
   };
-  card._restorePageActionFocus = restoreFocus;
-  resume.addEventListener('click', async () => {
-    resume.disabled = true;
-    stop.disabled = true;
+  const resume = btn('Resume', 'btn btn-primary btn-sm', async () => {
+    setDisabled(resume, true);
+    setDisabled(stop, true);
     try {
       const auth = (await resolveAuth?.()) || { ownerToken: '', sourceTabId };
       const response = await chrome.runtime.sendMessage({
@@ -765,18 +467,18 @@ export function handlePageManualInterventionRequest(
       });
       if (response?.expired) {
         settle('expired');
-        showError(response.error || 'This step is no longer waiting.');
+        showError(card, response.error || 'This step is no longer waiting.');
         return;
       }
       if (!response?.success) throw new Error(response?.error || 'Resume was not accepted.');
       settle('resumed');
     } catch (error) {
-      resume.disabled = false;
-      stop.disabled = false;
-      showError(error.message || 'Resume failed. Try again.');
+      setDisabled(resume, false);
+      setDisabled(stop, false);
+      showError(card, error.message || 'Resume failed. Try again.');
     }
   });
-  stop.addEventListener('click', async () => {
+  const stop = btn('Stop', 'btn btn-outline-danger btn-sm', async () => {
     settle('stopped');
     const auth = (await resolveAuth?.()) || { ownerToken: '', sourceTabId };
     void chrome.runtime.sendMessage({
@@ -786,219 +488,122 @@ export function handlePageManualInterventionRequest(
       sourceTabId: auth.sourceTabId ?? sourceTabId,
     });
   });
-  controls.append(resume, stop);
-  card.appendChild(controls);
-  chatArea.appendChild(card);
+  card._restorePageActionFocus = restoreFocus;
+  card.appendChild(divEl(`${A}confirmation-controls`, resume, stop));
+  area.appendChild(card);
   resume.focus();
-  const remaining = chatArea.scrollHeight - chatArea.scrollTop - (chatArea.clientHeight || 0);
-  if (!Number.isFinite(remaining) || remaining <= 40) chatArea.scrollTop = chatArea.scrollHeight;
+  scrollIfNearBottom(area);
   return card;
 }
-
-function applyPageActionsToggle(element, enabled) {
+function applyToggle(element, enabled) {
   if (!element) return;
-  const active = Boolean(enabled) || pageActionsRunActive;
+  const active = Boolean(enabled) || runActive;
   element.setAttribute('aria-pressed', String(active));
-  element.dataset.runActive = String(pageActionsRunActive);
-  element.disabled = pageActionsRunActive;
-  element.title = pageActionsRunActive
+  element.dataset.runActive = String(runActive);
+  element.disabled = runActive;
+  element.title = runActive
     ? 'Act is running. Page actions stay enabled for this run.'
     : active
       ? 'Page actions are on. Click to disable bounded page and tab actions.'
       : 'Page actions are off. Click to enable bounded page and tab actions.';
 }
-
-/**
- * Wire the explicit current-page action permission toggle.
- * @param {HTMLElement|null} toggleElement
- * @param {object} loadingManagerRef
- */
-export function initPageActionsToggle(toggleElement, loadingManagerRef) {
-  if (!toggleElement) return;
-
-  pageActionsToggleElement = toggleElement;
-  const initialStateVersion = pageActionsStateVersion;
+/** Wire the explicit current-page action permission toggle. */
+// prettier-ignore
+export function initPageActionsToggle(element, loadingManagerRef) {
+  if (!element) return;
+  toggleElement = element;
+  const version = stateVersion;
   isPageActionsEnabled().then((enabled) => {
-    if (initialStateVersion !== pageActionsStateVersion) return;
-    pageActionsArmed = enabled;
-    renderPageActionsToggle();
+    if (version !== stateVersion) return;
+    armed = enabled;
+    renderToggle();
   });
-  toggleElement.addEventListener('click', async () => {
-    const next = !pageActionsArmed;
+  element.addEventListener('click', async () => {
+    const next = !armed;
     try {
       const warning = await setPageActionsEnabled(next);
-      renderPageActionsToggle();
+      renderToggle();
       loadingManagerRef?.showToast?.(
-        warning ||
-          (next
-            ? 'Page actions enabled. High-risk actions and sensitive origins still require approval.'
-            : 'Page actions disabled.'),
+        warning || (next ? 'Page actions enabled. High-risk actions and sensitive origins still require approval.' : 'Page actions disabled.'),
         warning ? 'warning' : 'info'
       );
     } catch (error) {
-      pageActionsArmed = !next;
-      renderPageActionsToggle();
+      armed = !next;
+      renderToggle();
       loadingManagerRef?.showToast?.(error.message || 'Could not update Act permission.', 'error');
     }
   });
-
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === PAGE_ACTIONS_STORAGE && changes[PAGE_ACTIONS_ENABLED_KEY]) {
-      pageActionsStateVersion += 1;
-      pageActionsArmed = Boolean(changes[PAGE_ACTIONS_ENABLED_KEY].newValue);
-      renderPageActionsToggle();
+    if (area === AREA && changes[KEY]) {
+      stateVersion += 1;
+      armed = Boolean(changes[KEY].newValue);
+      renderToggle();
     }
   });
 }
-
-/**
- * Render an approval card using text nodes only; page text and model summaries
- * must never become HTML. The card shows bounded origin/title context and an
- * explicit Stop affordance that aborts the run.
- * @param {HTMLElement|null} chatArea
- * @param {object} event
- * @param {Function} onDecision - called with (confirmationId, approved, approveAll).
- * @param {Function} [onStop] - called when the user stops the run from the card.
- * @returns {HTMLElement|null}
- */
-export function renderPageActionConfirmation(chatArea, event, onDecision, onStop) {
-  if (!chatArea || !event?.confirmationId) return null;
-  const existing = findConfirmationCard(chatArea, event.confirmationId);
+/** Render an approval card using text nodes only (page text is never HTML). */
+// prettier-ignore
+export function renderPageActionConfirmation(area, event, onDecision, onStop) {
+  if (!area || !event?.confirmationId) return null;
+  const existing = findConfirmation(area, event.confirmationId);
   if (existing) return existing;
-
   const previousFocus = document.activeElement;
-  const card = document.createElement('div');
-  card.className = 'message system-message page-action-confirmation';
-  card.dataset.pageActionConfirmation = event.confirmationId;
-  card.setAttribute('role', 'alertdialog');
-  card.setAttribute('aria-live', 'assertive');
-  card.setAttribute('aria-modal', 'true');
-  card.tabIndex = -1;
-  card.setAttribute(
-    'aria-label',
-    `Approval needed for ${event.summary || event.action || 'page action'}`
-  );
-
-  const title = document.createElement('strong');
-  title.textContent = 'Approval needed for page action';
-  card.appendChild(title);
-
-  // Bounded origin/title context so the user can see which page the action
-  // targets. Values come from the orchestrator as plain bounded strings.
+  const card = el('div', {
+    className: `message system-message ${A}confirmation`,
+    dataset: { pageActionConfirmation: event.confirmationId },
+    role: 'alertdialog',
+    'aria-live': 'assertive',
+    'aria-modal': 'true',
+    tabIndex: -1,
+    'aria-label': `Approval needed for ${event.summary || event.action || 'page action'}`,
+  });
+  card.appendChild(strongEl('Approval needed for page action'));
   if (event.origin || event.destinationOrigin || event.destination || event.title) {
-    const context = document.createElement('p');
-    context.className = 'page-action-confirmation-context';
     const parts = [];
     if (event.title) parts.push(event.title);
     if (event.origin) parts.push(`(${event.origin})`);
-    context.textContent = `On ${parts.join(' ')}`;
-    card.appendChild(context);
+    card.appendChild(pEl(`On ${parts.join(' ')}`, `${A}confirmation-context`));
   }
-
-  if (event.destination) {
-    const destination = document.createElement('p');
-    destination.className = 'page-action-confirmation-destination';
-    destination.textContent = `Destination: ${event.destination}`;
-    card.appendChild(destination);
-  }
-
+  if (event.destination) card.appendChild(pEl(`Destination: ${event.destination}`, `${A}confirmation-destination`));
   if (typeof event.inputPreview === 'string' && event.inputPreview) {
-    const inputPreview = document.createElement('p');
-    inputPreview.className = 'page-action-confirmation-input-preview';
-    inputPreview.textContent = `Text to type: ${event.inputPreview}`;
-    card.appendChild(inputPreview);
+    card.appendChild(pEl(`Text to type: ${event.inputPreview}`, `${A}confirmation-input-preview`));
   }
-
-  const summary = document.createElement('p');
-  summary.textContent = `${event.summary || event.action || 'Page action'} (${event.risk || 'risk unknown'})`;
-  card.appendChild(summary);
-
-  const reason = document.createElement('p');
-  reason.className = 'page-action-confirmation-reason';
-  reason.textContent = event.reason || 'This action may change the current page.';
-  card.appendChild(reason);
-
-  const controls = document.createElement('div');
-  controls.className = 'page-action-confirmation-controls';
-  const approve = document.createElement('button');
-  approve.type = 'button';
-  approve.className = 'btn btn-primary btn-sm';
-  approve.textContent = 'Approve';
-  const approveAll = document.createElement('button');
-  approveAll.type = 'button';
-  approveAll.className = 'btn btn-outline-primary btn-sm';
-  approveAll.textContent = 'Approve similar actions this run';
-  approveAll.title =
-    'Approve allowed low/medium-risk actions for this run. High-risk actions always ask.';
-  const deny = document.createElement('button');
-  deny.type = 'button';
-  deny.className = 'btn btn-outline-secondary btn-sm';
-  deny.textContent = 'Deny';
-  const stop = document.createElement('button');
-  stop.type = 'button';
-  stop.className = 'btn btn-outline-danger btn-sm';
-  stop.textContent = 'Stop';
-
-  const showError = (message) => {
-    let error = card.querySelector('.page-action-inline-error');
-    if (!error) {
-      error = document.createElement('p');
-      error.className = 'page-action-inline-error';
-      error.setAttribute('role', 'alert');
-      card.appendChild(error);
-    }
-    error.textContent = message;
-  };
-  const allowSite = document.createElement('button');
-  allowSite.type = 'button';
-  allowSite.className = 'btn btn-outline-primary btn-sm';
-  allowSite.textContent = 'Always allow low-risk actions on this site';
-  allowSite.title =
-    'Approve this action once and save low-risk site trust. High-risk actions always ask.';
+  card.appendChild(pEl(`${event.summary || event.action || 'Page action'} (${event.risk || 'risk unknown'})`));
+  card.appendChild(pEl(event.reason || 'This action may change the current page.', `${A}confirmation-reason`));
+  const approve = btn('Approve', 'btn btn-primary btn-sm', () => decide(true));
+  const approveAll = btn('Approve similar actions this run', 'btn btn-outline-primary btn-sm', () => decide(true, true), {
+    title: 'Approve allowed low/medium-risk actions for this run. High-risk actions always ask.',
+  });
+  const deny = btn('Deny', 'btn btn-outline-secondary btn-sm', () => decide(false));
+  const stop = btn('Stop', 'btn btn-outline-danger btn-sm', () => {
+    disableAll();
+    card.dataset.decision = 'stopped';
+    card.setAttribute('aria-label', 'Page action run stopped');
+    previousFocus?.focus?.();
+    onStop?.();
+  });
+  const allowSite = btn('Always allow low-risk actions on this site', 'btn btn-outline-primary btn-sm', () => decide(true, false, true), {
+    title: 'Approve this action once and save low-risk site trust. High-risk actions always ask.',
+  });
   allowSite.hidden = !event.siteOrigin || event.siteTrustAllowed === false;
   approveAll.hidden = approveAll.hidden || event.siteTrustAllowed === false;
   if (event.siteTrustAllowed === false) {
-    const sensitiveNotice = document.createElement('p');
-    sensitiveNotice.className = 'page-action-sensitive-site-notice';
-    sensitiveNotice.textContent =
-      'Saved site trust and run-wide approvals are unavailable on this sensitive site.';
-    card.appendChild(sensitiveNotice);
+    card.appendChild(pEl('Saved site trust and run-wide approvals are unavailable on this sensitive site.', `${A}sensitive-site-notice`));
   }
-  const disableAll = () => {
-    allowSite.disabled = true;
-    approve.disabled = true;
-    approveAll.disabled = true;
-    deny.disabled = true;
-    stop.disabled = true;
-  };
-  const enableAll = () => {
-    allowSite.disabled = false;
-    approve.disabled = false;
-    approveAll.disabled = false;
-    deny.disabled = false;
-    stop.disabled = false;
-  };
-
+  const buttons = [allowSite, approve, approveAll, deny, stop];
+  const disableAll = () => buttons.forEach((b) => setDisabled(b, true));
+  const enableAll = () => buttons.forEach((b) => setDisabled(b, false));
   const decide = async (approved, approveForSession = false, approveForSite = false) => {
     disableAll();
     try {
-      const response = await onDecision?.(
-        event.confirmationId,
-        approved,
-        approveForSession,
-        approveForSite
-      );
+      const response = await onDecision?.(event.confirmationId, approved, approveForSession, approveForSite);
       if (response?.success === false) {
         const error = new Error(response.error || 'Decision was not accepted.');
         error.expired = response.expired === true;
         throw error;
       }
-      let decision = 'denied';
-      let label = 'Page action denied';
-      if (approved) {
-        decision = 'approved';
-        label = 'Page action approved';
-      }
+      let decision = approved ? 'approved' : 'denied',
+        label = approved ? 'Page action approved' : 'Page action denied';
       if (approveForSession) {
         decision = 'approved-session';
         label = 'Page action approved; similar low and medium-risk actions allowed for this run';
@@ -1008,7 +613,7 @@ export function renderPageActionConfirmation(chatArea, event, onDecision, onStop
         label = 'Page action approved; low-risk site trust saved';
       }
       card.dataset.decision = decision;
-      if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus();
+      previousFocus?.focus?.();
       card.setAttribute('aria-label', label);
     } catch (error) {
       if (error.expired && !card.dataset.decision) {
@@ -1016,75 +621,41 @@ export function renderPageActionConfirmation(chatArea, event, onDecision, onStop
         card.setAttribute('aria-label', 'This page-action approval expired');
       }
       if (!card.dataset.decision) enableAll();
-      showError(error.message || 'The decision could not be sent. Try again.');
+      showError(card, error.message || 'The decision could not be sent. Try again.');
     }
   };
-  approve.addEventListener('click', () => decide(true));
-  approveAll.addEventListener('click', () => decide(true, true));
-  allowSite.addEventListener('click', () => decide(true, false, true));
-  deny.addEventListener('click', () => decide(false));
-  stop.addEventListener('click', () => {
-    disableAll();
-    card.dataset.decision = 'stopped';
-    card.setAttribute('aria-label', 'Page action run stopped');
-    if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus();
-    onStop?.();
-  });
-  controls.append(approve, approveAll, allowSite, deny, stop);
-  card.appendChild(controls);
-  chatArea.appendChild(card);
-  card._restorePageActionFocus = () => {
-    if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus();
-  };
+  card.appendChild(divEl(`${A}confirmation-controls`, approve, approveAll, allowSite, deny, stop));
+  area.appendChild(card);
+  card._restorePageActionFocus = () => previousFocus?.focus?.();
   card.focus();
-  const remaining = chatArea.scrollHeight - chatArea.scrollTop - (chatArea.clientHeight || 0);
-  if (!Number.isFinite(remaining) || remaining <= 40) chatArea.scrollTop = chatArea.scrollHeight;
+  scrollIfNearBottom(area);
   return card;
 }
-
-/**
- * Mark a confirmation card as resolved or cancelled.
- * @param {HTMLElement|null} chatArea
- * @param {object} event
- */
-export function resolvePageActionConfirmation(chatArea, event) {
-  if (!chatArea || !event?.confirmationId) return;
-  const card = findConfirmationCard(chatArea, event.confirmationId);
+/** Mark a confirmation card as resolved or cancelled. */
+// prettier-ignore
+export function resolvePageActionConfirmation(area, event) {
+  if (!area || !event?.confirmationId) return;
+  const card = findConfirmation(area, event.confirmationId);
   if (!card) return;
-  card.querySelectorAll('button').forEach((button) => {
-    button.disabled = true;
-  });
-  let decision = 'denied';
-  let label = 'Page action denied';
-  if (event.timedOut) {
-    decision = 'no-answer';
-    label = 'No answer; page action was not performed';
-  } else if (event.approveAll) {
-    decision = 'approved-session';
-    label = 'Page action approved; similar low and medium-risk actions allowed for this run';
-  } else if (event.approved) {
-    decision = 'approved';
-    label = 'Page action approved';
-  }
+  card.querySelectorAll('button').forEach((b) => setDisabled(b, true));
+  const [decision, label] = event.timedOut
+    ? ['no-answer', 'No answer; page action was not performed']
+    : event.approveAll
+      ? ['approved-session', 'Page action approved; similar low and medium-risk actions allowed for this run']
+      : event.approved
+        ? ['approved', 'Page action approved']
+        : ['denied', 'Page action denied'];
   card.dataset.decision = decision;
   card.setAttribute('aria-label', label);
   card._restorePageActionFocus?.();
 }
-
-/**
- * Resolve all visible approval cards when a run is stopped.
- * @param {HTMLElement|null} chatArea
- */
-export function cancelPageActionConfirmations(chatArea) {
-  if (!chatArea) return;
-  chatArea
-    .querySelectorAll('[data-page-action-confirmation], [data-page-manual-intervention]')
-    .forEach((card) => {
-      card.querySelectorAll('button').forEach((button) => {
-        button.disabled = true;
-      });
-      card.dataset.decision = 'cancelled';
-      card.setAttribute('aria-label', 'Page action confirmation cancelled');
-      card._restorePageActionFocus?.();
-    });
+/** Resolve all visible approval cards when a run is stopped. */
+// prettier-ignore
+export function cancelPageActionConfirmations(area) {
+  area?.querySelectorAll('[data-page-action-confirmation], [data-page-manual-intervention]').forEach((card) => {
+    card.querySelectorAll('button').forEach((b) => setDisabled(b, true));
+    card.dataset.decision = 'cancelled';
+    card.setAttribute('aria-label', 'Page action confirmation cancelled');
+    card._restorePageActionFocus?.();
+  });
 }
