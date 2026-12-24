@@ -2,97 +2,74 @@
  * @fileoverview Bounded, run-scoped memory of page actions and route visits.
  * @module ActWorkingMemory
  */
-
 import { capPageText, pageStateHash, sanitizePageActionUrl } from '../utils/pageDom.js';
 import { ACT_PLANNER_LIMITS, ACT_WORKING_MEMORY_CAPS } from './ActLimits.js';
-
 export { ACT_WORKING_MEMORY_CAPS } from './ActLimits.js';
-
-const RECEIPTS = new Set(['delivered_verified', 'delivered_unverified', 'not_delivered']);
-const QUOTA_ENTRY_STATUSES = new Set(['done', 'skipped']);
-const RESOLVED_STEP_STATUSES = new Set(['completed', 'skipped']);
-const MUTATING_ACTIONS = new Set([
-  'page_click',
-  'page_select',
-  'page_input',
-  'page_keypress',
-  'page_set_value',
-]);
-
-/** Create fresh memory for one live Act run. Never serialize this object. */
-export function createActWorkingMemory() {
-  return { ledger: [], visited: [], nextStep: 1, toggleBlockedTargetKey: '' };
-}
-
-/**
- * Hash safe target identity independent of snapshot indices/fingerprints.
- * @param {object} target
- * @returns {string}
- */
-export function makeActTargetKey(target = {}) {
+const LIMITS = ACT_PLANNER_LIMITS;
+const CAPS = ACT_WORKING_MEMORY_CAPS;
+const RECEIPTS = new Set('delivered_verified delivered_unverified not_delivered'.split(' ')),
+  QUOTA_STATUSES = new Set(['done', 'skipped']),
+  RESOLVED_STATUSES = new Set(['completed', 'skipped']),
+  MUTATING_ACTIONS = new Set(
+    'page_click page_select page_input page_keypress page_set_value'.split(' ')
+  );
+const hintText = (value, max) => capPageText(value, max).toLowerCase().replace(/\s+/gu, ' ').trim();
+const receiptOf = (receipt) =>
+  RECEIPTS.has(receipt?.disposition)
+    ? receipt.disposition
+    : RECEIPTS.has(receipt)
+      ? receipt
+      : 'not_delivered';
+export const createActWorkingMemory = () => ({
+  ledger: [],
+  visited: [],
+  nextStep: 1,
+  toggleBlockedTargetKey: '',
+});
+export const makeActTargetKey = (target = {}) => {
   const label = capPageText(target.label || target.name || target.tag, 120);
-  const href = target.href ? sanitizePageActionUrl(target.href) : '';
   const role = capPageText(target.role, 48).toLowerCase();
   const tag = capPageText(target.tag, 32).toLowerCase();
   const type = capPageText(target.type, 32).toLowerCase();
-  const normalizeHint = (value) =>
-    capPageText(value, 96).toLowerCase().replace(/\s+/gu, ' ').trim();
-  const domId = normalizeHint(target.domId);
-  const name = normalizeHint(target.name);
+  const domId = hintText(target.domId, 96);
+  const name = hintText(target.name, 96);
   const labelIdentity = label.toLowerCase().replace(/\s+/gu, ' ').trim();
-  // A stable element id distinguishes a relabeled control. Without an id,
-  // name alone is not unique for radio/checkbox groups, so include the label.
-  const nameIsShared =
+  const sharedName =
     ['radio', 'checkbox', 'option'].includes(role) || ['radio', 'checkbox'].includes(type);
   return pageStateHash(
-    JSON.stringify({
-      frameOrigin: capPageText(target.frameOrigin, 96).toLowerCase(),
+    JSON.stringify([
+      capPageText(target.frameOrigin, 96).toLowerCase(),
       role,
       tag,
-      href,
-      ...(domId ? { domId } : { name, ...(name && !nameIsShared ? {} : { label: labelIdentity }) }),
-    })
+      target.href ? sanitizePageActionUrl(target.href) : '',
+      ...(domId ? [domId] : [name, name && !sharedName ? '' : labelIdentity]),
+    ])
   );
-}
-
-/** Derive a short effect category from safe action result metadata. */
-export function deriveActActionEffect(input = {}) {
+};
+export const deriveActActionEffect = (input = {}) => {
   if (input.navigated === true) return 'navigated';
-  if (input.routeChanged === true || input.actionReceipt?.evidence?.kind === 'route_changed') {
+  if (input.routeChanged === true || input.actionReceipt?.evidence?.kind === 'route_changed')
     return 'route_changed';
-  }
   const changes = Array.isArray(input.scopeDiff?.changes) ? input.scopeDiff.changes : [];
   if (changes.some((change) => change?.kind === 'added')) return 'opened';
   if (changes.some((change) => change?.kind === 'removed')) return 'closed';
   if (changes.length || input.scopeDiff?.fingerprintChanged === true) return 'changed';
   return 'none';
-}
-
-/** Add an opaque visited identity, preserving insertion order and the fixed cap. */
-export function markActVisited(memory, kind, identity) {
+};
+export const markActVisited = (memory, kind, identity) => {
   if (!memory || typeof memory !== 'object') return false;
   if (!Array.isArray(memory.visited)) memory.visited = [];
   const value = `${kind}:${String(identity || '').slice(0, 32)}`;
   if (value.length <= kind.length + 1 || memory.visited.includes(value)) return false;
   memory.visited.push(value);
-  memory.visited = memory.visited.slice(-ACT_WORKING_MEMORY_CAPS.maxVisited);
+  memory.visited = memory.visited.slice(-CAPS.maxVisited);
   return true;
-}
-
-/** Whether the loop guard has armed a block for this exact stable target. */
-export function shouldBlockActTarget(memory, targetKey) {
-  return Boolean(targetKey && memory?.toggleBlockedTargetKey === targetKey);
-}
-
-function delivered(entry) {
-  return entry.receipt === 'delivered_verified' || entry.receipt === 'delivered_unverified';
-}
-
-/**
- * Record a bounded action and detect toggle oscillation after the action was delivered.
- * @returns {{entry: object, toggleDetected: boolean, activationCount: number}}
- */
-export function recordActAction(memory, input = {}) {
+};
+export const shouldBlockActTarget = (memory, targetKey) =>
+  Boolean(targetKey && memory?.toggleBlockedTargetKey === targetKey);
+const delivered = (entry) =>
+  entry.receipt === 'delivered_verified' || entry.receipt === 'delivered_unverified';
+export const recordActAction = (memory, input = {}) => {
   if (!memory || typeof memory !== 'object')
     return { entry: null, toggleDetected: false, activationCount: 0 };
   if (!Array.isArray(memory.ledger)) memory.ledger = [];
@@ -101,54 +78,34 @@ export function recordActAction(memory, input = {}) {
   const targetKey = String(
     input.targetKey || (target.tag || target.role || target.label ? makeActTargetKey(target) : '')
   );
-  const receipt = RECEIPTS.has(input.receipt?.disposition)
-    ? input.receipt.disposition
-    : RECEIPTS.has(input.receipt)
-      ? input.receipt
-      : 'not_delivered';
   const scopeChanges = Array.isArray(input.scopeDiff?.changes) ? input.scopeDiff.changes : [];
+  const routeId = capPageText(input.routeId, 12);
   const entry = {
     step:
       Number.isInteger(input.step) && input.step > 0 ? input.step : Number(memory.nextStep) || 1,
     action: capPageText(input.action, 40),
     targetKey,
-    label: capPageText(
-      target.label || target.name || target.tag,
-      ACT_WORKING_MEMORY_CAPS.maxLabelChars
-    ),
+    label: capPageText(target.label || target.name || target.tag, CAPS.maxLabelChars),
     role: capPageText(target.role || target.tag, 48),
-    index: Number.isInteger(target.index) && target.index >= 0 ? target.index : null,
-    receipt,
+    receipt: receiptOf(input.receipt),
     effect: deriveActActionEffect(input),
     added: scopeChanges.filter((change) => change?.kind === 'added').length,
     removed: scopeChanges.filter((change) => change?.kind === 'removed').length,
-    routeId: capPageText(input.routeId, 12),
     beforeFingerprint: capPageText(input.beforeFingerprint, 16),
     afterFingerprint: capPageText(input.afterFingerprint, 16),
   };
   memory.nextStep = entry.step + 1;
-  const previousActivations = memory.ledger
-    .slice(-5)
-    .filter(
-      (item) =>
-        item.targetKey === targetKey &&
-        item.action === 'page_click' &&
-        delivered(item) &&
-        item.effect !== 'none'
-    );
-  const mutatingActivation =
-    MUTATING_ACTIONS.has(entry.action) && targetKey && delivered(entry) && entry.effect !== 'none';
-  const activationCount = mutatingActivation
-    ? previousActivations.length + 1
-    : previousActivations.length;
-  // Toggle blocking needs a return to the prior state or the same before→after
-  // pair repeated. Generic opened/changed effects (a toast, a counter) stay
-  // display labels and never block a target on their own.
   const priorClicks = memory.ledger
     .slice(-5)
     .filter(
       (item) => item.targetKey === targetKey && item.action === 'page_click' && delivered(item)
     );
+  const previousActivations = priorClicks.filter((item) => item.effect !== 'none').length;
+  const activationCount =
+    previousActivations +
+    (MUTATING_ACTIONS.has(entry.action) && targetKey && delivered(entry) && entry.effect !== 'none'
+      ? 1
+      : 0);
   const lastClick = priorClicks.at(-1);
   const deliveredClick =
     entry.action === 'page_click' &&
@@ -156,57 +113,45 @@ export function recordActAction(memory, input = {}) {
     delivered(entry) &&
     Boolean(entry.beforeFingerprint) &&
     Boolean(entry.afterFingerprint);
-  const returnedToPriorState =
-    deliveredClick &&
+  const priorPairs = priorClicks.filter(
+    (item) =>
+      item.beforeFingerprint === entry.beforeFingerprint &&
+      item.afterFingerprint === entry.afterFingerprint
+  ).length;
+  const returned =
     Boolean(lastClick) &&
     lastClick.beforeFingerprint === entry.afterFingerprint &&
     lastClick.afterFingerprint !== entry.afterFingerprint;
-  const repeatedToggle =
-    deliveredClick &&
-    priorClicks.filter(
-      (item) =>
-        item.beforeFingerprint === entry.beforeFingerprint &&
-        item.afterFingerprint === entry.afterFingerprint
-    ).length >= 2;
-  const toggleDetected = Boolean(returnedToPriorState || repeatedToggle);
-
+  const toggleDetected = deliveredClick && Boolean(returned || priorPairs >= 2);
   memory.ledger.push(entry);
-  memory.ledger = memory.ledger.slice(-ACT_WORKING_MEMORY_CAPS.maxEntries);
+  memory.ledger = memory.ledger.slice(-CAPS.maxEntries);
   if (targetKey && delivered(entry)) {
     if (
       MUTATING_ACTIONS.has(entry.action) &&
       memory.toggleBlockedTargetKey &&
       memory.toggleBlockedTargetKey !== targetKey
-    ) {
+    )
       memory.toggleBlockedTargetKey = '';
-    }
     markActVisited(memory, 'target', targetKey);
   }
-  if (
-    entry.routeId &&
-    delivered(entry) &&
-    (entry.effect === 'route_changed' || entry.effect === 'navigated')
-  ) {
-    markActVisited(memory, 'route', entry.routeId);
-  }
+  if (routeId && delivered(entry) && ['route_changed', 'navigated'].includes(entry.effect))
+    markActVisited(memory, 'route', routeId);
   if (toggleDetected) memory.toggleBlockedTargetKey = targetKey;
   return { entry, toggleDetected, activationCount };
-}
-
-/** Render only bounded ledger metadata into the system prompt. */
+};
 export function buildActWorkingMemoryPrompt(memory) {
-  const ledger = Array.isArray(memory?.ledger)
-    ? memory.ledger.slice(-ACT_WORKING_MEMORY_CAPS.maxEntries)
-    : [];
+  const ledger = Array.isArray(memory?.ledger) ? memory.ledger.slice(-CAPS.maxEntries) : [];
   if (!ledger.length) return '';
+  const counts = new Map();
+  for (const entry of ledger) {
+    if (entry.targetKey && MUTATING_ACTIONS.has(entry.action))
+      counts.set(entry.targetKey, (counts.get(entry.targetKey) || 0) + 1);
+  }
+  const suffixes = ['th', 'st', 'nd', 'rd'];
+  const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : suffixes[n % 10] || 'th'}`;
   const lines = ledger.map((entry) => {
-    const label = capPageText(entry.label || entry.action, ACT_WORKING_MEMORY_CAPS.maxLabelChars);
-    const targetCount = ledger.filter(
-      (candidate) =>
-        candidate.targetKey &&
-        candidate.targetKey === entry.targetKey &&
-        MUTATING_ACTIONS.has(candidate.action)
-    ).length;
+    const label = capPageText(entry.label || entry.action, CAPS.maxLabelChars);
+    const count = counts.get(entry.targetKey) || 0;
     const effect =
       entry.effect === 'opened'
         ? `opened ${entry.added} controls`
@@ -214,92 +159,58 @@ export function buildActWorkingMemoryPrompt(memory) {
           ? `closed ${entry.removed} controls`
           : entry.effect.replace('_', ' ');
     const actionName = String(entry.action || '')
-      .replace(/^page_/u, '')
-      .replace(/_/gu, ' ');
-    const suffix =
-      targetCount % 100 >= 11 && targetCount % 100 <= 13
-        ? 'th'
-        : { 1: 'st', 2: 'nd', 3: 'rd' }[targetCount % 10] || 'th';
-    return `${entry.step}. ${actionName} "${label}"${entry.role ? ` (${entry.role})` : ''} → ${effect}${targetCount > 1 ? ` · ${targetCount}${suffix} activation of this control` : ''}`;
+      .replace(/^page_|_/gu, ' ')
+      .trim();
+    return `${entry.step}. ${actionName} "${label}"${entry.role ? ` (${entry.role})` : ''} → ${effect}${count > 1 ? ` · ${ordinal(count)} activation of this control` : ''}`;
   });
   return `RECENT PAGE ACTIONS (automatic, untrusted, this run only):\n${lines.join('\n')}`.slice(
     0,
-    ACT_WORKING_MEMORY_CAPS.maxPromptChars
+    CAPS.maxPromptChars
   );
 }
-
-/** Count quota entries that count as done; skipped entries never count. */
-export function countActQuotaDone(quota) {
-  return (Array.isArray(quota?.done) ? quota.done : []).filter((entry) => entry?.status === 'done')
-    .length;
-}
-
-/** Resolve the checklist over the live planner status vocabulary. */
-export function isActPlanResolved(planner) {
-  return (
-    Array.isArray(planner?.subGoals) &&
-    planner.subGoals.length > 0 &&
-    planner.subGoals.every((goal) => RESOLVED_STEP_STATUSES.has(goal?.status))
-  );
-}
-
-/** Recompute the terminal timestamp from the same predicates everywhere. */
-export function refreshActPlannerCompletion(planner) {
+export const countActQuotaDone = (quota) =>
+  (Array.isArray(quota?.done) ? quota.done : []).filter((entry) => entry?.status === 'done').length;
+export const isActPlanResolved = (planner) =>
+  Array.isArray(planner?.subGoals) &&
+  planner.subGoals.length > 0 &&
+  planner.subGoals.every((goal) => RESOLVED_STATUSES.has(goal?.status));
+export const refreshActPlannerCompletion = (planner) => {
   if (!planner || typeof planner !== 'object') return false;
   if (isActPlanResolved(planner) && isActQuotaComplete(planner)) planner.completedAt ||= Date.now();
   else planner.completedAt = null;
   return Boolean(planner.completedAt);
-}
-
-/**
- * Count an item only once in an active bounded quota.
- * @param {object} planner
- * @param {string} item
- * @param {'done'|'skipped'} [status]
- * @param {string} [itemId] Stable item identity; falls back to the label.
- * @returns {{added: boolean, count: number, error?: string}}
- */
+};
 export function addActQuotaItem(planner, item, status = 'done', itemId = '') {
   const quota = planner?.quota;
   const count = countActQuotaDone(quota);
-  if (!quota || !Array.isArray(quota.done) || !QUOTA_ENTRY_STATUSES.has(status)) {
+  const denied = (error) => ({ added: false, count, error });
+  if (!quota || !Array.isArray(quota.done) || !QUOTA_STATUSES.has(status))
     return { added: false, count };
-  }
-  const label = capPageText(item, ACT_WORKING_MEMORY_CAPS.maxLabelChars);
-  const identity = capPageText(itemId, ACT_WORKING_MEMORY_CAPS.maxLabelChars);
+  const label = capPageText(item, CAPS.maxLabelChars);
+  const identity = capPageText(itemId, CAPS.maxLabelChars);
   const key = pageStateHash(
     (identity ? `id:${identity}` : label).toLowerCase().replace(/\s+/gu, ' ').trim()
   );
-  if (!label || !key || quota.done.some((entry) => entry.key === key)) {
-    return { added: false, count, error: 'PAGE_QUOTA_ITEM_DUPLICATE' };
-  }
-  const target = Math.max(0, Math.min(ACT_PLANNER_LIMITS.maxQuotaItems, Number(quota.target) || 0));
-  if (count >= target) return { added: false, count, error: 'PAGE_QUOTA_LIMIT' };
-  // Skipped items are display-only; bound them so they cannot grow the quota.
+  if (!label || !key || quota.done.some((entry) => entry.key === key))
+    return denied('PAGE_QUOTA_ITEM_DUPLICATE');
+  const target = Math.max(0, Math.min(LIMITS.maxQuotaItems, Number(quota.target) || 0));
+  if (count >= target) return denied('PAGE_QUOTA_LIMIT');
   if (
     status === 'skipped' &&
-    quota.done.filter((entry) => entry.status === 'skipped').length >=
-      ACT_PLANNER_LIMITS.maxSubGoals
-  ) {
-    return { added: false, count, error: 'PAGE_QUOTA_LIMIT' };
-  }
+    quota.done.filter((entry) => entry.status === 'skipped').length >= LIMITS.maxSubGoals
+  )
+    return denied('PAGE_QUOTA_LIMIT');
   const evidenceVersion = Math.max(0, Math.floor(Number(planner.evidenceVersion) || 0));
   const previous = quota.done.at(-1);
-  if (
-    evidenceVersion < 1 ||
-    (previous && evidenceVersion <= Number(previous.evidenceVersion || 0))
-  ) {
-    return { added: false, count, error: 'PAGE_QUOTA_EVIDENCE_REQUIRED' };
-  }
+  if (evidenceVersion < 1 || (previous && evidenceVersion <= Number(previous.evidenceVersion || 0)))
+    return denied('PAGE_QUOTA_EVIDENCE_REQUIRED');
   quota.done.push({ key, label, status, evidenceVersion });
   refreshActPlannerCompletion(planner);
   return { added: true, count: countActQuotaDone(quota) };
 }
-
-/** Testable quota completion predicate shared by planner and orchestrator. */
-export function isActQuotaComplete(planner) {
+export const isActQuotaComplete = (planner) => {
   const quota = planner?.quota;
   if (!quota) return true;
   const target = Math.floor(Number(quota.target) || 0);
   return target > 0 && Array.isArray(quota.done) && countActQuotaDone(quota) >= target;
-}
+};

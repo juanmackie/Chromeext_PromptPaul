@@ -2,7 +2,6 @@
  * @fileoverview Public interface for the Act capability.
  * @module act
  */
-
 export * from './ActLimits.js';
 export * from './ActExecution.js';
 export * from './ActOutcome.js';

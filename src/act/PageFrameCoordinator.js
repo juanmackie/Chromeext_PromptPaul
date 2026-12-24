@@ -2,15 +2,9 @@
  * @fileoverview Coordinates safe frame discovery, snapshot collection, and run-local frame routing.
  * @module PageFrameCoordinator
  */
-
-import { ACT_FRAME_CAPS } from './ActLimits.js';
-import { isPrivateDestinationBlocked } from '../utils/pageActionPolicy.js';
+import { ACT_FRAME_CAPS as FRAME_CAPS } from './ActLimits.js';
+import { isPrivateDestinationBlocked as isPrivateDestination } from '../utils/pageActionPolicy.js';
 import { createPageFrameSnapshots } from './PageFrameSnapshots.js';
-
-/**
- * @param {object} adapters Browser and page-action operations supplied by the service worker.
- * @returns {object} Run-scoped frame coordination operations.
- */
 export const createPageFrameCoordinator = ({
   chrome,
   getCurrentPageSupport,
@@ -20,7 +14,6 @@ export const createPageFrameCoordinator = ({
   messageTimeoutMs,
 }) => {
   const snapshots = createPageFrameSnapshots();
-
   const getFrameDescriptors = async (tabId) => {
     try {
       const results = await chrome.scripting.executeScript({
@@ -38,24 +31,23 @@ export const createPageFrameCoordinator = ({
       });
       return (Array.isArray(results) ? results : [])
         .filter((entry) => Number.isInteger(entry.frameId) && entry.result?.origin)
-        .map((entry) => {
-          const origin = String(entry.result.origin).slice(0, 256);
+        .map(({ frameId, documentId, result }) => {
+          const origin = String(result.origin).slice(0, 256);
           let hostname;
           try {
             hostname = new URL(origin).hostname;
           } catch (_) {
             return null;
           }
+          const text = `${String(result.title || '')} ${String(result.frameTitle || '')} ${String(result.frameName || '')}`;
           const paymentFrame =
             /stripe|paypal|adyen|braintree|checkout\.com|worldpay|squareup/i.test(hostname) ||
-            /payment|checkout|card|billing/i.test(
-              `${String(entry.result.title || '')} ${String(entry.result.frameTitle || '')} ${String(entry.result.frameName || '')}`
-            );
+            /payment|checkout|card|billing/i.test(text);
           return {
-            frameId: entry.frameId,
-            documentId: typeof entry.documentId === 'string' ? entry.documentId : '',
+            frameId,
+            documentId: typeof documentId === 'string' ? documentId : '',
             origin,
-            isTop: entry.frameId === 0,
+            isTop: frameId === 0,
             restricted: !getCurrentPageSupport(origin).available,
             paymentFrame,
           };
@@ -66,32 +58,29 @@ export const createPageFrameCoordinator = ({
       return [];
     }
   };
-
   const collectSnapshots = async ({ tabId, runId, blockedOrigins, signal, topResponse = null }) => {
     const allDescriptors = await getFrameDescriptors(tabId);
-    const descriptors = allDescriptors.slice(0, ACT_FRAME_CAPS.maxFrames);
+    const descriptors = allDescriptors.slice(0, FRAME_CAPS.maxFrames);
     const frames = [];
     let omittedFrameCount = Math.max(0, allDescriptors.length - descriptors.length);
     const topOrigin =
       getPageActionSiteOrigin(topResponse?.snapshot?.url || '') ||
       descriptors.find((frame) => frame.isTop)?.origin ||
       '';
+    const isUnsafeFrame = (frame) =>
+      frame.restricted ||
+      frame.paymentFrame ||
+      blockedOrigins.includes(frame.origin) ||
+      (!frame.isTop && isPrivateDestination(frame.origin, topOrigin));
     const eligibleFrames = descriptors.filter((frame) => {
-      if (
-        frame.restricted ||
-        frame.paymentFrame ||
-        blockedOrigins.includes(frame.origin) ||
-        (!frame.isTop && isPrivateDestinationBlocked(frame.origin, topOrigin))
-      ) {
+      if (isUnsafeFrame(frame)) {
         omittedFrameCount += 1;
         return false;
       }
       if (frame.isTop && topResponse?.snapshot) {
-        if (getPageActionSiteOrigin(topResponse.snapshot.url || '') === frame.origin) {
+        if (getPageActionSiteOrigin(topResponse.snapshot.url || '') === frame.origin)
           frames.push({ ...frame, snapshot: topResponse.snapshot });
-        } else {
-          omittedFrameCount += 1;
-        }
+        else omittedFrameCount += 1;
         return false;
       }
       return true;
@@ -99,13 +88,7 @@ export const createPageFrameCoordinator = ({
     const requestFrameState = (frame) =>
       sendPageActionMessage(
         tabId,
-        {
-          action: 'pageAction',
-          runId,
-          pageAction: 'page_get_state',
-          args: {},
-          blockedOrigins,
-        },
+        { action: 'pageAction', runId, pageAction: 'page_get_state', args: {}, blockedOrigins },
         signal,
         messageTimeoutMs,
         frame.frameId
@@ -119,66 +102,54 @@ export const createPageFrameCoordinator = ({
         }
       })
     );
-    const missingBridges = childResponses.filter(
+    const missing = childResponses.filter(
       ({ error }) => error?.code === 'PAGE_ACTION_MESSAGE_FAILED'
     );
-    if (missingBridges.length && !signal?.aborted) {
+    if (missing.length && !signal?.aborted) {
       const currentFrames = new Map(
         (await getFrameDescriptors(tabId)).map((frame) => [frame.frameId, frame])
       );
-      const recoverable = missingBridges.flatMap(({ frame }) => {
+      const recoverable = missing.flatMap(({ frame }) => {
         const current = currentFrames.get(frame.frameId);
-        if (
-          !current ||
-          current.origin !== frame.origin ||
-          !current.documentId ||
-          current.restricted ||
-          current.paymentFrame ||
-          blockedOrigins.includes(current.origin) ||
-          (!current.isTop && isPrivateDestinationBlocked(current.origin, topOrigin))
-        )
-          return [];
-        return [current];
+        return current &&
+          current.origin === frame.origin &&
+          current.documentId &&
+          !isUnsafeFrame(current)
+          ? [current]
+          : [];
       });
-      const injectedFrames = await injectPageActionFrameScriptsInFrames(tabId, recoverable);
-      if (injectedFrames.size) {
+      const injected = await injectPageActionFrameScriptsInFrames(tabId, recoverable);
+      const toRecover = recoverable.filter((frame) => injected.has(frame.frameId));
+      if (toRecover.length) {
         const recovered = await Promise.all(
-          recoverable
-            .filter((frame) => injectedFrames.has(frame.frameId))
-            .map(async (frame) => {
-              try {
-                return { frame, response: await requestFrameState(frame) };
-              } catch (_) {
-                return { frame, response: null };
-              }
-            })
+          toRecover.map(async (frame) => {
+            try {
+              return { frame, response: await requestFrameState(frame) };
+            } catch (_) {
+              return { frame, response: null };
+            }
+          })
         );
-        const recoveredByFrameId = new Map(recovered.map((item) => [item.frame.frameId, item]));
-        for (let index = 0; index < childResponses.length; index += 1) {
-          const replacement = recoveredByFrameId.get(childResponses[index].frame.frameId);
+        const byId = new Map(recovered.map((entry) => [entry.frame.frameId, entry]));
+        childResponses.forEach((entry, index) => {
+          const replacement = byId.get(entry.frame.frameId);
           if (replacement) childResponses[index] = replacement;
-        }
+        });
       }
     }
     for (const { frame, response } of childResponses) {
-      const responseOrigin = getPageActionSiteOrigin(response?.snapshot?.url || '');
-      if (
-        response?.snapshot &&
-        responseOrigin === frame.origin &&
-        !blockedOrigins.includes(responseOrigin)
-      ) {
+      const origin = getPageActionSiteOrigin(response?.snapshot?.url || '');
+      if (response?.snapshot && origin === frame.origin && !blockedOrigins.includes(origin))
         frames.push({ ...frame, snapshot: response.snapshot });
-      } else omittedFrameCount += 1;
+      else omittedFrameCount += 1;
     }
     if (!frames.some((frame) => frame.isTop) && topResponse?.snapshot) {
       const origin = getPageActionSiteOrigin(topResponse.snapshot.url || '');
-      if (origin && !blockedOrigins.includes(origin)) {
+      if (origin && !blockedOrigins.includes(origin))
         frames.unshift({ frameId: 0, origin, isTop: true, snapshot: topResponse.snapshot });
-      }
     }
     return snapshots.merge(runId, frames, omittedFrameCount);
   };
-
   return {
     getFrameDescriptors,
     collectSnapshots,
