@@ -1,123 +1,92 @@
-/**
- * @fileoverview Bounded run-event journal serialization and session persistence.
- * @module RunJournal
- */
-
+/** @fileoverview Bounded run-event journal serialization and session persistence. @module RunJournal */
 import { ACT_OUTCOME_REASONS, ACT_PROGRESS_CAPS } from '../act/index.js';
 import { getPageActionSiteOrigin } from '../utils/pageActionSitePolicies.js';
 import { redactProviderErrorMessage } from '../utils/runResilience.js';
-
 export const RUN_JOURNAL_STORAGE_KEY = 'promptPaulRunJournalsV1';
-
 export const RUN_JOURNAL_CAPS = Object.freeze({
   maxEvents: 128,
   maxBytes: 512 * 1024,
   maxRuns: 24,
   coalesceMs: 25,
 });
-
-/**
- * Owns the bounded, session-scoped recovery journal for orchestrator runs.
- * @class
- */
+const EVENT_KEYS = [
+  'state',
+  'action',
+  'code',
+  'message',
+  'summary',
+  'risk',
+  'confirmationId',
+  'approved',
+  'approveAll',
+  'timedOut',
+  'actions',
+  'limit',
+  'toolName',
+  'requestId',
+  'approvalId',
+];
+const capText = (value, max) => String(value || '').slice(0, max);
+const capTrim = (value, max) =>
+  String(value || '')
+    .trim()
+    .slice(0, max);
+const stepCount = (value) => Math.min(Number(value) || 0, ACT_PROGRESS_CAPS.maxSteps);
 export class RunJournal {
   constructor() {
-    this.writePromise = Promise.resolve();
-    this.pendingSnapshots = new Map();
-    this.drainActive = false;
-    this.drainTimer = null;
-    this.drainResolve = null;
+    Object.assign(
+      this,
+      { writePromise: Promise.resolve(), pendingSnapshots: new Map() },
+      { drainActive: false, drainTimer: null, drainResolve: null }
+    );
   }
-
-  /**
-   * Append a safe event and schedule its latest run snapshot for persistence.
-   * @param {object} run
-   * @param {object} event
-   * @returns {void}
-   */
   recordEvent(run, event) {
     run.eventJournal = [...(run.eventJournal || []), this.sanitizeEvent(event)].slice(
       -RUN_JOURNAL_CAPS.maxEvents
     );
     this.persist(run);
   }
-
-  /**
-   * Return a bounded event projection safe for session storage and reconnect.
-   * @param {object} event
-   * @returns {object}
-   */
   sanitizeEvent(event) {
     const safe = { sequence: event.sequence, timestamp: event.timestamp, type: event.type };
-    if (event.actOutcome && ['done', 'blocked', 'failed'].includes(event.actOutcome.status)) {
+    const o = event.actOutcome;
+    if (o && ['done', 'blocked', 'failed'].includes(o.status))
       safe.actOutcome = {
-        status: event.actOutcome.status,
-        reason: ACT_OUTCOME_REASONS.includes(event.actOutcome.reason)
-          ? event.actOutcome.reason
-          : null,
+        status: o.status,
+        reason: ACT_OUTCOME_REASONS.includes(o.reason) ? o.reason : null,
       };
-    }
-    for (const key of [
-      'state',
-      'action',
-      'code',
-      'message',
-      'summary',
-      'risk',
-      'confirmationId',
-      'approved',
-      'approveAll',
-      'timedOut',
-      'actions',
-      'limit',
-      'toolName',
-      'requestId',
-      'approvalId',
-    ]) {
-      if (event[key] !== undefined) {
+    for (const key of EVENT_KEYS)
+      if (event[key] !== undefined)
         safe[key] = typeof event[key] === 'string' ? event[key].slice(0, 240) : event[key];
-      }
-    }
     if (event.type === 'complete') {
-      const fullContent = String(event.content || '');
-      if (fullContent.length > 8_000) {
-        safe.content = fullContent.slice(0, 8_000);
+      const full = String(event.content || '');
+      safe.content = full.slice(0, 8_000);
+      if (full.length > 8_000) {
         safe.contentTruncated = true;
-        safe.originalLength = fullContent.length;
-      } else {
-        safe.content = fullContent;
+        safe.originalLength = full.length;
       }
       if (event.grounding) safe.grounding = event.grounding;
       if (event.completion) safe.completion = event.completion;
     }
     if (event.type === 'error') safe.error = redactProviderErrorMessage(event.error, 240);
     if (event.siteOrigin) safe.siteOrigin = getPageActionSiteOrigin(event.siteOrigin);
-    for (const key of ['title', 'origin', 'destination', 'reason']) {
+    for (const key of ['title', 'origin', 'destination', 'reason'])
       if (typeof event[key] === 'string') safe[key] = event[key].slice(0, 240);
-    }
-    if (event.target?.label) safe.target = { label: String(event.target.label).slice(0, 160) };
-
+    if (event.target?.label) safe.target = { label: capText(event.target.label, 160) };
     if (
       event.type === 'page_user_input_request' ||
       event.type === 'page_manual_intervention_request'
     ) {
       if (typeof event.question === 'string') safe.question = event.question.slice(0, 600);
-      if (Array.isArray(event.options)) {
+      if (Array.isArray(event.options))
         safe.options = event.options
           .slice(0, 8)
           .map((option) => (typeof option === 'string' ? option.slice(0, 120) : option));
-      }
-      if (event.activeTab) {
+      if (event.activeTab)
         safe.activeTab = {
           tabId: Number.isInteger(event.activeTab.tabId) ? event.activeTab.tabId : null,
-          title: String(event.activeTab.title || '')
-            .trim()
-            .slice(0, 120),
-          origin: String(event.activeTab.origin || '')
-            .trim()
-            .slice(0, 160),
+          title: capTrim(event.activeTab.title, 120),
+          origin: capTrim(event.activeTab.origin, 160),
         };
-      }
     }
     if (event.type === 'page_task_progress') {
       safe.status = String(event.status || 'running').slice(0, 32);
@@ -128,65 +97,49 @@ export class RunJournal {
       if (typeof event.currentAction === 'string')
         safe.currentAction = event.currentAction.slice(0, 64);
       if (typeof event.title === 'string') safe.title = event.title.slice(0, 80);
-      if (event.target?.label) {
+      if (event.target?.label)
         safe.target = {
-          label: String(event.target.label).slice(0, 160),
+          label: capText(event.target.label, 160),
           origin: Boolean(event.target.origin),
         };
-      }
       if (event.waiting) safe.waiting = String(event.waiting).slice(0, 16);
       if (event.waitingRequestId)
         safe.waitingRequestId = String(event.waitingRequestId).slice(0, 64);
-      if (event.receipt?.disposition) {
+      if (event.receipt?.disposition)
         safe.receipt = {
           disposition: String(event.receipt.disposition).slice(0, 32),
-          actionName: String(event.receipt.actionName || '').slice(0, 64),
+          actionName: capText(event.receipt.actionName, 64),
         };
-      }
       if (event.outcome && typeof event.outcome === 'object') {
+        const out = event.outcome;
         safe.outcome = {
-          status: String(event.outcome.status || 'running').slice(0, 24),
-          waiting: ['approval', 'answer', 'manual'].includes(event.outcome.waiting)
-            ? event.outcome.waiting
-            : null,
-          taskComplete: Boolean(event.outcome.taskComplete),
-          unverified: Boolean(event.outcome.unverified),
-          notDelivered: Boolean(event.outcome.notDelivered),
-          verified: Boolean(event.outcome.verified),
-          declined: Boolean(event.outcome.declined),
-          completedSteps: Math.min(
-            Number(event.outcome.completedSteps) || 0,
-            ACT_PROGRESS_CAPS.maxSteps
-          ),
-          blockedSteps: Math.min(
-            Number(event.outcome.blockedSteps) || 0,
-            ACT_PROGRESS_CAPS.maxSteps
-          ),
-          remainingSteps: Math.min(
-            Number(event.outcome.remainingSteps) || 0,
-            ACT_PROGRESS_CAPS.maxSteps
-          ),
+          status: String(out.status || 'running').slice(0, 24),
+          waiting: ['approval', 'answer', 'manual'].includes(out.waiting) ? out.waiting : null,
+          taskComplete: Boolean(out.taskComplete),
+          unverified: Boolean(out.unverified),
+          notDelivered: Boolean(out.notDelivered),
+          verified: Boolean(out.verified),
+          declined: Boolean(out.declined),
+          completedSteps: stepCount(out.completedSteps),
+          blockedSteps: stepCount(out.blockedSteps),
+          remainingSteps: stepCount(out.remainingSteps),
         };
       }
-      if (Array.isArray(event.steps)) {
+      if (Array.isArray(event.steps))
         safe.steps = event.steps.slice(0, ACT_PROGRESS_CAPS.maxSteps).map((step) => ({
           index: Number.isInteger(step?.index) ? step.index : null,
-          label: String(step?.label || '').slice(0, ACT_PROGRESS_CAPS.maxStepLabelChars),
+          label: capText(step?.label, ACT_PROGRESS_CAPS.maxStepLabelChars),
           status: ['pending', 'current', 'completed', 'blocked'].includes(step?.status)
             ? step.status
             : 'pending',
         }));
-      }
     }
     return safe;
   }
-
-  /**
-   * Build a bounded recovery snapshot without live page data or credentials.
-   * @param {object} run
-   * @returns {object}
-   */
   getSnapshot(run) {
+    const pa = run.pageActions;
+    const rec = pa?.recoveryCheckpoint;
+    const res = run.resilience;
     return {
       version: 1,
       runId: run.id,
@@ -196,38 +149,35 @@ export class RunJournal {
       updatedAt: run.journalUpdatedAt || Date.now(),
       eventSequence: run.eventSequence || 0,
       objective: String(run.objective || '').slice(0, 4_000),
-      resilience: run.resilience
+      resilience: res
         ? {
-            apiCallCount: Number(run.resilience.apiCallCount || 0),
-            maxIterations: Number(run.resilience.maxIterations || 0),
-            runBudgetMs: Number(run.resilience.runBudgetMs || 0),
-            wrapUp: Boolean(run.resilience.wrapUp),
-            contextCompactions: Number(run.resilience.contextCompactions || 0),
-            approvalWaitExtensions: Number(run.resilience.approvalWaitExtensions || 0),
+            apiCallCount: Number(res.apiCallCount || 0),
+            maxIterations: Number(res.maxIterations || 0),
+            runBudgetMs: Number(res.runBudgetMs || 0),
+            wrapUp: Boolean(res.wrapUp),
+            contextCompactions: Number(res.contextCompactions || 0),
+            approvalWaitExtensions: Number(res.approvalWaitExtensions || 0),
           }
         : null,
-      pageActions: run.pageActions
+      pageActions: pa
         ? {
-            enabled: Boolean(run.pageActions.enabled),
-            errand: run.pageActions.errand === true,
-            actions: Number(run.pageActions.actions || 0),
-            budgets: { ...(run.pageActions.budgets || {}) },
-            noteCount: Array.isArray(run.pageActions.notes) ? run.pageActions.notes.length : 0,
-            documentUrl: run.pageActions.documentUrl || null,
-            fingerprint: run.pageActions.snapshot?.fingerprint || null,
-            loopWarnings: Number(run.pageActions.loopWarnings || 0),
-            lastDeniedAction: run.pageActions.lastDeniedAction
-              ? { action: String(run.pageActions.lastDeniedAction.action || '').slice(0, 64) }
+            enabled: Boolean(pa.enabled),
+            errand: pa.errand === true,
+            actions: Number(pa.actions || 0),
+            budgets: { ...(pa.budgets || {}) },
+            noteCount: Array.isArray(pa.notes) ? pa.notes.length : 0,
+            documentUrl: pa.documentUrl || null,
+            fingerprint: pa.snapshot?.fingerprint || null,
+            loopWarnings: Number(pa.loopWarnings || 0),
+            lastDeniedAction: pa.lastDeniedAction
+              ? { action: capText(pa.lastDeniedAction.action, 64) }
               : null,
-            currentActionTitle: run.pageActions.currentActionTitle
-              ? String(run.pageActions.currentActionTitle).slice(0, 80)
+            currentActionTitle: pa.currentActionTitle
+              ? String(pa.currentActionTitle).slice(0, 80)
               : null,
-            recovery: run.pageActions.recoveryCheckpoint
+            recovery: rec
               ? {
-                  actionName: String(run.pageActions.recoveryCheckpoint.actionName || '').slice(
-                    0,
-                    64
-                  ),
+                  actionName: capText(rec.actionName, 64),
                   evidence: 'unknown_delivery_after_restart_or_task_change',
                 }
               : null,
@@ -237,31 +187,27 @@ export class RunJournal {
       terminal: Boolean(run.terminal),
     };
   }
-
-  /** @param {object} run @param {boolean} immediate @returns {void} */
   persist(run, immediate = false) {
     if (typeof chrome === 'undefined' || !chrome.storage?.session || !run) return;
     this.pendingSnapshots.set(run.id, this.getSnapshot(run));
     this._limitPendingSnapshots();
     this._startDrain(immediate || run.terminal === true);
   }
-
   _limitPendingSnapshots() {
     while (this.pendingSnapshots.size > RUN_JOURNAL_CAPS.maxRuns) {
-      let oldestRunId = null;
-      let oldestUpdatedAt = Infinity;
-      for (const [runId, snapshot] of this.pendingSnapshots) {
-        const updatedAt = Number(snapshot?.updatedAt || 0);
-        if (updatedAt < oldestUpdatedAt) {
-          oldestRunId = runId;
-          oldestUpdatedAt = updatedAt;
+      let oldestId = null;
+      let oldest = Infinity;
+      for (const [id, snapshot] of this.pendingSnapshots) {
+        const at = Number(snapshot?.updatedAt || 0);
+        if (at < oldest) {
+          oldest = at;
+          oldestId = id;
         }
       }
-      if (oldestRunId === null) break;
-      this.pendingSnapshots.delete(oldestRunId);
+      if (oldestId === null) break;
+      this.pendingSnapshots.delete(oldestId);
     }
   }
-
   _startDrain(force = false) {
     if (this.drainActive || this.pendingSnapshots.size === 0) return;
     if (this.drainTimer !== null) {
@@ -281,7 +227,6 @@ export class RunJournal {
     }
     this._beginDrain();
   }
-
   _beginDrain() {
     if (this.drainActive || this.pendingSnapshots.size === 0) return;
     this.drainActive = true;
@@ -289,7 +234,6 @@ export class RunJournal {
     this.drainResolve = null;
     this.writePromise = this._drainWrites().finally(() => scheduledResolve?.());
   }
-
   async _drainWrites() {
     let latestRetryAttempted = false;
     try {
@@ -300,9 +244,8 @@ export class RunJournal {
           const result = await chrome.storage.session.get([RUN_JOURNAL_STORAGE_KEY]);
           const journals = { ...(result?.[RUN_JOURNAL_STORAGE_KEY] || {}) };
           for (const [runId, snapshot] of snapshots) {
-            if (JSON.stringify(snapshot).length > RUN_JOURNAL_CAPS.maxBytes) {
+            if (JSON.stringify(snapshot).length > RUN_JOURNAL_CAPS.maxBytes)
               snapshot.events = snapshot.events.slice(-32);
-            }
             journals[runId] = snapshot;
           }
           const ordered = Object.entries(journals).sort(
@@ -313,9 +256,8 @@ export class RunJournal {
           await chrome.storage.session.set({ [RUN_JOURNAL_STORAGE_KEY]: journals });
         } catch (_) {
           const hasNewerPendingSnapshots = this.pendingSnapshots.size > 0;
-          for (const [runId, snapshot] of snapshots) {
+          for (const [runId, snapshot] of snapshots)
             if (!this.pendingSnapshots.has(runId)) this.pendingSnapshots.set(runId, snapshot);
-          }
           this._limitPendingSnapshots();
           if (hasNewerPendingSnapshots && !latestRetryAttempted) {
             latestRetryAttempted = true;
@@ -327,9 +269,5 @@ export class RunJournal {
     } finally {
       this.drainActive = false;
     }
-  }
-
-  static getStorageKey() {
-    return RUN_JOURNAL_STORAGE_KEY;
   }
 }

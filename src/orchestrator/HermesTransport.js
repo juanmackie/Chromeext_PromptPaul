@@ -1,179 +1,90 @@
-/**
- * @fileoverview Hermes Agent API transport with bounded SSE handling.
- * @module HermesTransport
- */
-
+/** @fileoverview Hermes Agent API transport with bounded SSE handling. @module HermesTransport */
 import { appendBoundedSseBuffer, readBoundedResponseText } from '../utils/streamSafety.js';
 import { createTimeoutSignal, redactProviderErrorMessage } from '../utils/runResilience.js';
-
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 const MAX_EVENT_BYTES = 512 * 1024;
 const HERMES_REQUEST_TIMEOUT_MS = 30_000;
-const HERMES_APPROVAL_CHOICES = Object.freeze(['once', 'session', 'always', 'deny']);
-const REQUIRED_CAPABILITIES = Object.freeze([
-  'run_submission',
-  'run_status',
-  'run_events_sse',
-  'run_stop',
-  'run_approval',
-]);
-const HERMES_CLIENT_TOOL_FEATURE = 'run_client_tools';
-const HERMES_CLIENT_TOOL_RESULT_ROUTE = '/v1/runs/{run_id}/tool-result';
 const MAX_CLIENT_TOOL_RESULT_BYTES = 512 * 1024;
-
-// Released Hermes API servers (0.20.x) advertise the approval feature as
-// `run_approval_response` in /v1/capabilities even though the Hermes docs and
-// the /v1/runs/{run_id}/approval endpoint use `run_approval`. Accept either
-// name so the documented contract and the released gateway both pass.
-const CAPABILITY_ADVERTISED_NAMES = Object.freeze({
-  run_approval: ['run_approval', 'run_approval_response'],
-});
+const HERMES_APPROVAL_CHOICES = Object.freeze(['once', 'session', 'always', 'deny']);
+const REQUIRED_CAPABILITIES =
+  'run_submission,run_status,run_events_sse,run_stop,run_approval'.split(',');
+const CAPABILITY_ADVERTISED_NAMES = { run_approval: ['run_approval', 'run_approval_response'] };
+const HERMES_CLIENT_TOOL_FEATURE = 'run_client_tools';
+const CLIENT_TOOL_ROUTE = '/v1/runs/{run_id}/tool-result';
+const REMOTE_STATUS = new Map([
+  ['completed', 'complete'],
+  ['failed', 'error'],
+  ['cancelled', 'stopped'],
+  ['stopped', 'stopped'],
+]);
+const textEncoder = new TextEncoder();
 const defaultFetch = (...args) => globalThis.fetch(...args);
-
-function asString(value) {
-  return typeof value === 'string' ? value.trim() : '';
-}
-
-function getHermesErrorCode(payload) {
-  return asString(payload?.error?.code || payload?.code || payload?.error_code);
-}
-
-/**
- * True when a required capability is advertised under any accepted name.
- * @param {object} features - Advertised feature map from capability discovery.
- * @param {string} name - Required capability name.
- * @returns {boolean}
- */
-function advertisesFeature(features, name) {
-  const candidates = CAPABILITY_ADVERTISED_NAMES[name] || [name];
-  return candidates.some((candidate) => features[candidate] === true);
-}
-
-/**
- * Return the required Hermes gateway capabilities that are not advertised.
- * @param {object|null|undefined} capabilities - Capability discovery payload.
- * @returns {string[]} Missing capability names.
- */
+const asString = (v) => (typeof v === 'string' ? v.trim() : '');
 export function getMissingHermesCapabilities(capabilities) {
   const features = capabilities?.features;
   if (!features || typeof features !== 'object') return [...REQUIRED_CAPABILITIES];
-  return REQUIRED_CAPABILITIES.filter((name) => !advertisesFeature(features, name));
-}
-
-/**
- * Return true when a gateway advertises the Prompt Paul client-tool contract.
- * Client tools are optional so ordinary Hermes runs remain compatible with
- * gateways that only execute server-side tools.
- * @param {object|null|undefined} capabilities - Capability discovery payload.
- * @returns {boolean}
- */
-export function supportsHermesClientTools(capabilities) {
-  const features = capabilities?.features;
-  const endpoint = capabilities?.endpoints?.run_tool_result;
-  return Boolean(
-    features &&
-    typeof features === 'object' &&
-    features[HERMES_CLIENT_TOOL_FEATURE] === true &&
-    endpoint &&
-    String(endpoint.method || '').toUpperCase() === 'POST' &&
-    endpoint.path === HERMES_CLIENT_TOOL_RESULT_ROUTE
+  return REQUIRED_CAPABILITIES.filter(
+    (name) =>
+      !(CAPABILITY_ADVERTISED_NAMES[name] || [name]).some(
+        (candidate) => features[candidate] === true
+      )
   );
 }
-
-/**
- * Extract assistant text from the string and content-block shapes returned by
- * Hermes run-status recovery.
- * @param {unknown} output - Hermes status output.
- * @returns {string} Extracted assistant text.
- */
+export function supportsHermesClientTools(capabilities) {
+  const f = capabilities?.features;
+  const e = capabilities?.endpoints?.run_tool_result;
+  return Boolean(
+    f &&
+    typeof f === 'object' &&
+    f[HERMES_CLIENT_TOOL_FEATURE] === true &&
+    e &&
+    String(e.method || '').toUpperCase() === 'POST' &&
+    e.path === CLIENT_TOOL_ROUTE
+  );
+}
 export function extractHermesOutputText(output) {
   if (typeof output === 'string') return output;
-  if (Array.isArray(output)) {
-    return output
-      .map((entry) => extractHermesOutputText(entry))
-      .filter(Boolean)
-      .join('');
-  }
+  if (Array.isArray(output)) return output.map(extractHermesOutputText).filter(Boolean).join('');
   if (!output || typeof output !== 'object') return '';
-
-  if (typeof output.text === 'string') return output.text;
-  if (typeof output.output_text === 'string') return output.output_text;
-  if (typeof output.content === 'string') return output.content;
-  if (output.content && typeof output.content === 'object') {
-    return extractHermesOutputText(output.content);
-  }
-  if (output.message && typeof output.message === 'object') {
-    return extractHermesOutputText(output.message);
-  }
-  if (output.output && typeof output.output === 'object') {
-    return extractHermesOutputText(output.output);
-  }
+  for (const key of ['text', 'output_text', 'content'])
+    if (typeof output[key] === 'string') return output[key];
+  for (const key of ['content', 'message', 'output'])
+    if (output[key] && typeof output[key] === 'object') return extractHermesOutputText(output[key]);
   return '';
 }
-
-/**
- * Validate and normalize a Hermes API server endpoint.
- * @param {string} value - Candidate endpoint.
- * @param {{allowRemoteNetwork?: boolean}} [options] - Validation options.
- * @returns {string} Normalized endpoint.
- */
 export function normalizeHermesEndpoint(value, options = {}) {
   const raw = asString(value);
   if (!raw || raw.length > 2048) throw new Error('Hermes endpoint is required.');
-
   let url;
   try {
     url = new URL(raw);
   } catch (error) {
     throw new Error('Hermes endpoint must be a valid HTTP(S) URL.', { cause: error });
   }
-
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
     throw new Error('Hermes endpoint must use HTTP(S) without URL credentials.');
-  }
-  if (url.search || url.hash) {
+  if (url.search || url.hash)
     throw new Error('Hermes endpoint must not contain a query string or fragment.');
-  }
-
-  const isLoopback = LOOPBACK_HOSTS.has(url.hostname.toLowerCase());
-  if (!isLoopback && options.allowRemoteNetwork !== true) {
+  if (!LOOPBACK_HOSTS.has(url.hostname.toLowerCase()) && options.allowRemoteNetwork !== true)
     throw new Error(
       'Hermes uses loopback by default. Remote HTTP(S) endpoints require trust confirmation.'
     );
-  }
-
   url.pathname = url.pathname.replace(/\/+$/, '');
   return url.toString().replace(/\/$/, '');
 }
-
-/**
- * Build a Hermes API route, including an optional gateway profile prefix.
- * @param {string} endpoint - Normalized endpoint.
- * @param {string} route - API route beginning with '/'.
- * @param {string} [profileSlug] - Optional Hermes profile slug.
- * @returns {string}
- */
 export function buildHermesUrl(endpoint, route, profileSlug = '') {
   const base = normalizeHermesEndpoint(endpoint, { allowRemoteNetwork: true });
   const path = String(route || '').startsWith('/') ? route : `/${route}`;
   const slug = asString(profileSlug);
-  if (slug && !/^[A-Za-z0-9._-]{1,64}$/.test(slug)) {
+  if (slug && !/^[A-Za-z0-9._-]{1,64}$/.test(slug))
     throw new Error('Hermes profile name is invalid.');
-  }
   return `${base}${slug ? `/p/${encodeURIComponent(slug)}` : ''}${path}`;
 }
-
-/**
- * Parse one bounded SSE event payload.
- * @param {string} data - Text after one or more data lines.
- * @returns {object|null}
- */
 export function parseHermesEventData(data) {
   const text = String(data || '').trim();
   if (!text || text === '[DONE]') return null;
-  if (new TextEncoder().encode(text).byteLength > MAX_EVENT_BYTES) {
+  if (textEncoder.encode(text).byteLength > MAX_EVENT_BYTES)
     throw new Error('Hermes event is too large.');
-  }
   try {
     const parsed = JSON.parse(text);
     return parsed && typeof parsed === 'object' ? parsed : null;
@@ -181,142 +92,80 @@ export function parseHermesEventData(data) {
     throw new Error('Hermes returned invalid event data.', { cause: error });
   }
 }
-
-/**
- * Map a Hermes remote run status (or `run.*` SSE event suffix) to the
- * local terminal status. Single source for both the SSE path
- * (`normalizeHermesEvent`) and the status-poll recovery path, which
- * previously disagreed on `stopped` (poll terminal, SSE ignored).
- * @param {string} status - Remote status value.
- * @returns {string|null} `complete`/`error`/`stopped`, or null if not terminal.
- */
 export function mapHermesRemoteRunStatus(status) {
-  switch (String(status || '').toLowerCase()) {
-    case 'completed':
-      return 'complete';
-    case 'failed':
-      return 'error';
-    case 'cancelled':
-    case 'stopped':
-      return 'stopped';
-    default:
-      return null;
-  }
+  return REMOTE_STATUS.get(String(status || '').toLowerCase()) || null;
 }
-
-/**
- * Map a Hermes event into the existing Prompt Paul event vocabulary.
- * @param {object} event - Hermes event.
- * @returns {object|null}
- */
 export function normalizeHermesEvent(event) {
   const type = asString(event?.type || event?.event || event?.name);
-  const payload = event?.data && typeof event.data === 'object' ? event.data : event;
+  const p = event?.data && typeof event.data === 'object' ? event.data : event;
   if (!type) return null;
-
+  const id = () => asString(p?.tool_call_id || p?.toolCallId || p?.id);
+  const name = (fallback = '') => asString(p?.name || p?.tool_name || fallback);
+  const approvalId = () => asString(p?.approval_id || p?.approvalId || p?.id);
   if (type === 'message.delta') {
-    const delta = payload?.delta ?? payload?.content ?? payload?.text;
+    const delta = p?.delta ?? p?.content ?? p?.text;
     return typeof delta === 'string' && delta ? { type: 'content', data: delta } : null;
   }
   if (type === 'reasoning.available') {
-    const reasoning = payload?.reasoning ?? payload?.summary ?? payload?.content;
-    return typeof reasoning === 'string' && reasoning
-      ? { type: 'reasoning', data: reasoning }
-      : null;
+    const r = p?.reasoning ?? p?.summary ?? p?.content;
+    return typeof r === 'string' && r ? { type: 'reasoning', data: r } : null;
   }
   if (type === 'client_tool.request') {
-    const toolCallId = asString(payload?.tool_call_id || payload?.toolCallId || payload?.id);
-    const name = asString(payload?.name || payload?.tool_name);
-    const rawArguments = payload?.arguments ?? payload?.args ?? {};
-    const argumentsText =
-      typeof rawArguments === 'string' ? rawArguments : JSON.stringify(rawArguments);
+    const raw = p?.arguments ?? p?.args ?? {};
+    const args = typeof raw === 'string' ? raw : JSON.stringify(raw);
     return {
       type: 'hermes_client_tool_call',
-      toolCall: {
-        id: toolCallId,
-        type: 'function',
-        function: { name, arguments: argumentsText || '{}' },
-      },
+      toolCall: { id: id(), type: 'function', function: { name: name(), arguments: args || '{}' } },
     };
   }
-  if (type === 'tool.started') {
-    return {
-      type: 'tool_start',
-      capability: 'hermes',
-      toolCall: {
-        id: asString(payload?.tool_call_id || payload?.toolCallId || payload?.id),
-        type: 'server_tool',
-        function: { name: asString(payload?.name || payload?.tool_name || 'Hermes tool') },
-      },
-    };
-  }
-  if (type === 'tool.completed') {
+  if (type === 'tool.started' || type === 'tool.completed') {
+    const toolCall = { id: id(), type: 'server_tool', function: { name: name('Hermes tool') } };
+    if (type === 'tool.started') return { type: 'tool_start', capability: 'hermes', toolCall };
     return {
       type: 'tool_complete',
       capability: 'hermes',
-      toolCall: {
-        id: asString(payload?.tool_call_id || payload?.toolCallId || payload?.id),
-        type: 'server_tool',
-        function: { name: asString(payload?.name || payload?.tool_name || 'Hermes tool') },
-      },
-      result: { success: payload?.success !== false, summary: asString(payload?.summary) },
+      toolCall,
+      result: { success: p?.success !== false, summary: asString(p?.summary) },
     };
   }
   if (type === 'approval.request') {
-    const advertisedChoices = Array.isArray(payload?.choices)
-      ? payload.choices.filter((choice) => HERMES_APPROVAL_CHOICES.includes(choice))
+    const choices = Array.isArray(p?.choices)
+      ? p.choices.filter((c) => HERMES_APPROVAL_CHOICES.includes(c))
       : [];
     return {
       type: 'hermes_approval_required',
-      approvalId: asString(payload?.approval_id || payload?.approvalId || payload?.id),
-      summary: asString(payload?.summary || payload?.description || 'Hermes requires approval.'),
-      choices: advertisedChoices.length > 0 ? advertisedChoices : [...HERMES_APPROVAL_CHOICES],
+      approvalId: approvalId(),
+      summary: asString(p?.summary || p?.description || 'Hermes requires approval.'),
+      choices: choices.length > 0 ? choices : [...HERMES_APPROVAL_CHOICES],
     };
   }
-  if (type === 'approval.responded') {
+  if (type === 'approval.responded')
     return {
       type: 'hermes_approval_updated',
-      approvalId: asString(payload?.approval_id || payload?.approvalId || payload?.id),
-      choice: asString(payload?.choice),
+      approvalId: approvalId(),
+      choice: asString(p?.choice),
     };
-  }
-  if (type.startsWith('run.')) {
-    const localStatus = mapHermesRemoteRunStatus(type.slice('run.'.length));
-    if (!localStatus) return null;
-    const terminal = { type: 'hermes_terminal', status: localStatus };
-    if (localStatus === 'complete') {
-      if (payload?.output !== undefined) terminal.output = payload.output;
-      if (payload?.usage !== undefined) terminal.usage = payload.usage;
-    } else if (localStatus === 'error') {
-      terminal.error = asString(payload?.error || payload?.message);
-    }
-    return terminal;
-  }
-  return null;
+  if (!type.startsWith('run.')) return null;
+  const localStatus = mapHermesRemoteRunStatus(type.slice(4));
+  if (!localStatus) return null;
+  const terminal = { type: 'hermes_terminal', status: localStatus };
+  if (localStatus === 'complete') {
+    if (p?.output !== undefined) terminal.output = p.output;
+    if (p?.usage !== undefined) terminal.usage = p.usage;
+  } else if (localStatus === 'error') terminal.error = asString(p?.error || p?.message);
+  return terminal;
 }
-
-/**
- * Transport for the released Hermes API server.
- */
 export class HermesTransport {
-  /**
-   * @param {{credentialProvider: Function, fetchImpl?: Function, sessionStore?: Object}} options
-   */
   constructor({
     credentialProvider,
     fetchImpl = defaultFetch,
     sessionStore = null,
     sessionKeyProvider = null,
   } = {}) {
-    if (typeof credentialProvider !== 'function') {
+    if (typeof credentialProvider !== 'function')
       throw new Error('Hermes credential provider is required.');
-    }
-    this.credentialProvider = credentialProvider;
-    this.fetchImpl = fetchImpl;
-    this.sessionStore = sessionStore;
-    this.sessionKeyProvider = sessionKeyProvider;
+    Object.assign(this, { credentialProvider, fetchImpl, sessionStore, sessionKeyProvider });
   }
-
   async _headers(profileId, sessionKey = '') {
     const apiKey = asString(await this.credentialProvider(profileId));
     const headers = { Accept: 'application/json' };
@@ -324,12 +173,11 @@ export class HermesTransport {
     if (sessionKey) headers['X-Hermes-Session-Key'] = sessionKey.slice(0, 256);
     return headers;
   }
-
   async _request({ profile, route, method = 'GET', body = undefined, signal, sessionKey = '' }) {
     const endpoint = normalizeHermesEndpoint(profile.hermesEndpoint, {
       allowRemoteNetwork: profile.hermesRemoteConfirmed === true,
     });
-    const response = await this.fetchImpl(buildHermesUrl(endpoint, route, profile.hermesProfile), {
+    return this.fetchImpl(buildHermesUrl(endpoint, route, profile.hermesProfile), {
       method,
       headers: {
         ...(await this._headers(profile.id, sessionKey)),
@@ -339,194 +187,167 @@ export class HermesTransport {
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,
     });
-    return response;
   }
-
   async _requestWithTimeout(options, timeoutMs = HERMES_REQUEST_TIMEOUT_MS) {
     const requestTimeout = createTimeoutSignal(options.signal, timeoutMs);
     try {
       return await this._request({ ...options, signal: requestTimeout.signal });
     } catch (error) {
-      if (requestTimeout.timedOut && !options.signal?.aborted) {
-        const timeoutError = new Error('Hermes request timed out.');
-        timeoutError.code = 'provider_timeout';
-        throw timeoutError;
-      }
+      if (requestTimeout.timedOut && !options.signal?.aborted)
+        throw Object.assign(new Error('Hermes request timed out.'), { code: 'provider_timeout' });
       throw error;
     } finally {
       requestTimeout.cleanup();
     }
   }
-
-  async _safeError(response, fallback) {
-    let detail = '';
-    let errorCode = '';
+  async _json(profile, route, opts, fallback, timeoutMs = HERMES_REQUEST_TIMEOUT_MS) {
+    const req = { profile, route, ...opts };
+    const res =
+      timeoutMs === null
+        ? await this._request(req)
+        : await this._requestWithTimeout(req, timeoutMs);
+    if (!res.ok) throw await this._safeError(res, fallback);
+    return res.json();
+  }
+  async _readErrorPayload(response) {
+    let payload = '';
     try {
-      const source = typeof response?.clone === 'function' ? response.clone() : response;
-      const raw = await readBoundedResponseText(source);
-      let payload = raw;
+      const raw = await readBoundedResponseText(
+        typeof response?.clone === 'function' ? response.clone() : response
+      );
       try {
         payload = raw ? JSON.parse(raw) : '';
       } catch (_) {
         payload = raw;
       }
-      if (typeof payload === 'string') {
-        detail = payload;
-      } else if (payload && typeof payload === 'object') {
-        errorCode = getHermesErrorCode(payload);
-        detail =
-          (typeof payload.error === 'string' ? payload.error : '') ||
-          payload.error?.message ||
-          payload.error?.detail ||
-          payload.message ||
-          payload.detail ||
-          '';
-      }
     } catch (_) {
-      detail = '';
+      /* ignore */
     }
-
-    const safeDetail = redactProviderErrorMessage(detail);
-    const error = new Error(
-      `${fallback} (HTTP ${response.status})${safeDetail ? `: ${safeDetail}` : '.'}`
+    if (typeof payload === 'string') return { detail: payload, errorCode: '' };
+    if (!payload || typeof payload !== 'object') return { detail: '', errorCode: '' };
+    const err = payload.error;
+    return {
+      detail:
+        (typeof err === 'string' ? err : '') ||
+        err?.message ||
+        err?.detail ||
+        payload.message ||
+        payload.detail ||
+        '',
+      errorCode: asString(err?.code || payload.code || payload.error_code),
+    };
+  }
+  async _safeError(response, fallback) {
+    const { detail, errorCode } = await this._readErrorPayload(response);
+    const safe = redactProviderErrorMessage(detail);
+    const error = Object.assign(
+      new Error(`${fallback} (HTTP ${response.status})${safe ? `: ${safe}` : '.'}`),
+      { status: response.status }
     );
-    error.status = response.status;
     if (errorCode) error.code = errorCode;
     return error;
   }
-
   async getCapabilities(profile) {
-    const response = await this._requestWithTimeout({ profile, route: '/v1/capabilities' });
-    if (!response.ok) throw await this._safeError(response, 'Hermes capability discovery failed');
-    return response.json();
+    return this._json(profile, '/v1/capabilities', {}, 'Hermes capability discovery failed');
   }
-
   async checkConnection(profile) {
-    const response = await this._requestWithTimeout({ profile, route: '/health' });
-    let healthWarning = null;
-    if (!response.ok && response.status !== 503) {
-      throw await this._safeError(response, 'Hermes health check failed');
-    }
+    const res = await this._requestWithTimeout({ profile, route: '/health' });
+    if (!res.ok && res.status !== 503)
+      throw await this._safeError(res, 'Hermes health check failed');
     let health;
-    if (response.ok) {
-      health = await response.json().catch(() => ({}));
-    } else {
-      const error = await this._safeError(
-        response,
+    let healthWarning = null;
+    if (res.ok) health = await res.json().catch(() => ({}));
+    else {
+      const err = await this._safeError(
+        res,
         'Hermes health check reported degraded provider health'
       );
-      health = { status: 'degraded', httpStatus: response.status };
-      healthWarning = {
-        status: error.status,
-        code: error.code || '',
-        message: error.message,
-      };
+      health = { status: 'degraded', httpStatus: res.status };
+      healthWarning = { status: err.status, code: err.code || '', message: err.message };
     }
     const capabilities = await this.getCapabilities(profile);
     const missing = getMissingHermesCapabilities(capabilities);
-    if (missing.length > 0) {
-      const error = new Error(
-        `Hermes gateway does not support the required run features: ${missing.join(', ')}.`
+    if (missing.length > 0)
+      throw Object.assign(
+        new Error(
+          `Hermes gateway does not support the required run features: ${missing.join(', ')}.`
+        ),
+        { code: 'unsupported_gateway' }
       );
-      error.code = 'unsupported_gateway';
-      throw error;
-    }
     return { health, healthWarning, capabilities };
   }
-
   async ensureSession(profile) {
-    const response = await this._requestWithTimeout({
+    const payload = await this._json(
       profile,
-      route: '/api/sessions',
-      method: 'POST',
-      body: {},
-    });
-    if (!response.ok) throw await this._safeError(response, 'Hermes session creation failed');
-    const payload = await response.json();
+      '/api/sessions',
+      { method: 'POST', body: {} },
+      'Hermes session creation failed'
+    );
+    const sid = payload?.session || {};
     const sessionId = asString(
       payload?.id ||
         payload?.session_id ||
         payload?.sessionId ||
-        payload?.session?.id ||
-        payload?.session?.session_id ||
-        payload?.session?.sessionId
+        sid.id ||
+        sid.session_id ||
+        sid.sessionId
     );
     if (!sessionId) throw new Error('Hermes did not return a session ID.');
     return sessionId;
   }
-
   async getSessionKey(profileId) {
-    if (typeof this.sessionKeyProvider === 'function') {
-      return asString(await this.sessionKeyProvider(profileId));
-    }
-    return '';
+    return typeof this.sessionKeyProvider === 'function'
+      ? asString(await this.sessionKeyProvider(profileId))
+      : '';
   }
-
   async getStoredSessionRecord(profileId) {
-    if (typeof this.sessionStore?.get !== 'function') {
-      return { sessionId: '', conversationId: '' };
-    }
-    const stored = await this.sessionStore.get(profileId);
+    const get = this.sessionStore?.get;
+    if (typeof get !== 'function') return { sessionId: '', conversationId: '' };
+    const stored = await get.call(this.sessionStore, profileId);
     if (typeof stored === 'string') return { sessionId: asString(stored), conversationId: '' };
     return {
       sessionId: asString(stored?.sessionId || stored?.id),
       conversationId: asString(stored?.conversationId),
     };
   }
-
   async getStoredSession(profileId) {
     return (await this.getStoredSessionRecord(profileId)).sessionId;
   }
-
   async storeSession(profileId, sessionId, conversationId = '') {
-    if (typeof this.sessionStore?.set === 'function' && sessionId) {
+    if (typeof this.sessionStore?.set === 'function' && sessionId)
       await this.sessionStore.set(profileId, {
         sessionId,
         conversationId: asString(conversationId),
       });
-    }
   }
-
   async clearStoredSession(profileId) {
-    if (typeof this.sessionStore?.delete === 'function') {
-      await this.sessionStore.delete(profileId);
-    } else if (typeof this.sessionStore?.set === 'function') {
+    if (typeof this.sessionStore?.delete === 'function') await this.sessionStore.delete(profileId);
+    else if (typeof this.sessionStore?.set === 'function')
       await this.sessionStore.set(profileId, '');
-    }
   }
-
-  /**
-   * End one Hermes session without deleting its server record.
-   * @param {object} profile - Hermes profile configuration.
-   * @param {string} sessionId - Opaque Hermes session identifier.
-   * @returns {Promise<boolean>} True when the session was ended by this call.
-   */
   async endSession(profile, sessionId) {
-    const normalizedSessionId = asString(sessionId);
-    if (!normalizedSessionId) return false;
-
-    const response = await this._requestWithTimeout({
+    const sid = asString(sessionId);
+    if (!sid) return false;
+    const res = await this._requestWithTimeout({
       profile,
-      route: `/api/sessions/${encodeURIComponent(normalizedSessionId)}`,
+      route: `/api/sessions/${encodeURIComponent(sid)}`,
       method: 'PATCH',
       body: { end_reason: 'new_conversation' },
     });
-    if (response.ok) return true;
-
-    let errorCode;
+    if (res.ok) return true;
+    let errorCode = '';
     try {
-      const source = typeof response?.clone === 'function' ? response.clone() : response;
-      const raw = await readBoundedResponseText(source);
+      const raw = await readBoundedResponseText(
+        typeof res?.clone === 'function' ? res.clone() : res
+      );
       const payload = raw ? JSON.parse(raw) : null;
       errorCode = asString(payload?.error?.code || payload?.code);
     } catch (_) {
-      errorCode = '';
+      /* ignore */
     }
-
-    if (response.status === 404 && errorCode === 'session_not_found') return false;
-    throw await this._safeError(response, 'Hermes session end failed');
+    if (res.status === 404 && errorCode === 'session_not_found') return false;
+    throw await this._safeError(res, 'Hermes session end failed');
   }
-
   async startRun(
     profile,
     {
@@ -552,57 +373,51 @@ export class HermesTransport {
         ? { client_tools: clientTools }
         : {}),
     };
-    const response = await this._requestWithTimeout({
+    const payload = await this._json(
       profile,
-      route: '/v1/runs',
-      method: 'POST',
-      body,
-      sessionKey,
-      signal,
-    });
-    if (!response.ok) throw await this._safeError(response, 'Hermes run submission failed');
-    const payload = await response.json();
+      '/v1/runs',
+      { method: 'POST', body, sessionKey, signal },
+      'Hermes run submission failed'
+    );
     const runId = asString(payload?.run_id || payload?.runId || payload?.id);
     if (!runId) throw new Error('Hermes did not return a run ID.');
     return { runId, sessionId: asString(payload?.session_id || payload?.sessionId || sessionId) };
   }
-
   async getRunStatus(profile, runId, { sessionKey = '', signal } = {}) {
-    const response = await this._requestWithTimeout({
+    return this._json(
       profile,
-      route: `/v1/runs/${encodeURIComponent(runId)}`,
-      sessionKey,
-      signal,
-    });
-    if (!response.ok) throw await this._safeError(response, 'Hermes run status request failed');
-    return response.json();
+      `/v1/runs/${encodeURIComponent(runId)}`,
+      { sessionKey, signal },
+      'Hermes run status request failed'
+    );
   }
-
   async streamRun(profile, runId, { sessionKey = '', signal, onEvent }) {
-    const response = await this._request({
+    const res = await this._request({
       profile,
       route: `/v1/runs/${encodeURIComponent(runId)}/events`,
       sessionKey,
       signal,
     });
-    if (!response.ok) throw await this._safeError(response, 'Hermes event stream failed');
-    if (!response.body?.getReader)
-      throw new Error('Hermes did not return a readable event stream.');
-
-    const reader = response.body.getReader();
+    if (!res.ok) throw await this._safeError(res, 'Hermes event stream failed');
+    if (!res.body?.getReader) throw new Error('Hermes did not return a readable event stream.');
+    const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     let dataLines = [];
     let dataBytes = 0;
-
-    const flushEvent = async () => {
+    const flush = async () => {
       if (!dataLines.length) return;
       const parsed = parseHermesEventData(dataLines.join('\n'));
       dataLines = [];
       dataBytes = 0;
       if (parsed && typeof onEvent === 'function') await onEvent(parsed);
     };
-
+    const pushData = (line) => {
+      const data = line.slice(5).trimStart();
+      dataBytes += textEncoder.encode(data).byteLength;
+      if (dataBytes > MAX_EVENT_BYTES) throw new Error('Hermes event is too large.');
+      dataLines.push(data);
+    };
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -611,101 +426,63 @@ export class HermesTransport {
         decoder.decode(value, { stream: true }),
         MAX_EVENT_BYTES * 2
       );
-
-      let newline;
-      while ((newline = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, newline).replace(/\r$/, '');
-        buffer = buffer.slice(newline + 1);
-        if (!line) {
-          await flushEvent();
-        } else if (line.startsWith('data:')) {
-          const dataLine = line.slice(5).trimStart();
-          dataBytes += new TextEncoder().encode(dataLine).byteLength;
-          if (dataBytes > MAX_EVENT_BYTES) throw new Error('Hermes event is too large.');
-          dataLines.push(dataLine);
-        }
+      let nl;
+      while ((nl = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, nl).replace(/\r$/, '');
+        buffer = buffer.slice(nl + 1);
+        if (!line) await flush();
+        else if (line.startsWith('data:')) pushData(line);
       }
     }
-    if (buffer.trim().startsWith('data:')) {
-      const dataLine = buffer.trim().slice(5).trimStart();
-      dataBytes += new TextEncoder().encode(dataLine).byteLength;
-      if (dataBytes > MAX_EVENT_BYTES) throw new Error('Hermes event is too large.');
-      dataLines.push(dataLine);
-    }
-    await flushEvent();
+    if (buffer.trim().startsWith('data:')) pushData(buffer.trim());
+    await flush();
   }
-
   async stopRun(profile, runId, { sessionKey = '' } = {}) {
-    const requestTimeout = createTimeoutSignal(null, 15_000);
+    const timeout = createTimeoutSignal(null, 15_000);
     try {
-      const response = await this._request({
+      const res = await this._request({
         profile,
         route: `/v1/runs/${encodeURIComponent(runId)}/stop`,
         method: 'POST',
         body: {},
         sessionKey,
-        signal: requestTimeout.signal,
+        signal: timeout.signal,
       });
-      if (!response.ok && response.status !== 404) {
-        throw await this._safeError(response, 'Hermes stop request failed');
-      }
+      if (!res.ok && res.status !== 404)
+        throw await this._safeError(res, 'Hermes stop request failed');
       return true;
     } catch (error) {
-      if (requestTimeout.timedOut) {
-        throw new Error('Hermes stop request timed out.', { cause: error });
-      }
+      if (timeout.timedOut) throw new Error('Hermes stop request timed out.', { cause: error });
       throw error;
     } finally {
-      requestTimeout.cleanup();
+      timeout.cleanup();
     }
   }
-
   async respondToApproval(profile, runId, choice, { sessionKey = '' } = {}) {
-    if (!HERMES_APPROVAL_CHOICES.includes(choice)) {
+    if (!HERMES_APPROVAL_CHOICES.includes(choice))
       throw new Error('Hermes approval choice is invalid.');
-    }
-    const response = await this._requestWithTimeout(
-      {
-        profile,
-        route: `/v1/runs/${encodeURIComponent(runId)}/approval`,
-        method: 'POST',
-        body: { choice },
-        sessionKey,
-      },
+    await this._json(
+      profile,
+      `/v1/runs/${encodeURIComponent(runId)}/approval`,
+      { method: 'POST', body: { choice }, sessionKey },
+      'Hermes approval response failed',
       15_000
     );
-    if (!response.ok) throw await this._safeError(response, 'Hermes approval response failed');
     return true;
   }
-
-  /**
-   * Submit one result for a gateway-requested client tool call.
-   * @param {object} profile - Hermes profile configuration.
-   * @param {string} runId - Remote Hermes run ID.
-   * @param {string} toolCallId - Opaque gateway tool-call ID.
-   * @param {object} result - Bounded Prompt Paul tool result.
-   * @param {{sessionKey?: string}} [options]
-   * @returns {Promise<object>} Gateway acknowledgement.
-   */
   async submitToolResult(profile, runId, toolCallId, result, { sessionKey = '' } = {}) {
-    const normalizedRunId = asString(runId);
-    const normalizedToolCallId = asString(toolCallId);
-    if (!normalizedRunId || !normalizedToolCallId) {
-      throw new Error('Hermes client-tool result requires run and tool-call IDs.');
-    }
-    const body = { tool_call_id: normalizedToolCallId, result };
-    const encoded = JSON.stringify(body);
-    if (new TextEncoder().encode(encoded).byteLength > MAX_CLIENT_TOOL_RESULT_BYTES) {
+    const rid = asString(runId);
+    const tid = asString(toolCallId);
+    if (!rid || !tid) throw new Error('Hermes client-tool result requires run and tool-call IDs.');
+    const body = { tool_call_id: tid, result };
+    if (textEncoder.encode(JSON.stringify(body)).byteLength > MAX_CLIENT_TOOL_RESULT_BYTES)
       throw new Error('Hermes client-tool result is too large.');
-    }
-    const response = await this._request({
+    return this._json(
       profile,
-      route: `/v1/runs/${encodeURIComponent(normalizedRunId)}/tool-result`,
-      method: 'POST',
-      body,
-      sessionKey,
-    });
-    if (!response.ok) throw await this._safeError(response, 'Hermes client-tool result failed');
-    return response.json().catch(() => ({}));
+      `/v1/runs/${encodeURIComponent(rid)}/tool-result`,
+      { method: 'POST', body, sessionKey },
+      'Hermes client-tool result failed',
+      null
+    ).catch(() => ({}));
   }
 }
