@@ -103,10 +103,9 @@ export function createMessageRouter({
   return (request, sender, sendResponse) => {
     const action = typeof request?.action === 'string' ? request.action : '';
     const handler = Object.hasOwn(handlers, action) ? handlers[action] : null;
-    const dependencies = { ...base, sendResponse };
-    if (earlyActions.has(action)) return handler ? handler(request, sender, dependencies) : null;
     const extensionPageSender = isExtensionSender(sender, extensionOrigin);
-    dependencies.extensionPageSender = extensionPageSender;
+    const dependencies = { ...base, sendResponse, extensionPageSender };
+    if (earlyActions.has(action)) return handler ? handler(request, sender, dependencies) : null;
     recordDevDiagnostic('runtime_message_received', {
       action: request?.action,
       sender: {
