@@ -3,11 +3,10 @@
  * @module PageTaskMemory
  */
 import { capPageText } from '../utils/pageDom.js';
+import { containsSecretValue } from '../utils/secretValueFilter.js';
 import { addActQuotaItem } from './ActWorkingMemory.js';
 import { PAGE_TASK_MEMORY_CAPS as CAPS } from './ActLimits.js';
 export { PAGE_TASK_MEMORY_CAPS } from './ActLimits.js';
-const SENSITIVE_NOTE_PATTERN =
-  /password|passcode|one[-_ ]?time|otp|2fa|secret|api[-_ ]?key|access[-_ ]?token|bearer|\btoken\b|credential|payment|credit\s+card|debit\s+card|card\s+number|cvv|cvc|ssn|social security|\bpin\b|bank\s+account|routing\s+number|account\s+number|security\s+answer|recovery\s+(?:code|key)|backup\s+code/i;
 const QUOTA_STATUSES = new Set(['done', 'skipped']);
 export function normalizePageTaskNote(args = {}) {
   const bad = (error) => ({ valid: false, error });
@@ -15,8 +14,8 @@ export function normalizePageTaskNote(args = {}) {
     return bad('Note args must be an object.');
   const text = capPageText(args.text, CAPS.maxNoteChars);
   if (!text) return bad('Task note cannot be empty.');
-  if (SENSITIVE_NOTE_PATTERN.test(text))
-    return bad('Task notes must not contain secrets, credentials, or payment data.');
+  if (containsSecretValue(text))
+    return bad('Task notes must not contain secret values, credentials, or payment data.');
   const hasItem = Object.hasOwn(args, 'item');
   const hasItemId = Object.hasOwn(args, 'itemId');
   if (Object.hasOwn(args, 'status') && !hasItem)
@@ -26,9 +25,9 @@ export function normalizePageTaskNote(args = {}) {
   const item = capPageText(args.item, 80);
   const itemId = hasItemId ? capPageText(args.itemId, 80) : '';
   const status = args.status === undefined ? 'done' : String(args.status);
-  if (!item || SENSITIVE_NOTE_PATTERN.test(item))
+  if (!item || containsSecretValue(item))
     return bad('Quota item labels must be non-sensitive and non-empty.');
-  if (hasItemId && (!itemId || SENSITIVE_NOTE_PATTERN.test(itemId)))
+  if (hasItemId && (!itemId || containsSecretValue(itemId)))
     return bad('Quota item IDs must be non-sensitive and non-empty.');
   if (!QUOTA_STATUSES.has(status)) return bad('Quota item status must be done or skipped.');
   return { valid: true, value: { text, item, status, ...(itemId ? { itemId } : {}) } };

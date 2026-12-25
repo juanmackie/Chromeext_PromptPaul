@@ -74,13 +74,11 @@ export class ActTabExecutionMethods {
     }
     if (actionName === 'page_open_link')
       return this._executePageOpenLink(run, runId, actionName, toolCall, args, sourceUrl);
+    const strictTabConfirmation = pa.strictMode === true && !pa.sessionApproval;
     const closeSensitive = [pa.trustedSourceUrl, pa.documentUrl, pa.snapshot?.url].some((url) =>
       isSensitiveOrigin(url || '')
     );
-    if (
-      actionName === 'page_close_tab' &&
-      (closeSensitive || (pa.strictMode === true && !pa.sessionApproval))
-    ) {
+    if (actionName === 'page_close_tab' && (closeSensitive || strictTabConfirmation)) {
       const approved = await this._requestPageActionConfirmation(
         run,
         actionName,
@@ -213,23 +211,12 @@ export class ActTabExecutionMethods {
         'Act cannot open a private or local address from this page.'
       );
     }
-    const objective = String(run.objective || '').toLowerCase();
-    const explicitlyRequested = objective.includes(destination.hostname.toLowerCase());
-    const observedLink = [...(run.pageActions.elementIndex?.values?.() || [])].some((element) => {
-      try {
-        const link = new URL(element.href);
-        return link.origin === destination.origin && link.pathname === destination.pathname;
-      } catch (_) {
-        return false;
-      }
-    });
-    const needsApproval =
-      !explicitlyRequested &&
-      !observedLink &&
-      (isSensitiveOrigin(destination.origin) ||
-        isSensitiveOrigin(actionSourceUrl || sourceOrigin) ||
-        (run.pageActions.strictMode === true && !run.pageActions.sessionApproval));
-    if (!sourceOrigin || destination.origin === sourceOrigin || !needsApproval) return null;
+    const sensitiveContext =
+      isSensitiveOrigin(destination.origin) || isSensitiveOrigin(actionSourceUrl || sourceOrigin);
+    const strictConfirmation =
+      run.pageActions.strictMode === true && !run.pageActions.sessionApproval;
+    if (!sourceOrigin || destination.origin === sourceOrigin) return null;
+    if (!sensitiveContext && !strictConfirmation) return null;
     const approved = await this._requestPageActionConfirmation(
       run,
       'page_open_tab',
@@ -238,7 +225,9 @@ export class ActTabExecutionMethods {
       {
         risk: 'medium',
         requiresConfirmation: true,
-        reason: 'Opening an unrequested external destination may disclose URL information.',
+        reason: sensitiveContext
+          ? 'Opening a cross-origin destination from a sensitive context requires confirmation.'
+          : 'Opening a cross-origin destination requires confirmation in strict mode.',
       }
     );
     return approved ? null : blocked('PAGE_ACTION_DENIED', 'User denied opening that destination.');

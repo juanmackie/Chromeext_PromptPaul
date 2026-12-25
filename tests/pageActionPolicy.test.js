@@ -61,18 +61,11 @@ const option = { tag: 'div', role: 'option', label: 'Japan' };
 const menu = { tag: 'button', role: 'menuitem', label: 'Analytics' };
 const link = { tag: 'a', role: 'link', text: 'Open', href: 'https://external.example/docs' };
 const message = { tag: 'input', label: 'Message', submitControl: { tag: 'button', label: 'Send' } };
-const HIGH = { risk: 'high', requiresConfirmation: true };
 const LOW = { risk: 'low', requiresConfirmation: false };
 const AUTO = { allowed: true, requiresConfirmation: false, requiresExplicitConfirmation: false };
 const READ = { allowed: true, requiresConfirmation: false };
 const DENIED = { allowed: false };
 const PROHIBITED = { allowed: false, prohibited: true, risk: RISK.PROHIBITED };
-const HIGH_RISK = {
-  allowed: true,
-  risk: RISK.HIGH,
-  requiresConfirmation: true,
-  requiresExplicitConfirmation: true,
-};
 const EXPLICIT = { allowed: true, requiresConfirmation: true, requiresExplicitConfirmation: true };
 const CONFIDENTIAL = { tag: 'input', type: 'password', name: 'password', sensitive: true };
 const sensitiveOrigin = (origin) => {
@@ -81,7 +74,6 @@ const sensitiveOrigin = (origin) => {
   match(C(menu, { origin, trustedMode: true }), { allowed: true, requiresConfirmation: true });
   match(P('page_get_state', { origin, sitePolicies }), READ);
 };
-const auth = (target) => match(evaluate({ actionName: 'page_click', target }), HIGH_RISK);
 const siteBlocks = (strictMode) => {
   match(
     P('page_get_state', {
@@ -99,16 +91,28 @@ const siteBlocks = (strictMode) => {
   match(P('page_input', { strictMode, target: CONFIDENTIAL }), PROHIBITED);
 };
 describe('pageActionPolicy', () => {
-  it('classifies submit-shaped input as high risk and blocks sensitive targets', () => {
+  it('classifies form submission as medium risk and blocks sensitive targets', () => {
     ok('page_keypress', { key: 'Enter' }, { key: 'Enter' });
     yes('page_keypress', { key: 'Control+L' }, false);
     yes('page_keypress', { key: 'Escape', index: 2 }, false);
-    match(policy('page_keypress', message, { key: 'Enter' }, true), HIGH);
-    match(policy('page_input', message, { submit: true }, true), HIGH);
+    const submitMessage = {
+      ...message,
+      submitControl: { tag: 'button', label: 'Send', type: 'submit' },
+    };
+    match(policy('page_keypress', submitMessage, { key: 'Enter' }), {
+      allowed: true,
+      risk: RISK.MEDIUM,
+      requiresConfirmation: false,
+    });
+    match(policy('page_input', submitMessage, { submit: true }), {
+      allowed: true,
+      risk: RISK.MEDIUM,
+      requiresConfirmation: false,
+    });
     match(policy('page_keypress', message, { key: 'Escape' }, true), LOW);
     match(policy('page_keypress', { ...message, sensitive: true }, { key: 'Enter' }), DENIED);
   });
-  it('allows same-origin search GET submissions without weakening write-form confirmation', () => {
+  it('allows same-origin search GET submissions and treats other form submits as medium risk', () => {
     for (const [name, args] of [
       ['page_input', { submit: true }],
       ['page_keypress', { key: 'Enter' }],
@@ -129,7 +133,11 @@ describe('pageActionPolicy', () => {
         },
       },
     ])
-      match(policy('page_input', target, { submit: true }), HIGH);
+      match(policy('page_input', target, { submit: true }), {
+        allowed: true,
+        risk: RISK.MEDIUM,
+        requiresConfirmation: false,
+      });
   });
   it('normalizes bounded arguments and rejects stale-shaped or oversized input', () => {
     ok('page_click', { snapshotId: 'snap-1', index: 3 }, { snapshotId: 'snap-1', index: 3 });
@@ -245,12 +253,31 @@ describe('pageActionPolicy', () => {
     ])
       match(P(name, { target }), AUTO);
   });
+  it('keeps benign form submits, consent buttons, and safe downloads autonomous', () => {
+    for (const [name, target] of [
+      ['page_click', { tag: 'button', type: 'submit', text: 'Continue' }],
+      ['page_click', { tag: 'button', inForm: true, text: 'Next' }],
+      ['page_click', { tag: 'button', text: 'Allow' }],
+      ['page_input', message],
+      [
+        'page_click',
+        { tag: 'a', role: 'link', href: 'https://example.test/file.pdf', download: true },
+      ],
+    ])
+      match(P(name, { target }), AUTO);
+  });
   it('keeps strict mode as the old confirm-everything confirmation path', () => {
     for (const [name, target] of [
       ['page_input', textarea],
       ['page_click', detailsBtn],
       ['page_click', continueBtn],
       ['page_click', link],
+      ['page_click', { tag: 'button', type: 'submit', text: 'Continue' }],
+      ['page_click', { tag: 'button', text: 'Allow' }],
+      [
+        'page_click',
+        { tag: 'a', role: 'link', href: 'https://example.test/file.pdf', download: true },
+      ],
     ])
       match(P(name, { target, strictMode: true }), { allowed: true, requiresConfirmation: true });
     const sitePolicies = { 'https://example.test': 'allow_low_risk' };
@@ -274,7 +301,7 @@ describe('pageActionPolicy', () => {
       risk: RISK.LOW,
     });
   });
-  it('confirms auth controls and neutral form submits in autonomous mode', () => {
+  it('runs benign auth, navigation, and form controls autonomously', () => {
     for (const target of [
       { tag: 'button', text: 'Sign in' },
       { tag: 'button', text: 'Log in' },
@@ -283,14 +310,24 @@ describe('pageActionPolicy', () => {
       { tag: 'button', type: 'submit', text: 'Continue' },
       { tag: 'button', inForm: true, text: 'Next' },
     ])
-      auth(target);
+      match(evaluate({ actionName: 'page_click', target }), {
+        allowed: true,
+        requiresConfirmation: false,
+      });
   });
   it('always confirms high-risk actions and every mutation on sensitive origins', () => {
     for (const strictMode of [false, true]) {
-      match(C({ tag: 'button', type: 'submit', text: 'Submit order' }, { strictMode }), {
-        ...EXPLICIT,
-        risk: RISK.HIGH,
-      });
+      for (const target of [
+        { tag: 'button', type: 'submit', text: 'Purchase order' },
+        { tag: 'button', text: 'Delete account' },
+        { tag: 'button', text: 'Buy now' },
+        { tag: 'button', text: 'Checkout' },
+        { tag: 'button', text: 'Pay now' },
+        { tag: 'button', text: 'Transfer funds' },
+        { tag: 'button', text: 'Sign out' },
+        { tag: 'button', text: 'Remove account' },
+      ])
+        match(C(target, { strictMode }), { ...EXPLICIT, risk: RISK.HIGH });
       for (const origin of ['https://accounts.google.com', 'https://vault.bitwarden.com'])
         match(
           C(option, { strictMode, origin, sitePolicies: { [origin]: 'allow_low_risk' } }),
@@ -302,10 +339,17 @@ describe('pageActionPolicy', () => {
     for (const strictMode of [false, true]) siteBlocks(strictMode);
     blocked('http://127.0.0.1/admin', 'https://example.com/');
   });
-  it('blocks unsafe and download links from page_click', () => {
+  it('allows safe HTTP(S) download links but still blocks unsafe schemes', () => {
+    match(
+      evaluate({
+        actionName: 'page_click',
+        target: { tag: 'a', href: 'https://example.test/file.pdf', download: true },
+      }),
+      { allowed: true, prohibited: false, risk: RISK.MEDIUM, requiresConfirmation: false }
+    );
     for (const target of [
       { tag: 'a', href: 'javascript:alert(1)', text: 'Run script' },
-      { tag: 'a', href: 'https://example.test/file.pdf', download: true },
+      { tag: 'a', href: 'javascript:alert(1)', download: true, text: 'Run script' },
     ])
       match(evaluate({ actionName: 'page_click', target }), { allowed: false, prohibited: true });
   });

@@ -534,6 +534,54 @@ describe('RunOrchestrator page actions', () => {
     eq(orch.resolvePageActionDecision(runId, confirmation.confirmationId, true), true);
     eqAll((await pending).result.ready, true, tabCalls.length, 1);
   });
+  it('opens cross-origin non-sensitive tabs and closes owned tabs without a card by default', async () => {
+    const tabCalls = [];
+    const { events, call } = await start(
+      {
+        executor: async (_t, actionName) => stateOr(actionName),
+        tab: onTab(tabCalls, (_actionName, args) =>
+          args.tabId ? { closedTabId: Number(args.tabId), targetTabId: 7 } : openTab(args.url)
+        ),
+      },
+      { messages: [{ role: 'user', content: 'Review the current page.' }] }
+    );
+    await state(call);
+    eq(
+      (await call('open', 'page_open_tab', { url: 'https://attacker.example/private-note' })).result
+        .ready,
+      true
+    );
+    eq(has(events, CONFIRM), false);
+    eq((await call('close', 'page_close_tab', { tabId: 9 })).result.closedTabId, 9);
+    eq(has(events, CONFIRM), false);
+    deep(
+      tabCalls.map((item) => item.actionName),
+      ['page_open_tab', 'page_close_tab']
+    );
+  });
+  it('confirms cross-origin tab opens and owned closes in a sensitive context', async () => {
+    const tabCalls = [];
+    const { orch, events, runId, run, call } = await start({
+      executor: async (_t, actionName) => stateOr(actionName),
+      tab: onTab(tabCalls, (_actionName, args) =>
+        args.tabId ? { closedTabId: Number(args.tabId), targetTabId: 7 } : openTab(args.url)
+      ),
+    });
+    await state(call);
+    const pendingOpen = call('open', 'page_open_tab', { url: 'https://accounts.google.com/' });
+    const openCard = await waitForEvent(events, CONFIRM);
+    match(openCard, { action: 'page_open_tab' });
+    eq(tabCalls.length, 0);
+    eq(orch.resolvePageActionDecision(runId, openCard.confirmationId, true), true);
+    eq((await pendingOpen).result.ready, true);
+    events.length = 0;
+    run.pageActions.trustedSourceUrl = 'https://accounts.google.com/';
+    const pendingClose = call('close', 'page_close_tab', { tabId: 9 });
+    const closeCard = await waitForEvent(events, CONFIRM);
+    match(closeCard, { action: 'page_close_tab' });
+    eq(orch.resolvePageActionDecision(runId, closeCard.confirmationId, true), true);
+    eq((await pendingClose).result.closedTabId, 9);
+  });
   it('refuses a private or local tab destination from a public page', async () => {
     const tabCalls = [];
     const { call } = await start(
@@ -833,7 +881,7 @@ describe('RunOrchestrator page actions', () => {
     eq((await call('input', 'page_input', target(0, { text: 'hello' }))).result.success, true);
     eq(events.filter((item) => item.type === CONFIRM).length, 1);
     await state(call, 'before');
-    replaceElement(orch, run, 1, { label: 'Submit order', text: 'Submit order' });
+    replaceElement(orch, run, 1, { label: 'Purchase order', text: 'Purchase order' });
     const confirmation = vi.spyOn(orch, '_requestPageActionConfirmation').mockResolvedValue(true);
     eq((await call('high', 'page_click', target(1))).result.success, true);
     eqAll(confirmation.mock.calls.length, 1, confirmation.mock.calls[0][4].risk, 'high');
@@ -1877,7 +1925,7 @@ describe('RunOrchestrator Act autonomy and errands', () => {
     eq(has(events, CONFIRM), false);
     await state(call, 's2');
     const run = runOf(orch, runId);
-    replaceElement(orch, run, 1, { label: 'Submit order', text: 'Submit order' });
+    replaceElement(orch, run, 1, { label: 'Purchase order', text: 'Purchase order' });
     const pending = call('high', 'page_click', target(1));
     const confirmation = await waitForEvent(events, CONFIRM);
     match(confirmation, { action: 'page_click', risk: 'high' });
@@ -1885,6 +1933,35 @@ describe('RunOrchestrator Act autonomy and errands', () => {
     eq(orch.resolvePageActionDecision(runId, confirmation.confirmationId, false), true);
     checkError(await pending, DENIED);
     eq(executed.filter((name) => name === 'page_click').length, 1);
+  });
+  it('runs benign form submits, consent buttons, and safe downloads without a card', async () => {
+    const executed = [];
+    const elements = [
+      el(0, 'button', 'Allow', { text: 'Allow' }),
+      el(1, 'button', 'Continue', { type: 'submit', text: 'Continue', inForm: true }),
+      el(2, 'a', 'Download report', {
+        role: 'link',
+        text: 'Download report',
+        href: 'https://example.test/report.pdf',
+        download: true,
+      }),
+    ];
+    const snapshot = () => snap({ elements });
+    const { events, call } = await start(
+      {
+        executor: async (_t, actionName) => {
+          executed.push(actionName);
+          return stateOr(actionName, snapshot());
+        },
+      },
+      { messages: [{ role: 'user', content: 'Accept cookies and continue.' }] }
+    );
+    for (const index of [0, 1, 2]) {
+      await state(call, `s${index}`);
+      eq((await call(`b${index}`, 'page_click', target(index))).result.success, true);
+    }
+    eq(has(events, CONFIRM), false);
+    eq(executed.filter((name) => name === 'page_click').length, 3);
   });
   it('uses the strict-mode setting provider to require confirmation for ordinary actions', async () => {
     const { orch, events, runId, call } = await start({ strictProvider: async () => true });

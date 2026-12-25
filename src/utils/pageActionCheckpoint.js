@@ -2,6 +2,7 @@
  * @module pageActionCheckpoint */
 import { storageGet, storageSet } from './chromeStorageAccess.js';
 import { capPageText } from './pageDom.js';
+import { containsSecretValue } from './secretValueFilter.js';
 export const PAGE_ACTION_CHECKPOINT_STORAGE_KEY = 'promptPaulActCheckpointsV1';
 export const PAGE_ACTION_CHECKPOINT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const PAGE_ACTION_CHECKPOINT_CAPS = Object.freeze({
@@ -28,8 +29,6 @@ export const UNCERTAIN_PAGE_ACTION_CHECKPOINT_STATUSES = Object.freeze([
 export const REDACTED_TASK_DETAIL = '[Sensitive task detail omitted.]';
 export const GENERIC_ACT_CONTINUATION_INSTRUCTION =
   'The saved task detail was omitted because it contained sensitive information. Continue the interrupted Act task after inspecting the current page.';
-const SENSITIVE_CHECKPOINT_TEXT =
-  /password|passcode|one[-_ ]?time|otp|2fa|secret|api[-_ ]?key|access[-_ ]?token|credential|payment|credit\s+card|debit\s+card|card\s+number|cvv|cvc|ssn|social security|recovery\s+(?:code|key)|backup\s+code/i;
 export function isRedactedInstruction(value) {
   return String(value ?? '')
     .trim()
@@ -41,7 +40,7 @@ export function resolveResumeInstruction(value) {
 }
 function safeCheckpointText(value, maxLength) {
   const text = capPageText(value, maxLength);
-  return SENSITIVE_CHECKPOINT_TEXT.test(text) ? REDACTED_TASK_DETAIL : text;
+  return containsSecretValue(text) ? REDACTED_TASK_DETAIL : text;
 }
 export function safeTabOrigin(value) {
   const text = capPageText(value, 200).trim();

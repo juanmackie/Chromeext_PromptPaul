@@ -461,8 +461,43 @@ describe('pageActionCheckpoint', () => {
       planner: plan([g('Enter the password', 'pending')]),
     });
     const checkpoint = await ck('run-sensitive');
-    eqAll(checkpoint.instruction, GENERIC, checkpoint.planner.subGoals[0].description, REDACTED);
+    eqAll(
+      checkpoint.instruction,
+      GENERIC,
+      checkpoint.planner.subGoals[0].description,
+      'Enter the password'
+    );
     expect(JSON.stringify(checkpoint)).not.toContain('hunter2');
+  });
+  it('preserves topic words in instructions and steps while redacting literal secret values', async () => {
+    await saveP('run-benign', {
+      instruction: 'Compare API token pricing and check payment history',
+      planner: plan([
+        g('Compare API token pricing', 'in_progress'),
+        g('Check payment history', 'pending'),
+      ]),
+    });
+    const benign = await ck('run-benign');
+    eqAll(
+      benign.instruction,
+      'Compare API token pricing and check payment history',
+      benign.planner.subGoals[0].description,
+      'Compare API token pricing',
+      benign.planner.subGoals[1].description,
+      'Check payment history'
+    );
+    await saveP('run-secret-values', {
+      instruction: 'Connect with password=hunter2',
+      planner: plan([
+        g('Use sk-test-1234567890abcdef', 'in_progress', {
+          blockReason: 'Authorization: Bearer abcdefghijklmnop',
+        }),
+      ]),
+    });
+    const secret = await ck('run-secret-values');
+    eqAll(secret.instruction, GENERIC, secret.planner.subGoals[0].description, REDACTED);
+    eq(secret.planner.subGoals[0].blockReason, REDACTED);
+    expect(JSON.stringify(secret)).not.toMatch(/hunter2|sk-test|Bearer/i);
   });
   it('treats a legacy redaction placeholder as redacted', async () => {
     await saveP('run-legacy', { instruction: REDACTED });

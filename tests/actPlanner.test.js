@@ -162,6 +162,44 @@ it('never invents a checklist or changes consent from the instruction wording', 
     expect(orchestrator._buildPageTaskProgressEvent(run).hasPlanner).toBe(false);
   }
 });
+it('accepts topic words in notes and steps but rejects literal secret values', async () => {
+  const { run, call } = await setup();
+  await call('page_get_state');
+  expect(
+    (await call('page_record_note', { text: 'Compare API token pricing' })).result
+  ).toMatchObject({ recorded: true });
+  expect((await call('page_record_note', { text: 'Check payment history' })).result).toMatchObject({
+    recorded: true,
+  });
+  for (const text of [
+    'Use sk-test-1234567890abcdef',
+    'Authorization: Bearer abcdefghijklmnop',
+    'Set password=foo',
+    'Card 4111 1111 1111 1111',
+    'api_key=abc123',
+    'CVV: 123',
+    'otp: 123456',
+  ])
+    expect((await call('page_record_note', { text })).result.error).toBe('PAGE_TASK_NOTE_INVALID');
+  expect(
+    (
+      await call('page_update_plan', {
+        steps: [step('Compare API token pricing', 'in_progress'), step('Check payment history')],
+      })
+    ).result.updated
+  ).toBe(true);
+  expect(run.pageActions.planner.subGoals.map((item) => item.description)).toEqual([
+    'Compare API token pricing',
+    'Check payment history',
+  ]);
+  expect(
+    (
+      await call('page_update_plan', {
+        steps: [step('Buy sk-test-1234567890abcdef', 'in_progress')],
+      })
+    ).result.error
+  ).toBe('PAGE_PLAN_INVALID');
+});
 it('records a model checklist, bounds it, and leaves note taking separate from progress', async () => {
   const { run, call, orchestrator } = await setup();
   await call('page_get_state');
@@ -219,7 +257,7 @@ it('rejects invalid checklist shapes, lengths, statuses, and ambiguous active st
     [step('Inspect', 'in_progress'), step('Read', 'in_progress')],
     [step('Inspect', 'done')],
     [step('x'.repeat(201), 'in_progress')],
-    [step('API key contents', 'in_progress')],
+    [step('Set api_key=abc123', 'in_progress')],
     Array.from({ length: 13 }, (_, index) =>
       step(`Step ${index}`, index === 0 ? 'in_progress' : 'pending')
     ),

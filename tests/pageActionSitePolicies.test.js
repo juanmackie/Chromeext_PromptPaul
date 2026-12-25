@@ -109,7 +109,7 @@ it('blocks before inspection and never lets site policies bypass sensitive origi
   matches(
     evaluatePageActionPolicy({
       actionName: 'page_click',
-      target: { tag: 'button', label: 'Send' },
+      target: { tag: 'button', label: 'Purchase' },
       origin: 'https://example.test',
       sitePolicies: policies,
     }),

@@ -24,7 +24,7 @@ const RISK_MEDIUM = PAGE_ACTION_RISKS.MEDIUM;
 const RISK_HIGH = PAGE_ACTION_RISKS.HIGH;
 const RISK_PROHIBITED = PAGE_ACTION_RISKS.PROHIBITED;
 const RISK_PATTERN =
-  /\b(?:submit|send|delete|remove|purchase|buy|checkout|pay|payment|transfer|publish|post|sign out|log out|log ?in|sign ?in|sign ?up|register|create account|continue with (?:google|apple|microsoft|facebook|github)|account|security|password|passcode|one[-_ ]?time|otp|2fa|credential|api[-_ ]?key|token|secret|permission|authorize|allow|deny)\b/i;
+  /\b(?:delete|remove account|purchase|buy|checkout|pay|payment|transfer|sign out|log out|password|passcode|one[-_ ]?time|otp|2fa|credential|api[-_ ]?key|secret)\b/i;
 const NAVIGATION_PATTERN =
   /\b(?:log ?in|sign ?in|register|create account|continue|next|back|open|navigate)\b/i;
 const SEARCH_FORM_PATTERN = /\b(?:search|query|find)\b|\bq\b/i;
@@ -41,11 +41,11 @@ const REASON_SENSITIVE =
 const REASON_SEARCH_FORM = 'This submits a search query through a same-origin GET form.';
 const REASON_FOCUS_KEY = 'This key only moves focus, selection, or an open widget on the page.';
 const REASON_HIGH =
-  'This control may send, delete, purchase, publish, or change account/security state.';
+  'This control may delete, purchase, transfer, or change credentials or security state.';
 const REASON_FORM_SUBMIT = 'This control submits a form and may send data or change state.';
 const REASON_REVERSIBLE =
   'This changes in-page selection or visibility only (menu, tab, switch, or option) and sends nothing.';
-const REASON_DOWNLOAD = 'Downloads are outside the page-action boundary.';
+const REASON_DOWNLOAD = 'This link downloads a file and may save data to disk.';
 const REASON_UNSAFE_LINK = 'This link has no safe HTTP(S) destination.';
 const REASON_LINK = 'This link navigates the current page and may open an external site.';
 const REASON_NAVIGATION = 'This control may navigate or change the current workflow.';
@@ -129,9 +129,16 @@ export function classifyPageAction(target = {}, actionName = '', args = {}) {
     return outcome(RISK_LOW, false, false, REASON_SEARCH_FORM);
   }
   if (isEnter || isSubmit) {
-    if (target.submitControl) return classifyPageAction(target.submitControl, 'page_click');
+    if (target.submitControl) {
+      const control = classifyPageAction(target.submitControl, 'page_click');
+      if (control.risk === RISK_HIGH || control.prohibited) return control;
+      if (RISK_PATTERN.test(descriptor)) return outcome(RISK_HIGH, true, false, REASON_HIGH);
+      return control;
+    }
     if (target.inForm) {
-      return classifyPageAction({ tag: 'button', label: 'Submit form' }, 'page_click');
+      return RISK_PATTERN.test(descriptor)
+        ? outcome(RISK_HIGH, true, false, REASON_HIGH)
+        : outcome(RISK_MEDIUM, true, false, REASON_FORM_SUBMIT);
     }
     if (actionName === 'page_keypress') return classifyPageAction(target, 'page_click');
   }
@@ -145,7 +152,7 @@ export function classifyPageAction(target = {}, actionName = '', args = {}) {
   }
   if (RISK_PATTERN.test(descriptor)) return outcome(RISK_HIGH, true, false, REASON_HIGH);
   if (targetCanSubmit(target) && !isSameOriginSearchForm(target)) {
-    return outcome(RISK_HIGH, true, false, REASON_FORM_SUBMIT);
+    return outcome(RISK_MEDIUM, true, false, REASON_FORM_SUBMIT);
   }
   const tag = String(target.tag || '').toLowerCase();
   const role = String(target.role || '').toLowerCase();
@@ -171,10 +178,10 @@ export function classifyPageAction(target = {}, actionName = '', args = {}) {
       safeLink = false;
     }
   }
-  if (isLink && target.download === true) {
-    return outcome(RISK_PROHIBITED, true, true, REASON_DOWNLOAD);
-  }
   if (isLink && !safeLink) return outcome(RISK_PROHIBITED, true, true, REASON_UNSAFE_LINK);
+  if (isLink && target.download === true) {
+    return outcome(RISK_MEDIUM, true, false, REASON_DOWNLOAD);
+  }
   if (isLink) return outcome(RISK_MEDIUM, true, false, REASON_LINK, { navigation: true });
   if (NAVIGATION_PATTERN.test(descriptor)) {
     return outcome(RISK_MEDIUM, true, false, REASON_NAVIGATION, { navigation: true });
