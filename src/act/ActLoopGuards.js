@@ -21,6 +21,9 @@ import {
 } from './ActActionSupport.js';
 export const MAX_UNPRODUCTIVE_SCROLLS_PER_STATE = 3,
   MAX_UNOPENED_ACT_SEARCHES = 6;
+export const MAX_LOOP_RECOVERY_RESETS = 2;
+export const MAX_SCROLL_STALL_REPEATS = 3;
+const NO_PROGRESS_MUTATION_LIMIT = 3;
 export const normalizeActQueryKey = (actionName, args = {}) => {
   const bound = (raw) => String(raw).trim().replace(/\s+/g, ' ').toLowerCase().slice(0, 160);
   if (actionName === 'page_find_text') return bound(args?.query ?? '');
@@ -102,21 +105,37 @@ export const clearScrollStall = (run) => {
   pa.scrollPositionVisits?.clear();
   pa.noProgressScrollKeys?.clear();
 };
+const MUTATION_RECOVERY_STRATEGIES = Object.freeze([
+  'Call page_get_state for a fresh snapshot.',
+  'Call page_keypress Enter or page_find_text to reach the content another way.',
+  'Choose a different observed control or target index.',
+  'Use look_at_page if available, or ask the user when no alternative remains.',
+]);
+const SCROLL_RECOVERY_STRATEGIES = Object.freeze([
+  'Call page_find_text to locate the needed content without scrolling.',
+  'Scroll a specific scroll containerIndex instead of the window.',
+  'Follow an observed link or inspect with page_get_state.',
+  'Call page_update_plan to re-route the remaining steps.',
+]);
+const recoveryHint = (kind, strategies) => Object.freeze({ kind, strategies });
 const SCROLL_GUARDS = {
   stalled: {
     code: 'PAGE_SCROLL_STALLED',
     evidence: 'scroll_stall_blocked',
     message: 'Repeated scrolls did not advance the task; use page_find_text or a link.',
+    recoveryHint: recoveryHint('scroll_stalled', SCROLL_RECOVERY_STRATEGIES),
   },
   repeated: {
     code: 'PAGE_SCROLL_NO_PROGRESS',
     evidence: 'repeated_no_progress_scroll',
     message: 'This scroll had no effect before; try another container or page_find_text.',
+    recoveryHint: recoveryHint('scroll_no_progress', SCROLL_RECOVERY_STRATEGIES),
   },
   attempts: {
     code: 'PAGE_SCROLL_NO_PROGRESS',
     evidence: 'scroll_stall_blocked',
     message: 'Three scroll attempts showed no movement; use page_find_text or another page.',
+    recoveryHint: recoveryHint('scroll_no_progress', SCROLL_RECOVERY_STRATEGIES),
   },
 };
 const GUARD_DEFS = {
@@ -135,6 +154,7 @@ const GUARD_DEFS = {
     evidence: 'toggle_loop_blocked',
     snapshot: false,
     message: 'Control toggled back to its previous state; the repeat was blocked.',
+    recoveryHint: recoveryHint('toggle_loop', MUTATION_RECOVERY_STRATEGIES),
   },
   repeatedAction: {
     code: 'PAGE_ACTION_LOOP_DETECTED',
@@ -142,6 +162,8 @@ const GUARD_DEFS = {
     handled: false,
     warning: 'Repeated mutation had no visible state change; inspect or ask the user.',
     message: 'Same mutation blocked after no visible change; call page_get_state or ask.',
+    recoveryHint: recoveryHint('action_loop', MUTATION_RECOVERY_STRATEGIES),
+    recoveryBudget: true,
   },
   noProgress: {
     code: 'PAGE_ACTION_NO_PROGRESS',
@@ -149,18 +171,51 @@ const GUARD_DEFS = {
     handled: false,
     warning: 'Three mutations had no visible effect; inspect the page or ask the user.',
     message: 'Three mutations had no effect; call page_get_state, try another control, or ask.',
+    recoveryHint: recoveryHint('mutation_no_progress', MUTATION_RECOVERY_STRATEGIES),
+    recoveryBudget: true,
   },
 };
-function guardBlock(run, def, emit, actionName, warn = false) {
+const recoveryResetsUsed = (run) => Number(run.pageActions.guardRecoveryResets || 0);
+const recoveryHintFor = (run, hint, includeBudget = false, exhausted = false) => {
+  if (!hint) return undefined;
+  const used = recoveryResetsUsed(run);
+  return {
+    ...hint,
+    ...(includeBudget
+      ? {
+          recoveryResetsUsed: used,
+          recoveryResetsRemaining: Math.max(0, MAX_LOOP_RECOVERY_RESETS - used),
+        }
+      : {}),
+    ...(exhausted ? { exhausted: true } : {}),
+  };
+};
+const consumeRecoveryReset = (run) => {
+  const pa = run.pageActions;
+  const used = recoveryResetsUsed(run);
+  if (used >= MAX_LOOP_RECOVERY_RESETS) {
+    run.resilience.wrapUp = true;
+    return false;
+  }
+  pa.guardRecoveryResets = used + 1;
+  return true;
+};
+function guardBlock(run, def, emit, actionName, warn = false, extra = {}) {
   const { code, message, evidence, warning, snapshot = true, handled = true } = def;
   if (warn) {
-    run.pageActions.loopWarnings += 1;
+    run.pageActions.loopWarnings = (run.pageActions.loopWarnings || 0) + 1;
     emitActWarning(run, emit, code, actionName, warning || message);
   }
   return actBlocked(code, message, {
     ...(handled ? { handled: true } : {}),
     ...(snapshot ? { snapshot: run.pageActions.snapshot } : {}),
     actionReceipt: notDeliveredReceipt(evidence),
+    ...(def.recoveryHint
+      ? {
+          recoveryHint: recoveryHintFor(run, def.recoveryHint, def.recoveryBudget === true),
+        }
+      : {}),
+    ...extra,
   });
 }
 export const evaluateScrollGuards = (
@@ -175,8 +230,22 @@ export const evaluateScrollGuards = (
     clearScrollStall(run);
   if (pa.scrollStalled) {
     pa.scrollStallRejectedCalls += 1;
-    if (pa.scrollStallRejectedCalls >= 2) run.resilience.wrapUp = true;
-    return guardBlock(run, SCROLL_GUARDS.stalled);
+    const stubborn = pa.scrollStallRejectedCalls >= MAX_SCROLL_STALL_REPEATS;
+    if (stubborn) run.resilience.wrapUp = true;
+    return guardBlock(
+      run,
+      SCROLL_GUARDS.stalled,
+      undefined,
+      actionName,
+      false,
+      stubborn
+        ? {
+            message:
+              'Repeated scrolls stayed stalled after recovery guidance; scrolling is unavailable and the run should wrap up.',
+            recoveryHint: recoveryHintFor(run, SCROLL_GUARDS.stalled.recoveryHint, false, true),
+          }
+        : {}
+    );
   }
   if (scrollObservationStateKey) {
     if (pa.noProgressScrollStateKey && pa.noProgressScrollStateKey !== scrollObservationStateKey) {
@@ -212,14 +281,39 @@ export const evaluateMutationGuards = (
 ) => {
   if (!isMutation) return null;
   const pa = run.pageActions;
-  const def = shouldBlockActTarget(pa.memory, stableTargetKey)
-    ? GUARD_DEFS.toggleLoop
-    : repeatsPreviousAction && pa.repeatedActionCount >= 2
+  if (shouldBlockActTarget(pa.memory, stableTargetKey))
+    return guardBlock(run, GUARD_DEFS.toggleLoop, emit, actionName, true);
+  if (pa.guardTriggered && !repeatsPreviousAction) {
+    if (consumeRecoveryReset(run)) {
+      Object.assign(pa, {
+        guardTriggered: false,
+        noProgressMutationCount: 0,
+        repeatedActionCount: 0,
+      });
+      return null;
+    }
+    return guardBlock(run, GUARD_DEFS.noProgress, emit, actionName, true, {
+      message:
+        'Loop recovery limit reached; stop retrying mutations and summarize the blocked step.',
+      recoveryHint: recoveryHintFor(run, GUARD_DEFS.noProgress.recoveryHint, true, true),
+    });
+  }
+  const def =
+    repeatsPreviousAction && pa.repeatedActionCount >= 2
       ? GUARD_DEFS.repeatedAction
-      : (pa.noProgressMutationCount || 0) >= 3
+      : (pa.noProgressMutationCount || 0) >= NO_PROGRESS_MUTATION_LIMIT
         ? GUARD_DEFS.noProgress
         : null;
-  return def ? guardBlock(run, def, emit, actionName, true) : null;
+  if (!def) return null;
+  pa.guardTriggered = true;
+  if (recoveryResetsUsed(run) >= MAX_LOOP_RECOVERY_RESETS) {
+    run.resilience.wrapUp = true;
+    return guardBlock(run, def, emit, actionName, true, {
+      message: `${def.message} Loop recovery limit reached; inspect once and summarize the blocked step.`,
+      recoveryHint: recoveryHintFor(run, def.recoveryHint, true, true),
+    });
+  }
+  return guardBlock(run, def, emit, actionName, true);
 };
 export const updateQueryLoopState = (
   run,
@@ -310,17 +404,29 @@ export const updatePageActionLoopState = (run, params) => {
     pa.identicalObservationStreak = 0;
     const madeProgress =
       Boolean(result?.pageChanged) || verified || hasObservedPageChange(changeSignals);
-    if (madeProgress) Object.assign(pa, { noProgressMutationCount: 0, repeatedActionCount: 0 });
+    if (madeProgress || navigationObserved)
+      Object.assign(pa, {
+        noProgressMutationCount: 0,
+        repeatedActionCount: 0,
+        guardTriggered: false,
+      });
     else pa.noProgressMutationCount = (pa.noProgressMutationCount || 0) + 1;
     return;
   }
   if (actionName === 'page_get_state') pa.freshActionSnapshotAfterUnverified = false;
   const changed = hasObservedPageChange(changeSignals);
   if (changed || (actionName === 'page_get_state' && verified)) {
-    pa.noProgressMutationCount = 0;
-    if (changed || (pa.repeatedActionCount || 0) >= 2) {
-      pa.repeatedActionCount = 0;
-      pa.lastActionHash = '';
+    const atGuardThreshold =
+      (pa.noProgressMutationCount || 0) >= NO_PROGRESS_MUTATION_LIMIT ||
+      (pa.repeatedActionCount || 0) >= 2;
+    const normalReset = changed || (!pa.guardTriggered && !atGuardThreshold);
+    if (normalReset || consumeRecoveryReset(run)) {
+      pa.noProgressMutationCount = 0;
+      if (changed || (pa.repeatedActionCount || 0) >= 2) {
+        pa.repeatedActionCount = 0;
+        pa.lastActionHash = '';
+      }
+      if (changed || !normalReset) pa.guardTriggered = false;
     }
   }
   const stateKey = makeActSnapshotStateKey(normalizedSnapshot);

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import {
   PAGE_DOM_CAPS,
   formatPageElement,
@@ -14,7 +14,7 @@ import {
 } from '../src/utils/pageDom.js';
 import { diffPageActionSnapshots } from '../src/utils/pageActionScopeDiff.js';
 import { eq, match } from './helpers/assertions.js';
-function runtimeFunction(name) {
+function runtimeFunction(name, context = {}) {
   const source = fs.readFileSync('content_script_page_actions.js', 'utf8');
   let start = source.indexOf(`  function ${name}(`);
   if (start < 0) start = source.indexOf(`  function* ${name}(`);
@@ -22,8 +22,40 @@ function runtimeFunction(name) {
   const end = source.indexOf('\n  function ', start + 15);
   const generatorEnd = source.indexOf('\n  function* ', start + 15);
   const bounds = [end, generatorEnd].filter((value) => value > start);
-  return vm.runInNewContext(source.slice(start, Math.min(...bounds)) + `; ${name};`);
+  return vm.runInNewContext(source.slice(start, Math.min(...bounds)) + `; ${name};`, context);
 }
+afterEach(() => vi.useRealTimers());
+function loadWaitForDomQuiet() {
+  let callback = null;
+  const observed = [];
+  const disconnects = [];
+  class FakeMutationObserver {
+    constructor(handler) {
+      callback = handler;
+    }
+    observe(root, options) {
+      observed.push({ root, options });
+    }
+    disconnect() {
+      disconnects.push(true);
+    }
+  }
+  const waitForDomQuiet = runtimeFunction('waitForDomQuiet', {
+    MutationObserver: FakeMutationObserver,
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+    Date: globalThis.Date,
+    DOM_QUIET_MS: 120,
+    DOM_QUIET_MAX_MS: 500,
+  });
+  return {
+    waitForDomQuiet,
+    trigger: (records) => callback?.(records),
+    observed,
+    disconnects,
+  };
+}
+const quietRoot = () => ({ querySelectorAll: () => [] });
 it('requires a parsed HTTP(S) URL before normalizing page-action destinations', () => {
   eq(normalizePageActionHttpUrl('https://example.com/path?q=1#x'), 'https://example.com/path');
   eq(normalizePageActionHttpUrl('http://127.0.0.1:8080/admin'), 'http://127.0.0.1:8080/admin');
@@ -123,6 +155,49 @@ it('walks open shadow roots in document order and does not invent access to clos
   const closedHost = { childNodes: [], shadowRoot: null };
   const root = { childNodes: [openHost, closedHost] };
   expect([...walk(root)]).toEqual([root, openHost, button, closedHost]);
+});
+it('exits waitForDomQuiet at the initial quiet window when no mutations arrive', async () => {
+  vi.useFakeTimers();
+  const { waitForDomQuiet, observed, disconnects } = loadWaitForDomQuiet();
+  let result;
+  waitForDomQuiet({ root: quietRoot() }).then((value) => (result = value));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(observed).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(119);
+  expect(result).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(result).toEqual({ mutated: false, waitedMs: 120, capped: false });
+  expect(disconnects).toHaveLength(1);
+});
+it('settles an async SPA mutation until the quiet window after the last change', async () => {
+  vi.useFakeTimers();
+  const { waitForDomQuiet, trigger, disconnects } = loadWaitForDomQuiet();
+  let result;
+  waitForDomQuiet({ root: quietRoot(), quietMs: 120, maxWaitMs: 500 }).then(
+    (value) => (result = value)
+  );
+  await vi.advanceTimersByTimeAsync(80);
+  trigger([{ target: null, addedNodes: [], removedNodes: [] }]);
+  await vi.advanceTimersByTimeAsync(119);
+  expect(result).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(result).toEqual({ mutated: true, waitedMs: 200, capped: false });
+  expect(disconnects).toHaveLength(1);
+});
+it('caps waitForDomQuiet at maxWaitMs when mutations keep arriving', async () => {
+  vi.useFakeTimers();
+  const { waitForDomQuiet, trigger, disconnects } = loadWaitForDomQuiet();
+  let result;
+  waitForDomQuiet({ root: quietRoot(), quietMs: 120, maxWaitMs: 500 }).then(
+    (value) => (result = value)
+  );
+  for (let index = 0; index < 4; index += 1) {
+    await vi.advanceTimersByTimeAsync(100);
+    trigger([{ target: null, addedNodes: [], removedNodes: [] }]);
+  }
+  await vi.advanceTimersByTimeAsync(100);
+  expect(result).toEqual({ mutated: true, waitedMs: 500, capped: true });
+  expect(disconnects).toHaveLength(1);
 });
 it('discloses bounded safe values, masking credentials and excluded input types', () => {
   eq(normalizePageElement({ tag: 'input', label: 'City', value: 'Brisbane' }).value, 'Brisbane');

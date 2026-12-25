@@ -32,7 +32,8 @@
   const MAX_PAYLOAD_BYTES = 128 * 1024;
   const MAX_URL_CHARS = 2048;
   const VIEWPORT_MARGIN = 400;
-  const SETTLE_QUIET_MS = 100;
+  const DOM_QUIET_MS = 120;
+  const DOM_QUIET_MAX_MS = 500;
   const SETTLE_MAX_MS = 1_000;
   const SETTLE_BUSY_MAX_MS = 3_000;
   const sessions = new Map();
@@ -147,7 +148,6 @@
     ...INTERACTIVE_ROLES.map((role) => `[role="${role}"]`),
     '[tabindex]:not([tabindex="-1"])',
   ].join(', ');
-  const OWN_UI_SELECTOR = '[data-prompt-paul-act-glow],[data-prompt-paul-notch-host]';
   const NON_TEXT_INPUT_TYPES =
     'checkbox radio button submit reset image file hidden password'.split(' ');
   const OUTLINE_CONTEXT_SELECTOR = [
@@ -1268,131 +1268,186 @@
     }
     element.dispatchEvent(new KeyboardEvent('keyup', options));
   }
-  function waitSettled({ busyBefore = new Set(), startedAt = performance.now() } = {}) {
+  function waitForDomQuiet({
+    root = document,
+    quietMs = DOM_QUIET_MS,
+    maxWaitMs = DOM_QUIET_MAX_MS,
+  } = {}) {
+    const ownUiSelector = '[data-prompt-paul-act-glow],[data-prompt-paul-notch-host]';
+    const observeOptions = {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    };
     return new Promise((resolve) => {
-      let quietTimer = null;
-      let deadlineTimer = null;
-      let hiddenTimer = null;
-      let frameId = null;
-      let observer = null;
-      let resources = null;
-      let reason = 'quiet';
-      let extended = false;
-      let settling = false;
+      let mutationCount = 0;
       let finished = false;
-      const observedRoots = [];
-      const observedRootSet = new Set();
-      const observeOptions = {
-        subtree: true,
-        childList: true,
-        attributes: true,
-        characterData: true,
+      let quietTimer = null;
+      let maxTimer = null;
+      let observer = null;
+      const startedAt = Date.now();
+      const roots = [];
+      const result = (capped) => ({
+        mutated: mutationCount > 0,
+        waitedMs: Math.min(maxWaitMs, Math.max(0, Date.now() - startedAt)),
+        capped,
+      });
+      const isOwnUiMutation = (mutation) =>
+        Boolean(mutation?.target?.closest?.(ownUiSelector)) ||
+        [...(mutation?.addedNodes || []), ...(mutation?.removedNodes || [])].some(
+          (node) => node?.matches?.(ownUiSelector) || node?.querySelector?.(ownUiSelector)
+        );
+      const attachRoot = (candidate) => {
+        if (!candidate || roots.includes(candidate) || roots.length >= 64) return;
+        if (typeof candidate.querySelectorAll !== 'function') return;
+        if (candidate !== root && !candidate.host) return;
+        roots.push(candidate);
+        observer.observe(candidate, observeOptions);
+        let scanned = 0;
+        for (const element of candidate.querySelectorAll('*')) {
+          if (++scanned > 20_000 || roots.length >= 64) break;
+          if (element.shadowRoot) attachRoot(element.shadowRoot);
+        }
       };
-      const elapsed = () => Math.round(performance.now() - startedAt);
-      const attachRoot = (root) => {
-        if (!root || observedRootSet.has(root) || typeof root.querySelectorAll !== 'function')
-          return;
-        if (root !== document && !root.host) return;
-        observedRootSet.add(root);
-        observedRoots.push(root);
-        observer?.observe(root, observeOptions);
-      };
-      const attachRootsWithin = (root) => collectRoots(root).forEach(attachRoot);
       const attachAddedNodes = (mutations) => {
-        for (const mutation of Array.isArray(mutations) ? mutations : []) {
+        for (const mutation of mutations) {
           for (const node of mutation?.addedNodes || []) {
-            if (!isElementNode(node)) continue;
+            if (node?.nodeType !== 1) continue;
             if (node.shadowRoot) attachRoot(node.shadowRoot);
-            attachRootsWithin(node);
+            if (typeof node.querySelectorAll !== 'function') continue;
+            let scanned = 0;
+            for (const element of node.querySelectorAll('*')) {
+              if (++scanned > 20_000 || roots.length >= 64) break;
+              if (element.shadowRoot) attachRoot(element.shadowRoot);
+            }
           }
         }
       };
-      const complete = (deadline = false) => {
+      const complete = (capped) => {
         if (finished) return;
         finished = true;
-        for (const timer of [quietTimer, deadlineTimer, hiddenTimer]) clearTimeout(timer);
-        if (frameId !== null) cancelAnimationFrame(frameId);
-        observer?.disconnect();
-        resources?.disconnect();
-        document.removeEventListener('visibilitychange', onVisibilityChange);
-        resolve({
-          waitedMs: Math.min(SETTLE_BUSY_MAX_MS, elapsed()),
-          reason: deadline ? `${reason}_deadline` : reason,
-        });
+        try {
+          if (quietTimer !== null) clearTimeout(quietTimer);
+          if (maxTimer !== null) clearTimeout(maxTimer);
+        } finally {
+          try {
+            observer?.disconnect?.();
+          } finally {
+            resolve(result(capped));
+          }
+        }
       };
-      const extend = (signal) => {
-        if (finished || settling) return;
-        if (signal === 'busy' || reason === 'quiet') reason = signal;
-        if (extended) return;
-        extended = true;
-        clearTimeout(deadlineTimer);
-        deadlineTimer = setTimeout(
-          () => complete(true),
-          Math.max(0, SETTLE_BUSY_MAX_MS - elapsed())
-        );
+      const onMutations = (mutations) => {
+        if (finished) return;
+        const records = Array.isArray(mutations) ? mutations : [];
+        if (!records.length) return;
+        attachAddedNodes(records);
+        if (records.every(isOwnUiMutation)) return;
+        mutationCount += records.length;
+        if (quietTimer !== null) clearTimeout(quietTimer);
+        quietTimer = setTimeout(() => complete(false), quietMs);
       };
-      const isNewlyBusy = () =>
-        collectBusyElements(observedRoots).some((element) => !busyBefore.has(element));
-      const onVisibilityChange = () => {
-        if (!settling || finished || document.visibilityState !== 'hidden') return;
-        if (frameId !== null) cancelAnimationFrame(frameId);
-        frameId = null;
-        if (hiddenTimer === null) hiddenTimer = setTimeout(complete, 0);
-      };
-      const finish = () => {
-        if (settling || finished) return;
-        if (isNewlyBusy()) {
-          extend('busy');
-          quietTimer = setTimeout(finish, SETTLE_QUIET_MS);
+      try {
+        if (!root || typeof MutationObserver !== 'function') {
+          resolve({ mutated: false, waitedMs: 0, capped: false });
           return;
         }
-        settling = true;
-        clearTimeout(quietTimer);
-        observer?.disconnect();
-        observer = null;
-        if (document.visibilityState === 'hidden') onVisibilityChange();
-        else
-          frameId = requestAnimationFrame(() => {
-            frameId = requestAnimationFrame(() => complete());
-          });
-      };
-      const isOwnUiMutation = (mutation) =>
-        Boolean(mutation?.target?.closest?.(OWN_UI_SELECTOR)) ||
-        [...(mutation?.addedNodes || []), ...(mutation?.removedNodes || [])].some(
-          (node) => node?.matches?.(OWN_UI_SELECTOR) || node?.querySelector?.(OWN_UI_SELECTOR)
-        );
-      const schedule = (mutations) => {
-        if (finished || settling) return;
-        attachAddedNodes(mutations);
-        if (Array.isArray(mutations) && mutations.length > 0 && mutations.every(isOwnUiMutation))
-          return;
-        if (isNewlyBusy()) extend('busy');
-        clearTimeout(quietTimer);
-        quietTimer = setTimeout(finish, SETTLE_QUIET_MS);
-      };
-      observer = new MutationObserver(schedule);
-      attachRoot(document);
-      attachRootsWithin(document);
-      document.addEventListener('visibilitychange', onVisibilityChange);
-      deadlineTimer = setTimeout(() => complete(true), Math.max(0, SETTLE_MAX_MS - elapsed()));
-      if (typeof PerformanceObserver === 'function') {
+        observer = new MutationObserver(onMutations);
+        attachRoot(root);
+        quietTimer = setTimeout(() => complete(false), quietMs);
+        maxTimer = setTimeout(() => complete(true), maxWaitMs);
+      } catch (_) {
         try {
-          resources = new PerformanceObserver((list) => {
-            if (!list.getEntries().length || settling || finished) return;
-            extend('resource');
-            schedule();
-          });
-          resources.observe({ type: 'resource', buffered: false });
-          if (
-            performance.getEntriesByType('resource').some((entry) => entry.startTime >= startedAt)
-          )
-            extend('resource');
-        } catch (_) {
-          resources?.disconnect();
+          if (quietTimer !== null) clearTimeout(quietTimer);
+          if (maxTimer !== null) clearTimeout(maxTimer);
+        } finally {
+          try {
+            observer?.disconnect?.();
+          } finally {
+            resolve({ mutated: false, waitedMs: 0, capped: false });
+          }
         }
       }
-      schedule();
     });
+  }
+  async function waitSettled({ busyBefore = new Set(), startedAt = performance.now() } = {}) {
+    let deadlineMs = SETTLE_MAX_MS;
+    let reason = 'quiet';
+    let pendingResource = false;
+    let resourceObserver = null;
+    const elapsed = () => Math.round(performance.now() - startedAt);
+    const deadlineResult = () => ({
+      waitedMs: Math.min(SETTLE_BUSY_MAX_MS, elapsed()),
+      reason: `${reason}_deadline`,
+    });
+    if (typeof PerformanceObserver === 'function') {
+      try {
+        resourceObserver = new PerformanceObserver((list) => {
+          if (!list.getEntries().length) return;
+          pendingResource = true;
+          deadlineMs = Math.max(deadlineMs, SETTLE_BUSY_MAX_MS);
+          if (reason === 'quiet') reason = 'resource';
+        });
+        resourceObserver.observe({ type: 'resource', buffered: false });
+        if (
+          performance.getEntriesByType('resource').some((entry) => entry.startTime >= startedAt)
+        ) {
+          pendingResource = true;
+          deadlineMs = Math.max(deadlineMs, SETTLE_BUSY_MAX_MS);
+          reason = 'resource';
+        }
+      } catch (_) {
+        resourceObserver?.disconnect();
+        resourceObserver = null;
+      }
+    }
+    try {
+      for (;;) {
+        const remaining = Math.max(1, deadlineMs - elapsed());
+        const quiet = await waitForDomQuiet({
+          quietMs: DOM_QUIET_MS,
+          maxWaitMs: Math.min(DOM_QUIET_MAX_MS, remaining),
+        });
+        if (pendingResource) {
+          pendingResource = false;
+          deadlineMs = Math.max(deadlineMs, SETTLE_BUSY_MAX_MS);
+          if (reason === 'quiet') reason = 'resource';
+          if (elapsed() < deadlineMs) continue;
+          return deadlineResult();
+        }
+        if (collectBusyElements().some((element) => !busyBefore.has(element))) {
+          deadlineMs = Math.max(deadlineMs, SETTLE_BUSY_MAX_MS);
+          if (reason === 'quiet') reason = 'busy';
+          if (elapsed() < deadlineMs) continue;
+          return deadlineResult();
+        }
+        if (!quiet.capped) break;
+        if (elapsed() >= deadlineMs) return deadlineResult();
+      }
+      await new Promise((resolve) => {
+        let frameId = null;
+        let fallbackTimer = null;
+        const finish = () => {
+          if (frameId !== null) cancelAnimationFrame(frameId);
+          if (fallbackTimer !== null) clearTimeout(fallbackTimer);
+          document.removeEventListener('visibilitychange', onVisibilityChange);
+          resolve();
+        };
+        const onVisibilityChange = () => {
+          if (document.visibilityState === 'hidden') finish();
+        };
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        if (document.visibilityState === 'hidden') return finish();
+        fallbackTimer = setTimeout(finish, SETTLE_MAX_MS);
+        frameId = requestAnimationFrame(() => {
+          frameId = requestAnimationFrame(finish);
+        });
+      });
+      return { waitedMs: Math.min(SETTLE_BUSY_MAX_MS, elapsed()), reason };
+    } finally {
+      resourceObserver?.disconnect();
+    }
   }
   function waitCondition(session, args = {}) {
     const condition = String(args.condition || '').toLowerCase();

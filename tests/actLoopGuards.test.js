@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
+import { clearScrollStall, evaluateScrollGuards } from '../src/act/ActLoopGuards.js';
+import { pageScrollLocationKey } from '../src/act/ActScrollState.js';
 import {
   createStubSkillManager,
   makePageSnapshot,
@@ -215,6 +217,134 @@ it('treats merged-frame control, value, and scroll deltas as progress with a con
   );
   expect(scrolled.result.error).toBeUndefined();
   eq(run.pageActions.noProgressMutationCount, 0);
+});
+it('gives a structured recovery hint and accepts a strategy switch after no-progress', async () => {
+  const { orch, runId, run, calls } = await staticState();
+  for (const text of ['a', 'b', 'c']) await mutate(orch, runId, `noop-${text}`, text);
+  eq(run.pageActions.noProgressMutationCount, 3);
+  const guard = await mutate(orch, runId, 'guard-1', 'd');
+  expect(guard.result).toMatchObject({
+    error: 'PAGE_ACTION_NO_PROGRESS',
+    recoveryHint: {
+      kind: 'mutation_no_progress',
+      recoveryResetsUsed: 0,
+      recoveryResetsRemaining: 2,
+      strategies: expect.arrayContaining([
+        'Call page_get_state for a fresh snapshot.',
+        'Choose a different observed control or target index.',
+      ]),
+    },
+  });
+  eq(run.resilience.wrapUp, false);
+  eq(actionsNamed(calls, 'page_input').length, 3);
+  const switched = await orch.executeTool(
+    runId,
+    makeCall('switch-1', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
+  );
+  expect(switched.result.error).toBeUndefined();
+  eq(run.pageActions.guardRecoveryResets, 1);
+  eq(run.pageActions.guardTriggered, false);
+  eq(actionsNamed(calls, 'page_click').length, 1);
+});
+it('consumes recovery resets on fresh inspection and removes the block only while budget remains', async () => {
+  const { orch, runId, run } = await staticState();
+  run.pageActions.guardTriggered = true;
+  run.pageActions.noProgressMutationCount = 3;
+  run.pageActions.guardRecoveryResets = 1;
+  const fresh = await orch.executeTool(runId, makeCall('fresh-1', 'page_get_state', {}));
+  expect(fresh.result.error).toBeUndefined();
+  eq(run.pageActions.noProgressMutationCount, 0);
+  eq(run.pageActions.guardTriggered, false);
+  eq(run.pageActions.guardRecoveryResets, 2);
+  run.pageActions.guardTriggered = true;
+  run.pageActions.noProgressMutationCount = 3;
+  const exhausted = await orch.executeTool(runId, makeCall('fresh-2', 'page_get_state', {}));
+  expect(exhausted.result.error).toBeUndefined();
+  eq(run.pageActions.noProgressMutationCount, 3);
+  eq(run.pageActions.guardTriggered, true);
+  eq(run.resilience.wrapUp, true);
+});
+it('does not let fresh inspection bypass the recovery ceiling', async () => {
+  const { orch, runId, run } = await staticState();
+  run.pageActions.noProgressMutationCount = 3;
+  run.pageActions.guardRecoveryResets = 2;
+  const inspected = await orch.executeTool(
+    runId,
+    makeCall('proactive-inspect', 'page_get_state', {})
+  );
+  expect(inspected.result.error).toBeUndefined();
+  eq(run.pageActions.noProgressMutationCount, 3);
+  eq(run.resilience.wrapUp, true);
+});
+it('hard-wraps at the recovery ceiling without executing another mutation', async () => {
+  const { orch, runId, run, calls } = await staticState();
+  run.pageActions.guardRecoveryResets = 2;
+  run.pageActions.noProgressMutationCount = 3;
+  const guard = await mutate(orch, runId, 'ceiling', 'alpha');
+  expect(guard.result).toMatchObject({
+    error: 'PAGE_ACTION_NO_PROGRESS',
+    recoveryHint: { exhausted: true, recoveryResetsUsed: 2, recoveryResetsRemaining: 0 },
+  });
+  eq(run.resilience.wrapUp, true);
+  eq(actionsNamed(calls, 'page_input').length, 0);
+});
+it('guides scroll stalls and wraps up only after three stubborn repeats', () => {
+  const snapshot = makeSnapshot({ scroll: { x: 0, y: 0, width: 800, height: 2000 } });
+  const run = {
+    resilience: { wrapUp: false },
+    pageActions: {
+      snapshot,
+      documentUrl: snapshot.url,
+      loopWarnings: 0,
+      scrollStalled: true,
+      scrollStallLocationKey: '',
+      scrollStallRejectedCalls: 0,
+    },
+  };
+  run.pageActions.scrollStallLocationKey = pageScrollLocationKey(run);
+  const first = evaluateScrollGuards(run, 'page_scroll', '', '');
+  expect(first.result).toMatchObject({
+    error: 'PAGE_SCROLL_STALLED',
+    recoveryHint: {
+      kind: 'scroll_stalled',
+      strategies: expect.arrayContaining([
+        'Call page_find_text to locate the needed content without scrolling.',
+        'Scroll a specific scroll containerIndex instead of the window.',
+        'Call page_update_plan to re-route the remaining steps.',
+      ]),
+    },
+  });
+  eq(run.resilience.wrapUp, false);
+  eq(evaluateScrollGuards(run, 'page_scroll', '', '').result.error, 'PAGE_SCROLL_STALLED');
+  eq(run.resilience.wrapUp, false);
+  const third = evaluateScrollGuards(run, 'page_scroll', '', '');
+  eq(third.result.error, 'PAGE_SCROLL_STALLED');
+  eq(third.result.recoveryHint.exhausted, true);
+  eq(run.resilience.wrapUp, true);
+  clearScrollStall(run);
+  run.resilience.wrapUp = false;
+  eq(run.pageActions.scrollStalled, false);
+  eq(run.pageActions.scrollStallRejectedCalls, 0);
+  eq(evaluateScrollGuards(run, 'page_scroll', '', ''), null);
+});
+it('adds a structured scroll recovery hint to repeated no-progress scrolls', () => {
+  const snapshot = makeSnapshot({ scroll: { x: 0, y: 0, width: 800, height: 2000 } });
+  const run = {
+    resilience: { wrapUp: false },
+    pageActions: {
+      snapshot,
+      documentUrl: snapshot.url,
+      scrollStalled: false,
+      noProgressScrollKeys: new Map([['scroll-key', 1]]),
+      noProgressScrollCount: 0,
+      noProgressScrollStateKey: '',
+    },
+  };
+  const repeated = evaluateScrollGuards(run, 'page_scroll', 'scroll-key', 'state-key');
+  expect(repeated.result).toMatchObject({
+    error: 'PAGE_SCROLL_NO_PROGRESS',
+    recoveryHint: { kind: 'scroll_no_progress' },
+  });
 });
 it('returns a fresh snapshot inline when the target index is missing from the snapshot', async () => {
   const calls = [];
