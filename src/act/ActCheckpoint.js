@@ -157,9 +157,8 @@ export class ActCheckpointMethods {
   }
   _shouldKeepActMission(run) {
     const pa = run?.pageActions;
-    if (!pa?.enabled) return false;
+    if (!pa?.enabled || !run?.sourceTabId || !this._errandHasLiveTarget(run)) return false;
     if (pa.parkedForUser === true) return true;
-    if (!run?.sourceTabId || !this._errandHasLiveTarget(run)) return false;
     if (pa.pausedForCorrection === true) return true;
     if (pa.procedureCompleted === true) return false;
     if (

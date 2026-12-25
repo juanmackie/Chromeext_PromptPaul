@@ -50,6 +50,13 @@ describe('walk-away Act mission parking', () => {
       }),
       false
     );
+    eq(
+      orch._shouldKeepActMission({
+        ...finished,
+        pageActions: { ...finished.pageActions, errand: true, targetTabId: null },
+      }),
+      false
+    );
   });
   it('parks a timed-out manual-intervention pause into a resumable checkpoint', async () => {
     vi.useFakeTimers();
