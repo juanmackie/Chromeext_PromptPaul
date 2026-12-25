@@ -34,9 +34,49 @@ function installChromeTts({ voices = [], speakError = null } = {}) {
   globalThis.chrome = chromeMock;
   return { chromeMock, calls };
 }
+function installWebSpeech({ voices = [], loadAsync = false } = {}) {
+  const listeners = {};
+  const calls = { speak: [], cancel: 0 };
+  let voicesReady = !loadAsync;
+  const synth = {
+    getVoices: vi.fn(() => (voicesReady ? voices : [])),
+    speak: vi.fn((utterance) => {
+      calls.speak.push(utterance);
+    }),
+    cancel: vi.fn(() => {
+      calls.cancel += 1;
+    }),
+    addEventListener: vi.fn((type, listener) => {
+      listeners[type] = listener;
+    }),
+    removeEventListener: vi.fn(),
+  };
+  class MockUtterance {
+    constructor(text) {
+      this.text = text;
+      this.lang = '';
+      this.voice = null;
+      this.rate = 1;
+      this.pitch = 1;
+      this.volume = 1;
+      this.onstart = null;
+      this.onend = null;
+      this.onerror = null;
+    }
+  }
+  globalThis.window = { speechSynthesis: synth, SpeechSynthesisUtterance: MockUtterance };
+  return {
+    calls,
+    loadVoices: () => {
+      voicesReady = true;
+      listeners.voiceschanged?.();
+    },
+  };
+}
 afterEach(() => {
   resetSpeechForTests();
   delete globalThis.chrome;
+  delete globalThis.window;
 });
 describe('voice preference', () => {
   const voices = [
@@ -87,6 +127,22 @@ describe('voice preference', () => {
       { voiceName: 'Other English Z', lang: 'en-US', remote: true, eventTypes: ['start', 'end'] },
     ];
     expect(pickPreferredVoice(tied, 'en-US').voiceName).toBe('Other English Z');
+  });
+  it('supports Web Speech voices by name and localService for high-quality selection', () => {
+    const synthVoices = [
+      { name: 'Local English', lang: 'en-US', localService: true, default: true },
+      { name: 'Mimic3 English', lang: 'en-US', localService: true, default: false },
+      { name: 'Microsoft Natural English', lang: 'en-US', localService: false, default: false },
+      { name: 'Google UK English Female', lang: 'en-GB', localService: false, default: false },
+      { name: 'Google US English', lang: 'en-US', localService: false, default: false },
+    ];
+    expect(pickPreferredVoice(synthVoices, 'en-US').name).toBe('Google US English');
+    expect(pickPreferredVoice(synthVoices, 'en-GB').name).toBe('Google UK English Female');
+    const linuxVoices = [
+      { name: 'English (United States)', lang: 'en-US', localService: true, default: true },
+      { name: 'Mimic3 English', lang: 'en-US', localService: true, default: false },
+    ];
+    expect(pickPreferredVoice(linuxVoices, 'en-US').name).toBe('Mimic3 English');
   });
 });
 it('strips Markdown, code, links, HTML, emoji, and table pipes', () => {
@@ -177,6 +233,97 @@ it('speaks cleaned text with the preferred voice and reports start/end', async (
   calls.speak[0].options.onEvent({ type: 'end' });
   await expect(promise).resolves.toBe(true);
   expect(events).toEqual(['start', 'end']);
+});
+it('speaks through Web Speech synthesis and selects Google network voices', async () => {
+  const { calls } = installWebSpeech({
+    voices: [
+      { name: 'Local English', lang: 'en-US', localService: true, default: true },
+      { name: 'Microsoft Natural English', lang: 'en-US', localService: false },
+      { name: 'Google US English', lang: 'en-US', localService: false },
+    ],
+  });
+  const events = [];
+  const promise = speakText('Hello **world**', {
+    onStart: () => events.push('start'),
+    onEnd: () => events.push('end'),
+    onError: () => events.push('error'),
+  });
+  await waitForSpeech();
+  expect(calls.speak).toHaveLength(1);
+  const utterance = calls.speak[0];
+  expect(utterance.text).toBe('Hello world');
+  expect(utterance.voice.name).toBe('Google US English');
+  expect(utterance.lang).toBe('en-US');
+  expect(utterance.rate).toBe(1.05);
+  utterance.onstart();
+  utterance.onend();
+  await expect(promise).resolves.toBe(true);
+  expect(events).toEqual(['start', 'end']);
+});
+it('waits for asynchronously loaded Web Speech voices before choosing a voice', async () => {
+  const { calls, loadVoices } = installWebSpeech({
+    loadAsync: true,
+    voices: [
+      { name: 'Local English', lang: 'en-US', localService: true },
+      { name: 'Google US English', lang: 'en-US', localService: false },
+    ],
+  });
+  const promise = speakText('Hello');
+  await waitForSpeech();
+  expect(calls.speak).toHaveLength(0);
+  loadVoices();
+  await waitForSpeech();
+  expect(calls.speak).toHaveLength(1);
+  expect(calls.speak[0].voice.name).toBe('Google US English');
+  calls.speak[0].onend();
+  await expect(promise).resolves.toBe(true);
+});
+it('falls back to chrome.tts when Web Speech exposes no voices', async () => {
+  const { calls: chromeCalls } = installChromeTts({
+    voices: [{ voiceName: 'Google US English', lang: 'en-US', remote: true }],
+  });
+  const { calls: synthCalls, loadVoices } = installWebSpeech({ loadAsync: true, voices: [] });
+  const promise = speakText('Hello');
+  await waitForSpeech();
+  expect(synthCalls.speak).toHaveLength(0);
+  loadVoices();
+  await waitForSpeech();
+  expect(synthCalls.speak).toHaveLength(0);
+  expect(chromeCalls.speak).toHaveLength(1);
+  expect(chromeCalls.speak[0].options.voiceName).toBe('Google US English');
+  chromeCalls.speak[0].options.onEvent({ type: 'end' });
+  await expect(promise).resolves.toBe(true);
+});
+it('cancels Web Speech synthesis on stopSpeaking and ignores stale events', async () => {
+  const { calls } = installWebSpeech({
+    voices: [{ name: 'Google US English', lang: 'en-US', localService: false }],
+  });
+  const onEnd = vi.fn();
+  const onError = vi.fn();
+  const promise = speakText('Speak now', { onEnd, onError });
+  await waitForSpeech();
+  const utterance = calls.speak[0];
+  stopSpeaking();
+  await expect(promise).resolves.toBe(false);
+  expect(calls.cancel).toBeGreaterThan(0);
+  utterance.onend();
+  utterance.onerror({ error: 'canceled' });
+  expect(onEnd).not.toHaveBeenCalled();
+  expect(onError).not.toHaveBeenCalled();
+});
+it('surfaces Web Speech synthesis errors without throwing and resolves false', async () => {
+  const { calls } = installWebSpeech({
+    voices: [{ name: 'Google US English', lang: 'en-US', localService: false }],
+  });
+  const onError = vi.fn();
+  const onEnd = vi.fn();
+  const promise = speakText('Hello', { onError, onEnd });
+  await waitForSpeech();
+  calls.speak[0].onerror({ error: 'network' });
+  await expect(promise).resolves.toBe(false);
+  expect(onError).toHaveBeenCalledTimes(1);
+  expect(onError.mock.calls[0][0].code).toBe('tts-error');
+  expect(onEnd).not.toHaveBeenCalled();
 });
 it('surfaces an error event without throwing and resolves false', async () => {
   const { calls } = installChromeTts();

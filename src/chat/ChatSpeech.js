@@ -5,9 +5,10 @@ const DEFAULT_MAX_CHARS = 1000;
 const DEFAULT_LANGUAGE = 'en-US';
 const SPEECH_RATE = 1.05;
 const SPEECH_PITCH = 1;
+const SYNTH_VOICE_LOAD_TIMEOUT_MS = 1200;
 const TRUNCATION_NOTE = ' The rest is in the chat.';
 const GOOGLE_VOICE_PATTERN = /google/i;
-const NATURAL_VOICE_PATTERN = /natural|neural|enhanced|premium|studio/i;
+const NATURAL_VOICE_PATTERN = /natural|neural|enhanced|premium|studio|wavenet|mimic|piper/i;
 const TOOL_CHATTER_LINE_PATTERN =
   /^(?:[-*]\s*)?(?:loaded skill:|loading skill:|using custom instruction:|response stopped|processing \d+ dropped file|✅ tool\b|❌\s*(?:error|failed)|⚠️\s*(?:no final answer|the model returned))/i;
 const CODE_RULES = [
@@ -53,6 +54,19 @@ function getTtsApi() {
   if (typeof chrome === 'undefined' || !chrome || !chrome.tts) return null;
   return chrome.tts;
 }
+function getWebSpeechApi() {
+  if (typeof window === 'undefined' || !window) return null;
+  const synth = window.speechSynthesis;
+  const Utterance = window.SpeechSynthesisUtterance;
+  if (!synth || typeof synth.speak !== 'function' || typeof Utterance !== 'function') return null;
+  return { synth, Utterance };
+}
+function getVoiceName(voice) {
+  return String(voice?.voiceName || voice?.name || '');
+}
+function isRemoteVoice(voice) {
+  return voice?.remote === true || voice?.localService === false;
+}
 function cancelPendingSpeech() {
   const cancel = pendingSpeechCancel;
   pendingSpeechCancel = null;
@@ -67,6 +81,15 @@ function stopChromeTts() {
     })
   );
 }
+function stopSpeechEngines() {
+  const webSpeech = getWebSpeechApi();
+  if (webSpeech && typeof webSpeech.synth.cancel === 'function')
+    callSafely(() => webSpeech.synth.cancel());
+  stopChromeTts();
+}
+function filterVoices(voices) {
+  return Array.isArray(voices) ? voices.filter((voice) => voice && typeof voice === 'object') : [];
+}
 const normalizeLang = (value) =>
   String(value || '')
     .trim()
@@ -74,8 +97,8 @@ const normalizeLang = (value) =>
     .replace(/_/g, '-');
 const primaryLang = (value) => normalizeLang(value).split('-')[0] || '';
 function compareVoices(a, b) {
-  const nameA = String(a?.voiceName || '');
-  const nameB = String(b?.voiceName || '');
+  const nameA = getVoiceName(a);
+  const nameB = getVoiceName(b);
   if (nameA !== nameB) return nameA < nameB ? -1 : 1;
   const langA = String(a?.lang || '');
   const langB = String(b?.lang || '');
@@ -92,25 +115,66 @@ const sortVoices = (voices, ranker) =>
     return compareVoices(a, b);
   });
 function voiceRank(voice, requestedLang) {
-  const name = String(voice?.voiceName || '');
+  const name = getVoiceName(voice);
   const lang = normalizeLang(voice?.lang);
   const eventTypes = voice?.eventTypes;
   const supportsEnd =
     !Array.isArray(eventTypes) || eventTypes.length === 0 || eventTypes.includes('end');
   return [
-    voice?.remote === true ? 0 : 1,
+    isRemoteVoice(voice) ? 0 : 1,
     GOOGLE_VOICE_PATTERN.test(name) ? 0 : 1,
     lang === requestedLang ? 0 : 1,
     NATURAL_VOICE_PATTERN.test(name) ? 0 : 1,
+    voice?.default === true || voice?.isDefault === true ? 0 : 1,
     supportsEnd ? 0 : 1,
   ];
 }
 export function isSpeechAvailable() {
+  if (getWebSpeechApi()) return true;
   const tts = getTtsApi();
   return Boolean(tts && typeof tts.speak === 'function');
 }
-export const getSpeechVoices = () =>
-  new Promise((resolve) => {
+function readSynthVoices(synth) {
+  try {
+    if (typeof synth.getVoices !== 'function') return [];
+    return filterVoices(synth.getVoices());
+  } catch (_) {
+    return [];
+  }
+}
+function waitForSynthVoices(synth) {
+  const existing = readSynthVoices(synth);
+  if (existing.length > 0) return Promise.resolve(existing);
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer != null) clearTimeout(timer);
+      try {
+        synth.removeEventListener?.('voiceschanged', onVoicesChanged);
+      } catch (_) {
+        /* ignore */
+      }
+      resolve(readSynthVoices(synth));
+    };
+    const onVoicesChanged = () => finish();
+    try {
+      if (typeof synth.addEventListener !== 'function') {
+        finish();
+        return;
+      }
+      synth.addEventListener('voiceschanged', onVoicesChanged);
+    } catch (_) {
+      finish();
+      return;
+    }
+    timer = setTimeout(finish, SYNTH_VOICE_LOAD_TIMEOUT_MS);
+  });
+}
+function getChromeTtsVoices() {
+  return new Promise((resolve) => {
     const tts = getTtsApi();
     if (!tts || typeof tts.getVoices !== 'function') {
       resolve([]);
@@ -124,14 +188,18 @@ export const getSpeechVoices = () =>
           resolve([]);
           return;
         }
-        resolve(
-          Array.isArray(voices) ? voices.filter((voice) => voice && typeof voice === 'object') : []
-        );
+        resolve(filterVoices(voices));
       });
     } catch (_) {
       resolve([]);
     }
   });
+}
+export async function getSpeechVoices() {
+  const webSpeech = getWebSpeechApi();
+  if (webSpeech) return waitForSynthVoices(webSpeech.synth);
+  return getChromeTtsVoices();
+}
 export function pickPreferredVoice(voices, lang = DEFAULT_LANGUAGE) {
   if (!Array.isArray(voices)) return null;
   const candidates = voices.filter((voice) => voice && typeof voice === 'object');
@@ -146,7 +214,7 @@ export function pickPreferredVoice(voices, lang = DEFAULT_LANGUAGE) {
   if (matching.length > 0) return sortVoices(matching, (voice) => voiceRank(voice, requested))[0];
   return sortVoices(candidates, (voice) => [
     voice.default === true || voice.isDefault === true ? 0 : 1,
-    voice.remote === true ? 0 : 1,
+    isRemoteVoice(voice) ? 0 : 1,
   ])[0];
 }
 function resolveMaxChars(maxChars) {
@@ -197,11 +265,74 @@ export function prepareTextForSpeech(text, maxChars = DEFAULT_MAX_CHARS) {
   value = value.replace(/\s+/g, ' ').trim();
   return value ? truncateToLimit(value, limit) : '';
 }
+function speakWithWebSpeech(webSpeech, cleaned, voices, generation, handlers) {
+  const { onStart, onEnd, onError } = handlers || {};
+  const speechError = (message, code) => Object.assign(new Error(message), { code });
+  const voice = pickPreferredVoice(voices, DEFAULT_LANGUAGE);
+  let utterance;
+  try {
+    utterance = new webSpeech.Utterance(cleaned);
+    utterance.lang = voice?.lang || DEFAULT_LANGUAGE;
+    if (voice) utterance.voice = voice;
+    utterance.rate = SPEECH_RATE;
+    utterance.pitch = SPEECH_PITCH;
+    utterance.volume = 1;
+  } catch (error) {
+    const failure = error instanceof Error ? error : new Error(String(error));
+    failure.code = failure.code || 'tts-error';
+    callSafely(onError, failure);
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    let started = false;
+    const finish = (ok, error = null) => {
+      if (settled) return;
+      settled = true;
+      if (pendingSpeechCancel === cancel) pendingSpeechCancel = null;
+      if (error) callSafely(onError, error);
+      else if (ok) callSafely(onEnd);
+      resolve(ok);
+    };
+    const cancel = () => {
+      if (settled) return;
+      settled = true;
+      if (pendingSpeechCancel === cancel) pendingSpeechCancel = null;
+      resolve(false);
+    };
+    pendingSpeechCancel = cancel;
+    utterance.onstart = () => {
+      if (generation !== speechGeneration || settled || started) return;
+      started = true;
+      callSafely(onStart);
+    };
+    utterance.onend = () => {
+      if (generation !== speechGeneration) return;
+      finish(true);
+    };
+    utterance.onerror = (event) => {
+      if (generation !== speechGeneration) return;
+      const code = typeof event?.error === 'string' ? event.error : '';
+      if (code === 'canceled' || code === 'interrupted') {
+        finish(false, speechError('Text-to-speech was interrupted', 'tts-cancelled'));
+        return;
+      }
+      finish(false, speechError(code || 'Text-to-speech failed', 'tts-error'));
+    };
+    try {
+      webSpeech.synth.speak(utterance);
+    } catch (error) {
+      const failure = error instanceof Error ? error : new Error(String(error));
+      failure.code = failure.code || 'tts-error';
+      finish(false, failure);
+    }
+  });
+}
 export async function speakText(text, handlers = {}) {
   const { onStart, onEnd, onError } = handlers || {};
   const generation = ++speechGeneration;
   cancelPendingSpeech();
-  stopChromeTts();
+  stopSpeechEngines();
   const cleaned = prepareTextForSpeech(text);
   if (!cleaned) {
     callSafely(onEnd);
@@ -215,9 +346,20 @@ export async function speakText(text, handlers = {}) {
   if (!isSpeechAvailable()) return failUnavailable();
   const voices = await getSpeechVoices();
   if (generation !== speechGeneration) return false;
+  const webSpeech = getWebSpeechApi();
+  if (webSpeech && voices.length > 0)
+    return speakWithWebSpeech(webSpeech, cleaned, voices, generation, handlers);
   const tts = getTtsApi();
-  if (!tts || typeof tts.speak !== 'function') return failUnavailable();
-  const voice = pickPreferredVoice(voices, DEFAULT_LANGUAGE);
+  if (!tts || typeof tts.speak !== 'function') {
+    if (webSpeech) return speakWithWebSpeech(webSpeech, cleaned, voices, generation, handlers);
+    return failUnavailable();
+  }
+  let chromeVoices = voices;
+  if (webSpeech && chromeVoices.length === 0) {
+    chromeVoices = await getChromeTtsVoices();
+    if (generation !== speechGeneration) return false;
+  }
+  const voice = pickPreferredVoice(chromeVoices, DEFAULT_LANGUAGE);
   const speakOptions = { rate: SPEECH_RATE, pitch: SPEECH_PITCH, volume: 1, enqueue: false };
   if (voice?.voiceName) speakOptions.voiceName = voice.voiceName;
   else speakOptions.lang = DEFAULT_LANGUAGE;
@@ -278,7 +420,7 @@ export async function speakText(text, handlers = {}) {
 export function stopSpeaking() {
   speechGeneration += 1;
   cancelPendingSpeech();
-  stopChromeTts();
+  stopSpeechEngines();
 }
 export function resetSpeechForTests() {
   speechGeneration += 1;
