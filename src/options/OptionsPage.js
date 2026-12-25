@@ -20,6 +20,7 @@ export function initializeOptionsPage({
   getVoiceInputSettings,
   setVoiceInputSettings,
   isMicrophonePermissionDenied,
+  isMicrophonePermissionDismissed,
 } = {}) {
   initOptionsTabs();
   const setupStatus = setupSetupStatus();
@@ -58,6 +59,7 @@ export function initializeOptionsPage({
     getVoiceInputSettings,
     setVoiceInputSettings,
     isMicrophonePermissionDenied,
+    isMicrophonePermissionDismissed,
     markPrivacyTrackerClean: dirty.markPrivacyTrackerClean,
   });
   setupInstructionHandlers();

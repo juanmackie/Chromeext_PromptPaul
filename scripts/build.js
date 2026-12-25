@@ -17,7 +17,7 @@ const isDev = args.includes('--dev') || isEval;
 const isProd = args.includes('--prod') || flags.length === 0;
 const buildDir = path.join(repoRoot, isEval ? 'dist-eval' : isDev ? 'dist-dev' : 'dist');
 const FILES_TO_COPY = `
-manifest.json background.js chat.html chat.js options.html options.js input-controls.js
+manifest.json background.js chat.html chat.js options.html options.js request-mic.html request-mic.js input-controls.js
 loadingManager.js themeUtils.js theme-toggle.js content_script_unified.js content_script_notch.js
 content_script_act_feedback.js content_script_page_actions.js content_script_diagnostics.js
 pdfContentScript.js theme.css chat.css options.css loading-states.css ui-primitives.css

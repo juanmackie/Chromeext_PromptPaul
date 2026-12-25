@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" data-bs-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Allow microphone - Prompt Paul</title>
+    <link rel="icon" href="icons/icon48.png" sizes="48x48" />
+    <link rel="stylesheet" href="libs/bootstrap.min.css" />
+    <link rel="stylesheet" href="theme.css" />
+    <link rel="stylesheet" href="ui-primitives.css" />
+    <link rel="stylesheet" href="options.css" />
+    <link rel="stylesheet" href="loading-states.css" />
+  </head>
+  <body>
+    <main class="container py-5">
+      <section class="card" aria-labelledby="micPermissionHeading">
+        <h1 id="micPermissionHeading" class="fs-3 mb-3">Allow microphone for voice input</h1>
+        <p class="text-secondary-emphasis">
+          Chrome side panels do not show the microphone permission prompt. Click the button below to
+          allow microphone access for Prompt Paul.
+        </p>
+        <p
+          id="micPermissionStatus"
+          class="small mb-3"
+          role="status"
+          aria-live="polite"
+          style="color: var(--ext-muted-foreground)"
+        ></p>
+        <div class="d-flex gap-2 flex-wrap">
+          <button id="allowMicButton" type="button" class="btn btn-primary">
+            Allow microphone
+          </button>
+          <button id="closeMicButton" type="button" class="btn btn-outline-secondary">
+            Close tab
+          </button>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="request-mic.js"></script>
+  </body>
+</html>

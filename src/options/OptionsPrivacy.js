@@ -15,6 +15,7 @@ export function setupPrivacyHandlers({
   getVoiceInputSettings,
   setVoiceInputSettings,
   isMicrophonePermissionDenied,
+  isMicrophonePermissionDismissed,
   markPrivacyTrackerClean,
 } = {}) {
   const $ = (id) => document.getElementById(id);
@@ -95,6 +96,12 @@ export function setupPrivacyHandlers({
       await refreshControls();
       dom.showStatus('Microphone permission granted.');
     } catch (error) {
+      if (isMicrophonePermissionDismissed?.(error)) {
+        await refreshControls();
+        return dom.showInfo(
+          'Microphone permission prompt dismissed. Click Test Microphone again to allow access.'
+        );
+      }
       if (isMicrophonePermissionDenied(error)) {
         await persist(false, 'denied');
         await refreshControls();

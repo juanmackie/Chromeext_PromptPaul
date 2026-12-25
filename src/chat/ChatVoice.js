@@ -1,10 +1,11 @@
 /** @fileoverview Voice input: Web Speech recognition setup, settings and */
 /** @module ChatVoice */
 import { loadingManager } from '../../loadingManager.js';
-import { callSafely, chromeStorageGet, chromeStorageSet } from './ChatDom.js';
+import { callSafely, chromeStorageGet, chromeStorageSet, localStoreGet } from './ChatDom.js';
 const VOICE_INPUT_ENABLED_KEY = 'voiceInputEnabled';
 const VOICE_INPUT_PERMISSION_STATE_KEY = 'voiceInputPermissionState';
 const VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY = 'voiceInputPermissionLastChecked';
+export const MICROPHONE_PERMISSION_PAGE = 'request-mic.html';
 const BLOCK_TOASTS = {
   unsupported: ['Voice input not supported in this browser', 'error'],
   disabled: ['Voice input is disabled in Settings', 'info'],
@@ -38,12 +39,12 @@ let continuousRecognitionUi = { voiceToggleButton: null, userInput: null };
 let isListening = false;
 let firstPermissionDenial = true;
 let voiceInputSettings = { voiceInputEnabled: true, voiceInputPermissionState: 'unknown' };
-export async function getVoiceInputSettings() {
-  const result = await chromeStorageGet('local', [
-    VOICE_INPUT_ENABLED_KEY,
-    VOICE_INPUT_PERMISSION_STATE_KEY,
-    VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY,
-  ]);
+const VOICE_INPUT_SETTING_KEYS = [
+  VOICE_INPUT_ENABLED_KEY,
+  VOICE_INPUT_PERMISSION_STATE_KEY,
+  VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY,
+];
+function parseVoiceInputSettings(result) {
   const hasEnabled = Object.prototype.hasOwnProperty.call(result || {}, VOICE_INPUT_ENABLED_KEY);
   return {
     voiceInputEnabled: hasEnabled ? Boolean(result[VOICE_INPUT_ENABLED_KEY]) : true,
@@ -51,19 +52,32 @@ export async function getVoiceInputSettings() {
     voiceInputPermissionLastChecked: result?.[VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY] || null,
   };
 }
+export async function getVoiceInputSettings({ propagateErrors = false } = {}) {
+  const result = propagateErrors
+    ? await localStoreGet(VOICE_INPUT_SETTING_KEYS)
+    : await chromeStorageGet('local', VOICE_INPUT_SETTING_KEYS);
+  return parseVoiceInputSettings(result);
+}
 export const setVoiceInputSettings = (updates) => chromeStorageSet('local', updates);
-export function isMicrophonePermissionDenied(error) {
+const lowerErrorText = (value) => (typeof value === 'string' ? value.toLowerCase() : '');
+export function isMicrophonePermissionDismissed(error) {
   if (!error) return false;
-  const lower = (value) => (typeof value === 'string' ? value.toLowerCase() : '');
-  const name = lower(error.name);
-  const code = lower(error.error);
-  const message = lower(error.message);
+  const name = lowerErrorText(error.name);
+  const message = lowerErrorText(error.message);
+  return (
+    message.includes('permission dismissed') ||
+    (name === 'notallowederror' && message.includes('dismissed'))
+  );
+}
+export function isMicrophonePermissionDenied(error) {
+  if (!error || isMicrophonePermissionDismissed(error)) return false;
+  const name = lowerErrorText(error.name);
+  const code = lowerErrorText(error.error);
+  const message = lowerErrorText(error.message);
   return (
     ['notallowederror', 'permissiondeniederror'].includes(name) ||
     code === 'not-allowed' ||
-    ['permission denied', 'permission dismissed', 'not allowed'].some((part) =>
-      message.includes(part)
-    )
+    ['permission denied', 'not allowed'].some((part) => message.includes(part))
   );
 }
 export function getVoiceToggleDisabledReason(settings = voiceInputSettings) {
@@ -88,16 +102,18 @@ export async function syncVoiceInputSettings() {
   voiceInputSettings = await getVoiceInputSettings();
   return voiceInputSettings;
 }
-async function persistVoiceState(enabled, permissionState) {
-  await setVoiceInputSettings({
-    [VOICE_INPUT_ENABLED_KEY]: enabled,
+async function persistVoiceState(enabled, permissionState, { preserveEnabled = false } = {}) {
+  const updates = {
     [VOICE_INPUT_PERMISSION_STATE_KEY]: permissionState,
     [VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY]: Date.now(),
-  });
+  };
+  if (!preserveEnabled) updates[VOICE_INPUT_ENABLED_KEY] = enabled;
+  await setVoiceInputSettings(updates);
   await syncVoiceInputSettings();
 }
 export const persistDeniedVoiceInputState = () => persistVoiceState(false, 'denied');
-export const persistGrantedVoiceInputState = () => persistVoiceState(true, 'granted');
+export const persistGrantedVoiceInputState = () =>
+  persistVoiceState(true, 'granted', { preserveEnabled: true });
 export function toggleVoiceInput(voiceToggleButton, userInput) {
   if (!isSpeechRecognitionSupported()) {
     showBlocked('unsupported');
@@ -149,7 +165,85 @@ async function handlePermissionDenied() {
     firstPermissionDenial = false;
   } else loadingManager.showToast('Microphone access denied', 'error');
 }
-export async function startVoiceInput(voiceToggleButton, userInput) {
+let permissionPageTabId = null;
+function openMicrophonePermissionPage() {
+  return new Promise((resolve) => {
+    const tabs = typeof chrome === 'undefined' ? null : chrome.tabs;
+    if (!tabs?.create) {
+      resolve(false);
+      return;
+    }
+    const url =
+      typeof chrome.runtime?.getURL === 'function'
+        ? chrome.runtime.getURL(MICROPHONE_PERMISSION_PAGE)
+        : MICROPHONE_PERMISSION_PAGE;
+    const createTab = () => {
+      permissionPageTabId = null;
+      try {
+        tabs.create({ url }, (tab) => {
+          const opened = !chrome.runtime?.lastError && tab?.id != null;
+          if (opened) permissionPageTabId = tab.id;
+          resolve(opened);
+        });
+      } catch (error) {
+        console.warn('Failed to open microphone permission page:', error);
+        resolve(false);
+      }
+    };
+    try {
+      if (permissionPageTabId != null && typeof tabs.get === 'function') {
+        tabs.get(permissionPageTabId, (tab) => {
+          const stillPermissionPage =
+            !chrome.runtime?.lastError &&
+            tab?.id != null &&
+            tab.url === url &&
+            (!tab.pendingUrl || tab.pendingUrl === url);
+          if (stillPermissionPage && typeof tabs.update === 'function') {
+            try {
+              tabs.update(tab.id, { active: true }, () => {
+                if (!chrome.runtime?.lastError) {
+                  resolve(true);
+                  return;
+                }
+                permissionPageTabId = null;
+                createTab();
+              });
+              return;
+            } catch (error) {
+              console.warn('Failed to focus microphone permission page:', error);
+            }
+          }
+          permissionPageTabId = null;
+          createTab();
+        });
+        return;
+      }
+    } catch (error) {
+      permissionPageTabId = null;
+      console.warn('Failed to focus microphone permission page:', error);
+    }
+    createTab();
+  });
+}
+async function handlePermissionDismissed() {
+  const opened = await openMicrophonePermissionPage();
+  loadingManager.showToast(
+    opened
+      ? 'Microphone permission is required. Allow access in the Prompt Paul tab that opened, then click the microphone button again.'
+      : 'Microphone permission is required. Open Prompt Paul Settings, test microphone access, then click the microphone button again.',
+    'info',
+    8000
+  );
+}
+let activeStart = null;
+export function startVoiceInput(voiceToggleButton, userInput) {
+  if (activeStart) return activeStart;
+  activeStart = runStartVoiceInput(voiceToggleButton, userInput).finally(() => {
+    activeStart = null;
+  });
+  return activeStart;
+}
+async function runStartVoiceInput(voiceToggleButton, userInput) {
   try {
     const settings = await syncVoiceInputSettings();
     const disabledReason = getVoiceToggleDisabledReason(settings);
@@ -160,6 +254,20 @@ export async function startVoiceInput(voiceToggleButton, userInput) {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     stream.getTracks().forEach((track) => track.stop());
     await persistGrantedVoiceInputState();
+    let latestSettings;
+    try {
+      latestSettings = await getVoiceInputSettings({ propagateErrors: true });
+    } catch (error) {
+      console.error('Failed to verify voice input settings:', error);
+      loadingManager.showToast('Could not verify voice input settings', 'error');
+      return;
+    }
+    voiceInputSettings = latestSettings;
+    const latestDisabledReason = getVoiceToggleDisabledReason(latestSettings);
+    if (latestDisabledReason) {
+      showBlocked(latestDisabledReason);
+      return;
+    }
     stopActiveRecognitionForNewStart();
     const Recognition = getSpeechRecognitionConstructor();
     if (!Recognition) {
@@ -216,9 +324,12 @@ export async function startVoiceInput(voiceToggleButton, userInput) {
     };
     recognition.start();
   } catch (error) {
-    console.error('Failed to start voice input:', error);
-    if (isMicrophonePermissionDenied(error)) await handlePermissionDenied();
-    else loadingManager.showToast('Failed to start voice input', 'error');
+    if (isMicrophonePermissionDismissed(error)) await handlePermissionDismissed();
+    else {
+      console.error('Failed to start voice input:', error);
+      if (isMicrophonePermissionDenied(error)) await handlePermissionDenied();
+      else loadingManager.showToast('Failed to start voice input', 'error');
+    }
     stopVoiceInput(voiceToggleButton, userInput);
   }
 }

@@ -6,6 +6,10 @@ export function showStatus(message, isError = false) {
   if (typeof window !== 'undefined' && typeof window.showToast === 'function')
     window.showToast(message, isError ? 'error' : 'success');
 }
+export function showInfo(message) {
+  if (typeof window !== 'undefined' && typeof window.showToast === 'function')
+    window.showToast(message, 'info');
+}
 export function showConfirmModal(message, title = 'Confirm', confirmText = 'Confirm') {
   return new Promise((resolve) => {
     const $ = (id) => document.getElementById(id);

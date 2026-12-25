@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Voice input now handles microphone permission from the side panel: Chrome cannot show a microphone prompt there, so a dismissed prompt opens the extension's `request-mic` tab to grant access for the extension origin, and only a real denial is stored as denied. Dismissing the prompt leaves voice input retryable, and repeated mic clicks reuse one pending permission request instead of opening competing prompts.
 - Act loop guards and stale recovery now key on a complete frame-sensitive page-state hash rather than the top-frame fingerprint, so merged frame controls, shadow-DOM, focus, and scroll changes register as observable progress and cannot hide from loop or toggle detection. Stale target or tab snapshot mismatches route through the shared stale-snapshot recovery path instead of ending the run, and a refreshed snapshot is immediately usable by the next action.
 - Background message routing now populates the validated extension-page sender before early-action dispatch, so early actions that bypass tab-origin checks receive the same sender binding as every other privileged action.
 - Internal modularization and test consolidation split the background, chat, options, Act, orchestrator, and content-script layers into focused modules with shared test harnesses; intended runtime behavior is unchanged.

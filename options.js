@@ -9,6 +9,7 @@ import {
   getVoiceInputSettings,
   setVoiceInputSettings,
   isMicrophonePermissionDenied,
+  isMicrophonePermissionDismissed,
 } from './src/chat/ChatVoice.js';
 void initializeDevDiagnostics('options');
 installDevErrorHandlers('options');
@@ -21,5 +22,6 @@ document.addEventListener('DOMContentLoaded', () => {
     getVoiceInputSettings,
     setVoiceInputSettings,
     isMicrophonePermissionDenied,
+    isMicrophonePermissionDismissed,
   });
 });
