@@ -27,4 +27,4 @@ This checklist links the release gates. The root [AGENTS.md](../AGENTS.md) owns 
 
 ## Current file ownership
 
-`src/orchestrator/RunOrchestrator.js` owns shared run lifecycle and provider turns. `src/act/ActExecution.js` owns page-action execution on that host. `background.js`, `options.js`, and `chat.js` remain entry points that compose capability modules; continue extracting when a responsibility has a clear interface and tests.
+`src/orchestrator/RunOrchestrator.js` composes the shared run lifecycle, turn execution, tool runtime, prompt assembly, metrics, and provider adapters. `src/act/ActExecution.js` composes page-action execution, policy, checkpoint, and recovery mixins on that host. `background.js`, `options.js`, and `chat.js` remain entry points that compose capability modules; continue extracting when a responsibility has a clear interface and tests.

@@ -21,13 +21,18 @@ Run `npm run build:dev`, then load `dist-dev/` from `chrome://extensions/`. Brow
 - `background.js` - service worker and context menu handling
 - `chat.js` - side panel entry point
 - `options.js` - settings and library management
-- `content_script_unified.js` - page extraction plus opt-in semantic page snapshot/action handling
+- `content_script_unified.js` - page extraction and metadata
+- `content_script_page_actions.js` - semantic Act runtime, injected on demand when an Act run needs it
 - `content_script_site_formatters.js` - Reddit/GitHub/feed formatters shared by page extraction (classic content script; loads before `content_script_unified.js`)
 - `content_script_notch.js` - optional isolated browser-page quick-action notch
 - `pdfContentScript.js` - PDF extraction
 - `src/act/` - Act planning, execution, outcomes, limits, and the Act procedure compiler/replay modules
+- `src/background/` - background message routing and capability handlers
+- `src/chat/` - chat UI, API, media, skills, streaming, controllers, and saved-workflow/fast-path UI modules
 - `src/chat/ChatProcedurePreview.js` - fast-path preview card (Run fast path / Run with Paul / Cancel)
-- `src/chat/` - chat UI, API, media, skills, streaming, and saved-workflow/fast-path UI modules
+- `src/context/`, `src/memory/`, `src/reach/`, `src/vision/` - recent-work context, saved memory, URL reading, and screenshot capabilities
+- `src/options/` - Options page composition and section modules
+- `src/orchestrator/` - run lifecycle, provider turns, tool runtime, prompt assembly, and journal modules
 - `src/utils/` - shared helpers for budgeting, routing, validation, page snapshots/policy, and storage
 - `skills/` - built-in skill definitions
 - `docs/` - documentation
