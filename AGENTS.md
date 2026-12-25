@@ -8,7 +8,7 @@ Apply the active global agent instructions. This file defines repository-wide ow
 - New capability logic lives in `src/<capability>/<use-case>/`; `src/utils/` is only for stable behavior shared by multiple capabilities. Entry points compose modules.
 - `dist/`, `dist-dev/`, and `dist-eval/` are generated. Never edit or publish them directly. Do not edit vendored code or binary assets unless requested.
 - Durable docs belong under `docs/`; `docs/PRODUCTION_READINESS.md` is the release checklist.
-- Scripts are CommonJS Node programs run from the repository root. Tests use local fixtures and never real credentials or private services.
+- Scripts are Node (CommonJS) or Python utilities run from the repository root. Tests use local fixtures and never real credentials or private services.
 - `libs/` is vendored; keep `libs/vendor-manifest.json` provenance and license records aligned. Built-in skills must be registered in `skills/skills.json` with `name` and `description` frontmatter.
 
 ## Invariants

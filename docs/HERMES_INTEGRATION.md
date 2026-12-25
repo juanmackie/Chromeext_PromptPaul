@@ -9,10 +9,13 @@ Prompt Paul can use a local Hermes Agent gateway as its backend. Hermes keeps it
 3. Create or select a profile.
 4. Set **Connection type** to **Hermes Agent gateway**.
 5. Enter the gateway URL. Use `http://127.0.0.1:8642` for a local gateway.
-6. Enter the Hermes API key if the gateway requires Bearer authentication. It may be left blank for
+6. For a remote gateway URL (not loopback), select **I trust this remote Hermes network and
+   understand it can access this computer's tools**. Prompt Paul rejects remote endpoints until
+   this trust is confirmed.
+7. Enter the Hermes API key if the gateway requires Bearer authentication. It may be left blank for
    a trusted gateway such as one reached only through your Tailscale network. Leave the Hermes
    profile field empty unless the gateway uses a named profile.
-7. Save the profile, then select **Test Hermes connection**. The test uses the saved profile so
+8. Save the profile, then select **Test Hermes connection**. The test uses the saved profile so
    the endpoint and background-owned key stay in sync with the gateway check.
 
 Prompt Paul checks Hermes capability discovery and requires the advertised `run_submission`, `run_status`, `run_events_sse`, `run_stop`, and `run_approval` features. Released Hermes gateways (0.20.x) advertise the approval feature as `run_approval_response` in `/v1/capabilities`; Prompt Paul accepts either name. A `503` from `/health` can report degraded provider or optional tool health while the gateway still supports these run features. In that case, Prompt Paul connects and shows the provider warning. It reports an unsupported gateway when required run features are missing; session route failures are reported when a session is created or ended. Prompt Paul never silently falls back to another protocol.

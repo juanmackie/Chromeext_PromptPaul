@@ -1,7 +1,7 @@
 # UX Journey Validation
 
-This document records the three representative journeys and how each of the
-five verification axes is covered after the whole-extension UX refinement.
+This document records the representative user journeys and how each of the
+five verification axes is covered.
 Walkthroughs are written so they can be replayed in an unpacked Chrome/Edge
 build (`npm run build` then Load unpacked on `dist/`).
 
@@ -85,12 +85,13 @@ Steps:
    browser side panel opens in the current window directly from the button
    gesture; the Options page does not open a full-page chat tab.
 6. From the website (promptpaul.juanmackie.com, `externally_connectable`),
-   send `chrome.runtime.sendMessage(EXTENSION_ID, { action: 'openChat',
-context: { selectedText, mediaUrl } })` - the chat opens with the context
-   attached; a `textPrompt` instruction runs automatically.
+   send `chrome.runtime.sendMessage(EXTENSION_ID, payload)` where `payload` is
+   `{ action: 'openChat', context: { selectedText, mediaUrl, instruction } }` -
+   the chat opens with the context attached and runs the optional `instruction`
+   automatically.
 7. Click the toolbar icon - the side panel opens in the current tab.
 
-Verification: axes 1 (media bytes + error paths preserved), 2 (three entry
+Verification: axes 1 (media bytes + error paths preserved), 2 (four entry
 paths - context menu, Options, website deep link, toolbar), 4 (attachment and
 document continuity, no auto-send on drop), 5 (media analysis unchanged).
 
@@ -116,34 +117,39 @@ Verification: axes 1 (preference, placement, and edge offset persist), 2 (notch,
 Steps:
 
 1. Open a normal form or SPA and click the side-panel **Act** toggle; confirm it
-   is `aria-pressed="true"` and that page tools stay enabled for the session
-   until you turn them off (they do not reset after a single run). Unsupported
+   is `aria-pressed="true"` and that `pageActionsEnabled` persists across runs
+   and browser restarts until you turn it off (it defaults to off). Unsupported
    or unknown API model tool support shows an advisory warning before a run;
    enabling makes no generation request.
 2. Ask Prompt Paul to inspect the page. Non-Hermes runs already include
    `page_get_state` in the first provider request. The viewport outline shows
    nearby text and bounded safe values; source text stays untrusted.
-3. Ask it to fill a harmless field or click a non-destructive control. The
-   target is highlighted and the run shows an approval card; Deny causes no DOM
-   event, while Approve executes once and refreshes the snapshot. **Approve
-   similar actions this run** covers permitted low/medium-risk actions only;
-   high-risk Send still asks. **Always allow low-risk actions on this site**
-   saves origin-scoped trusted-mode behavior. Verify it appears in Options.
-   Hard-blocked controls remain unavailable.
+3. Ask it to fill a harmless field or click a non-destructive low/medium-risk
+   control. In the default autonomous mode the action runs without a card (the
+   target is highlighted and a receipt is returned). For the confirm-everything
+   path, turn on **Strict mode** under Options -> Act & Safety -> Current-Page
+   Actions, save, and repeat: an approval card appears, Deny causes no DOM event,
+   while Approve executes once and refreshes the snapshot. **Approve similar
+   actions this run** covers permitted low/medium-risk actions only; high-risk
+   Send still asks. **Always allow low-risk actions on this site** saves an
+   origin-scoped Allow low-risk actions policy under Act site policies; high-risk
+   actions still ask. Hard-blocked controls remain unavailable.
 4. Change the SPA DOM or navigate the active tab before the next action. Prompt
    Paul discards the stale snapshot, inspects the current page, and continues the
    request rather than guessing an index or requiring a new user message. If a
    mutation was interrupted during navigation, it is reported as unverified and
    is not repeated blindly.
-5. Enable **Trusted page actions** in Options and repeat a harmless mutation;
-   permitted low/medium-risk non-navigation controls may proceed without a card.
+5. With **Strict mode** still on, set an **Allow low-risk actions** site policy
+   for the fixture origin in Options -> Act & Safety -> Current-Page Actions ->
+   Site policies and repeat a harmless non-navigation mutation; permitted
+   low/medium-risk controls covered by site trust may proceed without a card.
    High risk always asks; password, OTP, payment, security, destructive and
-   unsupported controls stay blocked or gated. Block the fixture origin in
-   **Act site policies**; a new run must stop before inspection. Remove the
-   policy and start a new run to restore access; an already blocked run stays stopped.
+   unsupported controls stay blocked or gated. Set the fixture origin policy to
+   **Block Act**; a new run must stop before inspection. Remove the policy and
+   start a new run to restore access; an already blocked run stays stopped.
 6. Press Stop during approval or execution; the card disables, the run ends, the
    highlight is removed, and the next run starts cleanly. The **Act** toggle stays
-   enabled for the session until you turn it off or the browser session ends.
+   enabled across runs and browser restarts until you turn it off.
 7. While an Act run is active, confirm the progress card shows **Change task**
    beside **Stop**. Choose **Change task**: the old run stops immediately
    (pending approvals invalidate, the approval card disables, late responses are
@@ -183,9 +189,9 @@ Steps:
     answer. Declines, timeouts, skipped steps and blocked sites must not say done.
 
 Verification: axes 1 (no secret/action leakage), 3 (approval card themes), 4
-(snapshot refresh, session approval, manual intervention, receipts, checkpoint
-resume, task correction handoff, and abort cleanup), 5 (Act-off parity and
-trusted-mode limits).
+(snapshot refresh, run-wide and site approval, manual intervention, receipts,
+checkpoint resume, task correction handoff, and abort cleanup), 5 (Act-off
+parity, autonomous default, and strict-mode/site-trust limits).
 
 ## Journey 6 - Saved workflow fast path
 
@@ -227,13 +233,15 @@ card themes), 4 (receipts, bailout handoff, no blind replay, abort cleanup).
 - **Provider-specific controls**: API profiles show endpoint/key/model controls, Codex profiles show
   sign-in/model controls, and Hermes profiles show gateway/key controls without an unused model
   selector.
-- **Setup**: Get Started banner shows "Not connected" until endpoint + key +
-  model are set, then "Connected - <model> via <host>".
+- **Setup**: the Get Started banner shows **Not configured yet** until the
+  endpoint, API key, and model are saved, then **Configured** until a real
+  connection check succeeds; **Connected** then names the model and endpoint
+  host (or the Codex subscription / Hermes gateway connection).
 - **Masked credentials**: after saving a profile, the API key field shows a
   masked placeholder and never contains the raw key; the copy button still
   copies the stored key; saving with the field blank preserves the stored key.
-- **Explicit section saves**: Connection, Privacy, Web Search, Page Actions, and Top Notch
-  each persist on their own Save button with green flash feedback. Act site-policy
+- **Explicit section saves**: Connection, Web Search Grounding, Current-Page Actions, Top Notch,
+  and Privacy each persist on their own Save button with green flash feedback. Act site-policy
   add/block/remove controls save immediately and announce success/failure; changes
   generally apply to new runs. A card-saved policy updates that one waiting origin.
 - **Appearance**: choose **Light**, **Dark**, or **System**. System follows the browser or operating
@@ -241,10 +249,10 @@ card themes), 4 (receipts, bailout handoff, no blind replay, abort cleanup).
 - **Top Notch**: off by default; saving the toggle updates open pages. The notch rests as a slim pill that reveals details on hover, pins open on click, and can dock to any viewport edge; it shows up to four saved pinned prompts.
 - **Unsaved changes**: editing any field shows the warning banner; navigating
   away triggers the `beforeunload` prompt.
-- **Backup**: Full Backup exports supported persistent settings and restores profiles
-  **without** credentials and include bounded site policies, not session Act permission;
-  provider/Codex/Hermes API keys, Hermes keys, and session
-  pointers are never included in a backup or the restore file.
+- **Backup**: Full Backup exports supported persistent settings, including saved memory
+  and bounded site policies, and restores profiles **without** credentials. The Act
+  permission (`pageActionsEnabled`), provider/Codex/Hermes API keys, Hermes keys, and
+  session pointers are never included in a backup or the restore file.
 
 ## Six Day-1 acceptance journeys
 

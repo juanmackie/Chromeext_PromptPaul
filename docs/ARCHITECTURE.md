@@ -12,8 +12,9 @@ Prompt Paul is a Manifest V3 Chrome extension with three main surfaces:
 
 The current source tree has application areas in `chat/`, `options/`,
 `orchestrator/`, and `background/` (the composition/message-handler layer),
-plus shared modules in `utils/` and `prompts.js`. Root entry
-points compose these modules. The structural test
+capability areas in `act/`, `context/`, `memory/`, `reach/`, and `vision/`,
+plus shared modules in `utils/` and `prompts.js`. Root entry points compose
+these modules. The structural test
 (`tests/structuralImports.test.js`, run by `npm run validate`) checks imports under
 `src/`: application areas cannot import one another; shared modules cannot
 depend on application or capability areas; capability modules cannot import
@@ -27,19 +28,10 @@ default home for new capability logic. New work should start from its business
 capability and use a vertical slice for the use case. As a capability gets a
 cohesive set of modules, move that set behind an explicit entry point and keep
 its implementation private to the capability. Shared code belongs in a common
-area only when multiple capabilities use the same stable behavior.
-
-Candidate capability areas include `conversation/`, `page-actions/`,
-`provider-connections/`, `profiles/`, `search/`, and `content-extraction/`.
-Within them, group new work by use case (for example,
-`page-actions/fill-form/`) and expose only the capability's consumer-facing
-interface from its `index.js`. `chat/` and `options/` remain presentation
-surfaces; `orchestrator/` coordinates runs and adapters.
-
-The import check protects direction while this migration happens. It does not
-make directory moves safe by itself: preserve storage, message, provider, and
-run-event contracts, and update the nearest owning contract and focused tests
-with each capability-sized move.
+area only when multiple capabilities use the same stable behavior. `chat/` and
+`options/` remain presentation surfaces; `orchestrator/` coordinates runs and
+adapters. The import check protects direction while the tree evolves; keep
+storage, message, provider, and run-event contracts intact when moving modules.
 
 ### Browser Layer
 
@@ -159,7 +151,7 @@ with each capability-sized move.
 
 ### Hermes gateway provider (optional)
 
-1. Options stores a Hermes profile with a loopback gateway endpoint and optional Hermes profile slug. The API key is stored in the background-owned `hermesApiKeys` map and is not included in profile records or backups.
+1. Options stores a Hermes profile with a loopback or explicitly confirmed remote gateway endpoint and optional Hermes profile slug. The API key is stored in the background-owned `hermesApiKeys` map and is not included in profile records or backups.
 2. `background.js` validates the stored profile, checks `/health` and `/v1/capabilities`, requires the advertised run submission/status/SSE/stop/approval features, and starts Hermes runs through `RunOrchestrator`.
 3. `HermesTransport` creates or reuses one opaque Hermes session per profile and local conversation identity, sends bounded `conversation_history` plus the latest structured user input, recovers only explicit `session_not_found` run failures, uses bounded control-plane request timeouts, and observes `/v1/runs/{id}/events` through a bounded SSE parser.
 4. Hermes message, reasoning, server-tool, approval, completion, failure, and cancellation events are adapted to the existing `orchestratorEvent` vocabulary. Server tools stay owned by Hermes; Prompt Paul does not execute their payloads.
@@ -232,7 +224,7 @@ with each capability-sized move.
 
 - `scripts/build.js` copies the production extension into `dist/` and the opt-in diagnostics extension into `dist-dev/`; production replaces the diagnostics module and content-script bridge with no-op variants
 - `docs/DIAGNOSTICS.md` documents the development-only full-feature trace workflow
-- `scripts/test-runner.js` checks module structure and key regression guards
+- `scripts/test-runner.js` (`npm run test`) checks manifest references and package/version consistency; `npm run validate` runs lint, format checks, that check, Vitest behavior tests, smoke checks, and license verification
 - `npm run audit` runs the high-severity dependency gate used by CI and release builds
 - `scripts/smoke-check.js` performs the cheapest end-to-end sanity check
 - `npm run test:browser` runs the unpacked-extension specs in `tests/browser/` (sharing one Chromium context per spec file except where isolated launches are required) against a real headed Chromium-family browser and exercises the content-script bridge, hidden-tab settlement gate, selected-text actions, approval and checkpoint recovery, privileged-message rejection, interrupted connections, active-tab navigation recovery, and service-worker restart paths; set `PROMPT_PAUL_BROWSER=chrome|edge` to target an installed branded browser. Chrome 137+ and equivalent Edge builds use the browser-level CDP Extensions domain to load the unpacked directory. CI runs this suite under Xvfb.

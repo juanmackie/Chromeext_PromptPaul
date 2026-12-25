@@ -8,7 +8,7 @@ This directory owns Act planning, run-scoped action execution, outcome derivatio
 - Keep action budgets and shared Act action constants in `ActLimits.js`; behavior tests cover their runtime use. Keep policy classification in `src/utils/pageActionPolicy.js` and route Act behavior through `ActExecution`.
 - Preserve existing public run/event/checkpoint shapes when changing Act internals.
 
-See `src/orchestrator/AGENTS.md` for run integration and `docs/PRODUCTION_READINESS.md` for release gates.
+See `docs/ARCHITECTURE.md` for run integration and `docs/PRODUCTION_READINESS.md` for release gates.
 
 ## WebMCP page tools (authorized page-JavaScript exception)
 

@@ -74,7 +74,7 @@ await chrome.storage.session.get('promptPaulDevDiagnosticsV1');
 ## Capture browser-test traces
 
 The Playwright suite can enable tracing for every browser test and save one
-service-worker trace per test:
+service-worker trace per browser context (normally once per spec file):
 
 ```bash
 PROMPT_PAUL_CAPTURE_DIAGNOSTICS=true npm run test:browser

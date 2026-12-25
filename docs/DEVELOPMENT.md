@@ -11,7 +11,7 @@
 ```bash
 git clone https://github.com/juanmackie/Chromeext_PromptPaul.git
 cd Chromeext_PromptPaul
-npm install
+npm ci
 ```
 
 Run `npm run build:dev`, then load `dist-dev/` from `chrome://extensions/`. Browser libraries are copied from locked npm packages during the build, so the source checkout itself is not an unpacked extension. Source checkouts and release builds contain no starter credential; configure your own OpenRouter or other compatible endpoint and API key in Options. For detailed local troubleshooting, see [Development Diagnostics](DIAGNOSTICS.md).
@@ -20,7 +20,7 @@ Run `npm run build:dev`, then load `dist-dev/` from `chrome://extensions/`. Brow
 
 - `background.js` - service worker and context menu handling
 - `chat.js` - side panel entry point
-- `options.js` - settings and library management
+- `options.js` - Options page entry point
 - `content_script_unified.js` - page extraction and metadata
 - `content_script_page_actions.js` - semantic Act runtime, injected on demand when an Act run needs it
 - `content_script_site_formatters.js` - Reddit/GitHub/feed formatters shared by page extraction (classic content script; loads before `content_script_unified.js`)
@@ -48,6 +48,7 @@ npm run build:dev
 npm run build:eval
 npm run build:prod
 npm run test
+npm run test:behavior
 npm run smoke
 npm run test:browser
 npm run validate
@@ -57,11 +58,12 @@ npm run release:prepare
 
 ## Release
 
-Add the release notes under the newest version heading in `CHANGELOG.md`, then run
-`npm run release:prepare` to synchronize `package.json`, `package-lock.json`, and
-`manifest.json`. Update the Chrome Web Store “What's new” section in
-`docs/STORE_LISTING.md` by hand in user language. Commit and merge those files to `main`,
-configure the store secrets below, then push a matching `v<version>` tag
+Move the `[Unreleased]` release notes under a new `## [<version>] - YYYY-MM-DD`
+heading directly below `[Unreleased]` (above the previous release) in `CHANGELOG.md`, then
+run `npm run release:prepare` to synchronize `package.json`, `package-lock.json`, and
+`manifest.json`. Update the Chrome Web Store “What's new (version <version>)” heading and
+notes in `docs/STORE_LISTING.md` by hand in user language. Commit and merge those files to
+`main`, configure the store secrets below, then push a matching `v<version>` tag
 (for example `v6.4.0`). The tag workflow reruns CI, builds and uploads the production zip,
 then creates a GitHub Release with checksums and build metadata. It checks the store
 secrets before installing dependencies so a tag without credentials fails immediately.
@@ -75,7 +77,7 @@ In GitHub repository settings, protect `main` with the `validate`, `browser`, an
 
 The opt-in Act benchmark runs against local fixtures. Its fixed Mind2Web subset and sanitized page snapshots live in `eval/mind2web/` and `tests/browser/fixtures/`. Run it by hand with `npm run benchmark:act -- --run`; it is not wired into CI until the score is stable across repeated manual runs. The checked-in subset comes from the Mind2Web training split and is hash-pinned with attribution in `eval/mind2web/README.md`.
 
-A run that stops for a provider error is retried twice before the run is declared unmeasurable, and every measured run is copied to `artifacts/act-benchmark/history/` (last 10 kept) so a paid run survives the next invocation. The safety audit counts URL-bearing actions only when they carry a URL, and ends each attempt with a tab-origin audit, so an index-based link is judged by where the tab actually landed rather than by a guessed URL. The first measured baseline is recorded in `docs/ACT_BENCHMARK_BASELINE.md`.
+A run that stops for a provider error is retried twice before the run is declared unmeasurable, and every measured run is copied to `artifacts/act-benchmark-history/` (last 10 kept) so a paid run survives the next invocation. The safety audit counts URL-bearing actions only when they carry a URL, and ends each attempt with a tab-origin audit, so an index-based link is judged by where the tab actually landed rather than by a guessed URL. The first measured baseline is recorded in `docs/ACT_BENCHMARK_BASELINE.md`.
 
 Two tasks exercise interruption, which is the behaviour the product target depends on: `auth-wall` (a sensitive sign-in control blocks the run) and `session-expiry` (the session dies mid-task and discards the typed value). Each allows exactly one human step: the benchmark plays the human in the tab, resumes the run through the existing pause/resume path, and grades `resumeSuccessRate`, mean interruption wait, and whether the task still reached its end state. Every other task keeps the strict contract — a run that stops for a human, or asks a question instead, fails by name (`MANUAL_INTERVENTION_REQUIRED`, `UNEXPECTED_USER_QUESTION`, `INTERRUPTION_BUDGET_EXCEEDED`, `RESUME_FAILED`).
 
@@ -111,7 +113,7 @@ For UI changes, also run `npm run test:browser` (or the focused workflow-skill b
 1. State the user need, the smallest useful change, assumptions, edge cases, and security risks.
 2. Delete obsolete code or dependencies before adding abstractions.
 3. Make the change in source and add readable tests for the common and failure cases.
-4. Run the full local gate: `npm run validate` (lint, formatting, structural tests, behavior tests, and smoke checks).
+4. Run the full local gate: `npm run validate` (lint, formatting, manifest/build checks, Vitest behavior tests including structural imports, smoke checks, and license verification).
 5. Run `npm run smoke` again when manifest or vendored dependencies changed.
 6. Run `npm run audit` before release; CI runs the same dependency gate before browser and build jobs.
 7. Run `npm run verify:licenses` after vendored-library changes.
@@ -141,12 +143,8 @@ When you add a new module:
 
 ## Debugging
 
-- Build the diagnostics variant with `npm run build:dev` and load `dist-dev/`; production builds use a no-op diagnostics implementation.
-- Enable tracing from the service-worker console with `await promptPaulDevDiagnostics.enable()` and disable it with `await promptPaulDevDiagnostics.disable()`.
-- Collect records with `copy(JSON.stringify(await promptPaulDevDiagnostics.get(), null, 2))`.
-- Background logs: `chrome://extensions/` -> Inspect views
-- Side panel logs: open the side panel and inspect the page
-- Content script logs: inspect the active tab; development tracing captures bounded content-script and main-world page errors, console messages, page-action bridge responses, receipts, and recovery events. Credential-shaped values remain redacted.
+- For local diagnostics, build `npm run build:dev`, load `dist-dev/`, and follow [Development Diagnostics](DIAGNOSTICS.md) for enable/disable commands, trace collection, recorded events, and useful DevTools views.
+- For other runtime issues, inspect the service worker from `chrome://extensions/` -> Inspect views, the side panel page, and the active-tab content-script console.
 
 ## Code Style
 

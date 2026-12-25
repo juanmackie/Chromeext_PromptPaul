@@ -186,7 +186,7 @@ attention cost is high for every model tested.
   or real side effects — that is the live suite, not yet built.
 - The free tier allows 200 model requests per day and was exhausted during this work;
   it resets at 2026-11-14T00:00:00Z. A paid endpoint is required for repeated runs.
-- Every measured run is now copied to `artifacts/act-benchmark/history/` (last 10), so a
+- Every measured run is now copied to `artifacts/act-benchmark-history/` (last 10), so a
   paid run survives the next invocation.
 
 ## Rebaseline 2026-11-19 under schema 5 (repaired instrument)

@@ -44,7 +44,7 @@ See [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md) for the review 
 ```bash
 git clone https://github.com/juanmackie/Chromeext_PromptPaul.git
 cd Chromeext_PromptPaul
-npm install
+npm ci
 npm run validate
 ```
 
@@ -73,7 +73,7 @@ All exported functions and classes should have JSDoc comments:
 
 ### Module Structure
 
-Each module should:
+New modules under `src/` should:
 
 1. Start with `@fileoverview` and `@module` JSDoc tags
 2. Import dependencies at the top
@@ -82,9 +82,9 @@ Each module should:
 
 ### Testing
 
-- Add tests for new functionality in `scripts/test-runner.js`
-- Run `npm run test` to verify all tests pass
-- Run `npm run smoke` for quick validation
+- Add Vitest behavior tests under `tests/` for runtime, policy, and UI logic; add real-browser coverage under `tests/browser/` for browser-runtime changes
+- Run `npm run test:behavior` for the Vitest suite, `npm run test:browser` for the Playwright suite, and `npm run validate` for the full local gate
+- `npm run test` runs manifest and build checks; `npm run smoke` is the quick manifest-reference and evaluation-marker check
 
 ### Commit Messages
 

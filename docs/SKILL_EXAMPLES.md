@@ -38,14 +38,15 @@ Natural language triggers:
 ```text
 use humanizer skill and rewrite this paragraph
 apply humanizer to this message
-with weather-guide, explain this forecast
+use weather-guide to explain this forecast
 ```
 
 ## Import and Export
 
 Custom skill imports and exports use the canonical v2 Agent Skills format: an object with
-`version: '2.0'` and a `skills` array whose entries contain `skillMd` frontmatter and instructions.
-Legacy arrays and field-based skill records are not imported.
+`version: '2.0'`, `spec: 'agentskills.io'`, and a `skills` array of stored skill records
+(`{ name, skillMd, lastUpdated }`), where `skillMd` is the full SKILL.md text with frontmatter and
+instructions. Legacy arrays and field-based skill records are not imported.
 
 ## Working With Context
 
