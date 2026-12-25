@@ -19,6 +19,7 @@ const VOICE_TOGGLE_TITLES = {
   disabled: 'Voice input disabled in Settings',
   denied: 'Microphone permission denied - re-enable in Settings and test again',
 };
+const RECOGNITION_RESTART_DELAY_MS = 150;
 function getSpeechRecognitionConstructor() {
   if (typeof window === 'undefined') return null;
   return window.SpeechRecognition || window.webkitSpeechRecognition || null;
@@ -34,6 +35,7 @@ function showBlocked(reason) {
 }
 let speechRecognition = null;
 let recognitionMode = null;
+let recognitionRestartTimer = null;
 let cancelActiveOneShot = null;
 let continuousRecognitionUi = { voiceToggleButton: null, userInput: null };
 let isListening = false;
@@ -114,6 +116,34 @@ async function persistVoiceState(enabled, permissionState, { preserveEnabled = f
 export const persistDeniedVoiceInputState = () => persistVoiceState(false, 'denied');
 export const persistGrantedVoiceInputState = () =>
   persistVoiceState(true, 'granted', { preserveEnabled: true });
+async function getMicrophonePermissionState() {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.permissions?.query) return null;
+    const status = await navigator.permissions.query({ name: 'microphone' });
+    return status?.state || null;
+  } catch (_) {
+    return null;
+  }
+}
+function clearRecognitionRestart() {
+  if (recognitionRestartTimer == null) return;
+  clearTimeout(recognitionRestartTimer);
+  recognitionRestartTimer = null;
+}
+function scheduleRecognitionRestart(recognition, voiceToggleButton, userInput) {
+  clearRecognitionRestart();
+  recognitionRestartTimer = setTimeout(() => {
+    recognitionRestartTimer = null;
+    if (speechRecognition !== recognition || recognitionMode !== 'continuous' || !isListening)
+      return;
+    try {
+      recognition.start();
+    } catch (error) {
+      console.error('Failed to restart voice input:', error);
+      stopVoiceInput(voiceToggleButton, userInput);
+    }
+  }, RECOGNITION_RESTART_DELAY_MS);
+}
 export function toggleVoiceInput(voiceToggleButton, userInput) {
   if (!isSpeechRecognitionSupported()) {
     showBlocked('unsupported');
@@ -251,8 +281,19 @@ async function runStartVoiceInput(voiceToggleButton, userInput) {
       showBlocked(disabledReason);
       return;
     }
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    stream.getTracks().forEach((track) => track.stop());
+    const browserPermission = await getMicrophonePermissionState();
+    if (browserPermission === 'prompt') {
+      await handlePermissionDismissed();
+      return;
+    }
+    if (browserPermission === 'denied') {
+      await handlePermissionDenied();
+      return;
+    }
+    if (browserPermission !== 'granted') {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((track) => track.stop());
+    }
     await persistGrantedVoiceInputState();
     let latestSettings;
     try {
@@ -303,8 +344,8 @@ async function runStartVoiceInput(voiceToggleButton, userInput) {
       if (speechRecognition !== recognition) return;
       console.error('Speech recognition error:', event.error);
       if (event.error === 'not-allowed') {
-        await handlePermissionDenied();
         stopVoiceInput(voiceToggleButton, userInput);
+        await handlePermissionDenied();
       } else if (event.error === 'no-speech')
         console.warn('Speech recognition: No speech detected (will restart)');
       else {
@@ -315,12 +356,7 @@ async function runStartVoiceInput(voiceToggleButton, userInput) {
     recognition.onend = () => {
       if (speechRecognition !== recognition || recognitionMode !== 'continuous') return;
       if (!isListening) return;
-      try {
-        recognition.start();
-      } catch (error) {
-        console.error('Failed to restart voice input:', error);
-        stopVoiceInput(voiceToggleButton, userInput);
-      }
+      scheduleRecognitionRestart(recognition, voiceToggleButton, userInput);
     };
     recognition.start();
   } catch (error) {
@@ -334,6 +370,7 @@ async function runStartVoiceInput(voiceToggleButton, userInput) {
   }
 }
 export function stopVoiceInput(voiceToggleButton, userInput) {
+  clearRecognitionRestart();
   if (speechRecognition && recognitionMode === 'continuous') {
     const recognition = speechRecognition;
     speechRecognition = null;

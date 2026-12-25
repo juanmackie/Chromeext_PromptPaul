@@ -26,24 +26,27 @@ test('voice input opens the microphone permission tab, stores the grant, and res
       }
       window.SpeechRecognition = FakeSpeechRecognition;
       window.webkitSpeechRecognition = FakeSpeechRecognition;
-      let micRequests = 0;
+      window.__sidePanelMicRequests = 0;
       Object.defineProperty(navigator, 'mediaDevices', {
         configurable: true,
         value: {
           getUserMedia: async () => {
-            micRequests += 1;
-            if (micRequests === 1) {
-              throw Object.assign(new Error('Permission dismissed'), { name: 'NotAllowedError' });
-            }
-            const granted = await new Promise((resolve) => {
+            window.__sidePanelMicRequests += 1;
+            return { getTracks: () => [{ stop() {} }] };
+          },
+        },
+      });
+      Object.defineProperty(navigator, 'permissions', {
+        configurable: true,
+        value: {
+          query: async ({ name }) => {
+            if (name !== 'microphone') return { state: 'prompt' };
+            const stored = await new Promise((resolve) => {
               chrome.storage.local.get(['voiceInputPermissionState'], (result) => {
-                resolve(result?.voiceInputPermissionState === 'granted');
+                resolve(result?.voiceInputPermissionState || 'unknown');
               });
             });
-            if (!granted) {
-              throw Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
-            }
-            return { getTracks: () => [{ stop() {} }] };
+            return { state: stored === 'granted' ? 'granted' : 'prompt' };
           },
         },
       });
@@ -74,4 +77,5 @@ test('voice input opens the microphone permission tab, stores the grant, and res
   await voiceToggle.click();
   await expect.poll(() => chat.evaluate(() => window.__recognitionStarted === true)).toBe(true);
   await expect(voiceToggle).toHaveClass(/listening/);
+  expect(await chat.evaluate(() => window.__sidePanelMicRequests)).toBe(0);
 });

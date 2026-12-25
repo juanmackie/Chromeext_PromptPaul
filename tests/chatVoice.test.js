@@ -9,6 +9,7 @@ import {
   listenOnce,
   persistGrantedVoiceInputState,
   startVoiceInput,
+  stopVoiceInput,
   syncVoiceInputSettings,
 } from '../src/chat/ChatVoice.js';
 import { initializeMicrophonePermissionPage } from '../src/chat/ChatVoicePermissionPage.js';
@@ -467,6 +468,153 @@ it('does not request microphone access when voice input is disabled or settings 
     expect(persistGranted).not.toHaveBeenCalled();
     expect(status.textContent).toContain(expected);
     expect(allowButton.disabled).toBe(false);
+  }
+});
+it('opens the permission page without calling getUserMedia when browser permission is prompt', async () => {
+  installSpeechRecognition();
+  const createTab = vi.fn((options, callback) => callback?.({ id: 11 }));
+  const set = vi.fn();
+  globalThis.chrome = {
+    runtime: { lastError: null, getURL: (path) => `chrome-extension://test/${path}` },
+    storage: {
+      local: {
+        get: (keys, callback) =>
+          callback({ voiceInputEnabled: true, voiceInputPermissionState: 'unknown' }),
+        set,
+      },
+    },
+    tabs: { create: createTab },
+  };
+  const getUserMedia = vi.fn();
+  vi.stubGlobal('navigator', {
+    mediaDevices: { getUserMedia },
+    permissions: { query: vi.fn().mockResolvedValue({ state: 'prompt' }) },
+  });
+  loadingManager.showToast.mockClear();
+  try {
+    await startVoiceInput(null, null);
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(set).not.toHaveBeenCalled();
+    expect(createTab).toHaveBeenCalledWith(
+      { url: 'chrome-extension://test/request-mic.html' },
+      expect.any(Function)
+    );
+    expect(loadingManager.showToast).toHaveBeenCalledWith(
+      expect.stringContaining('Allow access in the Prompt Paul tab that opened'),
+      'info',
+      8000
+    );
+  } finally {
+    delete globalThis.chrome;
+  }
+});
+it('skips the getUserMedia preflight when browser permission is already granted', async () => {
+  const instances = installSpeechRecognition();
+  const store = { voiceInputEnabled: true, voiceInputPermissionState: 'granted' };
+  const set = vi.fn((values, callback) => {
+    Object.assign(store, values);
+    callback?.();
+  });
+  globalThis.chrome = {
+    runtime: { lastError: null },
+    storage: { local: { get: (keys, callback) => callback({ ...store }), set } },
+  };
+  const getUserMedia = vi.fn();
+  vi.stubGlobal('navigator', {
+    mediaDevices: { getUserMedia },
+    permissions: { query: vi.fn().mockResolvedValue({ state: 'granted' }) },
+  });
+  try {
+    await startVoiceInput(null, null);
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(instances).toHaveLength(1);
+    expect(instances[0].start).toHaveBeenCalledTimes(1);
+    stopVoiceInput(null, null);
+  } finally {
+    delete globalThis.chrome;
+  }
+});
+it('cancels restart scheduling before awaiting persistence after a permission error', async () => {
+  const instances = installSpeechRecognition();
+  const store = { voiceInputEnabled: true, voiceInputPermissionState: 'granted' };
+  let releaseDeniedWrite;
+  const set = vi.fn((values, callback) => {
+    if (values.voiceInputPermissionState === 'denied') {
+      releaseDeniedWrite = () => {
+        Object.assign(store, values);
+        callback?.();
+      };
+      return;
+    }
+    Object.assign(store, values);
+    callback?.();
+  });
+  globalThis.chrome = {
+    runtime: { lastError: null },
+    storage: { local: { get: (keys, callback) => callback({ ...store }), set } },
+  };
+  vi.stubGlobal('navigator', {
+    mediaDevices: { getUserMedia: vi.fn() },
+    permissions: { query: vi.fn().mockResolvedValue({ state: 'granted' }) },
+  });
+  const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+  loadingManager.showToast.mockClear();
+  try {
+    await startVoiceInput(null, null);
+    const recognition = instances[0];
+    expect(recognition.start).toHaveBeenCalledTimes(1);
+    recognition.onstart();
+    const errorHandling = recognition.onerror({ error: 'not-allowed' });
+    recognition.onend();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(recognition.start).toHaveBeenCalledTimes(1);
+    expect(recognition.stop).toHaveBeenCalled();
+    expect(getIsListening()).toBe(false);
+    releaseDeniedWrite();
+    await errorHandling;
+    expect(store.voiceInputEnabled).toBe(false);
+    expect(store.voiceInputPermissionState).toBe('denied');
+  } finally {
+    errorLog.mockRestore();
+    stopVoiceInput(null, null);
+    store.voiceInputEnabled = true;
+    store.voiceInputPermissionState = 'unknown';
+    await syncVoiceInputSettings().catch(() => {});
+    delete globalThis.chrome;
+  }
+});
+it('re-arms continuous recognition after onend only when the listening intent remains', async () => {
+  const instances = installSpeechRecognition();
+  const store = { voiceInputEnabled: true, voiceInputPermissionState: 'granted' };
+  globalThis.chrome = {
+    runtime: { lastError: null },
+    storage: {
+      local: {
+        get: (keys, callback) => callback({ ...store }),
+        set: (values, callback) => callback?.(),
+      },
+    },
+  };
+  vi.stubGlobal('navigator', {
+    mediaDevices: { getUserMedia: vi.fn() },
+    permissions: { query: vi.fn().mockResolvedValue({ state: 'granted' }) },
+  });
+  try {
+    await startVoiceInput(null, null);
+    const recognition = instances[0];
+    expect(recognition.start).toHaveBeenCalledTimes(1);
+    recognition.onstart();
+    recognition.onend();
+    expect(recognition.start).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(recognition.start).toHaveBeenCalledTimes(2);
+    recognition.onend();
+    stopVoiceInput(null, null);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(recognition.start).toHaveBeenCalledTimes(2);
+  } finally {
+    stopVoiceInput(null, null);
+    delete globalThis.chrome;
   }
 });
 it('fails gracefully when speech recognition is unsupported or cannot start', async () => {
