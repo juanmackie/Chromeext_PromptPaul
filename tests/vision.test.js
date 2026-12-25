@@ -265,14 +265,14 @@ describe('RunOrchestrator wiring', () => {
       captureReturning({ dataUrl: SMALL_PNG, url: 'https://example.test/' })
     );
     run.conversationHistory = [];
-    orch._attachPendingScreenshots(run);
+    orch.capabilities.runAfterTool(run, orch);
     expect(run.conversationHistory).toHaveLength(1);
     const [message] = run.conversationHistory;
     eq(message.role, 'user');
     expect(message._promptPaulContext).toEqual({ type: 'media' });
     eq(message.content[0].type, 'text');
     expect(message.content[1]).toEqual({ type: 'image_url', image_url: { url: SMALL_PNG } });
-    orch._attachPendingScreenshots(run);
+    orch.capabilities.runAfterTool(run, orch);
     expect(run.conversationHistory).toHaveLength(1);
   });
 });

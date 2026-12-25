@@ -9,6 +9,7 @@
  */
 import { normalizePageActionSitePolicies } from '../utils/pageActionSitePolicies.js';
 import { installActExecutionMethods } from '../act/index.js';
+import { createCapabilityRegistry } from './RunCapabilities.js';
 import { createRunBudgetConfig } from './RunMetrics.js';
 import { RunJournal, RUN_JOURNAL_STORAGE_KEY } from './RunJournal.js';
 import { installMethods } from './ProviderSupport.js';
@@ -47,6 +48,7 @@ class RunOrchestrator {
       pageActionTabFailureHandler: options.pageActionTabFailureHandler,
       pageActionActivityHandler: options.pageActionActivityHandler,
       actRunOutcomeTracker: fnOrNull(options.actRunOutcomeTracker),
+      capabilities: createCapabilityRegistry(options.capabilities),
       pageActionExecutor:
         options.pageActionExecutor ||
         unavailable(

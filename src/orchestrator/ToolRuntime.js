@@ -3,22 +3,12 @@
  * @module ToolRuntime
  */
 import * as act from '../act/index.js';
-import * as context1 from '../context/index.js';
-import { executeRemember, getRememberTool } from '../memory/index.js';
-import { getReadUrlTool, readRunUrl } from '../reach/index.js';
 import { recordDevDiagnostic } from '../utils/devDiagnostics.js';
 import * as policy from '../utils/pageActionPolicy.js';
 import { formatToolsForLlm, normalizeToolChoice } from '../utils/toolChoiceBuilder.js';
 import { MAX_TOOL_ARGUMENTS_BYTES, normalizeToolDefinition } from '../utils/validation.js';
-import { extractGroundingPages } from '../utils/webFetchGrounding.js';
-import * as vision from '../vision/index.js';
 const ok = (result) => ({ success: true, result });
 const SIMPLE_ROUTES = {
-  read_url: '_toolReadUrl',
-  look_at_page: '_toolLookAtPage',
-  remember: '_toolRemember',
-  recent_work: '_toolRecentWork',
-  web_search: '_toolWebSearch',
   page_update_plan: '_toolUpdatePlan',
   page_record_note: '_toolRecordNote',
 };
@@ -43,15 +33,7 @@ function toolChoiceState(run) {
 
 const textEncoder = new TextEncoder();
 
-const RESERVED_MODEL_TOOLS = new Set([
-  'page_record_note',
-  'page_update_plan',
-  'web_search',
-  'read_url',
-  'look_at_page',
-  'remember',
-  'recent_work',
-]);
+const RESERVED_MODEL_TOOLS = new Set(['page_record_note', 'page_update_plan']);
 
 function fnTool(name, description, properties = {}, required = []) {
   return {
@@ -63,32 +45,6 @@ function fnTool(name, description, properties = {}, required = []) {
     },
   };
 }
-
-const SEARCH_TOOL = fnTool(
-  'web_search',
-  'Search the web for current or verifiable information. Use ONLY when freshness, ' +
-    'verification, or external evidence would materially improve the quality of your ' +
-    'answer: for example current events, prices, availability, schedules, weather, ' +
-    'versions, policies, or fact-checking a specific claim you are unsure about. Do NOT ' +
-    'use it for rewriting, proofreading, translating, summarizing, brainstorming, ' +
-    'casual conversation, stable general knowledge, or coding fully answerable from the ' +
-    'supplied context. Provide a focused factual query (1–400 characters). You may only ' +
-    'call this tool once per response.',
-  {
-    query: {
-      type: 'string',
-      description: 'A focused factual search query. Maximum 400 characters and 50 words.',
-    },
-    freshness: {
-      type: 'string',
-      enum: ['pd', 'pw', 'pm', 'py'],
-      description:
-        'Optional recency filter: pd (past day), pw (past week), pm (past month), py (past ' +
-        'year).',
-    },
-  },
-  ['query']
-);
 
 const SKILL_LOADER_TOOLS = [
   fnTool('skills_list', 'List available skills with names and descriptions.'),
@@ -138,6 +94,9 @@ export class ToolRuntimeMethods {
             evidence: { kind: 'dry_run_intercepted' },
           },
         });
+      const capability = this.capabilities?.findByToolName(name);
+      if (capability)
+        return await capability.executeTool(runId, run, name, toolCall.function.arguments, this);
       const route = toolRouteMethod(name);
       if (route) return await this[route](runId, run, name, toolCall);
       const implementation = this.toolImplementations.get(name);
@@ -205,104 +164,6 @@ export class ToolRuntimeMethods {
     if (!run?.timing) return;
     run.timing.toolMs += elapsed;
     run.timing.toolCalls += 1;
-  }
-  async _toolReadUrl(runId, run, name, toolCall) {
-    const args = this._parseToolArguments(toolCall.function.arguments);
-    return await readRunUrl(
-      run,
-      args?.url,
-      this._readUrlAvailable(run) ? this.webSearchPageReader : null,
-      { signal: run?.abortController?.signal }
-    );
-  }
-  async _toolLookAtPage(runId, run) {
-    return await vision.lookAtRunPage(
-      run,
-      vision.lookAtPageAvailable(run, this.pageScreenshotCapture)
-        ? this.pageScreenshotCapture
-        : null,
-      { signal: run?.abortController?.signal }
-    );
-  }
-  async _toolRemember(runId, run, name, toolCall) {
-    const args = this._parseToolArguments(toolCall.function.arguments);
-    if (!(await this._rememberAvailable(run)))
-      return ok({
-        error: 'MEMORY_DISABLED',
-        message: 'Saved memory is turned off. Do not save this fact.',
-      });
-    return await executeRemember(args, { store: this.memoryStore });
-  }
-  async _toolRecentWork(runId, run, name, toolCall) {
-    const args = this._parseToolArguments(toolCall.function.arguments);
-    return await context1.runRecentWorkQuery(run, args, {
-      loadEntries: context1.recentWorkAvailable(run) ? this.recentWorkLoader : null,
-      isEnabled: this.recentWorkEnabledProvider || undefined,
-      now: Date.now,
-    });
-  }
-  async _toolWebSearch(runId, run, name, toolCall) {
-    if (!run || !run.webSearch?.enabled)
-      return ok({
-        error: 'WEB_SEARCH_DISABLED',
-        message: 'Web search is not enabled for this run. Check your grounding settings.',
-      });
-    if ((run.webSearch.attempts || 0) > 0 || run.webSearch.outcome !== 'idle')
-      return ok({
-        error: 'WEB_SEARCH_ALREADY_USED',
-        message:
-          'Web search has already been used for this response. Continue with the existing result ' +
-          'without searching again.',
-      });
-    const args = this._parseToolArguments(toolCall.function.arguments);
-    const query = String(args.query || '').trim();
-    if (!query)
-      return ok({ error: 'INVALID_QUERY', message: 'A non-empty search query is required.' });
-    run.webSearch.attempts = 1;
-    run.webSearch.outcome = 'searching';
-    if (run.abortController.signal.aborted)
-      throw new DOMException('The run was aborted.', 'AbortError');
-    try {
-      const result = await this.braveSearchExecutor(query, {
-        freshness: args.freshness,
-        signal: run.abortController.signal,
-      });
-      if (!this.activeRuns.has(runId) || run.abortController.signal.aborted)
-        throw new DOMException('The run was aborted.', 'AbortError');
-      run.webSearch.sources = Array.isArray(result?.sources) ? result.sources : [];
-      if (run.webSearch.sources.length === 0)
-        throw Object.assign(new Error('Web search returned no usable sources.'), {
-          code: 'NO_RESULTS',
-          userMessage: 'Web search returned no usable sources. Try a more specific request.',
-        });
-      run.webSearch.outcome = 'succeeded';
-      let extractedPages = [];
-      let extractionOutcomes = [];
-      if (this.webSearchPageReader) {
-        const extraction = await extractGroundingPages(
-          run.webSearch.sources,
-          this.webSearchPageReader,
-          { signal: run.abortController.signal }
-        );
-        extractedPages = Array.isArray(extraction?.pages) ? extraction.pages : [];
-        extractionOutcomes = Array.isArray(extraction?.outcomes) ? extraction.outcomes : [];
-      }
-      run.webSearch.extractedPages = extractedPages;
-      run.webSearch.extractionOutcomes = extractionOutcomes;
-      return ok({
-        ...result,
-        extractedPages: run.webSearch.extractedPages,
-        extractionOutcomes: run.webSearch.extractionOutcomes,
-      });
-    } catch (searchErr) {
-      if (run.abortController.signal.aborted || searchErr?.name === 'AbortError') throw searchErr;
-      const noResults = searchErr?.code === 'NO_RESULTS';
-      run.webSearch.outcome = noResults ? 'no_results' : 'failed';
-      return ok({
-        error: noResults ? 'WEB_SEARCH_NO_RESULTS' : 'WEB_SEARCH_ERROR',
-        message: searchErr.userMessage || 'Web search encountered an error.',
-      });
-    }
   }
   async _toolPageAction(runId, run, name, toolCall) {
     if (this._needsFreshPageInspection(run) && name !== 'page_get_state')
@@ -391,42 +252,6 @@ export class ToolRuntimeMethods {
       if (!normalized.valid || !normalized.value.endpointUrl) continue;
       const tool = normalized.value;
       this.registerTool(tool.name, async (args) => this.userToolExecutor(tool, args));
-    }
-  }
-  _attachPendingScreenshots(run) {
-    for (const screenshot of vision.drainPendingScreenshots(run))
-      run.conversationHistory.push({
-        role: 'user',
-        content: [
-          { type: 'text', text: screenshot.label },
-          { type: 'image_url', image_url: { url: screenshot.dataUrl } },
-        ],
-        _promptPaulContext: { type: 'media' },
-      });
-  }
-  _readUrlAvailable(run) {
-    return Boolean(
-      run &&
-      typeof this.webSearchPageReader === 'function' &&
-      !run.pageActions?.enabled &&
-      run.config?.provider !== 'hermes'
-    );
-  }
-  async _rememberAvailable(run) {
-    if (!run || !this.memoryStore || run.config?.provider === 'hermes') return false;
-    try {
-      return (await this.memoryStore.isEnabled()) === true;
-    } catch (_) {
-      return false;
-    }
-  }
-  async _recentWorkOffered(run) {
-    if (!context1.recentWorkAvailable(run) || !this.recentWorkLoader) return false;
-    if (!this.recentWorkEnabledProvider) return true;
-    try {
-      return (await this.recentWorkEnabledProvider()) !== false;
-    } catch (_) {
-      return false;
     }
   }
   _registerBuiltInTools() {
@@ -598,7 +423,11 @@ export class ToolRuntimeMethods {
     ];
   }
   async _buildTools(run) {
-    Object.assign(run, { memoryToolAvailable: false, recentWorkToolAvailable: false });
+    this.capabilities?.resetAvailabilityFlags(run);
+    const reservedToolNames = new Set([
+      ...RESERVED_MODEL_TOOLS,
+      ...(this.capabilities?.reservedToolNames() || []),
+    ]);
     const normalizedUserTools = Array.isArray(run.config.tools)
       ? run.config.tools
           .map((tool) => normalizeToolDefinition(tool))
@@ -614,7 +443,7 @@ export class ToolRuntimeMethods {
               !policy.isPageActionName(name) &&
               !policy.isPageUserInputActionName(name) &&
               !policy.isPageManualInterventionActionName(name) &&
-              !RESERVED_MODEL_TOOLS.has(name)
+              !reservedToolNames.has(name)
             );
           });
     if (run.pageActions?.siteBlocked) return [];
@@ -631,17 +460,9 @@ export class ToolRuntimeMethods {
     if (run.config?.evalTaskMode === 'mind2web')
       return pageTools.filter((tool) => tool.function?.name !== 'page_get_state');
     const tools = [...userTools, ...pageTools];
-    if (this._readUrlAvailable(run)) tools.push(getReadUrlTool());
-    if (vision.lookAtPageAvailable(run, this.pageScreenshotCapture))
-      tools.push(vision.getLookAtPageTool());
-    if (await this._rememberAvailable(run)) {
-      tools.push(getRememberTool());
-      run.memoryToolAvailable = true;
-    }
-    if (await this._recentWorkOffered(run)) {
-      tools.push(context1.getRecentWorkTool());
-      run.recentWorkToolAvailable = true;
-    }
+    const standardTools =
+      (await this.capabilities?.collectTools(run, this, { kind: 'standard' })) || [];
+    tools.push(...standardTools);
     const ws = run.webSearch || {};
     const state = toolChoiceState(run);
     const eligibleSkills = this.skillManager.getEligibleSnapshot();
@@ -652,11 +473,15 @@ export class ToolRuntimeMethods {
     if (state.forcedUserTool && !state.forcedUserToolSatisfied)
       return tools.filter((tool) => tool.function?.name === state.forcedUserTool);
     if (searchPending) {
-      if (state.forcedUserTool) return [SEARCH_TOOL];
-      return state.original === 'none' ? [...pageTools, SEARCH_TOOL] : [...tools, SEARCH_TOOL];
+      const groundingTools =
+        (await this.capabilities?.collectTools(run, this, { kind: 'grounding' })) || [];
+      if (state.forcedUserTool) return groundingTools;
+      return state.original === 'none'
+        ? [...pageTools, ...groundingTools]
+        : [...tools, ...groundingTools];
     }
     if (state.original === 'none') {
-      Object.assign(run, { memoryToolAvailable: false, recentWorkToolAvailable: false });
+      this.capabilities?.resetAvailabilityFlags(run);
       return pageTools;
     }
     return tools;

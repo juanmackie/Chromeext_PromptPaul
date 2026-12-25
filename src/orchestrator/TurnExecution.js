@@ -3,8 +3,6 @@
  * response.
  * @module TurnExecution
  */
-import { resolveUserInstruction } from '../prompts.js';
-import { claimAutoReadUrls } from '../reach/index.js';
 import { createThinkParser } from '../utils/inlineReasoning.js';
 import * as actionResult1 from '../utils/pageActionResult.js';
 import { classifyToolExecutionResult } from '../utils/toolResultOutcome.js';
@@ -99,16 +97,10 @@ export class TurnExecutionMethods {
       run.pageActions?.targetTabId || (run.pageActions?.errand ? null : run.sourceTabId) || null;
     run.conversationHistory = act.compactPageTaskHistory(run.conversationHistory, { activeTabId });
     if (
-      run.webSearch?.enabled &&
-      this.webSearchStatusProvider &&
-      !(await this.webSearchStatusProvider())
-    ) {
-      this._terminateRun(run.id, {
-        type: 'error',
-        error: 'Web search requires a Brave Search API key. Configure it in Options.',
-      });
+      this.capabilities &&
+      !(await this.capabilities.runBeforeTurn(run, this, { phase: 'preflight' }))
+    )
       return;
-    }
     const providerTurnStartedAt = Date.now();
     recordDevDiagnostic('provider_turn_started', {
       runId,
@@ -154,23 +146,11 @@ export class TurnExecutionMethods {
         });
         this._emitEvent(run.id, { type: 'tool_complete', toolCall, result });
       }
-      if (this._readUrlAvailable(run) && !run.resilience?.wrapUp) {
-        const instruction = resolveUserInstruction(run.config, run.conversationHistory);
-        for (const url of claimAutoReadUrls(run, instruction)) {
-          const toolCall = {
-            id: `${run.id}-auto-read-${run.reach.reads}`,
-            type: 'function',
-            function: { name: 'read_url', arguments: JSON.stringify({ url }) },
-          };
-          const result = await this.executeTool(run.id, toolCall);
-          if (!this.activeRuns.has(run.id) || run.abortController.signal.aborted) return;
-          appendSyntheticToolTurn(
-            run,
-            toolCall,
-            typeof result === 'string' ? result : JSON.stringify(result)
-          );
-        }
-      }
+      if (
+        this.capabilities &&
+        !(await this.capabilities.runBeforeTurn(run, this, { phase: 'pre_provider' }))
+      )
+        return;
       const tools = run.resilience.wrapUp ? [] : await this._buildTools(run);
       await this._withProviderTiming(run, () => {
         if (run.config.provider === 'codex') return this._executeCodex(run, tools);
@@ -316,7 +296,7 @@ export class TurnExecutionMethods {
               ? result
               : JSON.stringify(result),
         });
-        this._attachPendingScreenshots(run);
+        this.capabilities?.runAfterTool(run, this);
       } catch (error) {
         if (
           !this.activeRuns.has(run.id) ||
