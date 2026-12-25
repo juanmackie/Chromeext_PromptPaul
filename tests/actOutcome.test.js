@@ -159,6 +159,18 @@ it('clears a block reason for a fresh snapshot', () => {
   recordActOutcomeResult(pageActions, { snapshot: { snapshotId: 'fresh' } });
   expect([pageActions.lastBlockReason, pageActions.confirmationTimedOut]).toEqual([null, false]);
 });
+it('keeps a parked block reason when a fresh snapshot arrives', () => {
+  const pageActions = {
+    parkedForUser: true,
+    lastBlockReason: 'sign_in_required',
+    confirmationTimedOut: true,
+  };
+  recordActOutcomeResult(pageActions, { snapshot: { snapshotId: 'fresh' } });
+  expect([pageActions.lastBlockReason, pageActions.confirmationTimedOut]).toEqual([
+    'sign_in_required',
+    true,
+  ]);
+});
 it('classifies loop and stall guards as loop_detected until fresh evidence', () => {
   for (const code of [
     'PAGE_ACTION_NO_PROGRESS',

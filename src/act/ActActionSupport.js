@@ -217,6 +217,7 @@ export function requestPageActionConfirmation(deps, run, actionName, args, targe
         signal.removeEventListener('abort', onAbort);
         pa.pendingConfirmation = null;
         extendDeadline(run);
+        pa.parkedForUser = timedOut === true;
         pa.confirmationTimedOut = timedOut;
         pa.lastDecisionOutcome = approved ? null : timedOut ? 'needs_confirmation' : 'declined';
         if (approved) pa.lastDeniedAction = null;

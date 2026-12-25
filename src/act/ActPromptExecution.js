@@ -3,7 +3,7 @@
  * @module ActPromptExecution
  */
 import * as policy from '../utils/pageActionPolicy.js';
-import { getActManualBlockReason } from './ActOutcome.js';
+import { ACT_OUTCOME_REASONS, getActManualBlockReason } from './ActOutcome.js';
 import { actBlocked as blocked, actOk as ok } from './ActActionSupport.js';
 const makeRequestId = (prefix) =>
   `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -27,6 +27,10 @@ function pendingRequest(run, { key, requestId, timeoutMs, timeoutResult, emit, r
     const timer = setTimeout(() => {
       if (pa[key]?.id !== requestId) return;
       cleanup();
+      pa.parkedForUser = true;
+      if (key === 'pendingUserInput') pa.lastBlockReason = 'ambiguous';
+      else if (!ACT_OUTCOME_REASONS.includes(pa.lastBlockReason))
+        pa.lastBlockReason = 'needs_confirmation';
       resolvePromise(timeoutResult());
     }, timeoutMs);
     const onAbort = () => {
@@ -39,6 +43,7 @@ function pendingRequest(run, { key, requestId, timeoutMs, timeoutResult, emit, r
       id: requestId,
       resolve: async (value) => {
         cleanup();
+        pa.parkedForUser = false;
         resolvePromise(await resolve(value));
       },
       reject: onAbort,

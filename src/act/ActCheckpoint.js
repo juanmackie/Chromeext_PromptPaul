@@ -10,6 +10,7 @@ import {
   savePageActionCheckpoint as saveCheckpoint,
 } from '../utils/pageActionCheckpoint.js';
 import { isLiveRunStatus } from '../utils/runState.js';
+import { deriveActOutcome } from './ActOutcome.js';
 import { resolveUserInstruction } from '../prompts.js';
 import {
   ACT_PROCEDURE_LIMITS as LIMITS,
@@ -156,7 +157,9 @@ export class ActCheckpointMethods {
   }
   _shouldKeepActMission(run) {
     const pa = run?.pageActions;
-    if (!pa?.enabled || !run?.sourceTabId || !this._errandHasLiveTarget(run)) return false;
+    if (!pa?.enabled) return false;
+    if (pa.parkedForUser === true) return true;
+    if (!run?.sourceTabId || !this._errandHasLiveTarget(run)) return false;
     if (pa.pausedForCorrection === true) return true;
     if (pa.procedureCompleted === true) return false;
     if (
@@ -181,10 +184,14 @@ export class ActCheckpointMethods {
         (recovery
           ? { disposition: 'delivered_unverified', evidence: { kind: recovery.evidence } }
           : null);
+    const outcome =
+      pa.parkedForUser === true && (!pa.actOutcome || pa.actOutcome.status === 'done')
+        ? deriveActOutcome(run, run.status)
+        : pa.actOutcome;
     return saveCheckpoint(
       this._buildActMissionRecord(run, {
         status: 'paused',
-        outcome: pa.actOutcome,
+        outcome,
         ...(pending
           ? {
               actionName: recovery?.actionName || checkpointHint?.actionName,

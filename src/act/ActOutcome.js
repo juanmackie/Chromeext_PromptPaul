@@ -99,7 +99,7 @@ const RESULT_REASONS = {
   PAGE_USER_INPUT_TIMEOUT: 'ambiguous',
 };
 export const recordActOutcomeResult = (pa, result = {}) => {
-  if (!pa) return;
+  if (!pa || pa.parkedForUser === true) return;
   if (RESULT_REASONS[result.error]) pa.lastBlockReason = RESULT_REASONS[result.error];
   else if (result.error) pa.lastBlockReason ||= 'ambiguous';
   else if (

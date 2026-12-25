@@ -23,6 +23,7 @@ import {
 } from './src/context/index.js';
 import { createExtractionService, createSearchService } from './src/background/extraction.js';
 import { createNotchService } from './src/background/notch.js';
+import { createActNotificationController } from './src/background/actNotifications.js';
 import { createMenuController } from './src/background/contextMenus.js';
 import {
   ensurePageActionContentScript,
@@ -75,6 +76,7 @@ const notchService = createNotchService({
   executeTabContentExtraction,
   getRunOrchestrator: () => runOrchestrator,
 });
+const actNotificationController = createActNotificationController({ chrome, logger: console });
 const menuController = createMenuController({ executeTabContentExtraction });
 const pageActionExecutor = createPageActionExecutor({ getRunOrchestrator: () => runOrchestrator });
 const searchService = createSearchService({
@@ -120,7 +122,10 @@ runOrchestrator = new RunOrchestrator(skillManager, {
   pageActionTabFailureHandler: (runId, tabId, failure) =>
     pageTabController.quarantine(runId, tabId, failure),
   actRunOutcomeTracker: (aggregate) => void trackActRunOutcome(aggregate),
-  pageActionActivityHandler: notchService.updateNotchActState,
+  pageActionActivityHandler: (run, event) => {
+    notchService.updateNotchActState(run, event);
+    actNotificationController.handleActActivity(run, event);
+  },
 });
 registerEvalRunHook({
   getExtensionOrigin,
