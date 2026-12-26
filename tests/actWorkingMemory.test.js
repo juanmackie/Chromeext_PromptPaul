@@ -64,6 +64,62 @@ describe('makeActSnapshotStateKey', () => {
       })
     ).not.toBe(key);
   });
+  it('reuses the cached key for the same snapshot object', () => {
+    let elementReads = 0;
+    const element = { index: 0, tag: 'button', label: 'Details' };
+    Object.defineProperty(element, 'value', {
+      enumerable: true,
+      get() {
+        elementReads += 1;
+        return '';
+      },
+    });
+    const snapshot = {
+      url: 'https://example.test/form',
+      fingerprint: 'constant-top-frame',
+      scroll: { x: 0, y: 0 },
+      elements: [element],
+      formNotices: [],
+    };
+    const key = makeActSnapshotStateKey(snapshot);
+    const readsAfterFirst = elementReads;
+    expect(readsAfterFirst).toBeGreaterThan(0);
+    expect(makeActSnapshotStateKey(snapshot)).toBe(key);
+    expect(elementReads).toBe(readsAfterFirst);
+  });
+  it('recomputes after in-place snapshot mutation and restores on revert', () => {
+    const snapshot = {
+      url: 'https://example.test/form',
+      routeId: 'route-1',
+      fingerprint: 'constant-top-frame',
+      scroll: { x: 0, y: 0 },
+      elements: [{ index: 0, tag: 'button', label: 'Details', value: '' }],
+      formNotices: [],
+    };
+    const key = makeActSnapshotStateKey(snapshot);
+    snapshot.fingerprint = 'changed-top-frame';
+    expect(makeActSnapshotStateKey(snapshot)).not.toBe(key);
+    snapshot.fingerprint = 'constant-top-frame';
+    expect(makeActSnapshotStateKey(snapshot)).toBe(key);
+    snapshot.routeId = 'route-2';
+    expect(makeActSnapshotStateKey(snapshot)).not.toBe(key);
+    snapshot.routeId = 'route-1';
+    snapshot.url = 'https://example.test/next';
+    expect(makeActSnapshotStateKey(snapshot)).not.toBe(key);
+    snapshot.url = 'https://example.test/form';
+    snapshot.scroll.y = 240;
+    expect(makeActSnapshotStateKey(snapshot)).not.toBe(key);
+    snapshot.scroll.y = 0;
+    snapshot.elements.push({ index: 1, tag: 'button', label: 'Next', value: '' });
+    expect(makeActSnapshotStateKey(snapshot)).not.toBe(key);
+    snapshot.elements.pop();
+    expect(makeActSnapshotStateKey(snapshot)).toBe(key);
+    const elements = snapshot.elements;
+    snapshot.elements = [...elements];
+    expect(makeActSnapshotStateKey(snapshot)).toBe(key);
+    snapshot.elements = [...elements, { index: 1, tag: 'button', label: 'Next', value: '' }];
+    expect(makeActSnapshotStateKey(snapshot)).not.toBe(key);
+  });
 });
 
 describe('recordActAction toggle detection', () => {

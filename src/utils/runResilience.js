@@ -192,7 +192,33 @@ function removeOldestTailTurn(messages) {
 }
 const getMessageText = (message) =>
   `${message?.role || ''}: ${contentText(message?.content)} ${toolCallField(message, 'name')} ${toolCallField(message, 'arguments')}`;
-const messageTokens = (message) => estimateTextTokens(getMessageText(message));
+const messageTokenCache = new WeakMap();
+const messageTokens = (message) => {
+  if (
+    !message ||
+    typeof message !== 'object' ||
+    (Array.isArray(message.tool_calls) && message.tool_calls.length > 0)
+  ) {
+    return estimateTextTokens(getMessageText(message));
+  }
+  const cached = messageTokenCache.get(message);
+  if (
+    cached &&
+    cached.role === message.role &&
+    cached.content === message.content &&
+    cached.tool_calls === message.tool_calls
+  ) {
+    return cached.tokens;
+  }
+  const tokens = estimateTextTokens(getMessageText(message));
+  messageTokenCache.set(message, {
+    role: message.role,
+    content: message.content,
+    tool_calls: message.tool_calls,
+    tokens,
+  });
+  return tokens;
+};
 function toolCallField(message, field) {
   if (!Array.isArray(message?.tool_calls)) return '';
   return message.tool_calls.map((toolCall) => toolCall?.function?.[field] || '').join(' ');
@@ -227,24 +253,74 @@ function buildPrefixMatchLengths(text, start) {
   }
   return matches;
 }
+function hasTooFewDistinctCharacters(text, start, end) {
+  const asciiSeen = new Uint8Array(128);
+  const otherSeen = new Set();
+  let distinct = 0;
+  let surrogateSeen = false;
+  for (let index = start; index < end; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) {
+      if (asciiSeen[code] === 0) {
+        asciiSeen[code] = 1;
+        distinct += 1;
+        if (distinct >= 12) return false;
+      }
+      continue;
+    }
+    if (code >= 0xd800 && code <= 0xdfff) surrogateSeen = true;
+    let key = code;
+    if (
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      index + 1 < end &&
+      text.charCodeAt(index + 1) >= 0xdc00 &&
+      text.charCodeAt(index + 1) <= 0xdfff
+    ) {
+      const next = text.charCodeAt(index + 1);
+      key = 0x10000 + (code - 0xd800) * 0x400 + (next - 0xdc00);
+      index += 1;
+    }
+    if (!otherSeen.has(key)) {
+      otherSeen.add(key);
+      distinct += 1;
+      if (distinct >= 12) return false;
+    }
+  }
+  // A prefix boundary can cut a surrogate pair into one extra lone-surrogate key.
+  return !surrogateSeen || distinct <= 10;
+}
+function createLazyDistinctCounter(text, start) {
+  const characterCounts = new Map();
+  let distinct = 0;
+  let index = start;
+  return (end) => {
+    while (index < end) {
+      distinct += addCharacterCount(characterCounts, text, index, start);
+      index += 1;
+    }
+    return distinct;
+  };
+}
 function addCharacterCount(characterCounts, text, index, start) {
-  const character = text[index];
   const code = text.charCodeAt(index);
   const previousCode = index > start ? text.charCodeAt(index - 1) : 0;
   if (code >= 0xdc00 && code <= 0xdfff && previousCode >= 0xd800 && previousCode <= 0xdbff) {
-    const highSurrogate = text[index - 1];
-    const highCount = characterCounts.get(highSurrogate);
-    const distinctDelta =
-      highCount === 1
-        ? (characterCounts.delete(highSurrogate), -1)
-        : (characterCounts.set(highSurrogate, highCount - 1), 0);
-    const codePoint = text.slice(index - 1, index + 1);
+    const highCount = characterCounts.get(previousCode);
+    let distinctDelta = 0;
+    if (highCount === 1) {
+      characterCounts.delete(previousCode);
+      distinctDelta = -1;
+    } else {
+      characterCounts.set(previousCode, highCount - 1);
+    }
+    const codePoint = 0x10000 + (previousCode - 0xd800) * 0x400 + (code - 0xdc00);
     const codePointCount = characterCounts.get(codePoint) || 0;
     characterCounts.set(codePoint, codePointCount + 1);
     return distinctDelta + (codePointCount === 0 ? 1 : 0);
   }
-  const characterCount = characterCounts.get(character) || 0;
-  characterCounts.set(character, characterCount + 1);
+  const characterCount = characterCounts.get(code) || 0;
+  characterCounts.set(code, characterCount + 1);
   return characterCount === 0 ? 1 : 0;
 }
 export function detectRepeatedOutput(value, options = {}) {
@@ -254,19 +330,37 @@ export function detectRepeatedOutput(value, options = {}) {
   if (text.length < minChars * 2) return null;
   const maxFragmentChars = Math.min(2_048, Math.floor(text.length / 2));
   const scanLimit = Math.min(128, text.length - minChars * 2);
+  const searchWindowEnd = Math.min(text.length, scanLimit + maxFragmentChars + minChars);
+  const searchWindow = text.length > searchWindowEnd ? text.slice(0, searchWindowEnd) : text;
   for (let start = 0; start <= scanLimit; start += 1) {
-    const characterCounts = new Map();
-    let distinctCharacters = 0;
-    let repeatedPrefixMatches = null;
-    let repeatedCharsScanned = 0;
-    const startMaxFragmentChars = Math.min(maxFragmentChars, text.length - start - 1);
-    for (let size = 1; size <= startMaxFragmentChars; size += 1) {
-      distinctCharacters += addCharacterCount(characterCounts, text, start + size - 1, start);
-      if (size < minChars) continue;
-      if (text[start] !== text[start + size] || distinctCharacters < 12) continue;
+    const startMaxFragmentChars = Math.min(maxFragmentChars, Math.floor((text.length - start) / 2));
+    if (startMaxFragmentChars < minChars) break;
+    const needle = searchWindow.slice(start, start + minChars);
+    const maxMatchPosition = start + startMaxFragmentChars;
+    let searchPosition = start + minChars;
+    let matches = 0;
+    let checkedWindowDiversity = false;
+    let prefixMatches = null;
+    let getDistinctCharacters = null;
+    while (searchPosition <= maxMatchPosition) {
+      const matchPosition = searchWindow.indexOf(needle, searchPosition);
+      if (matchPosition === -1 || matchPosition > maxMatchPosition) break;
+      if (!checkedWindowDiversity) {
+        checkedWindowDiversity = true;
+        if (hasTooFewDistinctCharacters(text, start, start + startMaxFragmentChars)) break;
+      }
+      const size = matchPosition - start;
+      if (text.charCodeAt(start + size - 1) !== text.charCodeAt(matchPosition + size - 1)) {
+        searchPosition = matchPosition + 1;
+        continue;
+      }
+      matches += 1;
+      if (matches > 4 && !prefixMatches) {
+        prefixMatches = buildPrefixMatchLengths(text, start);
+      }
       let repetitions;
-      if (repeatedPrefixMatches) {
-        repetitions = 1 + Math.floor(repeatedPrefixMatches[size] / size);
+      if (prefixMatches) {
+        repetitions = 1 + Math.floor(prefixMatches[size] / size);
       } else {
         const fragment = text.slice(start, start + size);
         let cursor = start;
@@ -275,15 +369,19 @@ export function detectRepeatedOutput(value, options = {}) {
           repetitions += 1;
           cursor += size;
         }
-        repeatedCharsScanned += repetitions * size;
-        if (repeatedCharsScanned > 8_192) {
-          repeatedPrefixMatches = buildPrefixMatchLengths(text, start);
-          repetitions = 1 + Math.floor(repeatedPrefixMatches[size] / size);
+      }
+      if (repetitions >= 2) {
+        const coverage = (repetitions * size) / text.length;
+        if (coverage >= coverageRatio) {
+          if (!getDistinctCharacters) {
+            getDistinctCharacters = createLazyDistinctCounter(text, start);
+          }
+          if (getDistinctCharacters(start + size) >= 12) {
+            return { fragmentChars: size, repetitions, coverage };
+          }
         }
       }
-      if (repetitions < 2) continue;
-      const coverage = (repetitions * size) / text.length;
-      if (coverage >= coverageRatio) return { fragmentChars: size, repetitions, coverage };
+      searchPosition = matchPosition + 1;
     }
   }
   return null;

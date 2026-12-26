@@ -103,6 +103,19 @@ const SNAPSHOT_STATE_ELEMENT_KEYS = Object.freeze([
   'sensitive',
   'value',
 ]);
+const snapshotStateKeyCache = new WeakMap();
+const matchesSnapshotStateSignature = (cached, snapshot) =>
+  cached.fingerprint === snapshot.fingerprint &&
+  cached.routeId === snapshot.routeId &&
+  cached.url === snapshot.url &&
+  cached.elements === snapshot.elements &&
+  cached.elementsLength === snapshot.elements?.length &&
+  cached.formNotices === snapshot.formNotices &&
+  cached.formNoticesLength === snapshot.formNotices?.length &&
+  cached.scrollContainers === snapshot.scrollContainers &&
+  cached.focusedElement === snapshot.focusedElement &&
+  Object.is(cached.scrollX, snapshot.scroll?.x) &&
+  Object.is(cached.scrollY, snapshot.scroll?.y);
 /**
  * Stable bounded identity for the complete semantic page state, including
  * controls merged from frames. A constant top-frame fingerprint cannot hide
@@ -112,7 +125,9 @@ const SNAPSHOT_STATE_ELEMENT_KEYS = Object.freeze([
  */
 export function makeActSnapshotStateKey(snapshot) {
   if (!snapshot || typeof snapshot !== 'object') return '';
-  return pageStateHash(
+  const cached = snapshotStateKeyCache.get(snapshot);
+  if (cached && matchesSnapshotStateSignature(cached, snapshot)) return cached.key;
+  const key = pageStateHash(
     JSON.stringify({
       fingerprint: String(snapshot.fingerprint || ''),
       url: String(snapshot.url || ''),
@@ -125,6 +140,21 @@ export function makeActSnapshotStateKey(snapshot) {
       formNotices: snapshot.formNotices || [],
     })
   );
+  snapshotStateKeyCache.set(snapshot, {
+    key,
+    fingerprint: snapshot.fingerprint,
+    routeId: snapshot.routeId,
+    url: snapshot.url,
+    elements: snapshot.elements,
+    elementsLength: snapshot.elements?.length,
+    formNotices: snapshot.formNotices,
+    formNoticesLength: snapshot.formNotices?.length,
+    scrollContainers: snapshot.scrollContainers,
+    focusedElement: snapshot.focusedElement,
+    scrollX: snapshot.scroll?.x,
+    scrollY: snapshot.scroll?.y,
+  });
+  return key;
 }
 export const markActVisited = (memory, kind, identity) => {
   if (!memory || typeof memory !== 'object') return false;

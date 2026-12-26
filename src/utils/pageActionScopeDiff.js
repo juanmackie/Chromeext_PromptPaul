@@ -1,6 +1,5 @@
 /** @fileoverview Bounded indexed page-region and snapshot-diff measurements.
  * @module pageActionScopeDiff */
-import { utf8ByteLength } from './pageDom.js';
 export const PAGE_SCOPE_DIFF_CAPS = Object.freeze({
   maxRegions: 12,
   maxElementsPerRegion: 32,
@@ -109,13 +108,5 @@ export function diffPageActionSnapshots(before = {}, after = {}, limits = {}) {
     changedCount: changes.length,
     changes: changes.slice(0, maxChanges),
     truncated: changes.length > maxChanges,
-  };
-}
-export function measurePageActionScopeDiff(snapshot = {}, diff = {}) {
-  const regions = buildIndexedPageRegions(snapshot);
-  return {
-    fullSnapshotBytes: utf8ByteLength(JSON.stringify(snapshot)),
-    regionBytes: utf8ByteLength(JSON.stringify(regions)),
-    diffBytes: utf8ByteLength(JSON.stringify(diff)),
   };
 }

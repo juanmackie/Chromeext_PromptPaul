@@ -32,6 +32,7 @@
   const MAX_REGIONS = 12;
   const MAX_ACTIONS = 416;
   const MAX_PAYLOAD_BYTES = 128 * 1024;
+  const TEXT_ENCODER = new TextEncoder();
   const MAX_URL_CHARS = 2048;
   const VIEWPORT_MARGIN = 400;
   const DOM_QUIET_MS = 120;
@@ -40,6 +41,7 @@
   const SETTLE_BUSY_MAX_MS = 3_000;
   const sessions = new Map();
   let snapshotCounter = 0;
+  let activeSnapshotCache = null;
   function sanitizeUrl(value) {
     const rawValue = String(value || '');
     try {
@@ -118,24 +120,52 @@
       )
     );
   }
+  const IGNORE_SELECTOR =
+    '[data-page-agent-ignore], [data-browser-use-ignore], [aria-hidden="true"], [inert], [hidden]';
   function isIgnored(element) {
     if (!element || element.nodeType !== Node.ELEMENT_NODE) return true;
-    return hasAncestor(
-      element,
-      '[data-page-agent-ignore], [data-browser-use-ignore], [aria-hidden="true"], [inert], [hidden]'
-    );
+    const cache = activeSnapshotCache?.ignored;
+    if (cache) {
+      const cached = cache.get(element);
+      if (cached !== undefined) return cached;
+      const parent = element.parentElement || element.getRootNode?.()?.host || null;
+      const ignored = element.matches(IGNORE_SELECTOR) || (parent ? isIgnored(parent) : false);
+      cache.set(element, ignored);
+      return ignored;
+    }
+    return hasAncestor(element, IGNORE_SELECTOR);
+  }
+  function getSnapshotRect(element) {
+    const cache = activeSnapshotCache?.rect;
+    if (!cache) return element.getBoundingClientRect();
+    if (!cache.has(element)) cache.set(element, element.getBoundingClientRect());
+    return cache.get(element);
   }
   function isVisible(element) {
-    if (isIgnored(element)) return false;
-    const subject = element.tagName === 'OPTION' ? element.closest('select') : element;
-    if (subject && typeof subject.checkVisibility === 'function') {
-      if (!subject.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
-    } else if (subject) {
-      const style = window.getComputedStyle(subject);
-      if (style.display === 'none' || style.visibility === 'hidden') return false;
+    if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
+    const cache = activeSnapshotCache?.visible;
+    if (cache) {
+      const cached = cache.get(element);
+      if (cached !== undefined) return cached;
     }
-    const rect = element.getBoundingClientRect();
-    return rect.width > 0 || rect.height > 0 || element.tagName === 'OPTION';
+    let result;
+    if (isIgnored(element)) result = false;
+    else {
+      const subject = element.tagName === 'OPTION' ? element.closest('select') : element;
+      if (subject && typeof subject.checkVisibility === 'function') {
+        if (!subject.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
+          result = false;
+      } else if (subject) {
+        const style = window.getComputedStyle(subject);
+        if (style.display === 'none' || style.visibility === 'hidden') result = false;
+      }
+      if (result === undefined) {
+        const rect = getSnapshotRect(element);
+        result = rect.width > 0 || rect.height > 0 || element.tagName === 'OPTION';
+      }
+    }
+    if (cache) cache.set(element, result);
+    return result;
   }
   const DIALOG_SELECTOR = 'dialog[open], [role="dialog"], [aria-modal="true"]';
   const POPUP_SELECTOR = 'dialog[open], [role="dialog"], [role="menu"]';
@@ -162,10 +192,19 @@
     return element.matches(CONTROL_SELECTOR);
   }
   function findModal() {
-    return [...walkPageActionNodes()].find(
-      (node) =>
-        node.nodeType === Node.ELEMENT_NODE && node.matches(DIALOG_SELECTOR) && isVisible(node)
-    );
+    if (activeSnapshotCache?.modalComputed) return activeSnapshotCache.modal;
+    let modal;
+    for (const node of walkPageActionNodesPruned()) {
+      if (node.nodeType === Node.ELEMENT_NODE && node.matches(DIALOG_SELECTOR) && isVisible(node)) {
+        modal = node;
+        break;
+      }
+    }
+    if (activeSnapshotCache) {
+      activeSnapshotCache.modalComputed = true;
+      activeSnapshotCache.modal = modal;
+    }
+    return modal;
   }
   function isPopup(node) {
     return node.nodeType === Node.ELEMENT_NODE && node.matches(POPUP_SELECTOR) && isVisible(node);
@@ -179,19 +218,26 @@
   }
   function isInInspectionBand(element) {
     if (!element || element.tagName.toLowerCase() === 'option') return true;
-    const rect = (getLabelProxy(element) || element).getBoundingClientRect();
+    const cache = activeSnapshotCache?.band;
+    if (cache) {
+      const cached = cache.get(element);
+      if (cached !== undefined) return cached;
+    }
+    const rect = getSnapshotRect(getLabelProxy(element) || element);
     const margin = VIEWPORT_MARGIN;
     const viewportHeight = Math.max(window.innerHeight || 1, 1);
     const viewportWidth = Math.max(window.innerWidth || 1, 1);
-    if (
+    let result =
       rect.bottom >= -margin &&
       rect.top <= viewportHeight + margin &&
       rect.right >= -margin &&
-      rect.left <= viewportWidth + margin
-    )
-      return true;
-    const position = window.getComputedStyle(element).position;
-    return position === 'fixed' || position === 'sticky' || element === document.activeElement;
+      rect.left <= viewportWidth + margin;
+    if (!result) {
+      const position = window.getComputedStyle(element).position;
+      result = position === 'fixed' || position === 'sticky' || element === document.activeElement;
+    }
+    if (cache) cache.set(element, result);
+    return result;
   }
   function getLabel(element) {
     const aria = element.getAttribute('aria-label');
@@ -261,6 +307,29 @@
       const node = pending.pop();
       if (seen.has(node)) continue;
       seen.add(node);
+      yield node;
+      const children = [...(node.childNodes || [])];
+      if (node.shadowRoot) children.unshift(...node.shadowRoot.childNodes);
+      if (node.tagName === 'SLOT') children.unshift(...node.assignedNodes({ flatten: true }));
+      for (let index = children.length - 1; index >= 0; index -= 1) pending.push(children[index]);
+    }
+  }
+  function* walkPageActionNodesPruned(root = document.body) {
+    if (!root) return;
+    const pending = [root];
+    const seen = new Set();
+    while (pending.length) {
+      const node = pending.pop();
+      if (seen.has(node)) continue;
+      seen.add(node);
+      if (isElementNode(node) && isIgnored(node)) {
+        if (node.tagName === 'SLOT') {
+          const assigned = node.assignedNodes({ flatten: true });
+          for (let index = assigned.length - 1; index >= 0; index -= 1)
+            pending.push(assigned[index]);
+        }
+        continue;
+      }
       yield node;
       const children = [...(node.childNodes || [])];
       if (node.shadowRoot) children.unshift(...node.shadowRoot.childNodes);
@@ -884,29 +953,6 @@
     session.highlighted = highlighted;
     return highlighted;
   }
-  let collectionOverflow = 0;
-  function collectElements(session) {
-    const records = [];
-    const optionsPerSelect = new Map();
-    let overflow = 0;
-    for (const element of walkPageActionNodes()) {
-      if (!isElementNode(element) || !element.matches(CONTROL_SELECTOR)) continue;
-      if (records.length >= MAX_ELEMENTS) {
-        overflow += 1;
-        continue;
-      }
-      if (!isControl(element) || !isInInspectionBand(element)) continue;
-      if (element.tagName === 'OPTION') {
-        const owner = element.closest('select');
-        const offered = optionsPerSelect.get(owner) || 0;
-        if (offered >= MAX_OPTIONS_PER_SELECT) continue;
-        optionsPerSelect.set(owner, offered + 1);
-      }
-      records.push(getElementRecord(element, getElementId(session, element)));
-    }
-    collectionOverflow = overflow;
-    return records;
-  }
   function parseRegionId(regionId) {
     const match = /^region-(\d+)$/.exec(String(regionId || '').trim());
     if (!match) return -1;
@@ -943,17 +989,17 @@
     const start = regionIndex * REGION_SIZE;
     return records.slice(start, start + REGION_SIZE);
   }
-  function collectScrollContainers(session = null) {
-    const isScrollable = (element) =>
+  function isScrollContainerElement(element) {
+    if (!isElementNode(element) || isIgnored(element) || !isVisible(element)) return false;
+    if (element === document.documentElement || element === document.body) return false;
+    if (hasAncestor(element, 'nav, [role="navigation"], [aria-hidden="true"]')) return false;
+    return (
       element.scrollHeight > element.clientHeight + 80 ||
-      element.scrollWidth > element.clientWidth + 80;
-    return Array.from(walkPageActionNodes())
-      .filter((element) => {
-        if (!isElementNode(element) || isIgnored(element) || !isVisible(element)) return false;
-        if (element === document.documentElement || element === document.body) return false;
-        if (hasAncestor(element, 'nav, [role="navigation"], [aria-hidden="true"]')) return false;
-        return isScrollable(element);
-      })
+      element.scrollWidth > element.clientWidth + 80
+    );
+  }
+  function formatScrollContainers(elements, session = null) {
+    return elements
       .map((element) => ({
         element,
         ...(session ? { key: String(getElementId(session, element)) } : {}),
@@ -972,34 +1018,89 @@
       .slice(0, 16)
       .map((entry, index) => ({ ...entry, index }));
   }
-  function collectFormNotices() {
-    const notices = [];
-    const seen = new Set();
-    for (const node of walkPageActionNodes()) {
-      if (notices.length >= 8) break;
-      if (!isElementNode(node) || isIgnored(node) || !isVisible(node)) continue;
-      const role = String(node.getAttribute?.('role') || '').toLowerCase();
-      const live = String(node.getAttribute?.('aria-live') || '').toLowerCase();
-      if (live === 'off') continue;
-      const kind =
-        role === 'alert' || live === 'assertive'
-          ? 'alert'
-          : ['status', 'log'].includes(role) || live === 'polite'
-            ? 'status'
-            : '';
-      if (!kind) continue;
-      const text = capText(redactText(node.textContent || ''), 200);
-      const key = `${kind}:${text}`;
-      if (!text || seen.has(key)) continue;
-      seen.add(key);
-      notices.push({ kind, text });
+  function collectScrollContainers(session = null) {
+    const candidates = [];
+    for (const element of walkPageActionNodes()) {
+      if (isScrollContainerElement(element)) candidates.push(element);
     }
-    return notices;
+    return formatScrollContainers(candidates, session);
+  }
+  function collectSnapshotDom(session) {
+    const records = [];
+    const scrollCandidates = [];
+    const notices = [];
+    const seenNotices = new Set();
+    const optionsPerSelect = new Map();
+    let overflow = 0;
+    for (const node of walkPageActionNodesPruned()) {
+      if (!isElementNode(node)) continue;
+      const visible = isVisible(node);
+      if (node.matches(CONTROL_SELECTOR)) {
+        if (records.length >= MAX_ELEMENTS) overflow += 1;
+        else if (isControl(node) && isInInspectionBand(node)) {
+          let allow = true;
+          if (node.tagName === 'OPTION') {
+            const owner = node.closest('select');
+            const offered = optionsPerSelect.get(owner) || 0;
+            if (offered >= MAX_OPTIONS_PER_SELECT) allow = false;
+            else optionsPerSelect.set(owner, offered + 1);
+          }
+          if (allow) records.push(getElementRecord(node, getElementId(session, node)));
+        }
+      }
+      if (visible && notices.length < 8) {
+        const role = String(node.getAttribute?.('role') || '').toLowerCase();
+        const live = String(node.getAttribute?.('aria-live') || '').toLowerCase();
+        if (live !== 'off') {
+          const kind =
+            role === 'alert' || live === 'assertive'
+              ? 'alert'
+              : ['status', 'log'].includes(role) || live === 'polite'
+                ? 'status'
+                : '';
+          if (kind) {
+            const text = capText(redactText(node.textContent || ''), 200);
+            const key = `${kind}:${text}`;
+            if (text && !seenNotices.has(key)) {
+              seenNotices.add(key);
+              notices.push({ kind, text });
+            }
+          }
+        }
+      }
+      if (visible && node !== document.documentElement && node !== document.body) {
+        if (isScrollContainerElement(node)) scrollCandidates.push(node);
+      }
+    }
+    return {
+      records,
+      overflow,
+      scrollContainers: formatScrollContainers(scrollCandidates, session),
+      formNotices: notices,
+    };
   }
   function createSnapshot(session, options = {}) {
+    const previousSnapshotCache = activeSnapshotCache;
+    activeSnapshotCache = {
+      ignored: new WeakMap(),
+      visible: new WeakMap(),
+      rect: new WeakMap(),
+      band: new WeakMap(),
+      modalComputed: false,
+      modal: undefined,
+    };
+    try {
+      return buildSnapshot(session, options);
+    } finally {
+      activeSnapshotCache = previousSnapshotCache;
+    }
+  }
+  function buildSnapshot(session, options = {}) {
     const startedAt = performance.now();
     const webMcpAvailable = Boolean(getModelContext());
-    const records = collectElements(session);
+    const snapshotDom = collectSnapshotDom(session);
+    const records = snapshotDom.records;
+    const collectionOverflow = snapshotDom.overflow;
     let valueBudget = MAX_TOTAL_VALUE_CHARS;
     for (const record of records) {
       if (typeof record.value !== 'string') continue;
@@ -1029,7 +1130,7 @@
     const routeId = pageStateHash(`${location.pathname}${location.search}${location.hash}`);
     const routeChanged = Boolean(session.routeId && session.routeId !== routeId);
     const title = capText(document.title || '', 240);
-    const scrollContainers = collectScrollContainers(session).map((entry) =>
+    const scrollContainers = snapshotDom.scrollContainers.map((entry) =>
       omitRecordKeys(entry, ['element', 'range'])
     );
     const header = capText(
@@ -1061,7 +1162,7 @@
           : `${record.fingerprint}:${record.value ?? ''}:${record.checked === true ? 1 : 0}:${record.invalid === true ? 1 : 0}`
       )
       .join('~');
-    const formNotices = collectFormNotices();
+    const formNotices = snapshotDom.formNotices;
     const fingerprintSource = [
       url,
       capText(document.body?.innerText || '', 12_000),
@@ -1084,7 +1185,9 @@
       MAX_OUTLINE_CHARS - (formNoticeLines ? formNoticeLines.length + 1 : 0)
     );
     const omittedElementKeys = new Set(['ref', 'fingerprint', 'linkHref', 'resultContext']);
-    for (;;) {
+    const buildPayloadForCount = (count) => {
+      boundedRecords =
+        count === scopedRecords.length ? scopedRecords : scopedRecords.slice(0, count);
       const outline = buildOutline(boundedRecords).slice(0, outlineBudget);
       content = formNoticeLines ? `${outline}\n${formNoticeLines}` : outline;
       elements = boundedRecords.map((record) => omitRecordKeys(record, omittedElementKeys));
@@ -1117,8 +1220,22 @@
         formNotices,
         metrics: { buildMs: Math.round(performance.now() - startedAt) },
       };
-      if (new TextEncoder().encode(JSON.stringify(payload)).length <= MAX_PAYLOAD_BYTES) break;
-      boundedRecords = boundedRecords.slice(0, boundedRecords.length - 1);
+      return TEXT_ENCODER.encode(JSON.stringify(payload)).length;
+    };
+    if (buildPayloadForCount(scopedRecords.length) > MAX_PAYLOAD_BYTES) {
+      let low = 0;
+      let high = scopedRecords.length - 1;
+      let best = 0;
+      while (low <= high) {
+        const mid = (low + high) >> 1;
+        if (buildPayloadForCount(mid) <= MAX_PAYLOAD_BYTES) {
+          best = mid;
+          low = mid + 1;
+        } else {
+          high = mid - 1;
+        }
+      }
+      buildPayloadForCount(best);
     }
     session.snapshotId = snapshotId;
     const focused = getFocusedElement();
@@ -1520,7 +1637,8 @@
     const initialUrl = sanitizeUrl(location.href);
     const regionStart = regionIndex * REGION_SIZE;
     const regionEnd = (regionIndex + 1) * REGION_SIZE;
-    const matches = () => {
+    const observePageText = condition !== 'url_changed' && regionIndex < 0;
+    const computeMatches = () => {
       if (condition === 'url_changed') return sanitizeUrl(location.href) !== initialUrl;
       const source =
         regionIndex >= 0
@@ -1537,7 +1655,20 @@
     };
     return new Promise((resolve) => {
       const startedAt = performance.now();
-      const finish = (satisfied) =>
+      let observer = null;
+      let observeText = false;
+      let dirty = true;
+      let timer = null;
+      let finished = false;
+      const finish = (satisfied) => {
+        if (finished) return;
+        finished = true;
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+        if (observer) {
+          observer.disconnect();
+          observer = null;
+        }
         resolve({
           success: true,
           condition,
@@ -1550,14 +1681,57 @@
             { matched: satisfied }
           ),
         });
-      if (matches() || timeoutMs === 0) return finish(matches());
+      };
+      let pollCount = 0;
+      if (observePageText && typeof MutationObserver === 'function' && document.documentElement) {
+        try {
+          observer = new MutationObserver(() => {
+            dirty = true;
+          });
+          const observerOptions = {
+            childList: true,
+            subtree: true,
+            characterData: true,
+            attributes: true,
+          };
+          observer.observe(document.documentElement, observerOptions);
+          try {
+            for (const root of collectRoots()) {
+              if (root && root !== document && root !== document.documentElement) {
+                observer.observe(root, observerOptions);
+              }
+            }
+          } catch (_) {
+            // Keep top-level document observation active if shadow root discovery is unavailable.
+          }
+          observeText = true;
+        } catch (_) {
+          observer?.disconnect();
+          observer = null;
+          observeText = false;
+        }
+      }
+      const matches = (forceCheck = false) => {
+        if (observeText && !forceCheck) {
+          if (!dirty) return false;
+          dirty = false;
+        } else if (observeText) {
+          dirty = false;
+        }
+        return computeMatches();
+      };
+      const initiallySatisfied = matches(true);
+      if (initiallySatisfied || timeoutMs === 0) return finish(initiallySatisfied);
       const deadline = performance.now() + timeoutMs;
       const poll = () => {
-        if (matches()) return finish(true);
+        timer = null;
+        if (finished) return;
+        pollCount += 1;
+        if (matches(pollCount % 4 === 0)) return finish(true);
         if (performance.now() >= deadline) return finish(false);
-        setTimeout(poll, 250);
+        timer = setTimeout(poll, 250);
       };
-      setTimeout(poll, 250);
+      timer = setTimeout(poll, 250);
     });
   }
   function getLabelProxy(element) {

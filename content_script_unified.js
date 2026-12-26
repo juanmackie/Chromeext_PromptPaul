@@ -17,7 +17,6 @@
   window.PROMPT_PAUL_LOADED = true;
   const queryText = (selector) => document.querySelector(selector)?.textContent?.trim() || '';
   const metaContent = (selector) => document.querySelector(selector)?.content?.trim() || '';
-  const countAll = (selector) => document.querySelectorAll(selector).length;
   let turndownService = null;
   function getTurndownService() {
     if (turndownService || typeof TurndownService === 'undefined') return turndownService;
@@ -413,19 +412,53 @@
     if (input.textLength < 500 && input.imageCount > 0) return 'vision';
     return 'dom';
   }
+  function countPageSignals() {
+    const counts = {
+      codeBlockCount: 0,
+      tableCount: 0,
+      listItemCount: 0,
+      headingCount: 0,
+      paragraphCount: 0,
+      linkCount: 0,
+      canvasCount: 0,
+      videoCount: 0,
+      contentEditableCount: 0,
+    };
+    const elements = document.getElementsByTagName('*');
+    for (let index = 0; index < elements.length; index += 1) {
+      const element = elements[index];
+      const tag = element.localName || '';
+      if (tag === 'pre' || tag === 'code') counts.codeBlockCount += 1;
+      else if (tag === 'table') counts.tableCount += 1;
+      else if (tag === 'li') counts.listItemCount += 1;
+      else if (tag === 'p') counts.paragraphCount += 1;
+      else if (tag === 'a') counts.linkCount += 1;
+      else if (tag === 'canvas') counts.canvasCount += 1;
+      else if (tag === 'video') counts.videoCount += 1;
+      else if (tag.length === 2 && tag[0] === 'h' && tag[1] >= '1' && tag[1] <= '6')
+        counts.headingCount += 1;
+      if (element.hasAttribute('contenteditable')) counts.contentEditableCount += 1;
+    }
+    return counts;
+  }
   function collectPageSignals(url, platformInfo, bodyText) {
     const text = String(bodyText || '');
     const platform = platformInfo?.platform || null;
-    const codeBlockCount = countAll('pre, code');
-    const tableCount = countAll('table');
-    const listItemCount = countAll('li');
-    const headingCount = countAll('h1, h2, h3, h4, h5, h6');
-    const paragraphCount = countAll('p');
-    const linkCount = countAll('a');
+    const {
+      codeBlockCount,
+      tableCount,
+      listItemCount,
+      headingCount,
+      paragraphCount,
+      linkCount,
+      canvasCount,
+      videoCount,
+      contentEditableCount,
+    } = countPageSignals();
     const imageCount = document.images.length;
-    const hasCanvas = countAll('canvas') > 2;
-    const hasVideo = countAll('video') > 0;
-    const hasDenseInteractiveUi = countAll('[contenteditable]') > 5;
+    const hasCanvas = canvasCount > 2;
+    const hasVideo = videoCount > 0;
+    const hasDenseInteractiveUi = contentEditableCount > 5;
     const adapterMatched = Boolean(platformInfo);
     const isCodeHeavy =
       platform === 'github' ||

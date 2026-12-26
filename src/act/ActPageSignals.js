@@ -5,7 +5,7 @@
 import { buildIndexedPageRegions, diffPageActionSnapshots } from '../utils/pageActionScopeDiff.js';
 import { hasObservedPageScrollMovement } from './ActScrollState.js';
 import { makeActSnapshotStateKey } from './ActWorkingMemory.js';
-export const pageFocusIdentity = (snapshot) => {
+const pageFocusIdentity = (snapshot) => {
   const focused =
     snapshot?.focusedElement ||
     (Array.isArray(snapshot?.elements)

@@ -49,12 +49,41 @@ export function recordPageTaskNote(run, text, tabId = null, item, status = 'done
   };
 }
 const parseToolContent = (content) => {
+  const text = String(content || '');
+  if (!text.includes('snapshot')) return null;
   try {
-    const value = JSON.parse(String(content || ''));
+    const value = JSON.parse(text);
     return value && typeof value === 'object' ? value : null;
   } catch (_) {
     return null;
   }
+};
+const messageSizeCache = new WeakMap();
+const messageJsonLength = (message) => {
+  if (
+    !message ||
+    typeof message !== 'object' ||
+    (Array.isArray(message.tool_calls) && message.tool_calls.length > 0)
+  ) {
+    return JSON.stringify(message).length;
+  }
+  const cached = messageSizeCache.get(message);
+  if (
+    cached &&
+    cached.role === message.role &&
+    cached.content === message.content &&
+    cached.tool_calls === message.tool_calls
+  ) {
+    return cached.length;
+  }
+  const length = JSON.stringify(message).length;
+  messageSizeCache.set(message, {
+    role: message.role,
+    content: message.content,
+    tool_calls: message.tool_calls,
+    length,
+  });
+  return length;
 };
 const boundHistoricalMessage = (message) => {
   if (!message || typeof message !== 'object' || message._promptPaulContext) return message;
@@ -112,12 +141,12 @@ export function compactPageTaskHistory(messages, options = {}) {
       }),
     };
   });
-  const sizes = compacted.map((message) => JSON.stringify(message).length);
+  const sizes = compacted.map((message) => messageJsonLength(message));
   let size = sizes.reduce((total, entry) => total + entry, 0);
   if (size <= CAPS.maxHistoryChars) return compacted;
   const trimmed = [...compacted];
   const replace = (index, next, requireSmaller = false) => {
-    const nextSize = JSON.stringify(next).length;
+    const nextSize = messageJsonLength(next);
     if (requireSmaller && nextSize >= sizes[index]) return;
     size += nextSize - sizes[index];
     trimmed[index] = next;

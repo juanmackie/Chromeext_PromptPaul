@@ -55,6 +55,64 @@ function loadWaitForDomQuiet() {
     disconnects,
   };
 }
+function loadWaitCondition({ initialText = '', regionIndex = -1 } = {}) {
+  let text = initialText;
+  const buildCalls = [];
+  const observed = [];
+  const disconnects = [];
+  const document = { documentElement: { nodeType: 1 }, body: { nodeType: 1 } };
+  let callback = null;
+  class FakeMutationObserver {
+    constructor(handler) {
+      callback = handler;
+    }
+    observe(root, options) {
+      observed.push({ root, options });
+    }
+    disconnect() {
+      disconnects.push(true);
+    }
+  }
+  const waitCondition = runtimeFunction('waitCondition', {
+    capText: (value, maxLength = 320) =>
+      String(value || '')
+        .replace(/\s+/gu, ' ')
+        .trim()
+        .slice(0, maxLength),
+    MAX_FIND_QUERY_CHARS: 160,
+    requireRegion: () => regionIndex,
+    invalidError: (message) => new Error(message),
+    MAX_WAIT_MS: 10_000,
+    sanitizeUrl: (value) => String(value || ''),
+    location: { href: 'https://example.com/' },
+    REGION_SIZE: 32,
+    buildTextFromRoot: (root, maxChars) => {
+      buildCalls.push({ root, maxChars });
+      return text;
+    },
+    MAX_SEARCH_SOURCE_CHARS: 120_000,
+    performance: { now: () => Date.now() },
+    MutationObserver: FakeMutationObserver,
+    document,
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+    buildReceipt: (disposition, kind, details = {}) => ({
+      disposition,
+      evidence: { kind, ...details },
+    }),
+  });
+  return {
+    waitCondition,
+    document,
+    buildCalls,
+    observed,
+    disconnects,
+    setText: (value) => {
+      text = value;
+    },
+    trigger: () => callback?.(),
+  };
+}
 const quietRoot = () => ({ querySelectorAll: () => [] });
 it('requires a parsed HTTP(S) URL before normalizing page-action destinations', () => {
   eq(normalizePageActionHttpUrl('https://example.com/path?q=1#x'), 'https://example.com/path');
@@ -198,6 +256,57 @@ it('caps waitForDomQuiet at maxWaitMs when mutations keep arriving', async () =>
   await vi.advanceTimersByTimeAsync(100);
   expect(result).toEqual({ mutated: true, waitedMs: 500, capped: true });
   expect(disconnects).toHaveLength(1);
+});
+it('waits on page text event-driven and disconnects its MutationObserver', async () => {
+  vi.useFakeTimers();
+  const env = loadWaitCondition({ initialText: 'Loading results' });
+  let result;
+  env
+    .waitCondition(
+      { records: [], snapshotId: 'snap-1' },
+      { condition: 'text', text: 'ready', timeoutMs: 1_000 }
+    )
+    .then((value) => (result = value));
+  expect(env.buildCalls).toHaveLength(1);
+  expect(env.observed).toEqual([
+    {
+      root: env.document.documentElement,
+      options: { childList: true, subtree: true, characterData: true, attributes: true },
+    },
+  ]);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(env.buildCalls).toHaveLength(1);
+  expect(result).toBeUndefined();
+  env.setText('Ready now');
+  env.trigger();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(env.buildCalls).toHaveLength(2);
+  expect(result).toMatchObject({
+    success: true,
+    condition: 'text',
+    satisfied: true,
+    waitedMs: 500,
+    snapshotId: 'snap-1',
+  });
+  expect(env.disconnects).toHaveLength(1);
+});
+it('times out an unchanged page text wait without rebuilding and cleans up', async () => {
+  vi.useFakeTimers();
+  const env = loadWaitCondition({ initialText: 'Loading results' });
+  let result;
+  env
+    .waitCondition({ records: [] }, { condition: 'text', text: 'ready', timeoutMs: 700 })
+    .then((value) => (result = value));
+  expect(env.buildCalls).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(750);
+  expect(env.buildCalls).toHaveLength(1);
+  expect(result).toMatchObject({
+    success: true,
+    condition: 'text',
+    satisfied: false,
+    waitedMs: 700,
+  });
+  expect(env.disconnects).toHaveLength(1);
 });
 it('discloses bounded safe values, masking credentials and excluded input types', () => {
   eq(normalizePageElement({ tag: 'input', label: 'City', value: 'Brisbane' }).value, 'Brisbane');

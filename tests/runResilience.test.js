@@ -83,6 +83,45 @@ it('counts Unicode code points across cached repeated-prefix matches', () => {
     .repeat(3);
   expect(detectRepeatedOutput(fragment.repeat(150))).toMatchObject({ repetitions: 150 });
 });
+it('guards adversarial periodic input and surrogate-pair diversity', () => {
+  expect(detectRepeatedOutput('a'.repeat(50_000))).toBeNull();
+  const sixPairs = Array.from({ length: 6 }, (_, index) =>
+    String.fromCodePoint(0x10000 + index * 0x401)
+  ).join('');
+  expect(detectRepeatedOutput(sixPairs.repeat(400))).toBeNull();
+  const twelvePairs = Array.from({ length: 12 }, (_, index) =>
+    String.fromCodePoint(0x1f600 + index)
+  ).join('');
+  expect(detectRepeatedOutput(twelvePairs.repeat(24))).toEqual({
+    fragmentChars: 72,
+    repetitions: 8,
+    coverage: 1,
+  });
+  const tenPairs = Array.from({ length: 10 }, (_, index) =>
+    String.fromCodePoint(0x1f600 + index)
+  ).join('');
+  expect(detectRepeatedOutput(tenPairs.repeat(20))).toEqual({
+    fragmentChars: 60,
+    repetitions: 6,
+    coverage: 0.9,
+  });
+});
+it('returns exact repetition counts for repeats and rejects near-repeats', () => {
+  const fragment = 'Repeated provider status update number 42: processing continues. ';
+  expect(detectRepeatedOutput(fragment.repeat(6))).toEqual({
+    fragmentChars: fragment.length,
+    repetitions: 6,
+    coverage: 1,
+  });
+  const varied = Array.from({ length: 6 }, (_, index) =>
+    fragment.replace('42', String(42 + index))
+  ).join('');
+  expect(detectRepeatedOutput(varied)).toBeNull();
+  const offset = `Trace header ${'x'.repeat(80)} `;
+  expect(detectRepeatedOutput(offset + fragment.repeat(5))).toMatchObject({
+    repetitions: 5,
+  });
+});
 it('redacts credential-shaped provider details', () => {
   eq(redactProviderErrorMessage('Invalid api_key=secret-value'), 'Invalid api_key=[redacted]');
 });

@@ -252,6 +252,67 @@ describe('run journal persistence', () => {
     eq(journal.events.at(-1).content.length, 8_000);
     expect(JSON.stringify(journal)).not.toContain('private stream value');
   });
+  it('keeps the canonical run journal schema', async () => {
+    const { storageData, orch, run } = setupJournal('schema-run');
+    orch._emitEvent(run.id, probe());
+    await orch.runJournal.writePromise;
+    const journal = storageData[RUN_JOURNAL_STORAGE_KEY][run.id];
+    same(Object.keys(journal).sort(), [
+      'eventSequence',
+      'events',
+      'objective',
+      'pageActions',
+      'resilience',
+      'runId',
+      'sourceTabId',
+      'startedAt',
+      'status',
+      'terminal',
+      'updatedAt',
+      'version',
+    ]);
+    match(journal, {
+      version: 1,
+      runId: run.id,
+      status: 'running',
+      terminal: false,
+      pageActions: null,
+      resilience: null,
+    });
+  });
+  it('skips storage round-trips for unchanged snapshots and writes changed ones', async () => {
+    const { storageData, session, orch, run } = setupJournal('unchanged-run');
+    run.journalUpdatedAt = 1234;
+    orch._persistRunJournal(run);
+    await orch.runJournal.writePromise;
+    same([journalReadCount(session), journalWriteCount(session)], [1, 1]);
+    const written = structuredClone(storageData[RUN_JOURNAL_STORAGE_KEY]);
+    orch._persistRunJournal(run);
+    await orch.runJournal.writePromise;
+    same([journalReadCount(session), journalWriteCount(session)], [1, 1]);
+    same(storageData[RUN_JOURNAL_STORAGE_KEY], written);
+    orch._emitEvent(run.id, probe());
+    await orch.runJournal.writePromise;
+    same([journalReadCount(session), journalWriteCount(session)], [2, 2]);
+    eq(storageData[RUN_JOURNAL_STORAGE_KEY][run.id].eventSequence, 1);
+  });
+  it('truncates oversized snapshot events to the last 32 while staying under the byte cap', async () => {
+    const { storageData, orch, run } = setupJournal('oversized-run');
+    run.eventJournal = Array.from({ length: 100 }, (_, index) => ({
+      sequence: index + 1,
+      timestamp: index,
+      type: 'complete',
+      content: 'x'.repeat(8_000),
+    }));
+    orch._persistRunJournal(run);
+    await orch.runJournal.writePromise;
+    const journal = storageData[RUN_JOURNAL_STORAGE_KEY][run.id];
+    eq(journal.events.length, 32);
+    eq(journal.events[0].sequence, 69);
+    expect(new TextEncoder().encode(JSON.stringify(journal)).byteLength).toBeLessThanOrEqual(
+      RUN_JOURNAL_CAPS.maxBytes
+    );
+  });
 });
 describe('stream event coalescing', () => {
   function createStreamRun(id) {

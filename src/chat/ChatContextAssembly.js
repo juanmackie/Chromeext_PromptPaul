@@ -99,17 +99,21 @@ function normalizeEntry(raw, options = {}) {
   const metadata = sanitizeContextMetadata(raw.metadata);
   const sourceKind = String(raw.sourceKind || options.sourceKind || type).slice(0, 32);
   const original = Number(raw.originalTokens);
+  const cachedTokens = raw.tokens;
+  const tokens =
+    typeof cachedTokens === 'number' && Number.isFinite(cachedTokens) && cachedTokens >= 0
+      ? Math.floor(cachedTokens)
+      : estimateTextTokens(text);
   return {
     type,
     sourceKind,
     label: defaultLabel(type, metadata, raw.label || options.label),
     text,
     metadata,
+    tokens,
     truncated: raw.truncated === true || options.truncated === true,
     omitted: raw.omitted === true,
-    originalTokens: Number.isFinite(original)
-      ? Math.max(0, Math.floor(original))
-      : estimateTextTokens(text),
+    originalTokens: Number.isFinite(original) ? Math.max(0, Math.floor(original)) : tokens,
     includedTokens: null,
     sourceKey: cleanText(raw.sourceKey, 120) || contextSourceKey({ type, text, metadata }),
   };
@@ -174,7 +178,7 @@ export function allocateContextMaterial({
   const terms = extractTerms(instruction);
   normalized.forEach((entry, index) => {
     if (!Number.isFinite(entry.originalTokens) || entry.originalTokens <= 0)
-      entry.originalTokens = estimateTextTokens(entry.text);
+      entry.originalTokens = entry.tokens;
     entry.relevance = relevanceFor(entry, terms);
     entry.order = index;
   });
@@ -231,8 +235,7 @@ export function allocateContextMaterial({
       allocatedTokens
     );
     const omitted = trimmed.length > 0 && fitted.includedTokens === 0 && entry.originalTokens > 0;
-    const rawExceedsAllocation =
-      !omitted && estimateTextTokens(entry.text) > Math.max(0, allocatedTokens);
+    const rawExceedsAllocation = !omitted && entry.tokens > Math.max(0, allocatedTokens);
     const truncated =
       Boolean(fitted.truncated || entry.truncated || rawExceedsAllocation || exceedsCharLimit) &&
       !omitted;
@@ -251,6 +254,7 @@ export function allocateContextMaterial({
       const cleaned = { ...entry };
       delete cleaned.relevance;
       delete cleaned.order;
+      delete cleaned.tokens;
       return cleaned;
     }),
     status: formatStatus(allocated),
