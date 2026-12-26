@@ -2,6 +2,7 @@
  * @fileoverview Pure, dependency-injected replay engine for Act procedures.
  * @module ActProcedureReplay
  */
+import { detectUnexpectedPageAlert } from './ActPageSignals.js';
 const PROCEDURE_VERSION = 1;
 const RISK_CLASSES = new Set(['low', 'medium', 'high']);
 const normalizeName = (value) =>
@@ -110,6 +111,15 @@ export async function replayActProcedure({ procedure, values = {}, deps, signal 
   const results = [];
   let completedSteps = 0;
   let lastState = null;
+  let pendingState = null;
+  const observePostState = async () => {
+    try {
+      const state = await deps.getState();
+      return state && typeof state === 'object' ? state : null;
+    } catch (_) {
+      return null;
+    }
+  };
   const bail = (reason, position, uncertain = false) => ({
     status: 'bailout',
     reason,
@@ -123,11 +133,25 @@ export async function replayActProcedure({ procedure, values = {}, deps, signal 
     lastState,
     results,
   });
+  const alertBail = (position, alertText, postState) => ({
+    status: 'bailout',
+    reason: 'unexpected_alert',
+    failedStepIndex: procedure.steps[position].index,
+    completedSteps,
+    totalSteps,
+    durationMs: Date.now() - startedAt,
+    llmCalls: 0,
+    uncertain: false,
+    alertText,
+    remainingSteps: procedure.steps.slice(position + 1),
+    lastState: postState,
+    results,
+  });
   const expectedOrigin = originOf(procedure.origin);
   for (let position = 0; position < procedure.steps.length; position += 1) {
     const step = procedure.steps[position];
     if (signal?.aborted) return bail('aborted', position);
-    const state = await deps.getState();
+    const state = pendingState || (await deps.getState());
     lastState = state;
     if (!matchesOrigin(state, expectedOrigin)) return bail('origin_mismatch', position);
     const target = matchSemanticTarget(state?.elements, step);
@@ -174,9 +198,17 @@ export async function replayActProcedure({ procedure, values = {}, deps, signal 
       completedSteps,
       totalSteps,
     });
-    if (disposition === 'delivered_verified') continue;
-    if (disposition === 'not_delivered') return bail('not_delivered', position);
-    return bail('delivered_unverified', position, true);
+    if (disposition !== 'delivered_verified') {
+      if (disposition === 'not_delivered') return bail('not_delivered', position);
+      return bail('delivered_unverified', position, true);
+    }
+    const postState = signal?.aborted ? null : await observePostState();
+    pendingState = postState;
+    if (postState && matchesOrigin(postState, expectedOrigin)) {
+      const alert = detectUnexpectedPageAlert(state, postState);
+      if (alert.detected) return alertBail(position, alert.text, postState);
+    }
+    continue;
   }
   return {
     status: 'done',

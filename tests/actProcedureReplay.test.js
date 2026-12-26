@@ -4,6 +4,7 @@ import {
   matchSemanticTarget,
   replayActProcedure,
 } from '../src/act/ActProcedureReplay.js';
+import { detectUnexpectedPageAlert } from '../src/act/ActPageSignals.js';
 const previewOf = buildReplayPreview;
 const matchTarget = matchSemanticTarget;
 const replay = replayActProcedure;
@@ -285,4 +286,96 @@ it('rejects a malformed procedure instead of replaying it', async () => {
   await expect(replay({ procedure: proc([step(0)], { version: 2 }), deps })).rejects.toThrow(
     'ActProcedure must use version 1'
   );
+});
+it('detects a newly appeared validation error on a page element', () => {
+  const previous = st({ elements: [el(0)] });
+  const next = st({
+    elements: [el(0), el(1, { role: 'alert', label: '', text: 'Email is required' })],
+  });
+  expect(detectUnexpectedPageAlert(previous, next)).toEqual({
+    detected: true,
+    text: 'Email is required',
+  });
+});
+it('ignores an error that was already present before the step', () => {
+  const alert = el(1, { role: 'alert', label: '', text: 'Payment denied' });
+  const previous = st({ elements: [el(0), alert] });
+  const next = st({ elements: [el(0), alert, el(2, { label: 'Retry' })] });
+  expect(detectUnexpectedPageAlert(previous, next)).toEqual({ detected: false, text: '' });
+});
+it('ignores benign zero-error phrases', () => {
+  const previous = st({ elements: [el(0)] });
+  for (const text of [
+    '0 errors',
+    'no errors',
+    'no warnings',
+    'without errors',
+    'errors: 0',
+    'failed: 0',
+  ]) {
+    const next = st({ elements: [el(0), el(1, { role: 'status', label: '', text })] });
+    expect(detectUnexpectedPageAlert(previous, next)).toEqual({ detected: false, text: '' });
+  }
+});
+it('never surfaces text from sensitive elements', () => {
+  const previous = st({ elements: [el(0)] });
+  const next = st({
+    elements: [
+      el(0),
+      el(1, { role: 'alert', label: '', text: 'Invalid password', sensitive: true }),
+    ],
+  });
+  expect(detectUnexpectedPageAlert(previous, next)).toEqual({ detected: false, text: '' });
+});
+it('bails out with remaining steps when a step triggers an unexpected alert', async () => {
+  const executeAction = vi.fn(async () => ({ disposition: 'delivered_verified' }));
+  const deps = depsFor(
+    [
+      st({ elements: [el(0), el(1)] }),
+      st({
+        elements: [
+          el(0),
+          el(1),
+          el(2, { role: 'alert', label: '', text: 'Your session expired. Try again.' }),
+        ],
+      }),
+    ],
+    { executeAction }
+  );
+  const result = await replay({ procedure: proc([step(0), step(1)]), deps });
+  expect(result).toMatchObject({
+    status: 'bailout',
+    reason: 'unexpected_alert',
+    failedStepIndex: 0,
+    completedSteps: 1,
+    uncertain: false,
+    alertText: 'Your session expired. Try again.',
+  });
+  expect(result.remainingSteps.map((item) => item.index)).toEqual([1]);
+  expect(executeAction).toHaveBeenCalledTimes(1);
+});
+it('proceeds normally when no alert or only benign text appears', async () => {
+  const benign = el(2, { role: 'status', label: '', text: '0 errors, no warnings' });
+  const executeAction = vi.fn(async () => ({ disposition: 'delivered_verified' }));
+  const deps = depsFor(
+    [st({ elements: [el(0), el(1)] }), st({ elements: [el(0), el(1), benign] })],
+    { executeAction }
+  );
+  const result = await replay({ procedure: proc([step(0), step(1)]), deps });
+  expect(result).toMatchObject({ status: 'done', completedSteps: 2, totalSteps: 2 });
+  expect(executeAction).toHaveBeenCalledTimes(2);
+});
+it('does not bail out when the alert text was already present before the step', async () => {
+  const existing = el(2, { role: 'alert', label: '', text: 'Card denied' });
+  const executeAction = vi.fn(async () => ({ disposition: 'delivered_verified' }));
+  const deps = depsFor(
+    [
+      st({ elements: [el(0), el(1), existing] }),
+      st({ elements: [el(0), el(1), existing, el(3, { label: 'Retry' })] }),
+    ],
+    { executeAction }
+  );
+  const result = await replay({ procedure: proc([step(0), step(1)]), deps });
+  expect(result).toMatchObject({ status: 'done', completedSteps: 2 });
+  expect(executeAction).toHaveBeenCalledTimes(2);
 });
