@@ -2103,7 +2103,7 @@ describe('RunOrchestrator Act autonomy and errands', () => {
     await expect(pending).resolves.toMatchObject({ result: { success: true } });
     eq(clickCalls, 1);
   });
-  it('confirms a same-origin page_open_tab in strict mode', async () => {
+  it('confirms a cross-origin page_open_tab in strict mode', async () => {
     const tabCalls = [];
     const { orch, events, runId, call } = await start(
       {
@@ -2113,7 +2113,7 @@ describe('RunOrchestrator Act autonomy and errands', () => {
       strict
     );
     await state(call);
-    const pending = call('open', 'page_open_tab', { url: NEXT });
+    const pending = call('open', 'page_open_tab', { url: DOCS });
     const confirmation = await waitForEvent(events, CONFIRM);
     match(confirmation, { action: 'page_open_tab' });
     eq(tabCalls.length, 0);
