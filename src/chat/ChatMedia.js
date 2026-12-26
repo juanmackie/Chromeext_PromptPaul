@@ -9,7 +9,7 @@ export function getMediaAnalysisPrompt(actionType, mediaData, customInstruction 
   if (actionType === 'custom' && customInstruction) return customInstruction;
   return buildAnalyzePrompt(mediaType);
 }
-export const MAX_FILE_SIZE = 20 * 1024 * 1024;
+const MAX_FILE_SIZE = 20 * 1024 * 1024;
 const ALLOWED_MIME_PREFIXES = ['image/', 'video/', 'audio/'];
 export const MAX_DOCUMENT_CHARS = 200_000;
 const DOCUMENT_EXTENSIONS = ['.txt', '.md', '.markdown', '.csv', '.json'];
@@ -53,29 +53,37 @@ export function readBlobAsBase64(blob, name = 'clipboard-image') {
     reader.readAsDataURL(blob);
   });
 }
-export function readFileAsDocumentText(file) {
+async function readFileAsText(file) {
+  if (typeof file?.text === 'function') return file.text();
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => {
-      let text = String(reader.result || '')
-        .replace(/\u0000/g, '') // eslint-disable-line no-control-regex
-        .replace(/\r\n/g, '\n');
-      let truncated = false;
-      if (text.length > MAX_DOCUMENT_CHARS) {
-        text = `${text.slice(0, MAX_DOCUMENT_CHARS - 13)}… [truncated]`;
-        truncated = true;
-      }
-      resolve({
-        name: file.name || 'document',
-        mimeType: file.type || 'text/plain',
-        size: file.size,
-        text: text.trim(),
-        truncated,
-      });
-    };
+    reader.onload = () => resolve(reader.result);
     reader.onerror = () => reject(new Error(`Failed to read file: ${file?.name || 'document'}`));
     reader.readAsText(file);
   });
+}
+export async function readFileAsDocumentText(file) {
+  let raw;
+  try {
+    raw = await readFileAsText(file);
+  } catch (error) {
+    throw new Error(`Failed to read file: ${file?.name || 'document'}`, { cause: error });
+  }
+  let text = String(raw || '')
+    .replace(/\u0000/g, '') // eslint-disable-line no-control-regex
+    .replace(/\r\n/g, '\n');
+  let truncated = false;
+  if (text.length > MAX_DOCUMENT_CHARS) {
+    text = `${text.slice(0, MAX_DOCUMENT_CHARS - 13)}… [truncated]`;
+    truncated = true;
+  }
+  return {
+    name: file.name || 'document',
+    mimeType: file.type || 'text/plain',
+    size: file.size,
+    text: text.trim(),
+    truncated,
+  };
 }
 export async function prepareDroppedFile(file) {
   const validation = validateDroppedFile(file);

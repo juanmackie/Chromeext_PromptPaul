@@ -70,7 +70,7 @@ export function createYouTubeCurrentMomentPrompt(input) {
   const channelLabel = channel ? ` by ${channel}` : '';
   return `Explain what is happening${moment} in the YouTube video "${title}"${channelLabel}. Prioritize the exact moment currently playing, then include brief surrounding context.`;
 }
-export function formatYouTubeMomentTimestamp(value) {
+function formatYouTubeMomentTimestamp(value) {
   const seconds = Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);

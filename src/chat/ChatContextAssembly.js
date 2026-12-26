@@ -7,7 +7,7 @@ import {
   resolveDomContextBudget,
 } from '../utils/contextBudget.js';
 export const MAX_CONTEXT_STATUS_CHARS = 600;
-export const MAX_CONTEXT_SOURCES = 8;
+const MAX_CONTEXT_SOURCES = 8;
 export const MAX_PINNED_CONTEXTS = 3;
 export const MAX_PINNED_CONTEXT_CHARS = 60_000;
 const MAX_LABEL_CHARS = 120;

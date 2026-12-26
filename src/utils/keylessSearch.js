@@ -4,7 +4,6 @@ import { readBoundedResponseText } from './streamSafety.js';
 import {
   MAX_NORMALIZED_SOURCES,
   MAX_QUERY_LENGTH,
-  MAX_QUERY_WORDS,
   MAX_RESULT_BYTES,
   MAX_SNIPPET_LENGTH,
   MAX_TITLE_LENGTH,
@@ -13,21 +12,12 @@ import {
   isValidSourceUrl,
   validateSearchQuery,
 } from './searchProvider.js';
-export {
-  MAX_NORMALIZED_SOURCES,
-  MAX_QUERY_LENGTH,
-  MAX_QUERY_WORDS,
-  MAX_RESULT_BYTES,
-  MAX_SNIPPET_LENGTH,
-  MAX_TITLE_LENGTH,
-  isValidSourceUrl,
-};
 export const EXA_MCP_ENDPOINT = 'https://mcp.exa.ai/mcp';
 export const PARALLEL_MCP_ENDPOINT = 'https://search.parallel.ai/mcp';
 export const EXA_TOOL_NAME = 'web_search_exa';
 export const PARALLEL_TOOL_NAME = 'web_search';
 export const TIMEOUT_MS = 15000;
-export const MAX_RESPONSE_BYTES = 262_144;
+const MAX_RESPONSE_BYTES = 262_144;
 export const NUM_RESULTS = 10;
 const textEncoder = new TextEncoder();
 export class KeylessSearchError extends ProviderSearchError {}
@@ -84,7 +74,7 @@ function resultContent(result) {
   }
   return text;
 }
-export const buildSearchObjective = (query) =>
+const buildSearchObjective = (query) =>
   `Find authoritative sources that directly answer: ${query}`.slice(0, MAX_QUERY_LENGTH);
 export function parseExaResultText(text) {
   if (!text || typeof text !== 'string') return [];

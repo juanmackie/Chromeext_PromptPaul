@@ -7,12 +7,12 @@ import { RUN_STATES, setRunState } from '../utils/runState.js';
 import { friendlyRuntimeErrorMessage } from '../utils/runtimeErrors.js';
 import {
   abortRun,
-  clearRunOwnerToken,
   executeRun,
   getRunAuth,
   pauseActRunForChange,
   refreshRunOwnerToken,
   requestRunAction,
+  resetRunState,
   resumeActCorrection,
   resumeActRun,
   setRunOwnerToken,
@@ -53,10 +53,6 @@ export function createRunController(chat) {
     );
   }
   const isResponseBusy = () => isResponseInFlight || hasLiveStreamingRun();
-  function resetRunState(runId) {
-    streamState.resetRun();
-    clearRunOwnerToken(runId);
-  }
   function beginLlmBubble() {
     const { messageDiv, contentElement, uniqueIdString } = chatUI.addMessage('LLM', '');
     streamState.initStreamingElements(messageDiv, contentElement, uniqueIdString);
@@ -150,7 +146,7 @@ export function createRunController(chat) {
     if (terminalEvent) chat.finalizeStreamingBubbleForTerminal(terminalEvent);
     else chat.settleStreamingBubble('Response interrupted before it finished.');
     resetRunUi(RUN_STATES.IDLE, runId);
-    resetRunState(runId);
+    resetRunState(streamState, runId);
     endResponseRun();
     return true;
   }
@@ -469,7 +465,7 @@ export function createRunController(chat) {
     cancelPageActionConfirmations(refs.chatArea);
     chat.settleStreamingBubble?.('Response interrupted before it finished.');
     resetRunUi(RUN_STATES.STOPPED, runId);
-    resetRunState(runId);
+    resetRunState(streamState, runId);
     endResponseRun();
     loadingManager.showToast(
       'The background run is no longer active; chat controls were reset.',

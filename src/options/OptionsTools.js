@@ -146,11 +146,7 @@ export function setupToolHandlers({ setButtonLoading }) {
       prepare: normalizeToolsForImport,
       beforeSave: (imported) => {
         if (imported.skippedCount > 0)
-          dom.showStatus(
-            `Skipped ${imported.skippedCount} invalid or reserved tool(s).`,
-            false,
-            true
-          );
+          dom.showStatus(`Skipped ${imported.skippedCount} invalid or reserved tool(s).`, false);
       },
       merge: (existing, imported) => {
         for (const tool of imported.tools) {

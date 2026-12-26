@@ -1,10 +1,10 @@
 /** @fileoverview Background-owned ChatGPT subscription authentication for Codex profiles.
  * @module codexAuth */
 import { storageGet, storageSet } from './chromeStorageAccess.js';
-export const CODEX_AUTH_STORAGE_KEY = 'codexAuthByProfile';
-export const CODEX_PENDING_LOGIN_STORAGE_KEY = 'codexPendingLoginByProfile';
-export const CODEX_AUTH_ISSUER = 'https://auth.openai.com';
-export const CODEX_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
+const CODEX_AUTH_STORAGE_KEY = 'codexAuthByProfile';
+const CODEX_PENDING_LOGIN_STORAGE_KEY = 'codexPendingLoginByProfile';
+const CODEX_AUTH_ISSUER = 'https://auth.openai.com';
+const CODEX_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
 export const CODEX_API_ENDPOINT = 'https://chatgpt.com/backend-api/codex/responses';
 const AUTH_KEY = CODEX_AUTH_STORAGE_KEY;
 const PENDING_KEY = CODEX_PENDING_LOGIN_STORAGE_KEY;

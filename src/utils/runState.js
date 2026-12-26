@@ -9,13 +9,13 @@ export const RUN_STATES = Object.freeze({
   ERROR: 'error',
   STOPPED: 'stopped',
 });
-export const RUN_STATE_LIST = Object.freeze(Object.values(RUN_STATES));
-export const ACTIVE_RUN_STATES = Object.freeze([
+const RUN_STATE_LIST = Object.freeze(Object.values(RUN_STATES));
+const ACTIVE_RUN_STATES = Object.freeze([
   RUN_STATES.RUNNING,
   RUN_STATES.STREAMING,
   RUN_STATES.STOPPING,
 ]);
-export const LIVE_RUN_STATUSES = Object.freeze([
+const LIVE_RUN_STATUSES = Object.freeze([
   'ready',
   'running',
   'streaming',
@@ -40,9 +40,4 @@ export function setRunState(element, state, options = {}) {
     else revert();
   }
   return resolved;
-}
-export function getRunState(element) {
-  if (!element || typeof element.getAttribute !== 'function') return RUN_STATES.IDLE;
-  const value = element.getAttribute('data-run-state');
-  return isRunState(value) ? value : RUN_STATES.IDLE;
 }

@@ -131,22 +131,18 @@ export function downloadJson(filename, payload) {
   anchor.click();
   anchor.remove();
 }
-export function readJsonFile(file, { maxBytes, sizeError, parseError, logLabel, notify, onData }) {
+async function readJsonFile(file, { maxBytes, sizeError, parseError, logLabel, notify, onData }) {
   if (file.size > maxBytes) {
     notify(sizeError, true);
     return;
   }
-  const reader = new FileReader();
-  reader.onload = (event) => {
-    try {
-      onData(JSON.parse(event.target.result));
-    } catch (error) {
-      if (logLabel) console.error(logLabel, error);
-      else console.error(error);
-      notify(parseError, true);
-    }
-  };
-  reader.readAsText(file);
+  try {
+    onData(JSON.parse(await file.text()));
+  } catch (error) {
+    if (logLabel) console.error(logLabel, error);
+    else console.error(error);
+    notify(parseError, true);
+  }
 }
 const fieldSpec = (spec) => (typeof spec === 'string' ? { id: spec } : spec);
 export function readFormFields(fields) {

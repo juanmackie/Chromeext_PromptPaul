@@ -168,7 +168,7 @@ export function getLastUserPrompt(chatArea) {
   if (last.dataset && last.dataset.prompt) return last.dataset.prompt;
   return (last.textContent || '').replace(/^You:\s*/, '').trim() || null;
 }
-export function getLastUserRequest(chatArea) {
+function getLastUserRequest(chatArea) {
   if (!chatArea || typeof chatArea.querySelectorAll !== 'function') return undefined;
   const userMessages = chatArea.querySelectorAll('.user-message');
   return userMessages.length ? userMessages[userMessages.length - 1].requestIdentity : undefined;
@@ -184,7 +184,7 @@ export function getLastAssistantBubble(chatArea) {
   const bubbles = chatArea.querySelectorAll('.message.llm-message');
   return bubbles.length ? bubbles[bubbles.length - 1] : null;
 }
-export function ensureStopButton(bubble, onStop) {
+function ensureStopButton(bubble, onStop) {
   if (typeof document === 'undefined') return;
   if (!bubble || typeof bubble.querySelector !== 'function') return;
   if (bubble.querySelector('[data-inline-stop]')) return;
@@ -699,16 +699,8 @@ export function initComposer(options) {
 
 export const chatComposer = {
   initComposer,
-  getContextState,
-  getContextActions,
-  getQuickActions,
-  getOverflowActions,
   createConversationController,
   getLastUserPrompt,
-  getLastUserRequest,
-  getLastAssistantBubble,
-  ensureStopButton,
-  ensureRecoveryRow,
   resolveDocumentDrop,
   buildDocumentPromptRequest,
   buildUserRequestIdentity,

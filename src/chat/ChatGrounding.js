@@ -125,7 +125,6 @@ export function buildRecoveredBody(event, streamedText = '') {
     event?.completion || null
   );
 }
-export { classifyToolExecutionResult } from '../utils/toolResultOutcome.js';
 export function normalizeSources(rawSources) {
   if (!Array.isArray(rawSources)) return [];
   const seen = new Set();

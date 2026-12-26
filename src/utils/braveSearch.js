@@ -4,28 +4,19 @@ import { readBoundedResponseText } from './streamSafety.js';
 import { redactProviderErrorMessage } from './runResilience.js';
 import {
   MAX_NORMALIZED_SOURCES,
-  MAX_QUERY_LENGTH,
-  MAX_QUERY_WORDS,
   MAX_RESULT_BYTES,
   ProviderSearchError,
   combineAbortSignals,
   isValidSourceUrl,
   validateSearchQuery,
 } from './searchProvider.js';
-export {
-  MAX_NORMALIZED_SOURCES,
-  MAX_QUERY_LENGTH,
-  MAX_QUERY_WORDS,
-  MAX_RESULT_BYTES,
-  isValidSourceUrl,
-};
 export const BRAVE_LLM_CONTEXT_ENDPOINT = 'https://api.search.brave.com/res/v1/llm/context';
-export const BRAVE_TIMEOUT_MS = 30000;
-export const DEFAULT_COUNT = 5;
-export const DEFAULT_MAX_TOKENS = 2048;
-export const DEFAULT_MAX_SNIPPETS = 15;
-export const DEFAULT_SNIPPETS_PER_URL = 5;
-export const DEFAULT_TOKENS_PER_URL = 1024;
+const BRAVE_TIMEOUT_MS = 30000;
+const DEFAULT_COUNT = 5;
+const DEFAULT_MAX_TOKENS = 2048;
+const DEFAULT_MAX_SNIPPETS = 15;
+const DEFAULT_SNIPPETS_PER_URL = 5;
+const DEFAULT_TOKENS_PER_URL = 1024;
 export const Freshness = Object.freeze({ DAY: 'pd', WEEK: 'pw', MONTH: 'pm', YEAR: 'py' });
 const STATUS_HTTP_ERRORS = {
   401: ['AUTH', 'Brave Search API key is invalid or expired. Update it in Options.'],
@@ -38,11 +29,6 @@ const STATUS_HTTP_ERRORS = {
 const textEncoder = new TextEncoder();
 export class BraveSearchError extends ProviderSearchError {}
 const SearchFailure = BraveSearchError;
-export function maskApiKey(key, visible = 4) {
-  if (!key) return '';
-  if (key.length <= visible + 4) return `${key.slice(0, 2)}…${key.slice(-2)}`;
-  return `${key.slice(0, visible)}…${key.slice(-visible)}`;
-}
 const parseErrorBody = (body) => (typeof body === 'string' ? JSON.parse(body) : body);
 export function extractBraveErrorReason(body) {
   if (!body) return '';

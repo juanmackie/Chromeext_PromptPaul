@@ -1,6 +1,6 @@
 /** @fileoverview Bounds streaming buffers and provider error responses.
  * @module streamSafety */
-export const MAX_SSE_BUFFER_BYTES = 512 * 1024;
+const MAX_SSE_BUFFER_BYTES = 512 * 1024;
 export const MAX_PROVIDER_ERROR_BYTES = 64 * 1024;
 const textEncoder = new TextEncoder();
 const fatalTextDecoder = new TextDecoder('utf-8', { fatal: true });

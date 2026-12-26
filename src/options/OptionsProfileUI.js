@@ -1,6 +1,6 @@
 import { MAX_IMPORTED_RECORDS } from './OptionsLimits.js';
 import { normalizeProfileRecord } from '../utils/validation.js';
-import { getHermesEndpoint } from '../utils/profileRouting.js';
+import { findProfile, getHermesEndpoint } from '../utils/profileRouting.js';
 import { escapeHtml } from '../utils/domSanitizer.js';
 import * as defaults from './OptionsDefaults.js';
 import { providerLabel } from './OptionsProfiles.js';
@@ -44,7 +44,7 @@ export function setupProfileHandlers({ connection, refreshSetupStatus, hasUnsave
   let setupDeepLinkApplied = false;
   let requestedSetupProvider = '';
   function populateProfileDropdown(profiles, selectedProfileId) {
-    const defaultProfile = profiles.find((profile) => profile.id === 'default');
+    const defaultProfile = findProfile(profiles);
     const others = profiles
       .filter((profile) => profile.id !== 'default')
       .map(
@@ -67,15 +67,14 @@ export function setupProfileHandlers({ connection, refreshSetupStatus, hasUnsave
     const lastSelectedProfileId = result.lastSelectedProfileId || 'default';
     const existing =
       profiles.find((profile) => profile.provider === provider) ||
-      (provider === 'api' ? profiles.find((profile) => profile.id === 'default') : null);
+      (provider === 'api' ? findProfile(profiles) : null);
     if (existing) {
       await dom.setLocal({ lastSelectedProfileId: existing.id });
       profileSelect.value = existing.id;
       profileSelect.dispatchEvent(new Event('change'));
       dom.showStatus(
         `Opened ${providerLabel(provider)} connection. Complete the fields, then save.`,
-        false,
-        true
+        false
       );
       return;
     }
@@ -88,7 +87,7 @@ export function setupProfileHandlers({ connection, refreshSetupStatus, hasUnsave
     const result = await dom.getLocal(['profiles', 'lastSelectedProfileId']);
     const profiles = result.profiles || [];
     const lastSelectedProfileId = result.lastSelectedProfileId || 'default';
-    if (!profiles.find((p) => p.id === 'default')) {
+    if (!findProfile(profiles)) {
       const defaultProfile = {
         id: 'default',
         name: 'Default',
@@ -134,9 +133,7 @@ export function setupProfileHandlers({ connection, refreshSetupStatus, hasUnsave
         const currentProfileId =
           profileSelect.dataset.cloneFromProfileId || result.lastSelectedProfileId || 'default';
         const currentProfile =
-          profiles.find((p) => p.id === currentProfileId) ||
-          profiles.find((p) => p.id === 'default') ||
-          {};
+          findProfile(profiles, currentProfileId) || findProfile(profiles) || {};
         delete profileSelect.dataset.cloneFromProfileId;
         const newProfileId = 'profile_' + Date.now();
         const provider = choice.provider || 'api';
@@ -189,13 +186,11 @@ export function setupProfileHandlers({ connection, refreshSetupStatus, hasUnsave
           connection.loadProfileSettings(newProfileId);
           dom.showStatus(
             `Profile "${newProfile.name}" created. Add its credentials, then save settings.`,
-            false,
-            true
+            false
           );
         } catch (error) {
           dom.showStatus(
             `Profile could not be created: ${error.message}. Your new-profile inputs were not saved.`,
-            true,
             true
           );
           loadOptions();
@@ -228,7 +223,7 @@ export function setupProfileHandlers({ connection, refreshSetupStatus, hasUnsave
       return dom.showError('Please select a profile to delete.');
     const result = await dom.getLocal(['profiles']);
     const profiles = result.profiles || [];
-    const profileToDelete = profiles.find((p) => p.id === selectedProfileId);
+    const profileToDelete = findProfile(profiles, selectedProfileId);
     const profileName = profileToDelete ? profileToDelete.name : 'the selected profile';
     const confirmed = await dom.showConfirmModal(
       `Delete profile "${profileName}"? This cannot be undone.`,
@@ -249,8 +244,7 @@ export function setupProfileHandlers({ connection, refreshSetupStatus, hasUnsave
             }
             dom.showStatus(
               `Profile "${profileName}" deleted successfully. Switched to Default profile.`,
-              false,
-              true
+              false
             );
             loadOptions();
           }

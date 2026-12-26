@@ -104,6 +104,31 @@ function cancelPendingSpeech() {
   pendingSpeechCancel = null;
   callSafely(cancel);
 }
+function createSpeechSession(resolve, { onStart, onEnd, onError } = {}) {
+  let settled = false;
+  let started = false;
+  const cancel = () => {
+    if (settled) return;
+    settled = true;
+    if (pendingSpeechCancel === cancel) pendingSpeechCancel = null;
+    resolve(false);
+  };
+  const finish = (ok, error = null) => {
+    if (settled) return;
+    settled = true;
+    if (pendingSpeechCancel === cancel) pendingSpeechCancel = null;
+    if (error) callSafely(onError, error);
+    else if (ok) callSafely(onEnd);
+    resolve(ok);
+  };
+  pendingSpeechCancel = cancel;
+  const markStarted = () => {
+    if (settled || started) return;
+    started = true;
+    callSafely(onStart);
+  };
+  return { finish, markStarted };
+}
 function stopChromeTts() {
   const tts = getTtsApi();
   if (!tts || typeof tts.stop !== 'function') return;
@@ -317,27 +342,10 @@ function speakWithWebSpeech(webSpeech, cleaned, voices, generation, handlers) {
     return Promise.resolve(false);
   }
   return new Promise((resolve) => {
-    let settled = false;
-    let started = false;
-    const finish = (ok, error = null) => {
-      if (settled) return;
-      settled = true;
-      if (pendingSpeechCancel === cancel) pendingSpeechCancel = null;
-      if (error) callSafely(onError, error);
-      else if (ok) callSafely(onEnd);
-      resolve(ok);
-    };
-    const cancel = () => {
-      if (settled) return;
-      settled = true;
-      if (pendingSpeechCancel === cancel) pendingSpeechCancel = null;
-      resolve(false);
-    };
-    pendingSpeechCancel = cancel;
+    const { finish, markStarted } = createSpeechSession(resolve, { onStart, onEnd, onError });
     utterance.onstart = () => {
-      if (generation !== speechGeneration || settled || started) return;
-      started = true;
-      callSafely(onStart);
+      if (generation !== speechGeneration) return;
+      markStarted();
     };
     utterance.onend = () => {
       if (generation !== speechGeneration) return;
@@ -397,32 +405,12 @@ export async function speakText(text, handlers = {}) {
   if (voice?.voiceName) speakOptions.voiceName = voice.voiceName;
   else speakOptions.lang = DEFAULT_LANGUAGE;
   return new Promise((resolve) => {
-    let settled = false;
-    let started = false;
-    const finish = (ok, error = null) => {
-      if (settled) return;
-      settled = true;
-      if (pendingSpeechCancel === cancel) pendingSpeechCancel = null;
-      if (error) callSafely(onError, error);
-      else if (ok) callSafely(onEnd);
-      resolve(ok);
-    };
-    const cancel = () => {
-      if (settled) return;
-      settled = true;
-      if (pendingSpeechCancel === cancel) pendingSpeechCancel = null;
-      resolve(false);
-    };
-    pendingSpeechCancel = cancel;
+    const { finish, markStarted } = createSpeechSession(resolve, { onStart, onEnd, onError });
     speakOptions.onEvent = (event) => {
       if (generation !== speechGeneration) return;
       const type = event?.type;
-      if (type === 'start') {
-        if (!started) {
-          started = true;
-          callSafely(onStart);
-        }
-      } else if (type === 'end') finish(true);
+      if (type === 'start') markStarted();
+      else if (type === 'end') finish(true);
       else if (type === 'error') {
         finish(
           false,

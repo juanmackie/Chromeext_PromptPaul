@@ -1,6 +1,6 @@
 /** @fileoverview Shared classification of tool-execution results: the transport envelope, the domain outcome inside it, and whether a turn counts as failed.
  * @module toolResultOutcome */
-export function getToolExecutionEnvelope(executionResult) {
+function getToolExecutionEnvelope(executionResult) {
   const outer = executionResult && typeof executionResult === 'object' ? executionResult : {};
   const payload = Object.prototype.hasOwnProperty.call(outer, 'result') ? outer.result : outer;
   const payloadObject = payload && typeof payload === 'object' ? payload : {};

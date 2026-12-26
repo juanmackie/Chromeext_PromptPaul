@@ -2,16 +2,17 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   executeBraveSearch,
   BRAVE_LLM_CONTEXT_ENDPOINT,
-  isValidSourceUrl,
-  maskApiKey,
-  MAX_QUERY_LENGTH,
-  MAX_QUERY_WORDS,
   Freshness,
   BraveSearchError,
-  MAX_NORMALIZED_SOURCES,
   extractBraveErrorReason,
   isPlanRestricted,
 } from '../src/utils/braveSearch.js';
+import {
+  isValidSourceUrl,
+  MAX_QUERY_LENGTH,
+  MAX_QUERY_WORDS,
+  MAX_NORMALIZED_SOURCES,
+} from '../src/utils/searchProvider.js';
 const originalFetch = global.fetch;
 beforeEach(() => {
   global.fetch = originalFetch;
@@ -253,11 +254,7 @@ it('accepts only http(s) source URLs', () => {
     expect(isValidSourceUrl(invalid)).toBe(false);
   }
 });
-it('masks API keys and reports bound error state', () => {
-  expect(maskApiKey('abcdef1234567890')).toContain('…');
-  expect(maskApiKey('abcdef1234567890')).not.toContain('123456');
-  expect(maskApiKey('abcdef1234567890', 3)).toMatch(/^abc.*890$/);
-  expect([maskApiKey(''), maskApiKey(null)]).toEqual(['', '']);
+it('reports bound error state', () => {
   const error = new BraveSearchError('Something went wrong', { code: 'TEST', status: 500 });
   expect(error).toMatchObject({ name: 'BraveSearchError', code: 'TEST', status: 500 });
   expect(new BraveSearchError('msg')).toMatchObject({ code: 'UNKNOWN', status: null });

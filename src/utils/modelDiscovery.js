@@ -2,7 +2,7 @@
  * @module modelDiscovery */
 import { CODEX_API_ENDPOINT } from './codexAuth.js';
 import { readBoundedResponseText } from './streamSafety.js';
-export const OPENAI_MODELS_ENDPOINT = 'https://api.openai.com/v1/models';
+const OPENAI_MODELS_ENDPOINT = 'https://api.openai.com/v1/models';
 export const CODEX_MODELS_ENDPOINT = CODEX_API_ENDPOINT.replace(/\/responses\/?$/, '/models');
 const DEFAULT_CLIENT_VERSION = '0.0.0';
 const NON_CHAT_MODEL_PATTERN =

@@ -5,7 +5,6 @@ import {
   initUnsavedGuard,
   applyCredentialMask,
   resolveCredentialValue,
-  resolveProfileCredentialValue,
   runErrorAwareSave,
   renderSetupStatus,
   resolveTabForHash,
@@ -47,10 +46,7 @@ it('preserves a stored credential unless the user types a replacement', () => {
     resolveCredentialValue('  sk-123  ', false, 'old'),
     resolveCredentialValue('', true, 'stored-key'),
     resolveCredentialValue('', false, 'stored-key'),
-    resolveProfileCredentialValue('', false, 'stored-key'),
-    resolveProfileCredentialValue('new-key', true, 'stored-key'),
-    resolveProfileCredentialValue('', false, '', 'pending-key'),
-  ]).toEqual(['sk-123', 'stored-key', '', 'stored-key', 'new-key', 'pending-key']);
+  ]).toEqual(['sk-123', 'stored-key', '']);
 });
 it('tracks changes from a baseline and stops after detaching', () => {
   const field = makeInput('initial');

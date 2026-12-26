@@ -12,6 +12,7 @@ import {
   isNearBottom,
   liEl,
   panelEl,
+  refId,
   scrollToBottom,
   setText,
   strongEl,
@@ -28,7 +29,6 @@ const UI_REFS = [
   'clearButton',
 ];
 const ATTACHMENT_REFS = UI_REFS.slice(1, 6);
-const refId = (key) => key.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`);
 const MEDIA_PREVIEWS = {
   image: {
     title: 'Image Analysis',

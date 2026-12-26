@@ -1,6 +1,6 @@
 /** @fileoverview Side-panel guided provider setup: API/Codex/Hermes connection */
 /** @module ChatSetupGuide */
-import { isProfileUsable, resolvePreferredProfile } from '../utils/profileRouting.js';
+import { findProfile, isProfileUsable, resolvePreferredProfile } from '../utils/profileRouting.js';
 import { actionBtn, btn, cardEl, divEl, pEl, strongEl } from './ChatDom.js';
 export const SETUP_PATHS = Object.freeze([
   {
@@ -350,8 +350,8 @@ export function initChatSetupGuide({
     const selectedProfileId = profileResult.lastSelectedProfileId || 'default';
     const profile =
       resolvePreferredProfile({
-        selectedProfile: profiles.find((entry) => entry.id === selectedProfileId),
-        defaultProfile: profiles.find((entry) => entry.id === 'default'),
+        selectedProfile: findProfile(profiles, selectedProfileId),
+        defaultProfile: findProfile(profiles),
       }) || null;
     const activeTab = await queryActiveTab(tabs);
     if (sequence !== refreshSequence) return;

@@ -37,7 +37,7 @@ export function isLikelyPdfUrl(url, title = '') {
   if (sourceUrl && sourceUrl !== String(url || '')) candidates.push(sourceUrl);
   return candidates.some(isPdfName);
 }
-export function isPdfContentType(contentType) {
+function isPdfContentType(contentType) {
   return /^application\/pdf(?:\s*;|$)/i.test(String(contentType || '').trim());
 }
 export function hasPdfResponseHeaders(headers) {

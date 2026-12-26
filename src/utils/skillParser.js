@@ -1,7 +1,6 @@
 /** @fileoverview SKILL.md parser, validator, and generator aligned with the Agent Skills specification.
  * @module skillParser */
 import { formatYamlString, normalizeLineEndings, parseFrontmatter } from './skillFrontmatter.js';
-export { parseFrontmatter };
 const MAX_NAME_LENGTH = 64;
 const MAX_DESCRIPTION_LENGTH = 1024;
 const MAX_COMPATIBILITY_LENGTH = 500;

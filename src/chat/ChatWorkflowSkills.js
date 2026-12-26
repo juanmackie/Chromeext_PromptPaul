@@ -11,7 +11,7 @@ import {
   serializeActProcedureBlock,
 } from '../act/index.js';
 export const MAX_WORKFLOW_INSTRUCTION_CHARS = 20_000;
-export const MAX_WORKFLOW_TOOLS = 20;
+const MAX_WORKFLOW_TOOLS = 20;
 export const MAX_WORKFLOW_NAME_CHARS = 64;
 export const MAX_WORKFLOW_DESCRIPTION_CHARS = 1024;
 const MAX_TOOL_NAME_CHARS = 80;

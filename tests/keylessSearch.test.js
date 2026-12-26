@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as K from '../src/utils/keylessSearch.js';
+import {
+  MAX_NORMALIZED_SOURCES,
+  MAX_QUERY_LENGTH,
+  MAX_QUERY_WORDS,
+} from '../src/utils/searchProvider.js';
 import { textResponse } from './helpers/fetch.js';
 const originalFetch = global.fetch;
 afterEach(() => {
@@ -142,17 +147,17 @@ describe('executeKeylessSearch provider results', () => {
       exaBlock('Dup B', 'https://unique.example.com/2', ['dup b'])
     );
     const { result } = await searchCalls([exaResponse(...blocks)]);
-    eq(result.sources.length, K.MAX_NORMALIZED_SOURCES);
-    eq(new Set(result.sources.map((source) => source.url)).size, K.MAX_NORMALIZED_SOURCES);
+    eq(result.sources.length, MAX_NORMALIZED_SOURCES);
+    eq(new Set(result.sources.map((source) => source.url)).size, MAX_NORMALIZED_SOURCES);
   });
   it('counts the snippet budget in UTF-8 bytes', async () => {
     const cjkSnippet = '漢'.repeat(2000);
-    const blocks = makeBlocks(K.MAX_NORMALIZED_SOURCES, (i) =>
+    const blocks = makeBlocks(MAX_NORMALIZED_SOURCES, (i) =>
       exaBlock(`Result ${i}`, `https://example.com/${i}`, [cjkSnippet])
     );
     const { result } = await searchCalls([exaResponse(...blocks)], 'multi-byte budget');
     expect(result.sources.length).toBeGreaterThan(0);
-    expect(result.sources.length).toBeLessThan(K.MAX_NORMALIZED_SOURCES);
+    expect(result.sources.length).toBeLessThan(MAX_NORMALIZED_SOURCES);
   });
 });
 describe('executeKeylessSearch shared deadline', () => {
@@ -292,8 +297,8 @@ describe('executeKeylessSearch request shape and guards', () => {
   it.each([
     ['missing', null],
     ['blank', '   '],
-    ['too long', 'a'.repeat(K.MAX_QUERY_LENGTH + 1)],
-    ['too many words', Array.from({ length: K.MAX_QUERY_WORDS + 1 }, () => 'word').join(' ')],
+    ['too long', 'a'.repeat(MAX_QUERY_LENGTH + 1)],
+    ['too many words', Array.from({ length: MAX_QUERY_WORDS + 1 }, () => 'word').join(' ')],
   ])('rejects INVALID_QUERY with no fetch for: %s', async (_label, query) => {
     const calls = installFetchStub([]);
     await rejectsCode(K.executeKeylessSearch(query), 'INVALID_QUERY');

@@ -15,7 +15,7 @@ import {
 } from '../src/chat/ChatComposer.js';
 import { readCurrentPageSelection } from '../src/chat/ChatSelection.js';
 import { prepareLoadedPageContext } from '../src/chat/PageContext.js';
-import { RUN_STATES, getRunState, setRunState } from '../src/utils/runState.js';
+import { RUN_STATES, setRunState } from '../src/utils/runState.js';
 import { FakeElement as DomElement } from './helpers/fakeDom.js';
 class ComposerElement extends DomElement {
   constructor(tag) {
@@ -584,13 +584,13 @@ describe('run state vocabulary', () => {
     const active = makeRunStateElement();
     setRunState(active, RUN_STATES.STREAMING);
     expect(active.getAttribute('data-run-state')).toBe('streaming');
-    expect(getRunState(active)).toBe('streaming');
     const terminal = makeRunStateElement();
     setRunState(terminal, RUN_STATES.COMPLETE);
+    expect(terminal.getAttribute('data-run-state')).toBe('complete');
     expect(terminal.getAttribute('aria-busy')).toBe('false');
     const unknown = makeRunStateElement();
     expect(setRunState(unknown, 'not-a-state')).toBe('idle');
-    expect(getRunState(unknown)).toBe('idle');
+    expect(unknown.getAttribute('data-run-state')).toBe('idle');
     expect(setRunState(null, RUN_STATES.RUNNING)).toBe('idle');
   });
 });

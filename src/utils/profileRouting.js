@@ -53,6 +53,10 @@ export function isProfileUsable(profile) {
     profile.modelName
   );
 }
+export function findProfile(profiles, id = 'default') {
+  const list = Array.isArray(profiles) ? profiles : [];
+  return list.find((profile) => profile?.id === (id || 'default')) || null;
+}
 export function resolvePreferredProfile({ selectedProfile = null, defaultProfile = null } = {}) {
   if (isProfileUsable(selectedProfile)) return selectedProfile;
   if (isProfileUsable(defaultProfile)) return defaultProfile;

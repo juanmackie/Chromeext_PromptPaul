@@ -1,11 +1,11 @@
 import { expect, it } from 'vitest';
 import {
   parseSkillMarkdown,
-  parseFrontmatter,
   validateMetadata,
   generateSkillMarkdown,
   MAX_SKILL_MARKDOWN_CHARS,
 } from '../src/utils/skillParser.js';
+import { parseFrontmatter } from '../src/utils/skillFrontmatter.js';
 import { same } from './helpers/assertions.js';
 const skillMarkdown = [
   '---',

@@ -1,9 +1,11 @@
 /** @fileoverview Privacy consent, voice-input permission controls, and privacy settings save wiring for the Options page. @module OptionsPrivacy */
 import * as ui from './OptionsUI.js';
 import * as dom from './OptionsDom.js';
-const VOICE_INPUT_ENABLED_KEY = 'voiceInputEnabled';
-const VOICE_INPUT_PERMISSION_STATE_KEY = 'voiceInputPermissionState';
-const VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY = 'voiceInputPermissionLastChecked';
+import {
+  VOICE_INPUT_ENABLED_KEY,
+  VOICE_INPUT_PERMISSION_STATE_KEY,
+  VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY,
+} from '../utils/validation.js';
 const MIC_STATUS = {
   unsupported: ['Not supported in this browser', 'var(--ext-destructive)'],
   denied: ['Permission denied', 'var(--ext-destructive)'],
@@ -107,7 +109,6 @@ export function setupPrivacyHandlers({
         await refreshControls();
         return dom.showStatus(
           'Microphone access denied. Re-enable voice input here after updating the browser mic permission to try again.',
-          true,
           true
         );
       }

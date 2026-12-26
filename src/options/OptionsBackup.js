@@ -34,7 +34,7 @@ export function setupBackupHandlers() {
     }
   });
   importAllBtn?.addEventListener('click', () => importAllFile.click());
-  importAllFile?.addEventListener('change', (event) => {
+  importAllFile?.addEventListener('change', async (event) => {
     const file = event.target.files[0];
     if (!file) return;
     if (file.size > MAX_IMPORT_FILE_BYTES) {
@@ -50,30 +50,25 @@ export function setupBackupHandlers() {
       importAllFile.value = '';
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      try {
-        const normalized = normalizeBackupPayload(JSON.parse(e.target.result));
-        if (!normalized.valid) throw new Error(normalized.error);
-        dom.showStatus('Restoring data...');
-        if (Object.keys(normalized.value.local).length > 0)
-          await dom.setLocal(normalized.value.local);
-        if (Object.keys(normalized.value.sync).length > 0)
-          await dom.setChromeStorage(chrome.storage.sync, normalized.value.sync);
-        if (normalized.warnings?.length > 0) {
-          dom.showStatus(
-            `Restore complete; skipped ${normalized.warnings.length} unsupported field(s).`,
-            false,
-            true
-          );
-        }
-        dom.showStatus('Restore complete. Reloading...');
-        setTimeout(() => window.location.reload(), 1500);
-      } catch (err) {
-        console.error('Import error:', err);
-        dom.showError('Failed to import backup: ' + err.message);
+    try {
+      const normalized = normalizeBackupPayload(JSON.parse(await file.text()));
+      if (!normalized.valid) throw new Error(normalized.error);
+      dom.showStatus('Restoring data...');
+      if (Object.keys(normalized.value.local).length > 0)
+        await dom.setLocal(normalized.value.local);
+      if (Object.keys(normalized.value.sync).length > 0)
+        await dom.setChromeStorage(chrome.storage.sync, normalized.value.sync);
+      if (normalized.warnings?.length > 0) {
+        dom.showStatus(
+          `Restore complete; skipped ${normalized.warnings.length} unsupported field(s).`,
+          false
+        );
       }
-    };
-    reader.readAsText(file);
+      dom.showStatus('Restore complete. Reloading...');
+      setTimeout(() => window.location.reload(), 1500);
+    } catch (err) {
+      console.error('Import error:', err);
+      dom.showError('Failed to import backup: ' + err.message);
+    }
   });
 }

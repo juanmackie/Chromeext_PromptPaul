@@ -23,38 +23,6 @@ export async function getSuggestionsForSite(siteKey) {
   const all = await getAllSuggestions();
   return all.filter((suggestion) => suggestion.siteKey === siteKey);
 }
-export async function addSuggestion(siteKey, siteLabel, command, prompt) {
-  const all = await getAllSuggestions();
-  const normalizedSiteKey =
-    extractSiteKey(siteKey) ||
-    String(siteKey || '')
-      .trim()
-      .toLowerCase();
-  const normalizedPrompt = cleanText(prompt, MAX_PROMPT_LENGTH);
-  const normalizedCommand = cleanText(command, MAX_COMMAND_LENGTH);
-  if (!normalizedSiteKey || !normalizedPrompt || !normalizedCommand) {
-    throw new Error('Suggestion requires site, command, and prompt.');
-  }
-  const now = Date.now();
-  const newEntry = {
-    id: createSuggestionId(normalizedSiteKey, normalizedPrompt, now),
-    siteKey: normalizedSiteKey,
-    siteLabel: normalizeSiteLabel(siteLabel, normalizedSiteKey),
-    command: normalizedCommand,
-    prompt: normalizedPrompt,
-    createdAt: now,
-  };
-  const updated = normalizeSuggestions([
-    newEntry,
-    ...all.filter((item) => item.siteKey !== newEntry.siteKey || item.prompt !== newEntry.prompt),
-  ]);
-  await chrome.storage.local.set({ [STORAGE_KEY]: updated });
-  return newEntry;
-}
-export async function removeSuggestion(id) {
-  const all = await getAllSuggestions();
-  await chrome.storage.local.set({ [STORAGE_KEY]: all.filter((item) => item.id !== id) });
-}
 export function extractSiteKey(url) {
   const input = String(url || '').trim();
   if (!input) return null;

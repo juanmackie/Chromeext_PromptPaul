@@ -5,16 +5,13 @@ import { RUN_STATES } from '../utils/runState.js';
 import { PAGE_ACTION_NAMES, PAGE_TAB_ACTION_NAMES } from '../utils/pageActionPolicy.js';
 import {
   abortRun,
-  clearRunOwnerToken,
   getRunAuth,
   refreshRunOwnerToken,
   requestRunAction,
+  resetRunState,
 } from './ChatAPI.js';
-import {
-  buildFinalResponseBody,
-  classifyToolExecutionResult,
-  resolveAssistantHistoryContent,
-} from './ChatGrounding.js';
+import { buildFinalResponseBody, resolveAssistantHistoryContent } from './ChatGrounding.js';
+import { classifyToolExecutionResult } from '../utils/toolResultOutcome.js';
 import { postProcessRenderedContent, attachCopyListeners } from './ChatClipboard.js';
 import * as hermesChat from './ChatHermes.js';
 import {
@@ -59,10 +56,6 @@ async function runApprovalAction(runId, action, payload, sourceTabId, unavailabl
 }
 export function createStreamEventsController(chat) {
   const { refs, state, streamState, chatUI } = chat;
-  function resetRunState(runId) {
-    streamState.resetRun();
-    clearRunOwnerToken(runId);
-  }
   function finalizeReasoningIfOpen() {
     if (!streamState.getReasoningContentElement()) return;
     streamState.finalizeReasoning();
@@ -118,7 +111,7 @@ export function createStreamEventsController(chat) {
     chat.resetRunUi(runState, runId);
     chat.finalizeSubmittedDraft(runId, draftOutcome);
     if (focusInput) refs.userInput.focus();
-    resetRunState(runId);
+    resetRunState(streamState, runId);
   }
   const eventHandlers = {
     reasoning: (event) => {
@@ -323,7 +316,7 @@ export function createStreamEventsController(chat) {
       if (answer.trim()) streamState.addMessageToHistory({ role: 'assistant', content: answer });
       chat.resetRunUi(RUN_STATES.COMPLETE, runId);
       chat.finalizeSubmittedDraft(runId, 'complete');
-      resetRunState(runId);
+      resetRunState(streamState, runId);
       chat.refreshSelectedTextActionState();
     },
     aborted: (event, runId) => {
@@ -387,7 +380,7 @@ export function createStreamEventsController(chat) {
         finalizeStreamingBubbleForTerminal(event)
       ) {
         chat.resetRunUi(RUN_STATES.IDLE, runId);
-        resetRunState(runId);
+        resetRunState(streamState, runId);
         chat.endResponseRun();
         if (sendResponse) sendResponse({ success: true });
         return true;

@@ -2,7 +2,7 @@
 /** @module chat */
 import { setupThemeToggle } from './themeUtils.js';
 import { loadingManager } from './loadingManager.js';
-import { byId } from './src/chat/ChatDom.js';
+import { byId, refId } from './src/chat/ChatDom.js';
 import { chatUI } from './src/chat/ChatUI.js';
 import { getApiConfig } from './src/chat/ChatAPI.js';
 import { StreamStateManager } from './src/chat/ChatStream.js';
@@ -55,12 +55,7 @@ document.addEventListener('DOMContentLoaded', () => {
     'chatArea userInput sendButton selectedTextDiv selectedTextStrip selectedTextSnippet selectedTextRemoveButton instructionInput submitBtn chatMainArea oneoffInstructionArea addPageButton analyzeButton analyzeDropdown proofreadButton explainButton pinnedActionsContainer inputArea contextTray quickActionsRow clearButton customPromptsDropdown quickActionsSidebar quickActionsMenu pageActionsToggle webSearchToggle darkThemeToggle setupGuideContainer modelStatusElement modelModeElement modelElement reasoningElement'.split(
       ' '
     );
-  const refs = Object.fromEntries(
-    REF_KEYS.map((key) => [
-      key,
-      byId(REF_IDS[key] || key.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`)),
-    ])
-  );
+  const refs = Object.fromEntries(REF_KEYS.map((key) => [key, byId(REF_IDS[key] || refId(key))]));
   chatUI.initialize();
   initQuickActionsMenu(refs.quickActionsSidebar);
   const streamState = new StreamStateManager();

@@ -4,7 +4,13 @@ import * as validation from '../utils/validation.js';
 import * as routing from '../utils/profileRouting.js';
 import * as ui from './OptionsUI.js';
 import * as dom from './OptionsDom.js';
-import * as profiles from './OptionsProfiles.js';
+import {
+  ensureCodexProfile,
+  getStoredProfiles,
+  persistProfileModelSettings,
+  providerLabel,
+  resolveCodexProfileId,
+} from './OptionsProfiles.js';
 let modelLoadSequence = 0;
 let codexLoginPollTimer = null;
 let pendingDefaultApiKey = null;
@@ -15,6 +21,24 @@ let callbacks = {
   markConnectionTrackerClean: () => {},
 };
 const $ = (id) => document.getElementById(id);
+const PROMPT_TEMPLATES = Object.freeze({
+  general:
+    'You are a helpful, knowledgeable, and friendly AI assistant. Provide clear, accurate, and concise responses while being respectful and professional.',
+  code:
+    'You are an expert code reviewer and programming assistant. Analyze code for best ' +
+    'practices, potential bugs, security issues, and suggest improvements. Provide clear ' +
+    'explanations and examples.',
+  summarizer:
+    'You are a professional summarizer. Extract key information and present it in a clear, structured format. Focus on the most important points while maintaining accuracy.',
+  analyst:
+    'You are a data analyst and insights expert. Analyze information systematically, identify patterns and trends, and provide actionable insights with supporting evidence.',
+  writer:
+    'You are a creative writing assistant. Help with storytelling, character development, plot structure, and writing style. Provide constructive feedback and creative suggestions.',
+});
+const setMaterialIcon = (button, icon) => {
+  const iconEl = button?.querySelector?.('.material-symbols-outlined');
+  if (iconEl) iconEl.textContent = icon;
+};
 const addOption = (value, text, select = $('modelName')) => {
   const option = document.createElement('option');
   option.value = value;
@@ -134,7 +158,7 @@ async function loadAvailableModels(profile) {
     updateReasoningOptions(profile.id, selected, profile.reasoningLevel);
     if (profile.provider === 'codex' && selected && selected !== profile.modelName) {
       const info = metadata.get(selected);
-      await profiles.persistProfileModelSettings(
+      await persistProfileModelSettings(
         profile.id,
         selected,
         info?.defaultReasoningLevel ||
@@ -163,11 +187,10 @@ function updateCurrentConfig(endpoint, key, model, timestamp, systemPrompt, prof
 }
 function updateProfileSummary(profile) {
   const provider = profile?.provider || 'api';
-  $('profileProviderBadge').textContent = profiles.providerLabel(provider);
+  $('profileProviderBadge').textContent = providerLabel(provider);
   $('profileProviderBadge').className =
     `ext-badge ${provider === 'hermes' ? 'ext-badge--warning' : 'ext-badge--info'}`;
-  $('profileStateText').textContent =
-    `${profiles.providerLabel(provider)} settings are saved per profile.`;
+  $('profileStateText').textContent = `${providerLabel(provider)} settings are saved per profile.`;
 }
 function setFieldError(fieldId, message) {
   const field = $(fieldId);
@@ -247,7 +270,7 @@ function updateCodexConnectionControls(provider, profileId) {
     .catch(() => {});
 }
 async function startCodexLogin() {
-  const profileId = await profiles.resolveCodexProfileId();
+  const profileId = await resolveCodexProfileId();
   const response = await chrome.runtime.sendMessage({ action: 'codexLoginStart', profileId });
   if (!response?.success) throw new Error(response?.error || 'Unable to start Codex sign-in.');
   const code = $('codexDeviceCode');
@@ -261,7 +284,7 @@ async function startCodexLogin() {
     clearInterval(codexLoginPollTimer);
     codexLoginPollTimer = null;
     code.classList.add('d-none');
-    await profiles.ensureCodexProfile(profileId);
+    await ensureCodexProfile(profileId);
     callbacks.reloadOptions?.();
     updateCodexConnectionControls('codex', profileId);
     dom.showStatus('Codex subscription connected.');
@@ -318,9 +341,8 @@ async function saveOptions(e) {
   const saveButton = $('save');
   saveButton.disabled = true;
   try {
-    const result = await dom.getLocal(['profiles']);
-    let profiles = result.profiles || [];
-    let profile = profiles.find((p) => p.id === selectedProfileId);
+    let profiles = await getStoredProfiles();
+    let profile = routing.findProfile(profiles, selectedProfileId);
     const effectiveStoredApiKey =
       provider === 'hermes' ? '' : pendingDefaultApiKey || profile?.apiKey || '';
     const resolvedCredential = ui.resolveCredentialValue(
@@ -405,10 +427,8 @@ async function saveOptions(e) {
 }
 async function loadProfileSettings(profileId) {
   pendingDefaultApiKey = null;
-  const result = await dom.getLocal(['profiles']);
-  const profiles = result.profiles || [];
-  const profile =
-    profiles.find((p) => p.id === profileId) || profiles.find((p) => p.id === 'default');
+  const profiles = await getStoredProfiles();
+  const profile = routing.findProfile(profiles, profileId) || routing.findProfile(profiles);
   if (!profile) return;
   const isHermes = profile.provider === 'hermes';
   $('providerSelect').value = profile.provider || 'api';
@@ -451,6 +471,57 @@ export function setupConnectionHandlers({
 } = {}) {
   callbacks = { reloadOptions, refreshSetupStatus, markConnectionTrackerClean };
   const on = (id, type, handler) => $(id).addEventListener(type, handler);
+  const apiKeyInput = $('apiKey');
+  const apiKeyToggle = $('apiKeyToggle');
+  const apiKeyCopy = $('apiKeyCopy');
+  if (apiKeyToggle && apiKeyInput) {
+    apiKeyToggle.addEventListener('click', () => {
+      const isPassword = apiKeyInput.type === 'password';
+      apiKeyInput.type = isPassword ? 'text' : 'password';
+      setMaterialIcon(apiKeyToggle, isPassword ? 'visibility_off' : 'visibility');
+    });
+  }
+  if (apiKeyCopy && apiKeyInput) {
+    apiKeyCopy.addEventListener('click', async () => {
+      try {
+        let value = apiKeyInput.value;
+        if (!value && apiKeyInput.dataset.configured === 'true') {
+          const result = await dom.getLocal(['profiles', 'lastSelectedProfileId']);
+          const storedProfiles = result.profiles || [];
+          const id = result.lastSelectedProfileId || 'default';
+          const profile =
+            routing.findProfile(storedProfiles, id) || routing.findProfile(storedProfiles);
+          value = profile?.apiKey || '';
+        }
+        if (!value) {
+          console.warn('No API key to copy (not configured).');
+          return;
+        }
+        await navigator.clipboard.writeText(value);
+        setMaterialIcon(apiKeyCopy, 'check');
+        setTimeout(() => setMaterialIcon(apiKeyCopy, 'content_copy'), 2000);
+      } catch (err) {
+        console.error('Failed to copy:', err);
+      }
+    });
+  }
+  const promptTemplate = $('promptTemplate');
+  const systemPrompt = $('systemPrompt');
+  const charCount = $('charCount');
+  const updateCharacterCount = () => {
+    if (charCount && systemPrompt) charCount.textContent = systemPrompt.value.length;
+  };
+  if (promptTemplate && systemPrompt) {
+    promptTemplate.addEventListener('change', () => {
+      const template = PROMPT_TEMPLATES[promptTemplate.value];
+      if (!template) return;
+      systemPrompt.value = template;
+      systemPrompt.dispatchEvent(new Event('input', { bubbles: true }));
+      updateCharacterCount();
+    });
+  }
+  if (systemPrompt) systemPrompt.addEventListener('input', updateCharacterCount);
+  updateCharacterCount();
   on('providerSelect', 'change', (event) => {
     updateCodexConnectionControls(event.target.value, $('profileSelect').value);
     if (event.target.value !== 'hermes') return;
@@ -470,8 +541,8 @@ export function setupConnectionHandlers({
     const profileId = $('profileSelect').value;
     if (!profileId || profileId === 'add_new_profile')
       return dom.showError('Select a profile before refreshing models.');
-    dom.getLocal(['profiles']).then((result) => {
-      const profile = (result.profiles || []).find((entry) => entry.id === profileId);
+    getStoredProfiles().then((profiles) => {
+      const profile = routing.findProfile(profiles, profileId);
       if (profile) loadAvailableModels(profile);
     });
   });
@@ -493,8 +564,8 @@ export function setupConnectionHandlers({
     }
     status.textContent = 'Testing…';
     try {
-      const { profiles = [] } = await dom.getLocal(['profiles']);
-      const storedProfile = profiles.find((profile) => profile.id === profileId);
+      const profiles = await getStoredProfiles();
+      const storedProfile = routing.findProfile(profiles, profileId);
       if (storedProfile?.provider !== 'hermes')
         throw new Error('Save this profile as Hermes before testing the connection.');
       const savedEndpoint = routing.getHermesEndpoint(storedProfile);

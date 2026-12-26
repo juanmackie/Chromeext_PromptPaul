@@ -84,15 +84,6 @@ export function resolveCredentialValue(rawValue, isMaskedConfigured, storedValue
   if (isMaskedConfigured) return String(storedValue || '');
   return '';
 }
-export const resolveProfileCredentialValue = (
-  rawValue,
-  isMaskedConfigured,
-  storedValue,
-  pendingValue = ''
-) => {
-  const effective = String(pendingValue || storedValue || '');
-  return resolveCredentialValue(rawValue, isMaskedConfigured || Boolean(effective), effective);
-};
 export function flashSaveFeedback(button, isError) {
   if (!button) return;
   button.classList.remove('is-success', 'is-error');

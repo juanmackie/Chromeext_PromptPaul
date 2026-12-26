@@ -385,7 +385,7 @@ export function updatePageActionActivity(area, event = {}) {
   scrollIfNearBottom(area);
   return card;
 }
-export function renderPageUserInputRequest(area, event, onSubmit) {
+function renderPageUserInputRequest(area, event, onSubmit) {
   if (!area || !event?.requestId) return null;
   const card = cardEl('message system-message page-user-input-request', {
     pageUserInput: event.requestId,
@@ -456,7 +456,7 @@ export function handlePageUserInputRequest(area, event, runId, sourceTabId, reso
     });
   });
 }
-export function handlePageManualInterventionRequest(area, event, runId, sourceTabId, resolveAuth) {
+function handlePageManualInterventionRequest(area, event, runId, sourceTabId, resolveAuth) {
   if (!area || !event?.requestId) return null;
   const existing = area.querySelector(`[data-page-manual-intervention="${event.requestId}"]`);
   if (existing) return existing;

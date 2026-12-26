@@ -2,7 +2,7 @@
  * @module webFetchGrounding */
 import { isSafePublicHttpUrl } from './mediaFetch.js';
 const MAX_EXTRACTED_BYTES = 24_000;
-export const TRUNCATION_MARKER = '\n\n[page content truncated]';
+const TRUNCATION_MARKER = '\n\n[page content truncated]';
 const textEncoder = new TextEncoder();
 function clampText(text, maxBytes) {
   const value = String(text || '').trim();

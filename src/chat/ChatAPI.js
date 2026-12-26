@@ -2,6 +2,7 @@
 /** @module ChatAPI */
 import { loadingManager } from '../../loadingManager.js';
 import {
+  findProfile,
   modelSupportsVision,
   resolvePreferredProfile,
   isProfileUsable,
@@ -13,8 +14,7 @@ import { chromeStorageGet } from './ChatDom.js';
 const sendRuntime = (message) => chrome.runtime.sendMessage(message);
 export async function selectOptimalProfile(profiles, selectedProfileId, mediaData) {
   const needsVision = mediaData && (mediaData.type === 'image' || mediaData.type === 'video');
-  const currentProfile =
-    profiles.find((p) => p.id === selectedProfileId) || profiles.find((p) => p.id === 'default');
+  const currentProfile = findProfile(profiles, selectedProfileId) || findProfile(profiles);
   if (
     !needsVision ||
     currentProfile?.provider === 'hermes' ||
@@ -32,7 +32,7 @@ let configCache = null;
 let configCacheTimestamp = 0;
 const CONFIG_CACHE_TTL = 30000;
 const runOwnerTokens = new Map();
-export function invalidateConfigCache() {
+function invalidateConfigCache() {
   configCache = null;
   configCacheTimestamp = 0;
 }
@@ -62,10 +62,8 @@ export async function getApiConfig() {
         return;
       }
       const profiles = result.profiles || [];
-      const selectedProfile = profiles.find(
-        (p) => p.id === (result.lastSelectedProfileId || 'default')
-      );
-      const defaultProfile = profiles.find((p) => p.id === 'default');
+      const selectedProfile = findProfile(profiles, result.lastSelectedProfileId);
+      const defaultProfile = findProfile(profiles);
       const usableProfile = resolvePreferredProfile({ selectedProfile, defaultProfile });
       if (!usableProfile) {
         console.error('Chat: Configuration is incomplete or missing.');
@@ -139,7 +137,7 @@ export async function resumeActCorrection({ checkpointRunId, instruction } = {})
   await setActiveRun(response.runId, response.sourceTabId ?? null);
   return { runId: response.runId, sourceTabId: response.sourceTabId ?? null };
 }
-export const getRunOwnerToken = (runId) => runOwnerTokens.get(runId) || '';
+const getRunOwnerToken = (runId) => runOwnerTokens.get(runId) || '';
 export function setRunOwnerToken(runId, ownerToken) {
   if (!runId || typeof ownerToken !== 'string' || !ownerToken) return false;
   runOwnerTokens.set(String(runId), ownerToken);
@@ -161,6 +159,10 @@ export async function refreshRunOwnerToken(runId) {
 }
 export function clearRunOwnerToken(runId) {
   if (runId) runOwnerTokens.delete(runId);
+}
+export function resetRunState(streamState, runId) {
+  streamState.resetRun();
+  clearRunOwnerToken(runId);
 }
 export function getRunAuth(runId, sourceTabId = null) {
   return { ownerToken: getRunOwnerToken(runId), sourceTabId };

@@ -343,7 +343,7 @@ function renderMissionCard(chatArea, mission, onResume, onSettled) {
   chatArea.appendChild(card);
   return card;
 }
-export function renderMissionCards(chatArea, missions, onResume, onSettled) {
+function renderMissionCards(chatArea, missions, onResume, onSettled) {
   if (!chatArea) return [];
   const active = chatArea.ownerDocument?.activeElement;
   const focusedAction = active?.dataset?.action || null;

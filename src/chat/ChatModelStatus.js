@@ -1,6 +1,6 @@
 /** @fileoverview Renders the current chat mode, model, and reasoning level in the sidebar. */
 /** @module ChatModelStatus */
-import { resolvePreferredProfile } from '../utils/profileRouting.js';
+import { findProfile, resolvePreferredProfile } from '../utils/profileRouting.js';
 let boundElements = null;
 let effectiveProfileOverride = null;
 const MODE_LABELS = { codex: 'Codex', hermes: 'Hermes', api: 'API' };
@@ -14,12 +14,12 @@ const formatReasoning = (level) =>
   String(level || '')
     .trim()
     .toLowerCase() || 'Auto';
-export const formatModel = (modelName) => String(modelName || '').trim() || 'Not set';
+const formatModel = (modelName) => String(modelName || '').trim() || 'Not set';
 export function resolveDisplayedProfile(profiles, lastSelectedProfileId) {
   const list = Array.isArray(profiles) ? profiles : [];
   return resolvePreferredProfile({
-    selectedProfile: list.find((profile) => profile.id === (lastSelectedProfileId || 'default')),
-    defaultProfile: list.find((profile) => profile.id === 'default'),
+    selectedProfile: findProfile(list, lastSelectedProfileId),
+    defaultProfile: findProfile(list),
   });
 }
 function renderProfile(elements, profile) {

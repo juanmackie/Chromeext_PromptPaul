@@ -2,10 +2,12 @@
 /** @module ChatVoice */
 import { loadingManager } from '../../loadingManager.js';
 import { callSafely, chromeStorageGet, chromeStorageSet, localStoreGet } from './ChatDom.js';
-const VOICE_INPUT_ENABLED_KEY = 'voiceInputEnabled';
-const VOICE_INPUT_PERMISSION_STATE_KEY = 'voiceInputPermissionState';
-const VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY = 'voiceInputPermissionLastChecked';
-export const MICROPHONE_PERMISSION_PAGE = 'request-mic.html';
+import {
+  VOICE_INPUT_ENABLED_KEY,
+  VOICE_INPUT_PERMISSION_STATE_KEY,
+  VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY,
+} from '../utils/validation.js';
+const MICROPHONE_PERMISSION_PAGE = 'request-mic.html';
 const BLOCK_TOASTS = {
   unsupported: ['Voice input not supported in this browser', 'error'],
   disabled: ['Voice input is disabled in Settings', 'info'],
@@ -113,7 +115,7 @@ async function persistVoiceState(enabled, permissionState, { preserveEnabled = f
   await setVoiceInputSettings(updates);
   await syncVoiceInputSettings();
 }
-export const persistDeniedVoiceInputState = () => persistVoiceState(false, 'denied');
+const persistDeniedVoiceInputState = () => persistVoiceState(false, 'denied');
 export const persistGrantedVoiceInputState = () =>
   persistVoiceState(true, 'granted', { preserveEnabled: true });
 async function getMicrophonePermissionState() {

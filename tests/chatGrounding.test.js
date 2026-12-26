@@ -7,8 +7,8 @@ import {
   buildRecoveredBody,
   resolveAssistantHistoryContent,
   normalizeSources,
-  classifyToolExecutionResult,
 } from '../src/chat/ChatGrounding.js';
+import { classifyToolExecutionResult } from '../src/utils/toolResultOutcome.js';
 import { eq } from './helpers/assertions.js';
 afterEach(() => {
   delete global.chrome;

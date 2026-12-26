@@ -9,7 +9,7 @@ const ALLOWED_REASONING_LEVELS = new Set('none minimal low medium high xhigh max
 const THEME_VALUES = ['light', 'dark', 'system'];
 const PLACEMENT_VALUES = ['top', 'right', 'bottom', 'left'];
 const SEARCH_PROVIDER_VALUES = ['exa', 'brave'];
-export const RESERVED_TOOL_NAMES = Object.freeze(
+const RESERVED_TOOL_NAMES = Object.freeze(
   (
     'skills_list skill_view web_search page_get_state page_find_text page_wait page_batch ' +
     'page_click page_hover page_mark page_input page_set_value page_keypress page_select page_scroll ' +
@@ -17,7 +17,10 @@ export const RESERVED_TOOL_NAMES = Object.freeze(
     'page_request_user_input page_pause_for_user page_record_note page_update_plan'
   ).split(' ')
 );
-export const ALLOWED_TOOL_METHODS = Object.freeze(['GET', 'POST', 'PUT', 'DELETE', 'PATCH']);
+const ALLOWED_TOOL_METHODS = Object.freeze(['GET', 'POST', 'PUT', 'DELETE', 'PATCH']);
+export const VOICE_INPUT_ENABLED_KEY = 'voiceInputEnabled';
+export const VOICE_INPUT_PERMISSION_STATE_KEY = 'voiceInputPermissionState';
+export const VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY = 'voiceInputPermissionLastChecked';
 // Provider credentials are excluded from backups and reconfigured on restore.
 export const BACKUP_LOCAL_KEYS = Object.freeze(
   (

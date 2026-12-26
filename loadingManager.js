@@ -1,6 +1,6 @@
 // loadingManager.js - Loading states, toasts, and button loading states
 const TOAST_ICONS = Object.freeze({ success: '✓', error: '✕', warning: '⚠', info: 'ℹ' });
-export class LoadingManager {
+class LoadingManager {
   constructor() {
     this.toastContainer = null;
     this.init();
@@ -53,4 +53,3 @@ export class LoadingManager {
 export const loadingManager = new LoadingManager();
 window.showToast = (message, type, duration, options) =>
   loadingManager.showToast(message, type, duration, options);
-window.setButtonLoading = (button, isLoading) => loadingManager.setButtonLoading(button, isLoading);

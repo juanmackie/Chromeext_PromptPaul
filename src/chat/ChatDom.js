@@ -29,11 +29,12 @@ export function appendChild(parent, child) {
     parent.appendChild(document.createTextNode(text));
   else parent.textContent = text;
 }
+export const refId = (key) => key.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`);
 function applyDataset(node, value) {
   if (node.dataset) Object.assign(node.dataset, value);
   else
     for (const [name, entry] of Object.entries(value))
-      node.setAttribute(`data-${name.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`)}`, entry);
+      node.setAttribute(`data-${refId(name)}`, entry);
 }
 function applyStyle(node, value) {
   if (typeof value === 'string') {
@@ -57,7 +58,7 @@ const PROP_SETTERS = {
   style: applyStyle,
   on: applyListeners,
 };
-export function applyProps(node, props) {
+function applyProps(node, props) {
   if (!props) return node;
   for (const [key, value] of Object.entries(props)) {
     if (value == null || value === false) continue;
@@ -199,7 +200,7 @@ export const actionBtn = (text, variant, onClick, extra = {}) =>
 export const pEl = (text, className, extra = {}) => el('p', { className, text, ...extra });
 export const spanEl = (text, className, extra = {}) => el('span', { className, text, ...extra });
 export const strongEl = (text, extra = {}) => el('strong', { text, ...extra });
-export const summaryEl = (text, className = null) => el('summary', { className, text });
+const summaryEl = (text, className = null) => el('summary', { className, text });
 export const detailsEl = (summaryText, className, props, ...children) =>
   el('details', { className, ...props }, summaryEl(summaryText), ...children);
 export const liEl = (text, dataset = null) => el('li', { dataset, text });

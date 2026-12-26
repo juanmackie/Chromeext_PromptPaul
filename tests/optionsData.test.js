@@ -12,11 +12,9 @@ import {
 } from '../src/options/OptionsLimits.js';
 import { normalizeToolsForImport } from '../src/options/OptionsTools.js';
 import {
-  addSuggestion,
   extractSiteKey,
   getAllSuggestions,
   getSuggestionsForSite,
-  removeSuggestion,
 } from '../src/utils/suggestionStorage.js';
 it('normalizes tags, removes case-insensitive duplicates, and enforces bounds', () => {
   expect(normalizeInstructionTags('  Research   Notes, research notes; Planning ')).toEqual([
@@ -139,19 +137,51 @@ describe('site suggestions', () => {
     expect(extractSiteKey('  sub.example.org  ')).toBe('sub.example.org');
     expect([extractSiteKey(''), extractSiteKey('   ')]).toEqual([null, null]);
   });
-  it('keeps a bare store hostname across add, reload, and removal', async () => {
-    const added = await addSuggestion('https://www.example.com', 'Example', '/go', 'Do the thing');
-    expect(added.siteKey).toBe('example.com');
-    expect(store.customSiteSuggestions[0].siteKey).toBe('example.com');
+  it('reads, canonicalizes, dedupes, and filters stored suggestions', async () => {
+    store.customSiteSuggestions = [
+      {
+        id: 'full-url',
+        siteKey: 'https://www.Example.com/path?q=1',
+        siteLabel: 'Example',
+        command: '/go',
+        prompt: 'Do the thing',
+        createdAt: 2,
+      },
+      {
+        id: 'duplicate',
+        siteKey: 'example.com',
+        siteLabel: 'Example',
+        command: '/go',
+        prompt: 'Do the thing',
+        createdAt: 1,
+      },
+      {
+        id: 'second',
+        siteKey: 'example.com',
+        siteLabel: 'Example',
+        command: '/other',
+        prompt: 'A different prompt',
+        createdAt: 3,
+      },
+      {
+        id: 'invalid',
+        siteKey: 'example.com',
+        siteLabel: 'Example',
+        command: '',
+        prompt: 'Missing command',
+        createdAt: 4,
+      },
+    ];
     const reloaded = await getAllSuggestions();
-    expect(reloaded).toHaveLength(1);
-    expect(reloaded[0].siteKey).toBe('example.com');
-    expect((await getSuggestionsForSite('example.com'))[0].prompt).toBe('Do the thing');
-    await addSuggestion('example.com', 'Example', '/go', 'A different prompt');
-    expect(await getAllSuggestions()).toHaveLength(2);
-    await removeSuggestion(added.id);
-    const remaining = await getAllSuggestions();
-    expect(remaining).toHaveLength(1);
-    expect(remaining.some((suggestion) => suggestion.id === added.id)).toBe(false);
+    expect(reloaded.map((suggestion) => suggestion.id)).toEqual(['second', 'full-url']);
+    expect(reloaded.map((suggestion) => suggestion.siteKey)).toEqual([
+      'example.com',
+      'example.com',
+    ]);
+    expect((await getSuggestionsForSite('example.com')).map((s) => s.prompt)).toEqual([
+      'A different prompt',
+      'Do the thing',
+    ]);
+    expect(await getSuggestionsForSite('')).toEqual([]);
   });
 });
