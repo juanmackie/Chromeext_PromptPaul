@@ -281,6 +281,7 @@ export function createVoiceLoop({
         /* treat a failing confirmation hook as unhandled */
       }
       if (handled) {
+        if (!enabled) return;
         state = VOICE_LOOP_STATES.IDLE;
         startListening();
         return;

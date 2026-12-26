@@ -99,12 +99,6 @@ const PAGE_ACTION_TOOL_SCHEMAS = [
       },
     }),
     [],
-    {
-      anyOf: [
-        { required: ['clear'], properties: { clear: { const: true } } },
-        { required: ['snapshotId', 'index'] },
-      ],
-    },
   ],
   ['page_get_state', { regionId: STATE_REGION, title: TITLE }, []],
   ['page_find_text', { query: TEXT, regionId: REGION, title: TITLE }, ['query']],

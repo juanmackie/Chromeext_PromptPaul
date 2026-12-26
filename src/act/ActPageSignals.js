@@ -149,8 +149,9 @@ const newListAlertText = (previousItems, nextItems) => {
   return '';
 };
 const textSegments = (value) =>
-  normalizeAlertWhitespace(value)
-    .split(/(?:\r?\n)+|(?<=[.!?])\s+/u)
+  String(value ?? '')
+    .split(/(?:\r?\n)+/u)
+    .flatMap((line) => normalizeAlertWhitespace(line).split(/(?<=[.!?])\s+/u))
     .map(normalizeAlertWhitespace)
     .filter(Boolean);
 const newTextAlertText = (previousText, nextText) => {

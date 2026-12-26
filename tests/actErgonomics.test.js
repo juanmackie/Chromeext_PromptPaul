@@ -118,21 +118,17 @@ it('blocks a page_click on a _blank private link before opening or clicking', as
     [],
   ]);
 });
-it('advertises page_mark with a bounded label, clear mode, and conditional target requirements', () => {
+it('advertises page_mark with a bounded label, clear mode, and provider-safe parameters', () => {
   const mark = getPageActionTools().find((tool) => tool.function.name === 'page_mark');
   expect(mark).toBeTruthy();
-  const { properties, anyOf } = mark.function.parameters;
+  const { properties, required, anyOf } = mark.function.parameters;
   expect(properties.snapshotId).toMatchObject({ type: 'string' });
   expect(properties.index).toMatchObject({ type: 'integer', minimum: 0 });
   expect(properties.label).toMatchObject({ type: 'string', maxLength: 80 });
   expect(properties.clear).toMatchObject({ type: 'boolean' });
   expect(properties.title).toMatchObject({ type: 'string', maxLength: 80 });
-  expect(anyOf).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ required: ['clear'] }),
-      expect.objectContaining({ required: ['snapshotId', 'index'] }),
-    ])
-  );
+  expect(required).toEqual([]);
+  expect(anyOf).toBeUndefined();
 });
 it('routes page_mark through the read-only executor and rejects sensitive targets', async () => {
   const calls = [];
