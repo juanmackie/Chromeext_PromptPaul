@@ -198,6 +198,49 @@ test('reconnect offers Watch, adopts the live run and finishes in one bubble', a
     fixtureServer.releaseMockChat();
   }
 });
+test('an idle panel does not start a second run and Watch run restores a finished run', async () => {
+  await seedMockProfile(`${fixtureUrl(fixtureServer, 'mock-chat')}?hold=1`);
+  fixtureServer.resetMockRequests();
+  const chat = await shared.openChat();
+  try {
+    await chat.locator('#user-input').fill('Hold this run open while the panel reloads.');
+    await chat.locator('#send-button').click();
+    await waitForChatState(chat, 'streaming');
+    await expect.poll(() => fixtureServer.mockRequests().length).toBe(1);
+    const runId = (await activeRunPointer(chat))?.runId;
+    expect(runId).toBeTruthy();
+    await chat.reload();
+    const recovery = chat.locator('[data-run-recovery]');
+    await expect(recovery).toContainText('Run reconnect available');
+    const watch = recovery.locator('button', { hasText: 'Watch run' });
+    await expect(watch).toBeVisible();
+    await expect(chat.locator('#user-input')).toBeEnabled();
+    await expect(chat.locator('#send-button')).toBeEnabled();
+    await chat.locator('#user-input').fill('This new prompt must not start a second run.');
+    await chat.locator('#send-button').click();
+    await expect(chat.locator('.ext-toast.warning')).toContainText(/active/i);
+    expect(fixtureServer.mockRequests()).toHaveLength(1);
+    await expect(recovery).toBeVisible();
+    await expect(watch).toBeVisible();
+    await waitForChatState(chat, 'idle');
+    fixtureServer.releaseMockChat();
+    await expect
+      .poll(async () => (await call('getJournal', runId))?.journal?.terminal, { timeout: 15_000 })
+      .toBe(true);
+    await expect(chat.locator('.message.llm-message')).toHaveCount(0);
+    await watch.click();
+    await expect(recovery).toHaveCount(0);
+    await expect(chat.locator('.message.llm-message')).toHaveCount(1);
+    await expect(
+      chat.locator('.message.llm-message .llm-content-area', { hasText: 'Mock provider reply' })
+    ).toHaveCount(1);
+    await expect(chat.locator('#send-button')).toBeEnabled();
+    expect(fixtureServer.mockRequests()).toHaveLength(1);
+    await expect.poll(() => activeRunPointer(chat)).toBeNull();
+  } finally {
+    fixtureServer.releaseMockChat();
+  }
+});
 test('checkpoint Resume needs an explicit click and a fresh inspection, never a replay', async () => {
   const targetUrl = fixtureUrl(fixtureServer, 'form.html');
   const target = await openPage(shared.context, targetUrl);

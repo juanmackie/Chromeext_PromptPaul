@@ -80,20 +80,35 @@ export function selectActRecoveryOutcome(state = {}) {
     gated: recoveryAction === 'fresh-inspection',
   };
 }
+let activeRunQueue = Promise.resolve();
+function enqueueActiveRunOp(task) {
+  const next = activeRunQueue.then(task, task);
+  activeRunQueue = next.catch(() => {});
+  return next;
+}
 export function setActiveRun(runId, sourceTabId = null) {
   if (typeof chrome === 'undefined' || !chrome.storage?.session) return Promise.resolve();
   if (!runId) return clearActiveRun();
-  return chrome.storage.session.set({
-    [ACTIVE_RUN_KEY]: {
-      runId: String(runId),
-      sourceTabId: sourceTabId ?? null,
-      savedAt: Date.now(),
-    },
-  });
+  return enqueueActiveRunOp(() =>
+    chrome.storage.session.set({
+      [ACTIVE_RUN_KEY]: {
+        runId: String(runId),
+        sourceTabId: sourceTabId ?? null,
+        savedAt: Date.now(),
+      },
+    })
+  );
 }
-export function clearActiveRun() {
+export function clearActiveRun(expectedRunId = null) {
   if (typeof chrome === 'undefined' || !chrome.storage?.session) return Promise.resolve();
-  return chrome.storage.session.remove([ACTIVE_RUN_KEY]);
+  const expected = expectedRunId ? String(expectedRunId) : '';
+  return enqueueActiveRunOp(async () => {
+    if (expected && typeof chrome.storage.session.get === 'function') {
+      const stored = await chrome.storage.session.get([ACTIVE_RUN_KEY]);
+      if (stored?.[ACTIVE_RUN_KEY]?.runId !== expected) return;
+    }
+    await chrome.storage.session.remove([ACTIVE_RUN_KEY]);
+  });
 }
 async function requestRunJournal(runId) {
   const normalizedRunId = String(runId || '').trim();
@@ -173,13 +188,15 @@ export function renderRunRecoveryNotice(chatArea, recovery, onDismiss, onWatch, 
         try {
           await onWatch(recovery, card);
           card.remove();
-        } catch (_) {
+        } catch (error) {
+          console.warn('Chat: failed to watch active run:', error?.message || error);
           setDisabled(dismiss, false);
         }
         return;
       }
       if (journal?.terminal) {
-        void clearActiveRun();
+        const runId = String(recovery?.pointer?.runId || journal?.runId || '').trim();
+        if (runId) void clearActiveRun(runId);
         onTerminal?.(recovery);
       }
       onDismiss?.(card);

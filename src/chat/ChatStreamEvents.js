@@ -115,7 +115,7 @@ export function createStreamEventsController(chat) {
       event.timing,
       event.completion
     );
-    chat.resetRunUi(runState);
+    chat.resetRunUi(runState, runId);
     chat.finalizeSubmittedDraft(runId, draftOutcome);
     if (focusInput) refs.userInput.focus();
     resetRunState(runId);
@@ -321,7 +321,7 @@ export function createStreamEventsController(chat) {
         chatUI.appendRunTiming(completedMessageDiv, event.timing, event.completion);
       }
       if (answer.trim()) streamState.addMessageToHistory({ role: 'assistant', content: answer });
-      chat.resetRunUi(RUN_STATES.COMPLETE);
+      chat.resetRunUi(RUN_STATES.COMPLETE, runId);
       chat.finalizeSubmittedDraft(runId, 'complete');
       resetRunState(runId);
       chat.refreshSelectedTextActionState();
@@ -386,7 +386,7 @@ export function createStreamEventsController(chat) {
         terminalTargetsPanelRun &&
         finalizeStreamingBubbleForTerminal(event)
       ) {
-        chat.resetRunUi(RUN_STATES.IDLE);
+        chat.resetRunUi(RUN_STATES.IDLE, runId);
         resetRunState(runId);
         chat.endResponseRun();
         if (sendResponse) sendResponse({ success: true });

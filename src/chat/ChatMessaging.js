@@ -14,6 +14,7 @@ import {
   startRun,
 } from './ChatAPI.js';
 import { buildEffectivePromptRequest } from './ChatContextAssembly.js';
+import { clearActiveRun } from './ChatRunRecovery.js';
 import { isWebSearchEnabled } from './ChatGrounding.js';
 import { isPageActionsEnabled, setPageActionsRunActive } from './ChatPageAutomation.js';
 import { setEffectiveProfile } from './ChatModelStatus.js';
@@ -232,6 +233,7 @@ export function createMessagingController(chat) {
           }
           streamState.resetRun();
           if (runUiStarted) setPageActionsRunActive(false);
+          void clearActiveRun(acceptedRunId);
           void abortRun(acceptedRunId);
         }
         if (/Configuration is incomplete|Failed to read configuration/i.test(error?.message || ''))

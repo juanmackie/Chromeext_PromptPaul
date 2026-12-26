@@ -8,6 +8,8 @@ import {
   loadSelectedActCheckpoint,
   resolveActMissionRunId,
   restoreRunJournal,
+  clearActiveRun,
+  renderRunRecoveryNotice,
 } from '../src/chat/ChatRunRecovery.js';
 import {
   clearPageActionCheckpoint,
@@ -19,6 +21,7 @@ import {
 } from '../src/utils/pageActionCheckpoint.js';
 import { FakeElement as DomElement } from './helpers/fakeDom.js';
 vi.mock('../loadingManager.js', () => ({ loadingManager: { showToast: vi.fn() } }));
+import { loadingManager } from '../loadingManager.js';
 const {
   startRun,
   executeRun,
@@ -29,6 +32,7 @@ const {
   resumeActRun,
 } = await import('../src/chat/ChatAPI.js');
 const { friendlyRuntimeErrorMessage } = await import('../src/utils/runtimeErrors.js');
+const { createRunController } = await import('../src/chat/ChatRunController.js');
 const eq = (actual, expected) => expect(actual).toBe(expected);
 const same = (actual, expected) => expect(actual).toEqual(expected);
 const matches = (actual, expected) => expect(actual).toMatchObject(expected);
@@ -36,6 +40,57 @@ const rejects = (promise, expected) => expect(promise).rejects.toMatchObject(exp
 const rejectsThrow = (promise, pattern) => expect(promise).rejects.toThrow(pattern);
 const resolvesSame = (promise, expected) => expect(promise).resolves.toEqual(expected);
 const resolvesMatch = (promise, expected) => expect(promise).resolves.toMatchObject(expected);
+class RecoveryElement extends DomElement {
+  constructor(tag) {
+    super(tag);
+    this.className = '';
+    this.dataset = {};
+    this.parent = null;
+    this.classList = { add: vi.fn(), remove: vi.fn() };
+  }
+  getAttribute(name) {
+    return this.attributes[name] ?? null;
+  }
+  setAttribute(name, value) {
+    super.setAttribute(name, value);
+    if (name.startsWith('data-'))
+      this.dataset[name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(value);
+  }
+  querySelectorAll(selector) {
+    const matchesNode = (node) =>
+      selector === '[data-act-mission]'
+        ? node.dataset?.actMission !== undefined
+        : selector === '[data-run-recovery]'
+          ? node.dataset?.runRecovery !== undefined
+          : false;
+    const found = [];
+    const visit = (node) => {
+      for (const child of node.children || []) {
+        if (matchesNode(child)) found.push(child);
+        visit(child);
+      }
+    };
+    visit(this);
+    return found;
+  }
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] || null;
+  }
+}
+const realDocument = globalThis.document;
+const installFakeDocument = () => {
+  globalThis.document = { createElement: (tag) => new RecoveryElement(tag) };
+  return new RecoveryElement('div');
+};
+const findButton = (card, label) => {
+  if (card.textContent === label && card.listeners?.click?.[0]) return card;
+  for (const child of card.children || []) {
+    const found = findButton(child, label);
+    if (found) return found;
+  }
+  return null;
+};
+const textOf = (node) => node.text();
 afterEach(() => {
   vi.unstubAllGlobals();
   delete globalThis.chrome;
@@ -168,35 +223,6 @@ describe('run liveness inspection', () => {
   });
 });
 describe('Act mission inbox and exact recovery identity', () => {
-  class RecoveryElement extends DomElement {
-    constructor(tag) {
-      super(tag);
-      this.className = '';
-      this.dataset = {};
-      this.parent = null;
-    }
-    querySelectorAll(selector) {
-      const matchesNode = (node) =>
-        selector === '[data-act-mission]'
-          ? node.dataset?.actMission !== undefined
-          : selector === '[data-run-recovery]'
-            ? node.dataset?.runRecovery !== undefined
-            : false;
-      const found = [];
-      const visit = (node) => {
-        for (const child of node.children || []) {
-          if (matchesNode(child)) found.push(child);
-          visit(child);
-        }
-      };
-      visit(this);
-      return found;
-    }
-    querySelector(selector) {
-      return this.querySelectorAll(selector)[0] || null;
-    }
-  }
-  const realDocument = globalThis.document;
   afterEach(() => {
     resetPageActionCheckpointsForTests();
     globalThis.document = realDocument;
@@ -220,20 +246,7 @@ describe('Act mission inbox and exact recovery identity', () => {
     await seedMission('mission-a', now - 60_000, 'Older mission A');
     await seedMission('mission-b', now - 1_000, 'Newer mission B');
   }
-  const installFakeDocument = () => {
-    globalThis.document = { createElement: (tag) => new RecoveryElement(tag) };
-    return new RecoveryElement('div');
-  };
   const missionCards = (chatArea) => chatArea.querySelectorAll('[data-act-mission]');
-  const textOf = (node) => node.text();
-  function findButton(card, label) {
-    if (card.textContent === label && card.listeners?.click?.[0]) return card;
-    for (const child of card.children || []) {
-      const found = findButton(child, label);
-      if (found) return found;
-    }
-    return null;
-  }
   it('shows the generic continuation for a redacted mission, never the placeholder', async () => {
     delete globalThis.chrome;
     resetPageActionCheckpointsForTests();
@@ -427,5 +440,324 @@ describe('run owner token and channel errors', () => {
       ),
       'The page connection was interrupted. Reload the tab and try again.'
     );
+  });
+});
+describe('side-panel run lifecycle reconciliation', () => {
+  const ACTIVE_RUN_KEY = 'promptPaulActiveRunV1';
+  beforeEach(() => {
+    loadingManager.showToast.mockClear();
+  });
+  afterEach(() => {
+    globalThis.document = realDocument;
+    delete globalThis.chrome;
+  });
+  function stubRunChrome({ pointer = null, journalResponse = null, abortResponse = null } = {}) {
+    const sessionGet = vi.fn(async () => (pointer ? { [ACTIVE_RUN_KEY]: pointer } : {}));
+    const sessionRemove = vi.fn(async () => {});
+    const sendMessage = vi.fn(async (message) => {
+      if (message?.action === 'abortRun') return abortResponse ?? { success: true };
+      if (message?.action === 'getRunJournal') return journalResponse ?? { success: false };
+      return { success: false };
+    });
+    vi.stubGlobal('chrome', {
+      storage: { session: { get: sessionGet, remove: sessionRemove } },
+      runtime: { sendMessage },
+    });
+    return { sessionGet, sessionRemove, sendMessage };
+  }
+  function makeRunControllerChat(overrides = {}) {
+    const chatArea = installFakeDocument();
+    const refs = {
+      chatArea,
+      userInput: new RecoveryElement('textarea'),
+      sendButton: new RecoveryElement('button'),
+      clearButton: new RecoveryElement('button'),
+      inputArea: new RecoveryElement('div'),
+    };
+    let runId = null;
+    let contentElement = null;
+    let sourceTabId = null;
+    const streamState = {
+      getRunId: () => runId,
+      setRunId: (value) => {
+        runId = value;
+      },
+      getCurrentStreamingContentElement: () => contentElement,
+      getSourceTabId: () => sourceTabId,
+      setSourceTabId: (value) => {
+        sourceTabId = value;
+      },
+      resetRun: vi.fn(() => {
+        runId = null;
+        contentElement = null;
+      }),
+      setNextOrchestratorEventSequence: vi.fn(),
+      initStreamingElements: vi.fn(),
+      addMessageToHistory: vi.fn(),
+    };
+    const chatUI = {
+      addMessage: vi.fn((sender, message) => {
+        const messageDiv = new RecoveryElement('div');
+        messageDiv.className = `message ${sender === 'LLM' ? 'llm-message' : 'system-message'}`;
+        messageDiv.textContent = `${sender}: ${message}`;
+        chatArea.appendChild(messageDiv);
+        return { messageDiv, contentElement: messageDiv, uniqueIdString: 'fake' };
+      }),
+      appendRunTiming: vi.fn(),
+    };
+    const chat = {
+      refs,
+      state: { tabId: 7, panelTabId: null },
+      streamState,
+      chatUI,
+      composer: {
+        finishDocumentSend: vi.fn(),
+        cancelDocumentSend: vi.fn(),
+        getActCorrection: vi.fn(() => null),
+        clearActCorrection: vi.fn(),
+      },
+      conversationControls: { refresh: vi.fn() },
+      toolsUsedByRun: new Map(),
+      actOutcomesByRunId: new Map(),
+      lastActOutcome: null,
+      settleStreamingBubble: vi.fn(),
+      finalizeStreamingBubbleForTerminal: vi.fn(),
+      ...overrides,
+    };
+    return {
+      refs,
+      streamState,
+      chatUI,
+      controller: createRunController(chat),
+      setStreamingRun: (id, element = null) => {
+        runId = id;
+        contentElement = element;
+      },
+    };
+  }
+  const expectClearedKey = (calls) => {
+    const key = calls[0]?.[0];
+    eq(Array.isArray(key) ? key.join() : key, ACTIVE_RUN_KEY);
+  };
+  it('clears the session active-run pointer only when it matches the expected run', async () => {
+    for (const { pointer, expected, clears } of [
+      { pointer: { runId: 'run-1' }, expected: 'run-1', clears: true },
+      { pointer: { runId: '42' }, expected: 42, clears: true },
+      { pointer: { runId: 'run-2' }, expected: 'run-1', clears: false },
+      { pointer: null, expected: 'run-1', clears: false },
+      { pointer: { runId: 'run-2' }, expected: undefined, clears: true },
+      { pointer: { runId: 'run-2' }, expected: null, clears: true },
+    ]) {
+      const { sessionRemove } = stubRunChrome({ pointer });
+      await clearActiveRun(expected);
+      eq(sessionRemove.mock.calls.length, clears ? 1 : 0);
+      if (clears) expectClearedKey(sessionRemove.mock.calls);
+    }
+  });
+  it('refuses a new run while the journal is active and renders the recovery notice', async () => {
+    stubRunChrome({
+      pointer: { runId: 'run-held', sourceTabId: 7 },
+      journalResponse: {
+        success: true,
+        active: true,
+        ownerToken: 'owner-1',
+        journal: { runId: 'run-held', status: 'running', objective: 'Held task', events: [] },
+      },
+    });
+    const { refs, controller } = makeRunControllerChat();
+    const run = vi.fn(async () => 'never started');
+    same(await controller.runWithResponseGuard(run), { started: false });
+    eq(run.mock.calls.length, 0);
+    expect(refs.chatArea.querySelector('[data-run-recovery]')).toBeTruthy();
+    expect(loadingManager.showToast).toHaveBeenCalledWith(expect.any(String), 'warning');
+    eq(controller.isResponseBusy(), false);
+  });
+  it('starts a run when no active recovery blocks it', async () => {
+    for (const stub of [
+      () => stubRunChrome(),
+      () => {
+        const chromeStub = stubRunChrome();
+        chromeStub.sessionGet.mockRejectedValueOnce(new Error('storage unavailable'));
+        return chromeStub;
+      },
+    ]) {
+      stub();
+      const { controller } = makeRunControllerChat();
+      same(await controller.runWithResponseGuard(async () => 42), { started: true, value: 42 });
+    }
+  });
+  it('restores a terminal journal from fresh state and clears its pointer', async () => {
+    const { sessionRemove } = stubRunChrome({
+      pointer: { runId: 'run-terminal', sourceTabId: 9 },
+      journalResponse: {
+        success: true,
+        active: false,
+        journal: {
+          runId: 'run-terminal',
+          status: 'complete',
+          terminal: true,
+          events: [{ type: 'complete', content: 'Recovered final answer', timing: null }],
+        },
+      },
+    });
+    const { refs, controller, chatUI, streamState } = makeRunControllerChat();
+    const staleRecovery = {
+      pointer: { runId: 'run-stale', sourceTabId: 7 },
+      journal: { runId: 'run-stale', status: 'running', objective: 'Stale task', events: [] },
+      active: true,
+      ownerToken: 'owner-stale',
+    };
+    same(await controller.watchActiveRun(staleRecovery), { status: 'restored_terminal' });
+    expect(chatUI.addMessage).toHaveBeenCalledWith(
+      'LLM',
+      expect.stringContaining('Recovered final answer')
+    );
+    expect(textOf(refs.chatArea)).toContain('Recovered final answer');
+    expect(streamState.addMessageToHistory).toHaveBeenCalledWith({
+      role: 'assistant',
+      content: 'Recovered final answer',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    eq(sessionRemove.mock.calls.length, 1);
+    expectClearedKey(sessionRemove.mock.calls);
+  });
+  it('treats an inactive or missing fresh journal as stale without attaching a bubble', async () => {
+    for (const { pointer, journalResponse } of [
+      {
+        pointer: { runId: 'run-stale' },
+        journalResponse: {
+          success: true,
+          active: false,
+          journal: { runId: 'run-stale', status: 'complete', events: [] },
+        },
+      },
+      {
+        pointer: { runId: 'run-gone' },
+        journalResponse: { success: false, error: 'Worker restarted' },
+      },
+    ]) {
+      const { sessionRemove } = stubRunChrome({ pointer, journalResponse });
+      const { controller, chatUI, streamState } = makeRunControllerChat();
+      const staleRecovery = {
+        pointer: { runId: pointer.runId },
+        journal: { runId: pointer.runId, status: 'running', objective: 'Stale task', events: [] },
+        active: true,
+        ownerToken: 'owner-stale',
+      };
+      same(await controller.watchActiveRun(staleRecovery), { status: 'stale' });
+      eq(chatUI.addMessage.mock.calls.length, 0);
+      eq(streamState.getRunId(), null);
+      expect(loadingManager.showToast).toHaveBeenCalledWith(expect.any(String), 'warning');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      eq(sessionRemove.mock.calls.length, 1);
+      expectClearedKey(sessionRemove.mock.calls);
+    }
+  });
+  it('removes the recovery card when Watch run settles a terminal or stale run', async () => {
+    for (const { pointer, journalResponse, restores } of [
+      {
+        pointer: { runId: 'run-terminal' },
+        journalResponse: {
+          success: true,
+          active: false,
+          journal: {
+            runId: 'run-terminal',
+            status: 'complete',
+            terminal: true,
+            events: [{ type: 'complete', content: 'Recovered final answer' }],
+          },
+        },
+        restores: true,
+      },
+      {
+        pointer: { runId: 'run-stale' },
+        journalResponse: { success: false, error: 'Worker restarted' },
+        restores: false,
+      },
+    ]) {
+      stubRunChrome({ pointer, journalResponse });
+      const { refs, controller, chatUI } = makeRunControllerChat();
+      const staleRecovery = {
+        pointer: { runId: pointer.runId },
+        journal: { runId: pointer.runId, status: 'running', objective: 'Stale task', events: [] },
+        active: true,
+        ownerToken: 'owner-stale',
+      };
+      const card = renderRunRecoveryNotice(
+        refs.chatArea,
+        staleRecovery,
+        vi.fn(),
+        controller.watchActiveRun,
+        vi.fn()
+      );
+      const watch = findButton(card, 'Watch run');
+      expect(watch).toBeTruthy();
+      eq(chatUI.addMessage.mock.calls.length, 0);
+      await watch.listeners.click[0]();
+      eq(refs.chatArea.querySelector('[data-run-recovery]'), null);
+      eq(chatUI.addMessage.mock.calls.length, restores ? 1 : 0);
+      if (restores)
+        expect(chatUI.addMessage).toHaveBeenCalledWith(
+          'LLM',
+          expect.stringContaining('Recovered final answer')
+        );
+    }
+  });
+  it('reconciles controls when the background rejects an abort', async () => {
+    for (const contentElement of [new RecoveryElement('div'), null]) {
+      const { sessionRemove } = stubRunChrome({
+        pointer: { runId: 'run-stranded' },
+        abortResponse: { success: false, error: 'Run abort is not authorized.' },
+        journalResponse: {
+          success: true,
+          active: false,
+          journal: { runId: 'run-stranded', events: [] },
+        },
+      });
+      const { refs, streamState, controller, setStreamingRun } = makeRunControllerChat();
+      refs.userInput.disabled = true;
+      refs.sendButton.disabled = true;
+      refs.inputArea.setAttribute('data-run-state', 'streaming');
+      setStreamingRun('run-stranded', contentElement);
+      await controller.stopApiRequest();
+      eq(refs.userInput.disabled, false);
+      eq(refs.sendButton.disabled, false);
+      expect(refs.inputArea.dataset.runState).not.toBe('stopping');
+      eq(streamState.getRunId(), null);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      eq(sessionRemove.mock.calls.length, 1);
+      expectClearedKey(sessionRemove.mock.calls);
+    }
+  });
+  it('does not wipe another active run pointer on pre-start handleRunFailure', async () => {
+    const { sessionRemove } = stubRunChrome({ pointer: { runId: 'run-other-active' } });
+    const { controller } = makeRunControllerChat();
+    controller.handleRunFailure(new Error('Configuration is incomplete.'), 'makeApiCall');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    eq(sessionRemove.mock.calls.length, 0);
+  });
+  it('keeps controls attached when abort fails on a still-active run', async () => {
+    const { sessionRemove } = stubRunChrome({
+      pointer: { runId: 'run-still-active' },
+      abortResponse: { success: false, error: 'Transient failure' },
+      journalResponse: {
+        success: true,
+        active: true,
+        ownerToken: 'owner-refreshed',
+        journal: { runId: 'run-still-active', status: 'running', events: [] },
+      },
+    });
+    const { refs, streamState, controller, setStreamingRun } = makeRunControllerChat();
+    refs.userInput.disabled = true;
+    refs.sendButton.disabled = true;
+    refs.inputArea.setAttribute('data-run-state', 'streaming');
+    setStreamingRun('run-still-active', new RecoveryElement('div'));
+    await controller.stopApiRequest();
+    eq(refs.userInput.disabled, true);
+    eq(refs.inputArea.dataset.runState, 'streaming');
+    eq(streamState.getRunId(), 'run-still-active');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    eq(sessionRemove.mock.calls.length, 0);
+    expect(loadingManager.showToast).toHaveBeenCalledWith(expect.any(String), 'warning');
   });
 });

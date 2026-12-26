@@ -24,6 +24,7 @@ import {
   loadSelectedActCheckpoint,
   refreshActMissionCards,
   renderDestinationChoice,
+  renderRunRecoveryNotice,
 } from './ChatRunRecovery.js';
 import {
   cancelPageActionConfirmations,
@@ -92,13 +93,14 @@ export function createRunController(chat) {
   }
   function beginResponseRun() {
     if (isResponseBusy()) return 0;
-    if (streamState.getRunId()) {
+    const strandedRunId = streamState.getRunId();
+    if (strandedRunId) {
       console.warn('Chat: clearing stranded run state before starting a new run', {
-        strandedRunId: streamState.getRunId(),
+        strandedRunId,
         sourceTabId: streamState.getSourceTabId(),
       });
       streamState.resetRun();
-      void clearActiveRun();
+      void clearActiveRun(strandedRunId);
     }
     activeResponseRunToken = ++responseRunToken;
     isResponseInFlight = true;
@@ -147,12 +149,34 @@ export function createRunController(chat) {
       .find((entry) => ['complete', 'error', 'aborted'].includes(entry.type));
     if (terminalEvent) chat.finalizeStreamingBubbleForTerminal(terminalEvent);
     else chat.settleStreamingBubble('Response interrupted before it finished.');
-    resetRunUi(RUN_STATES.IDLE);
+    resetRunUi(RUN_STATES.IDLE, runId);
     resetRunState(runId);
     endResponseRun();
     return true;
   }
   async function runWithResponseGuard(run) {
+    if (!isResponseBusy()) {
+      let activeRecovery = null;
+      try {
+        activeRecovery = await loadActiveRunJournal();
+      } catch (_) {
+        /* Storage errors must never block sending. */
+      }
+      if (activeRecovery?.active === true && !activeRecovery.journal?.terminal) {
+        renderRunRecoveryNotice(
+          refs.chatArea,
+          activeRecovery,
+          (card) => card.remove(),
+          watchActiveRun,
+          restoreTerminalRun
+        );
+        loadingManager.showToast(
+          'A previous run is still active. Watch or stop it before starting a new one.',
+          'warning'
+        );
+        return { started: false };
+      }
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       const token = beginResponseRun();
       if (token) {
@@ -167,7 +191,7 @@ export function createRunController(chat) {
     rejectResponseRun();
     return { started: false };
   }
-  function resetRunUi(runState) {
+  function resetRunUi(runState, runId = null) {
     setEffectiveProfile(null);
     setPageActionsRunActive(false);
     refs.userInput.disabled = false;
@@ -176,7 +200,8 @@ export function createRunController(chat) {
     if (runState === RUN_STATES.COMPLETE) chat.composer.finishDocumentSend();
     else chat.composer.cancelDocumentSend();
     setRunState(refs.inputArea, runState);
-    void clearActiveRun();
+    const targetRunId = runId ?? streamState.getRunId();
+    if (targetRunId) void clearActiveRun(targetRunId);
   }
   function beginRunUi() {
     refs.userInput.disabled = true;
@@ -185,8 +210,19 @@ export function createRunController(chat) {
     setRunState(refs.inputArea, RUN_STATES.STREAMING);
   }
   async function watchActiveRun(recovery) {
-    const latestRecovery = (await loadActiveRunJournal()) || recovery;
-    if (!latestRecovery?.active) throw new Error('This run is no longer active.');
+    const latestRecovery = await loadActiveRunJournal();
+    if (latestRecovery?.journal?.terminal) {
+      restoreTerminalRun(latestRecovery);
+      return { status: 'restored_terminal' };
+    }
+    if (!latestRecovery?.active) {
+      const staleRunId = String(
+        latestRecovery?.pointer?.runId || recovery?.pointer?.runId || recovery?.journal?.runId || ''
+      ).trim();
+      if (staleRunId) void clearActiveRun(staleRunId);
+      loadingManager.showToast('That run is no longer active.', 'warning');
+      return { status: 'stale' };
+    }
     if (isResponseBusy()) {
       loadingManager.showToast('A response is already in progress.', 'warning');
       throw new Error('A response is already in progress.');
@@ -195,8 +231,11 @@ export function createRunController(chat) {
       latestRecovery.pointer?.runId || latestRecovery.journal?.runId || ''
     ).trim();
     const ownerToken = String(latestRecovery.ownerToken || '');
-    if (!runId || !ownerToken || !setRunOwnerToken(runId, ownerToken))
-      throw new Error('Run reconnect authorization was not established. Reload Prompt Paul.');
+    if (!runId || !ownerToken || !setRunOwnerToken(runId, ownerToken)) {
+      const message = 'Run reconnect authorization was not established. Reload Prompt Paul.';
+      loadingManager.showToast(message, 'warning');
+      throw new Error(message);
+    }
     const messageDiv = beginLlmBubble();
     streamState.setNextOrchestratorEventSequence(latestRecovery.journal?.eventSequence || 0);
     attachResumedRun(
@@ -287,6 +326,7 @@ export function createRunController(chat) {
       if (replaySawTerminal && terminalGated.includes(event.type)) continue;
       handlers[event.type]?.(event);
     }
+    return { status: 'watching' };
   }
   function restoreTerminalRun(recovery) {
     const event = [...(recovery?.journal?.events || [])]
@@ -302,7 +342,8 @@ export function createRunController(chat) {
     } else if (event.type === 'aborted') chatUI.addMessage('System', 'Response stopped');
     else
       chatUI.addMessage('System', `❌ Error: ${event.error || event.message || 'The run failed.'}`);
-    void clearActiveRun();
+    const runId = String(recovery?.pointer?.runId || recovery?.journal?.runId || '').trim();
+    if (runId) void clearActiveRun(runId);
   }
   async function resumeActCheckpoint(checkpoint, recoveryCard, options = {}) {
     if (!checkpoint) return;
@@ -399,8 +440,41 @@ export function createRunController(chat) {
     streamState.resetRun();
   }
   async function stopApiRequest() {
+    const runId = streamState.getRunId();
+    if (!runId) {
+      if (
+        isResponseBusy() ||
+        refs.inputArea?.dataset?.runState === RUN_STATES.STOPPING ||
+        refs.inputArea?.dataset?.runState === RUN_STATES.STREAMING
+      ) {
+        resetRunUi(RUN_STATES.STOPPED);
+        endResponseRun();
+      }
+      return;
+    }
     setRunState(refs.inputArea, RUN_STATES.STOPPING);
-    if (streamState.getRunId()) await abortRun(streamState.getRunId());
+    const acknowledged = await abortRun(runId);
+    if (acknowledged) return;
+    if (await settleStrandedRun()) return;
+    if (streamState.getRunId() !== runId) return;
+    const liveness = await inspectRunLiveness(runId);
+    if (streamState.getRunId() !== runId) return;
+    if (liveness.state === 'active') {
+      if ((await refreshRunOwnerToken(runId)) && (await abortRun(runId))) return;
+      if (streamState.getRunId() === runId) setRunState(refs.inputArea, RUN_STATES.STREAMING);
+      loadingManager.showToast('Could not stop the active run yet. Try Stop again.', 'warning');
+      return;
+    }
+    hermesChat.settleHermesApprovals(refs.chatArea, 'aborted');
+    cancelPageActionConfirmations(refs.chatArea);
+    chat.settleStreamingBubble?.('Response interrupted before it finished.');
+    resetRunUi(RUN_STATES.STOPPED, runId);
+    resetRunState(runId);
+    endResponseRun();
+    loadingManager.showToast(
+      'The background run is no longer active; chat controls were reset.',
+      'warning'
+    );
   }
   const isCurrentProgressRun = (targetRunId) =>
     Boolean(targetRunId) && streamState.getRunId() === targetRunId;
