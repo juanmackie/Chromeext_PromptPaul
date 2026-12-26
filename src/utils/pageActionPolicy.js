@@ -13,8 +13,8 @@ export const PAGE_ACTION_RISKS = Object.freeze({
   PROHIBITED: 'prohibited',
 });
 export const PAGE_ACTION_OCCLUSION_CODE = 'PAGE_ACTION_TARGET_OCCLUDED';
-export const PAGE_ACTION_OCCLUDER_MAX_CHARS = 120;
-export const PAGE_ACTION_PRE_DISPATCH_CODES = Object.freeze([
+const PAGE_ACTION_OCCLUDER_MAX_CHARS = 120;
+const PAGE_ACTION_PRE_DISPATCH_CODES = Object.freeze([
   PAGE_ACTION_OCCLUSION_CODE,
   'PAGE_STATE_STALE',
 ]);
@@ -57,7 +57,6 @@ const SITE_BLOCKED_RESULT = Object.freeze({
   prohibited: true,
   risk: RISK_PROHIBITED,
   requiresConfirmation: false,
-  requiresExplicitConfirmation: false,
   code: 'PAGE_ACTION_SITE_BLOCKED',
   reason: 'Act is blocked on this site. Review its policy in Options.',
 });
@@ -103,7 +102,7 @@ function isSameOriginSearchForm(target) {
     !RISK_PATTERN.test(descriptor)
   );
 }
-export function classifyPageAction(target = {}, actionName = '', args = {}) {
+function classifyPageAction(target = {}, actionName = '', args = {}) {
   if (actionName === 'page_mark' && args?.clear !== true) {
     const sensitive = Boolean(target.sensitive) || isSensitivePageElement(target);
     if (sensitive) return outcome(RISK_PROHIBITED, true, true, REASON_SENSITIVE);
@@ -206,8 +205,6 @@ export function evaluatePageActionPolicy(input = {}) {
   const strictMode = input.strictMode === true;
   const highRisk = classification.risk === RISK_HIGH;
   const originForcesConfirmation = sensitiveOrigin && classification.risk !== RISK_READ_ONLY;
-  const requiresExplicitConfirmation =
-    highRisk || originForcesConfirmation || (strictMode && classification.navigation === true);
   const trustedBySite =
     sitePolicy === 'allow_low_risk' &&
     !sensitiveOrigin &&
@@ -220,7 +217,6 @@ export function evaluatePageActionPolicy(input = {}) {
     allowed: true,
     ...classification,
     requiresConfirmation,
-    requiresExplicitConfirmation,
   };
   result.reason = requiresConfirmation || strictMode ? classification.reason : AUTONOMOUS_REASON;
   return result;

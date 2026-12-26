@@ -1,11 +1,11 @@
 /** @fileoverview Durable, metadata-only Act mission records and uncertain page-action delivery checkpoints. Only compact execution metadata is stored; page snapshots, page text, credentials, and note text never enter a record.
  * @module pageActionCheckpoint */
 import { storageGet, storageSet } from './chromeStorageAccess.js';
-import { capPageText } from './pageDom.js';
+import { capPageText, parsePageActionUrl } from './pageDom.js';
 import { containsSecretValue } from './secretValueFilter.js';
 export const PAGE_ACTION_CHECKPOINT_STORAGE_KEY = 'promptPaulActCheckpointsV1';
 export const PAGE_ACTION_CHECKPOINT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-export const PAGE_ACTION_CHECKPOINT_CAPS = Object.freeze({
+const PAGE_ACTION_CHECKPOINT_CAPS = Object.freeze({
   maxRecords: 8,
   maxGoals: 12,
   maxGoalChars: 200,
@@ -17,7 +17,7 @@ export const PAGE_ACTION_CHECKPOINT_CAPS = Object.freeze({
 const CAPS = PAGE_ACTION_CHECKPOINT_CAPS;
 const TTL_MS = PAGE_ACTION_CHECKPOINT_TTL_MS;
 const STORAGE_KEY = PAGE_ACTION_CHECKPOINT_STORAGE_KEY;
-export const PAGE_ACTION_CHECKPOINT_STATUSES = Object.freeze([
+const PAGE_ACTION_CHECKPOINT_STATUSES = Object.freeze([
   'in_flight',
   'uncertain_delivery',
   'paused',
@@ -29,7 +29,7 @@ export const UNCERTAIN_PAGE_ACTION_CHECKPOINT_STATUSES = Object.freeze([
 export const REDACTED_TASK_DETAIL = '[Sensitive task detail omitted.]';
 export const GENERIC_ACT_CONTINUATION_INSTRUCTION =
   'The saved task detail was omitted because it contained sensitive information. Continue the interrupted Act task after inspecting the current page.';
-export function isRedactedInstruction(value) {
+function isRedactedInstruction(value) {
   return String(value ?? '')
     .trim()
     .startsWith(REDACTED_TASK_DETAIL);
@@ -45,12 +45,8 @@ function safeCheckpointText(value, maxLength) {
 export function safeTabOrigin(value) {
   const text = capPageText(value, 200).trim();
   if (!text) return null;
-  try {
-    const url = new URL(text);
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : null;
-  } catch (_) {
-    return null;
-  }
+  const parsed = parsePageActionUrl(text);
+  return parsed ? parsed.origin : null;
 }
 const memoryCheckpoints = new Map();
 let sessionRecordsPromise = null;

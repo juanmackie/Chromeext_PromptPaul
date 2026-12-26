@@ -2,7 +2,7 @@
  * @fileoverview Static tool schemas exposed by the Act capability.
  * @module ActTools
  */
-import { PAGE_ACTION_KEYS } from '../utils/pageActionPolicy.js';
+import { BATCH_ACTIONS, PAGE_ACTION_KEYS } from '../utils/pageActionPolicy.js';
 import { WEBMCP_PAGE_ACTION_CALL, WEBMCP_PAGE_ACTION_LIST } from './WebMcpTools.js';
 const SNAPSHOT = { type: 'string' },
   INDEX = { type: 'integer', minimum: 0 },
@@ -32,13 +32,6 @@ const SNAPSHOT = { type: 'string' },
   DIRECTION = { type: 'string', enum: ['up', 'down', 'left', 'right'] },
   TAB_ID = { tabId: { type: 'integer' } },
   QUESTION = { type: 'string', maxLength: 600 };
-const BATCH_ACTIONS = [
-  'page_get_state',
-  'page_scroll',
-  'page_find_text',
-  'page_wait',
-  'page_hover',
-];
 const STATE_REGION = {
   ...REGION,
   description: 'Optional region-N id from the snapshot regions list. Never a snapshotId.',

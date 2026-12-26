@@ -23,7 +23,7 @@ const pageFocusIdentity = (snapshot) => {
     focusedKey,
   };
 };
-export const pageRegionSignature = (snapshot) => {
+const pageRegionSignature = (snapshot) => {
   if (!snapshot) return '';
   const regions =
     Array.isArray(snapshot.regions) && snapshot.regions.length > 0
@@ -104,21 +104,24 @@ const elementSignature = (element) =>
       element && typeof element[field] === 'string' ? normalizeAlertKey(element[field]) : ''
     )
   );
-const newlyPresentElements = (previousElements, nextElements) => {
+const newItemsAfterMultiset = (previousItems, nextItems, keyOf) => {
   const remaining = new Map();
-  for (const element of Array.isArray(previousElements) ? previousElements : []) {
-    const signature = elementSignature(element);
-    remaining.set(signature, (remaining.get(signature) || 0) + 1);
+  for (const item of Array.isArray(previousItems) ? previousItems : []) {
+    const key = keyOf(item);
+    if (key) remaining.set(key, (remaining.get(key) || 0) + 1);
   }
   const added = [];
-  for (const element of Array.isArray(nextElements) ? nextElements : []) {
-    const signature = elementSignature(element);
-    const count = remaining.get(signature) || 0;
-    if (count > 0) remaining.set(signature, count - 1);
-    else added.push(element);
+  for (const item of Array.isArray(nextItems) ? nextItems : []) {
+    const key = keyOf(item);
+    if (!key) continue;
+    const count = remaining.get(key) || 0;
+    if (count > 0) remaining.set(key, count - 1);
+    else added.push(item);
   }
   return added;
 };
+const newlyPresentElements = (previousElements, nextElements) =>
+  newItemsAfterMultiset(previousElements, nextElements, elementSignature);
 const itemAlertText = (item) => {
   if (typeof item === 'string') return item;
   if (!item || typeof item !== 'object' || item.sensitive === true) return '';
@@ -128,22 +131,10 @@ const itemAlertText = (item) => {
   return '';
 };
 const newListAlertText = (previousItems, nextItems) => {
-  const remaining = new Map();
-  for (const item of Array.isArray(previousItems) ? previousItems : []) {
-    const key = normalizeAlertKey(itemAlertText(item));
-    if (key) remaining.set(key, (remaining.get(key) || 0) + 1);
-  }
-  for (const item of Array.isArray(nextItems) ? nextItems : []) {
-    if (!item || item.sensitive === true) continue;
-    const raw = itemAlertText(item);
-    const key = normalizeAlertKey(raw);
-    if (!key) continue;
-    const count = remaining.get(key) || 0;
-    if (count > 0) {
-      remaining.set(key, count - 1);
-      continue;
-    }
-    const matched = matchAlertText(raw);
+  for (const item of newItemsAfterMultiset(previousItems, nextItems, (entry) =>
+    normalizeAlertKey(itemAlertText(entry))
+  )) {
+    const matched = matchAlertText(itemAlertText(item));
     if (matched) return matched;
   }
   return '';
@@ -156,18 +147,11 @@ const textSegments = (value) =>
     .filter(Boolean);
 const newTextAlertText = (previousText, nextText) => {
   if (typeof nextText !== 'string' || !nextText.trim()) return '';
-  const remaining = new Map();
-  for (const segment of textSegments(previousText)) {
-    const key = normalizeAlertKey(segment);
-    remaining.set(key, (remaining.get(key) || 0) + 1);
-  }
-  for (const segment of textSegments(nextText)) {
-    const key = normalizeAlertKey(segment);
-    const count = remaining.get(key) || 0;
-    if (count > 0) {
-      remaining.set(key, count - 1);
-      continue;
-    }
+  for (const segment of newItemsAfterMultiset(
+    textSegments(previousText),
+    textSegments(nextText),
+    normalizeAlertKey
+  )) {
     const matched = matchAlertText(segment);
     if (matched) return matched;
   }

@@ -13,7 +13,7 @@ import {
   PAGE_ACTION_RECEIPT_DISPOSITIONS as DISPOSITIONS,
 } from './ActLimits.js';
 import { hasObservedPageScrollMovement } from './ActScrollState.js';
-export const ACT_ACTION_BUDGET_WARNING_RATIO = 0.75;
+const ACT_ACTION_BUDGET_WARNING_RATIO = 0.75;
 const MAX_VALUE_CHARS = 160;
 const boundedText = (value, max) =>
   String(value ?? '')

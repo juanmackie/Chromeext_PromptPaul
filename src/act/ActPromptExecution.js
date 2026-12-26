@@ -7,14 +7,6 @@ import { ACT_OUTCOME_REASONS, getActManualBlockReason } from './ActOutcome.js';
 import { actBlocked as blocked, actOk as ok } from './ActActionSupport.js';
 const makeRequestId = (prefix) =>
   `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-const clearObservationState = (run) =>
-  Object.assign(run.pageActions, {
-    snapshot: null,
-    lastActionHash: '',
-    lastActionReceipt: null,
-    reverifiedAfterUnverified: false,
-    freshActionSnapshotAfterUnverified: false,
-  });
 function pendingRequest(run, { key, requestId, timeoutMs, timeoutResult, emit, resolve }) {
   return new Promise((resolvePromise, reject) => {
     const pa = run.pageActions;
@@ -82,7 +74,7 @@ export class ActPromptMethods {
         .slice(0, 120),
       origin: activeOrigin,
     };
-    clearObservationState(run);
+    this._resetPageActionObservation(run.pageActions);
     this._emitEvent(run.id, {
       type: 'page_manual_intervention_request',
       requestId,
@@ -107,7 +99,7 @@ export class ActPromptMethods {
         } catch (_) {
           /* bridge closed */
         }
-        clearObservationState(run);
+        this._resetPageActionObservation(run.pageActions);
         this._emitEvent(run.id, {
           type: 'page_manual_intervention_resumed',
           requestId,

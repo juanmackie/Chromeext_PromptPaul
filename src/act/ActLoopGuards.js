@@ -19,10 +19,10 @@ import {
   notDeliveredReceipt,
   trimMap,
 } from './ActActionSupport.js';
-export const MAX_UNPRODUCTIVE_SCROLLS_PER_STATE = 3,
+const MAX_UNPRODUCTIVE_SCROLLS_PER_STATE = 3,
   MAX_UNOPENED_ACT_SEARCHES = 6;
-export const MAX_LOOP_RECOVERY_RESETS = 2;
-export const MAX_SCROLL_STALL_REPEATS = 3;
+const MAX_LOOP_RECOVERY_RESETS = 2;
+const MAX_SCROLL_STALL_REPEATS = 3;
 const NO_PROGRESS_MUTATION_LIMIT = 3;
 export const normalizeActQueryKey = (actionName, args = {}) => {
   const bound = (raw) => String(raw).trim().replace(/\s+/g, ' ').toLowerCase().slice(0, 160);

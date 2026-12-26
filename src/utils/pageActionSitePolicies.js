@@ -1,7 +1,8 @@
 /** @fileoverview Bounded persistent origin policies for Act consent and blocking.
  * @module pageActionSitePolicies */
+import { parsePageActionUrl } from './pageDom.js';
 export const PAGE_ACTION_SITE_POLICY_KEY = 'pageActionSitePolicies';
-export const MAX_PAGE_ACTION_SITE_POLICIES = 200;
+const MAX_PAGE_ACTION_SITE_POLICIES = 200;
 const SENSITIVE_PAGE_ACTION_HOSTS = Object.freeze(
   (
     'vault.bitwarden.com vault.bitwarden.eu 1password.com 1password.eu 1password.ca lastpass.com ' +
@@ -10,16 +11,6 @@ const SENSITIVE_PAGE_ACTION_HOSTS = Object.freeze(
     'account.live.com appleid.apple.com account.apple.com idmsa.apple.com promptpaul.juanmackie.com'
   ).split(' ')
 );
-function parseHttpOrigin(value, requireRoot = false) {
-  try {
-    const url = new URL(String(value ?? ''));
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
-    if (requireRoot && (url.pathname !== '/' || url.search || url.hash)) return null;
-    return url.origin;
-  } catch (_) {
-    return null;
-  }
-}
 export function isPageActionSensitiveOrigin(value) {
   let hostname;
   try {
@@ -31,10 +22,16 @@ export function isPageActionSensitiveOrigin(value) {
     (host) => hostname === host || hostname.endsWith(`.${host}`)
   );
 }
-export const getPageActionSiteOrigin = (value) => parseHttpOrigin(value) || '';
+export const getPageActionSiteOrigin = (value) =>
+  parsePageActionUrl(value, { rejectCredentials: true })?.origin || '';
 export function normalizePageActionOrigin(value) {
-  if (typeof value !== 'string' || value.length > 2_048) return null;
-  return parseHttpOrigin(value, true);
+  const parsed = parsePageActionUrl(value, {
+    requireString: true,
+    maxChars: 2_048,
+    rejectCredentials: true,
+    requireRoot: true,
+  });
+  return parsed ? parsed.origin : null;
 }
 export function normalizePageActionSitePolicies(raw = {}) {
   if (

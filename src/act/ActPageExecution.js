@@ -290,18 +290,9 @@ export class ActPageExecutionMethods {
       }
       if (probe) return this._staleSnapshotRecovery(run, toolCall);
     }
-    let safeLinkNavigation = false;
-    if (target?.href && policy.navigation === true) {
-      try {
-        safeLinkNavigation = ['http:', 'https:'].includes(new URL(target.href).protocol);
-      } catch (_) {
-        safeLinkNavigation = false;
-      }
-    }
     const requiresConfirmation =
       policy.risk === RISKS.HIGH ||
-      (policy.requiresConfirmation &&
-        (sensitiveOrigin || (!safeLinkNavigation && !sessionApproval)));
+      (policy.requiresConfirmation && (sensitiveOrigin || !sessionApproval));
     const confirm = this._requestPageActionConfirmation.bind(this);
     if (requiresConfirmation) {
       const approved = await confirm(run, actionName, args, target, policy);

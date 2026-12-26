@@ -194,7 +194,7 @@
   function findModal() {
     if (activeSnapshotCache?.modalComputed) return activeSnapshotCache.modal;
     let modal;
-    for (const node of walkPageActionNodesPruned()) {
+    for (const node of walkPageActionNodes(document.body, { prune: true })) {
       if (node.nodeType === Node.ELEMENT_NODE && node.matches(DIALOG_SELECTOR) && isVisible(node)) {
         modal = node;
         break;
@@ -299,7 +299,7 @@
       .replace(/\b\d{3}[- ]?\d{2}[- ]?\d{4}\b/gu, '[REDACTED_ID]')
       .replace(/\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}\b/giu, '[REDACTED_TOKEN]');
   }
-  function* walkPageActionNodes(root = document.body) {
+  function* walkPageActionNodes(root = document.body, { prune = false } = {}) {
     if (!root) return;
     const pending = [root];
     const seen = new Set();
@@ -307,22 +307,7 @@
       const node = pending.pop();
       if (seen.has(node)) continue;
       seen.add(node);
-      yield node;
-      const children = [...(node.childNodes || [])];
-      if (node.shadowRoot) children.unshift(...node.shadowRoot.childNodes);
-      if (node.tagName === 'SLOT') children.unshift(...node.assignedNodes({ flatten: true }));
-      for (let index = children.length - 1; index >= 0; index -= 1) pending.push(children[index]);
-    }
-  }
-  function* walkPageActionNodesPruned(root = document.body) {
-    if (!root) return;
-    const pending = [root];
-    const seen = new Set();
-    while (pending.length) {
-      const node = pending.pop();
-      if (seen.has(node)) continue;
-      seen.add(node);
-      if (isElementNode(node) && isIgnored(node)) {
+      if (prune && isElementNode(node) && isIgnored(node)) {
         if (node.tagName === 'SLOT') {
           const assigned = node.assignedNodes({ flatten: true });
           for (let index = assigned.length - 1; index >= 0; index -= 1)
@@ -346,22 +331,27 @@
   const RECORD_STATE_KEYS = 'checked expanded haspopup selected pressed current'.split(' ');
   const RECORD_FLAG_KEYS = 'disabled editable focused invalid'.split(' ');
   const SUBMIT_RECORD_KEYS = 'ref fingerprint linkHref linkHasQueryOrFragment value'.split(' ');
+  function* shadowRootsIn(root, scanState = { scanned: 0 }, maxScanned = 20_000) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    for (const element of root.querySelectorAll('*')) {
+      if (++scanState.scanned > maxScanned) break;
+      if (element.shadowRoot) yield element.shadowRoot;
+    }
+  }
   function collectRoots(root = document) {
     const roots = [root];
     const seen = new Set(roots);
-    let scanned = 0;
+    const scanState = { scanned: 0 };
     for (
       let index = 0;
-      index < roots.length && roots.length < 64 && scanned <= 20_000;
+      index < roots.length && roots.length < 64 && scanState.scanned <= 20_000;
       index += 1
     ) {
-      const current = roots[index];
-      if (typeof current.querySelectorAll !== 'function') continue;
-      for (const element of current.querySelectorAll('*')) {
-        if (++scanned > 20_000 || roots.length >= 64) break;
-        if (element.shadowRoot && !seen.has(element.shadowRoot)) {
-          seen.add(element.shadowRoot);
-          roots.push(element.shadowRoot);
+      for (const shadowRoot of shadowRootsIn(roots[index], scanState)) {
+        if (roots.length >= 64) break;
+        if (!seen.has(shadowRoot)) {
+          seen.add(shadowRoot);
+          roots.push(shadowRoot);
         }
       }
     }
@@ -582,25 +572,22 @@
     const source = buildSearchText();
     const lowerSource = source.toLocaleLowerCase();
     const matches = [];
-    let offset = 0;
     let matchCount = 0;
-    while (matches.length < MAX_FIND_RESULTS) {
+    let remainingMatches = 0;
+    let offset = 0;
+    while (matches.length < MAX_FIND_RESULTS || remainingMatches < MAX_MATCH_COUNT) {
       const matchIndex = lowerSource.indexOf(normalizedQuery, offset);
       if (matchIndex < 0) break;
+      offset = matchIndex + Math.max(1, normalizedQuery.length);
+      if (matches.length >= MAX_FIND_RESULTS) {
+        remainingMatches += 1;
+        continue;
+      }
       matchCount += 1;
       const start = Math.max(0, matchIndex - 100);
       const end = Math.min(source.length, matchIndex + normalizedQuery.length + 140);
       const snippet = capText(source.slice(start, end), MAX_FIND_SNIPPET_CHARS);
       if (snippet && !matches.includes(snippet)) matches.push(snippet);
-      offset = matchIndex + Math.max(1, normalizedQuery.length);
-    }
-    let remainingMatches = 0;
-    let cursor = offset;
-    while (remainingMatches < MAX_MATCH_COUNT) {
-      const matchIndex = lowerSource.indexOf(normalizedQuery, cursor);
-      if (matchIndex < 0) break;
-      remainingMatches += 1;
-      cursor = matchIndex + Math.max(1, normalizedQuery.length);
     }
     const totalMatches = matchCount + remainingMatches;
     const indexedLabels = collectIndexedPageLabels(source, normalizedQuery);
@@ -1032,7 +1019,7 @@
     const seenNotices = new Set();
     const optionsPerSelect = new Map();
     let overflow = 0;
-    for (const node of walkPageActionNodesPruned()) {
+    for (const node of walkPageActionNodes(document.body, { prune: true })) {
       if (!isElementNode(node)) continue;
       const visible = isVisible(node);
       if (node.matches(CONTROL_SELECTOR)) {
@@ -1166,10 +1153,10 @@
     const fingerprintSource = [
       url,
       capText(document.body?.innerText || '', 12_000),
-      records.map((record) => record.fingerprint).join('\\n'),
-      formNotices.map((notice) => `${notice.kind}:${notice.text}`).join('\\n'),
+      records.map((record) => record.fingerprint).join('\n'),
+      formNotices.map((notice) => `${notice.kind}:${notice.text}`).join('\n'),
       routeId,
-    ].join('\\u001e');
+    ].join('\u001e');
     const fingerprint = pageStateHash(`${fingerprintSource}~${controlState}`);
     let boundedRecords = scopedRecords;
     let content;
@@ -1472,10 +1459,9 @@
         if (candidate !== root && !candidate.host) return;
         roots.push(candidate);
         observer.observe(candidate, observeOptions);
-        let scanned = 0;
-        for (const element of candidate.querySelectorAll('*')) {
-          if (++scanned > 20_000 || roots.length >= 64) break;
-          if (element.shadowRoot) attachRoot(element.shadowRoot);
+        for (const shadowRoot of shadowRootsIn(candidate)) {
+          if (roots.length >= 64) break;
+          attachRoot(shadowRoot);
         }
       };
       const attachAddedNodes = (mutations) => {
@@ -1483,11 +1469,9 @@
           for (const node of mutation?.addedNodes || []) {
             if (node?.nodeType !== 1) continue;
             if (node.shadowRoot) attachRoot(node.shadowRoot);
-            if (typeof node.querySelectorAll !== 'function') continue;
-            let scanned = 0;
-            for (const element of node.querySelectorAll('*')) {
-              if (++scanned > 20_000 || roots.length >= 64) break;
-              if (element.shadowRoot) attachRoot(element.shadowRoot);
+            for (const shadowRoot of shadowRootsIn(node)) {
+              if (roots.length >= 64) break;
+              attachRoot(shadowRoot);
             }
           }
         }
@@ -2335,8 +2319,6 @@
       debugging: source.debugging === true,
     };
   }
-  const webMcpCapText =
-    typeof globalThis.capPageActionText === 'function' ? globalThis.capPageActionText : capText;
   function normalizeWebMcpTool(raw) {
     if (!raw || typeof raw !== 'object') return null;
     const name = String(raw.name || '').trim();
@@ -2348,7 +2330,7 @@
     }
     return {
       name,
-      description: webMcpCapText(raw.description, MAX_DESCRIPTION_CHARS),
+      description: capText(raw.description, MAX_DESCRIPTION_CHARS),
       inputSchema,
       annotations: normalizeWebMcpAnnotations(raw.annotations),
     };
@@ -2516,7 +2498,7 @@
       sendResponse({ success: true });
       return true;
     }
-    if (request.action === 'clearSession') {
+    if (request.action === 'clearSession' || request.action === 'clearPageActionSession') {
       clearSession(request.runId);
       sendResponse({ success: true });
       return true;

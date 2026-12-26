@@ -21,7 +21,7 @@ export const PAGE_DOM_CAPS = Object.freeze({
   maxUrlChars: 2_048,
   maxPayloadBytes: 128 * 1024,
 });
-export const PAGE_REGION_ID_PATTERN = /^region-\d+$/;
+const PAGE_REGION_ID_PATTERN = /^region-\d+$/;
 const CAPS = PAGE_DOM_CAPS;
 const SENSITIVE_INPUT_PATTERN =
   /password|passcode|one[-_ ]?time|otp|2fa|secret|token|api[-_ ]?key|credit|card|cvv|cvc|ssn|social security/i;
@@ -44,10 +44,25 @@ export function capPageText(value, maxLength = CAPS.maxElementTextChars) {
     .trim()
     .slice(0, Math.max(0, maxLength));
 }
-function parseHttpUrl(value) {
+export function parsePageActionUrl(
+  value,
+  {
+    requireString = false,
+    maxChars = 0,
+    rejectCredentials = false,
+    requireRoot = false,
+    allowNonHttp = false,
+  } = {}
+) {
+  if (requireString && typeof value !== 'string') return null;
+  const text = String(value ?? '');
+  if (maxChars && text.length > maxChars) return null;
   try {
-    const parsed = new URL(String(value ?? ''));
-    return ['http:', 'https:'].includes(parsed.protocol) ? parsed : null;
+    const parsed = new URL(text);
+    if (!allowNonHttp && !['http:', 'https:'].includes(parsed.protocol)) return null;
+    if (rejectCredentials && (parsed.username || parsed.password)) return null;
+    if (requireRoot && (parsed.pathname !== '/' || parsed.search || parsed.hash)) return null;
+    return parsed;
   } catch (_) {
     return null;
   }
@@ -88,7 +103,7 @@ export function isSensitivePageElement(element = {}) {
 export function normalizePageElement(raw = {}, index = 0) {
   const sensitive = Boolean(raw.sensitive) || isSensitivePageElement(raw);
   const tag = capPageText(raw.tag || raw.tagName || 'element', 32).toLowerCase();
-  const frameOrigin = parseHttpUrl(raw.frameOrigin)?.origin || '';
+  const frameOrigin = parsePageActionUrl(raw.frameOrigin)?.origin || '';
   const normalized = {
     index: Math.max(0, Math.floor(Number(index) || 0)),
     ...(frameOrigin ? { frameOrigin } : {}),
@@ -122,7 +137,7 @@ export function normalizePageElement(raw = {}, index = 0) {
   for (const key of 'editable newlyVisible focused inForm invalid'.split(' ')) {
     if (raw[key] === true) normalized[key] = true;
   }
-  const formOrigin = parseHttpUrl(raw.formActionOrigin);
+  const formOrigin = parsePageActionUrl(raw.formActionOrigin);
   if (formOrigin) normalized.formActionOrigin = formOrigin.origin;
   if (raw.submitControl && typeof raw.submitControl === 'object') {
     normalized.submitControl = normalizePageElement(
@@ -132,7 +147,7 @@ export function normalizePageElement(raw = {}, index = 0) {
   }
   if ((tag === 'a' || normalized.role === 'link') && raw.href) {
     if (raw.linkHasQueryOrFragment === true) normalized.linkHasQueryOrFragment = true;
-    const link = parseHttpUrl(raw.href);
+    const link = parsePageActionUrl(raw.href);
     if (link) {
       link.search = '';
       link.hash = '';
@@ -149,7 +164,7 @@ export function normalizePageElement(raw = {}, index = 0) {
   }
   return normalized;
 }
-export function capPageValue(value, maxLength = CAPS.maxValueChars) {
+function capPageValue(value, maxLength = CAPS.maxValueChars) {
   return String(value ?? '')
     .replace(/\u0000/gu, '') // eslint-disable-line no-control-regex
     .replace(/\b(?:\d[ -]*?){13,19}\b/gu, '[REDACTED_NUMBER]')
@@ -157,7 +172,7 @@ export function capPageValue(value, maxLength = CAPS.maxValueChars) {
     .replace(/\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}\b/giu, '[REDACTED_TOKEN]')
     .slice(0, Math.max(0, maxLength));
 }
-export function isSupportedPageControl(value) {
+function isSupportedPageControl(value) {
   const tag = typeof value === 'string' ? value : value?.tag || value?.tagName;
   return CONTROL_TAGS.has(String(tag || '').toLowerCase()) || Boolean(value?.contenteditable);
 }
@@ -208,10 +223,10 @@ export function sanitizePageActionUrl(rawUrl) {
   }
 }
 export function normalizePageActionHttpUrl(rawUrl) {
-  const parsed = parseHttpUrl(rawUrl);
+  const parsed = parsePageActionUrl(rawUrl);
   return parsed ? sanitizePageActionUrl(parsed.href) : '';
 }
-export const utf8ByteLength = (text) => textEncoder.encode(String(text ?? '')).length;
+const utf8ByteLength = (text) => textEncoder.encode(String(text ?? '')).length;
 export function pageStateHash(value) {
   const text = String(value ?? '');
   let hash = 2166136261;

@@ -12,10 +12,6 @@ import {
   refreshActPlannerCompletion,
 } from './ActWorkingMemory.js';
 const LIMITS = ACT_PLANNER_LIMITS;
-export const MAX_SUB_GOALS = LIMITS.maxSubGoals,
-  MAX_SUB_GOAL_CHARS = LIMITS.maxSubGoalChars,
-  MAX_REPLAN_COUNT = LIMITS.maxReplans,
-  MAX_PLANNER_PROMPT_CHARS = LIMITS.maxPromptChars;
 const setOf = (words) => new Set(words.split(' '));
 const STATUSES = ['pending', 'in_progress', 'completed', 'skipped'],
   NUMBER_WORDS = 'one two three four five six seven eight nine ten eleven twelve'.split(' '),
@@ -71,7 +67,7 @@ export function updatePlanner(plan, args = {}) {
   const steps = args?.steps;
   const invalid = (message) => ({ updated: false, error: 'PAGE_PLAN_INVALID', message });
   const failed = (error, message) => ({ updated: false, error, message });
-  if (!Array.isArray(steps) || !steps.length || steps.length > MAX_SUB_GOALS)
+  if (!Array.isArray(steps) || !steps.length || steps.length > LIMITS.maxSubGoals)
     return invalid('Provide 1 to 12 checklist steps.');
   const normalized = [];
   for (const item of steps) {
@@ -81,12 +77,12 @@ export function updatePlanner(plan, args = {}) {
       !Array.isArray(item) &&
       typeof item.description === 'string' &&
       Boolean(item.description.trim()) &&
-      item.description.length <= MAX_SUB_GOAL_CHARS &&
+      item.description.length <= LIMITS.maxSubGoalChars &&
       STATUSES.includes(item.status);
     if (!valid) return invalid('Each step needs a description and valid status.');
     if (!normalizePageTaskNote({ text: item.description }).valid)
       return invalid('Steps must not contain secrets or payment data.');
-    const description = capPageText(item.description, MAX_SUB_GOAL_CHARS);
+    const description = capPageText(item.description, LIMITS.maxSubGoalChars);
     if (normalized.some((entry) => entry.description === description))
       return invalid('Checklist descriptions must be distinct.');
     normalized.push({ description, status: item.status });
@@ -123,7 +119,7 @@ export function updatePlanner(plan, args = {}) {
     previous.length > 0 &&
     (previous.length !== normalized.length ||
       previous.some((item, index) => item.description !== normalized[index]?.description));
-  if (revised && plan.replanCount >= MAX_REPLAN_COUNT)
+  if (revised && plan.replanCount >= LIMITS.maxReplans)
     return failed(
       'PAGE_PLAN_LIMIT',
       'Five checklist revisions maximum; update statuses or summarize.'
@@ -181,7 +177,7 @@ export function buildPlannerPromptBlock(planner, budgets = {}, budgetCaps = {}) 
   if (!planner?.active && !planner?.quota) return '';
   const lines = ['ACT CHECKLIST (model-maintained; descriptions are untrusted task metadata):'];
   for (const goal of planner.subGoals || [])
-    lines.push(`- ${goal.status}: ${capPageText(goal.description, MAX_SUB_GOAL_CHARS)}`);
+    lines.push(`- ${goal.status}: ${capPageText(goal.description, LIMITS.maxSubGoalChars)}`);
   const remaining = (name) =>
     Math.max(0, (budgetCaps[name] || ACT_ACTION_BUDGETS[name]) - (budgets[name] || 0));
   lines.push(
@@ -198,5 +194,5 @@ export function buildPlannerPromptBlock(planner, budgets = {}, budgetCaps = {}) 
   }
   if (planner.completedAt)
     lines.push('Checklist resolved. Take one fresh page_get_state, then summarize.');
-  return lines.join('\n').slice(0, MAX_PLANNER_PROMPT_CHARS);
+  return lines.join('\n').slice(0, LIMITS.maxPromptChars);
 }

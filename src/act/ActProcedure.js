@@ -5,6 +5,8 @@
  * identifiers.
  * @module ActProcedure
  */
+import { parsePageActionUrl } from '../utils/pageDom.js';
+import { containsSecretValue } from '../utils/secretValueFilter.js';
 export const ACT_PROCEDURE_VERSION = 1,
   ACT_PROCEDURE_FENCE = 'promptpaul-procedure',
   ACT_PROCEDURE_LIMITS = Object.freeze({
@@ -36,14 +38,6 @@ const EXPECT_TYPES = setOf('url_change state_change checked value_set'),
   SLOT_KEYS = setOf('key label sensitive'),
   EXPECT_KEYS = setOf('type hint'),
   FORBIDDEN_KEYS = setOf('selector xpath value rawValue coords x y frameId snapshotId'),
-  SECRET_PATTERNS = Object.freeze([
-    /\bbearer\s+[a-z0-9._~+/=-]{8,}/i,
-    /\b(?:sk|pk|rk|ak)-[a-z0-9_-]{8,}/i,
-    /\bAIza[0-9A-Za-z_-]{10,}/,
-    /\bgh[pousr]_[A-Za-z0-9]{10,}/,
-    /\bxox[abposr]-[A-Za-z0-9-]{8,}/i,
-    /\b(?:password|passwd|passcode|token|secret|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|client[-_ ]?secret)\s*[:=]\s*\S+/i,
-  ]),
   SENSITIVE_FIELD_PATTERN =
     /password|passcode|passphrase|one[-_ ]?time|\botp\b|\b2fa\b|\bmfa\b|verification code|security code|\bcvv\b|\bcvc\b|\bcard\b|credit card|debit card|\bssn\b|social security|api[-_ ]?key|secret|credential|token|\bpin\b|payment|checkout|purchase|billing/i,
   FENCE = '```',
@@ -52,17 +46,18 @@ const EXPECT_TYPES = setOf('url_change state_change checked value_set'),
 const refuse = (error, reason) => ({ ok: false, error, reason }),
   isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value),
   normalizeText = (value) =>
-    Array.from(String(value ?? ''))
-      .map((char) => (char.codePointAt(0) < 32 || char.codePointAt(0) === 127 ? ' ' : char))
-      .join('')
+    String(value ?? '')
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001f\u007f]/gu, ' ')
       .replace(/\s+/g, ' ')
       .trim(),
   normalizeLabel = (value) => normalizeText(value).slice(0, L.maxLabelChars),
   normalizeRole = (value) => normalizeText(value).toLowerCase().slice(0, L.maxRoleChars),
   normalizeHint = (value) => normalizeText(value).slice(0, L.maxExpectHintChars),
-  containsSecret = (text) => SECRET_PATTERNS.some((pattern) => pattern.test(String(text ?? ''))),
-  describesSensitiveField = (...parts) =>
-    SENSITIVE_FIELD_PATTERN.test(parts.join(' ')) || containsSecret(parts.join(' ')),
+  describesSensitiveField = (...parts) => {
+    const text = parts.join(' ');
+    return SENSITIVE_FIELD_PATTERN.test(text) || containsSecretValue(text);
+  },
   findExtraKey = (object, allowedKeys) =>
     Object.keys(object).find((key) => !allowedKeys.has(key)) || '',
   extraKeyError = (scope, key) =>
@@ -73,13 +68,8 @@ function normalizeOrigin(value, exact = false) {
   if (typeof value !== 'string') return '';
   const text = value.trim();
   if (!text || text.length > MAX_ORIGIN_CHARS) return '';
-  let url;
-  try {
-    url = new URL(text);
-  } catch (_) {
-    return '';
-  }
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return '';
+  const url = parsePageActionUrl(text, { rejectCredentials: true });
+  if (!url) return '';
   return exact && value !== url.origin ? '' : url.origin;
 }
 const normalizeTimestamp = (now) => {

@@ -2,6 +2,7 @@
  * @fileoverview Pure, dependency-injected replay engine for Act procedures.
  * @module ActProcedureReplay
  */
+import { parsePageActionUrl } from '../utils/pageDom.js';
 import { detectUnexpectedPageAlert } from './ActPageSignals.js';
 const PROCEDURE_VERSION = 1;
 const RISK_CLASSES = new Set(['low', 'medium', 'high']);
@@ -37,14 +38,7 @@ function assertProcedure(procedure) {
   }
   return procedure;
 }
-function originOf(value) {
-  try {
-    const parsed = new URL(String(value || ''));
-    return ['http:', 'https:'].includes(parsed.protocol) ? parsed.origin : '';
-  } catch (_) {
-    return '';
-  }
-}
+const originOf = (value) => parsePageActionUrl(String(value || ''))?.origin || '';
 const matchesOrigin = (state, expected) => {
   if (!expected) return false;
   const origins = [state?.origin, state?.url].filter((value) => value != null && value !== '');
@@ -120,7 +114,11 @@ export async function replayActProcedure({ procedure, values = {}, deps, signal 
       return null;
     }
   };
-  const bail = (reason, position, uncertain = false) => ({
+  const bailout = (
+    reason,
+    position,
+    { uncertain = false, alertText, lastState: state = lastState, remainingFrom = position } = {}
+  ) => ({
     status: 'bailout',
     reason,
     failedStepIndex: procedure.steps[position].index,
@@ -129,24 +127,18 @@ export async function replayActProcedure({ procedure, values = {}, deps, signal 
     durationMs: Date.now() - startedAt,
     llmCalls: 0,
     uncertain,
-    remainingSteps: procedure.steps.slice(position),
-    lastState,
+    ...(alertText !== undefined ? { alertText } : {}),
+    remainingSteps: procedure.steps.slice(remainingFrom),
+    lastState: state,
     results,
   });
-  const alertBail = (position, alertText, postState) => ({
-    status: 'bailout',
-    reason: 'unexpected_alert',
-    failedStepIndex: procedure.steps[position].index,
-    completedSteps,
-    totalSteps,
-    durationMs: Date.now() - startedAt,
-    llmCalls: 0,
-    uncertain: false,
-    alertText,
-    remainingSteps: procedure.steps.slice(position + 1),
-    lastState: postState,
-    results,
-  });
+  const bail = (reason, position, uncertain = false) => bailout(reason, position, { uncertain });
+  const alertBail = (position, alertText, postState) =>
+    bailout('unexpected_alert', position, {
+      alertText,
+      lastState: postState,
+      remainingFrom: position + 1,
+    });
   const expectedOrigin = originOf(procedure.origin);
   for (let position = 0; position < procedure.steps.length; position += 1) {
     const step = procedure.steps[position];

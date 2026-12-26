@@ -4,7 +4,6 @@
  */
 import { capPageText, pageStateHash, sanitizePageActionUrl } from '../utils/pageDom.js';
 import { ACT_PLANNER_LIMITS, ACT_WORKING_MEMORY_CAPS } from './ActLimits.js';
-export { ACT_WORKING_MEMORY_CAPS } from './ActLimits.js';
 const LIMITS = ACT_PLANNER_LIMITS;
 const CAPS = ACT_WORKING_MEMORY_CAPS;
 const RECEIPTS = new Set('delivered_verified delivered_unverified not_delivered'.split(' ')),
@@ -46,7 +45,7 @@ export const makeActTargetKey = (target = {}) => {
     ])
   );
 };
-export const deriveActActionEffect = (input = {}) => {
+const deriveActActionEffect = (input = {}) => {
   if (input.navigated === true) return 'navigated';
   if (input.routeChanged === true || input.actionReceipt?.evidence?.kind === 'route_changed')
     return 'route_changed';
@@ -270,7 +269,7 @@ export function buildActWorkingMemoryPrompt(memory) {
 }
 export const countActQuotaDone = (quota) =>
   (Array.isArray(quota?.done) ? quota.done : []).filter((entry) => entry?.status === 'done').length;
-export const isActPlanResolved = (planner) =>
+const isActPlanResolved = (planner) =>
   Array.isArray(planner?.subGoals) &&
   planner.subGoals.length > 0 &&
   planner.subGoals.every((goal) => RESOLVED_STATUSES.has(goal?.status));

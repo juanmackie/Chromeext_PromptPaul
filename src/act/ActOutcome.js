@@ -2,6 +2,7 @@
  * @fileoverview Derive bounded Act outcomes from runtime evidence, not model claims.
  * @module ActOutcome
  */
+import { parsePageActionUrl } from '../utils/pageDom.js';
 import { isActQuotaComplete } from './ActWorkingMemory.js';
 import { hasReceiptConsistentProgress } from './ActPlanner.js';
 import { ACT_OUTCOME_MAX_TEXT_CHARS as MAX_TEXT } from './ActLimits.js';
@@ -58,13 +59,7 @@ const CAPTCHA_FRAME_HOST_PATTERN =
   /(?:^|\.)(?:hcaptcha\.com|arkoselabs\.com|funcaptcha\.com|friendlycaptcha\.com|geetest\.com|captcha-delivery\.com|px-captcha\.com|humansecurity\.com|kasada\.io|awswaf\.com|mtcaptcha\.com|captchafox\.com|prosopo\.io|challenges\.cloudflare\.com)$/i;
 const CAPTCHA_TEXT_PATTERN =
   /\bi['’]m not a robot\b|\bi am (?:a )?human\b|\bverify (?:that )?you are (?:a )?(?:human|robot)\b|\bchecking (?:your|the) browser\b|\bcomplete the (?:captcha|security check)\b|\bare you a robot\b/i;
-const parseUrl = (value) => {
-  try {
-    return new URL(String(value || ''));
-  } catch (_) {
-    return null;
-  }
-};
+const parseUrl = (value) => parsePageActionUrl(value, { allowNonHttp: true });
 const isCaptchaFrameOrigin = (origin) =>
   CAPTCHA_FRAME_HOST_PATTERN.test(parseUrl(origin)?.hostname || '');
 const urlOrigin = (value) => parseUrl(value)?.origin || '';

@@ -63,11 +63,11 @@ const menu = { tag: 'button', role: 'menuitem', label: 'Analytics' };
 const link = { tag: 'a', role: 'link', text: 'Open', href: 'https://external.example/docs' };
 const message = { tag: 'input', label: 'Message', submitControl: { tag: 'button', label: 'Send' } };
 const LOW = { risk: 'low', requiresConfirmation: false };
-const AUTO = { allowed: true, requiresConfirmation: false, requiresExplicitConfirmation: false };
+const AUTO = { allowed: true, requiresConfirmation: false };
 const READ = { allowed: true, requiresConfirmation: false };
 const DENIED = { allowed: false };
 const PROHIBITED = { allowed: false, prohibited: true, risk: RISK.PROHIBITED };
-const EXPLICIT = { allowed: true, requiresConfirmation: true, requiresExplicitConfirmation: true };
+const EXPLICIT = { allowed: true, requiresConfirmation: true };
 const CONFIDENTIAL = { tag: 'input', type: 'password', name: 'password', sensitive: true };
 const sensitiveOrigin = (origin) => {
   const sitePolicies = { [origin]: 'allow_low_risk' };

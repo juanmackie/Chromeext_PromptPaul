@@ -5,22 +5,24 @@ import {
   capPageText,
   normalizePageActionHttpUrl,
   normalizeRegionId,
+  parsePageActionUrl,
 } from './pageDom.js';
 const freezeList = (text) => Object.freeze(text.split(' '));
 export const PAGE_ACTION_NAMES = freezeList(
   'page_get_state page_click page_hover page_mark page_input page_set_value page_keypress page_select page_scroll page_find_text page_wait page_batch page_webmcp_tools page_webmcp_call'
 );
-export const READ_ONLY_PAGE_ACTIONS = freezeList(
+const READ_ONLY_PAGE_ACTIONS = freezeList(
   'page_get_state page_hover page_mark page_scroll page_find_text page_wait page_batch page_webmcp_tools'
+);
+export const BATCH_ACTIONS = freezeList(
+  'page_get_state page_scroll page_find_text page_wait page_hover'
 );
 export const PAGE_WEBMCP_CAPS = Object.freeze({
   maxTools: 24,
-  maxNameChars: 64,
   maxDescriptionChars: 200,
   maxSchemaChars: 2_000,
   maxInputChars: 1_500,
   maxResultChars: 4_000,
-  timeoutMs: 8_000,
 });
 const WEBMCP_TOOL_NAME_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/;
 export function normalizeWebMcpToolName(value) {
@@ -30,12 +32,12 @@ export function normalizeWebMcpToolName(value) {
 export const PAGE_TAB_ACTION_NAMES = freezeList(
   'page_list_tabs page_open_tab page_open_link page_switch_tab page_go_back page_close_tab'
 );
-export const PAGE_USER_INPUT_ACTION_NAME = 'page_request_user_input';
-export const PAGE_MANUAL_INTERVENTION_ACTION_NAME = 'page_pause_for_user';
+const PAGE_USER_INPUT_ACTION_NAME = 'page_request_user_input';
+const PAGE_MANUAL_INTERVENTION_ACTION_NAME = 'page_pause_for_user';
 export const PAGE_ACTION_KEYS = freezeList(
   'Enter Escape Tab Shift+Tab ArrowUp ArrowDown ArrowLeft ArrowRight Backspace Delete Space Home End PageUp PageDown'
 );
-export const PAGE_ACTION_TITLE_MAX_CHARS = 80;
+const PAGE_ACTION_TITLE_MAX_CHARS = 80;
 const CAPS = PAGE_DOM_CAPS;
 const SECRET_TOPIC_PATTERN =
   /password|passcode|one[-_ ]?time|otp|api[-_ ]?key|token|secret|credential/i;
@@ -74,16 +76,8 @@ export function normalizePageActionErrandUrl(raw) {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > CAPS.maxUrlChars) return '';
-  let parsed;
-  try {
-    parsed = new URL(trimmed);
-  } catch (_) {
-    return '';
-  }
-  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
-    return '';
-  }
-  return normalizePageActionHttpUrl(parsed.href);
+  const parsed = parsePageActionUrl(trimmed, { rejectCredentials: true });
+  return parsed ? normalizePageActionHttpUrl(parsed.href) : '';
 }
 export const isPageActionName = (value) => PAGE_ACTION_NAMES.includes(String(value || ''));
 export const isPageActionReadOnly = (value) => READ_ONLY_PAGE_ACTIONS.includes(String(value || ''));
@@ -92,22 +86,22 @@ export const isPageUserInputActionName = (value) =>
   String(value || '') === PAGE_USER_INPUT_ACTION_NAME;
 export const isPageManualInterventionActionName = (value) =>
   String(value || '') === PAGE_MANUAL_INTERVENTION_ACTION_NAME;
-export function normalizePageActionTitle(raw) {
+function labelProblem(value, field) {
+  if (value.length > PAGE_ACTION_TITLE_MAX_CHARS)
+    return `${field} is limited to ${PAGE_ACTION_TITLE_MAX_CHARS} characters.`;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(value)) return `${field} cannot contain control characters.`;
+  if (CREDENTIAL_TITLE_PATTERN.test(value))
+    return `${field} cannot reference credentials, secret, or payment data.`;
+  return '';
+}
+function normalizePageActionTitle(raw) {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== 'string') return invalid('Title must be a string.');
   const title = raw.trim();
   if (!title) return null;
-  if (title.length > PAGE_ACTION_TITLE_MAX_CHARS) {
-    return invalid(`Title is limited to ${PAGE_ACTION_TITLE_MAX_CHARS} characters.`);
-  }
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(title)) {
-    return invalid('Title cannot contain control characters.');
-  }
-  if (CREDENTIAL_TITLE_PATTERN.test(title)) {
-    return invalid('Title cannot reference credentials, secret, or payment data.');
-  }
-  return valid(title);
+  const problem = labelProblem(title, 'Title');
+  return problem ? invalid(problem) : valid(title);
 }
 function normalizeOptionalRegion(value) {
   if (value == null) return {};
@@ -192,10 +186,7 @@ const ACTION_ARG_PARSERS = {
         'Each page batch item must be an action object.'
       );
       const name = String(entry.name || '');
-      need(
-        READ_ONLY_PAGE_ACTIONS.includes(name) && !['page_batch', 'page_mark'].includes(name),
-        'Page batches support only non-nested read-only actions.'
-      );
+      need(BATCH_ACTIONS.includes(name), 'Page batches support only non-nested read-only actions.');
       const entryArgs =
         entry.args && typeof entry.args === 'object' && !Array.isArray(entry.args)
           ? entry.args
@@ -214,16 +205,8 @@ const ACTION_ARG_PARSERS = {
     const label =
       args.label == null ? '' : typeof args.label === 'string' ? args.label.trim() : null;
     need(label !== null, 'Label must be a string.');
-    need(
-      label.length <= PAGE_ACTION_TITLE_MAX_CHARS,
-      `Label is limited to ${PAGE_ACTION_TITLE_MAX_CHARS} characters.`
-    );
-    // eslint-disable-next-line no-control-regex
-    need(!/[\u0000-\u001f\u007f]/.test(label), 'Label cannot contain control characters.');
-    need(
-      !CREDENTIAL_TITLE_PATTERN.test(label),
-      'Label cannot reference credentials, secret, or payment data.'
-    );
+    const problem = labelProblem(label, 'Label');
+    need(!problem, problem);
     return { ...snapshotAndIndex(args), ...(label ? { label } : {}) };
   },
   page_find_text(args) {
@@ -364,12 +347,8 @@ const TAB_ARG_PARSERS = {
         args.url.length <= CAPS.maxUrlChars,
       'A bounded http(s) URL is required.'
     );
-    let url;
-    try {
-      url = new URL(args.url.trim());
-    } catch (_) {
-      throw new ArgError('A valid http(s) URL is required.');
-    }
+    const url = parsePageActionUrl(args.url.trim(), { allowNonHttp: true });
+    need(Boolean(url), 'A valid http(s) URL is required.');
     need(['http:', 'https:'].includes(url.protocol), 'Only http(s) tab URLs are allowed.');
     const normalizedUrl = `${url.origin}${url.pathname}`;
     need(normalizedUrl.length <= CAPS.maxUrlChars, 'The normalized http(s) URL is too long.');

@@ -6,7 +6,6 @@ import { capPageText } from '../utils/pageDom.js';
 import { containsSecretValue } from '../utils/secretValueFilter.js';
 import { addActQuotaItem } from './ActWorkingMemory.js';
 import { PAGE_TASK_MEMORY_CAPS as CAPS } from './ActLimits.js';
-export { PAGE_TASK_MEMORY_CAPS } from './ActLimits.js';
 const QUOTA_STATUSES = new Set(['done', 'skipped']);
 export function normalizePageTaskNote(args = {}) {
   const bad = (error) => ({ valid: false, error });

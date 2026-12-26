@@ -93,7 +93,7 @@ function createRuntime(modelContext) {
     setTimeout,
     clearTimeout,
     AbortController,
-    capPageActionText(value, maxLength = 320) {
+    capText(value, maxLength = 320) {
       return String(value || '')
         .split(String.fromCharCode(0))
         .join('')

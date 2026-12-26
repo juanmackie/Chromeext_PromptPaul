@@ -47,6 +47,7 @@ function loadWaitForDomQuiet() {
     Date: globalThis.Date,
     DOM_QUIET_MS: 120,
     DOM_QUIET_MAX_MS: 500,
+    shadowRootsIn: runtimeFunction('shadowRootsIn'),
   });
   return {
     waitForDomQuiet,

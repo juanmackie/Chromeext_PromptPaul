@@ -2081,4 +2081,126 @@ describe('RunOrchestrator Act autonomy and errands', () => {
       false
     );
   });
+  it('confirms a safe-link page_click in strict mode before dispatch', async () => {
+    let clickCalls = 0;
+    const snapshot = linkSnapshot(DOCS);
+    const { orch, events, runId, call } = await start(
+      {
+        executor: async (_tabId, actionName) => {
+          if (actionName === GS) return { success: true, snapshot: snapshot() };
+          if (actionName === 'page_click') clickCalls += 1;
+          return { success: true, snapshot: snapshot() };
+        },
+      },
+      strict
+    );
+    await state(call);
+    const pending = call('click', 'page_click', target(2));
+    const confirmation = await waitForEvent(events, CONFIRM);
+    match(confirmation, { action: 'page_click' });
+    eq(clickCalls, 0);
+    eq(orch.resolvePageActionDecision(runId, confirmation.confirmationId, true), true);
+    await expect(pending).resolves.toMatchObject({ result: { success: true } });
+    eq(clickCalls, 1);
+  });
+  it('confirms a same-origin page_open_tab in strict mode', async () => {
+    const tabCalls = [];
+    const { orch, events, runId, call } = await start(
+      {
+        executor: async (_tabId, actionName) => stateOr(actionName),
+        tab: onTab(tabCalls, (_actionName, args) => openTab(args.url)),
+      },
+      strict
+    );
+    await state(call);
+    const pending = call('open', 'page_open_tab', { url: NEXT });
+    const confirmation = await waitForEvent(events, CONFIRM);
+    match(confirmation, { action: 'page_open_tab' });
+    eq(tabCalls.length, 0);
+    eq(orch.resolvePageActionDecision(runId, confirmation.confirmationId, true), true);
+    await expect(pending).resolves.toMatchObject({ result: { ready: true } });
+    eq(tabCalls.length, 1);
+  });
+  it('confirms a same-origin page_open_tab from a sensitive origin', async () => {
+    const tabCalls = [];
+    const sensitiveSnapshot = () => snap({ url: 'https://accounts.google.com/', title: 'Account' });
+    const { orch, events, runId, call } = await start({
+      executor: async (_tabId, actionName) => stateOr(actionName, sensitiveSnapshot()),
+      tab: onTab(tabCalls, (_actionName, args) => openTab(args.url)),
+    });
+    await state(call);
+    const pending = call('open', 'page_open_tab', { url: 'https://accounts.google.com/next' });
+    const confirmation = await waitForEvent(events, CONFIRM);
+    match(confirmation, { action: 'page_open_tab' });
+    eq(tabCalls.length, 0);
+    eq(orch.resolvePageActionDecision(runId, confirmation.confirmationId, true), true);
+    await expect(pending).resolves.toMatchObject({ result: { ready: true } });
+    eq(tabCalls.length, 1);
+  });
+  it('confirms page_open_link in strict mode before resolving or navigating', async () => {
+    const pageCalls = [];
+    const tabCalls = [];
+    const snapshot = linkSnapshot(DOCS);
+    const { orch, events, runId, call } = await start(
+      {
+        executor: async (_tabId, actionName) => {
+          if (actionName === GS) return { success: true, snapshot: snapshot() };
+          pageCalls.push(actionName);
+          return {
+            success: true,
+            linkUrl: DOCS,
+            snapshot: snapshot(),
+            actionReceipt: receipt(DV, { kind: 'link_resolved' }),
+          };
+        },
+        tab: async (...items) => {
+          tabCalls.push(items);
+          return { ready: true, targetTabId: 7, tab: { tabId: 7, url: DOCS } };
+        },
+      },
+      strict
+    );
+    await state(call);
+    const pending = call('link', OPEN_LINK, target(2));
+    const confirmation = await waitForEvent(events, CONFIRM);
+    match(confirmation, { action: OPEN_LINK });
+    eqAll(pageCalls.length, 0, tabCalls.length, 0);
+    eq(orch.resolvePageActionDecision(runId, confirmation.confirmationId, true), true);
+    await expect(pending).resolves.toMatchObject({ result: { ready: true } });
+    eqAll(pageCalls.length, 1, tabCalls.length, 1);
+  });
+  it('confirms page_open_link to a sensitive destination in autonomous mode', async () => {
+    const pageCalls = [];
+    const tabCalls = [];
+    const sensitiveDestination = 'https://accounts.google.com/login';
+    const snapshot = linkSnapshot(sensitiveDestination);
+    const { orch, events, runId, call } = await start({
+      executor: async (_tabId, actionName) => {
+        if (actionName === GS) return { success: true, snapshot: snapshot() };
+        pageCalls.push(actionName);
+        return {
+          success: true,
+          linkUrl: sensitiveDestination,
+          snapshot: snapshot(),
+          actionReceipt: receipt(DV, { kind: 'link_resolved' }),
+        };
+      },
+      tab: async (...items) => {
+        tabCalls.push(items);
+        return {
+          ready: true,
+          targetTabId: 7,
+          tab: { tabId: 7, url: sensitiveDestination },
+        };
+      },
+    });
+    await state(call);
+    const pending = call('link', OPEN_LINK, target(2));
+    const confirmation = await waitForEvent(events, CONFIRM);
+    match(confirmation, { action: OPEN_LINK });
+    eqAll(pageCalls.length, 0, tabCalls.length, 0);
+    eq(orch.resolvePageActionDecision(runId, confirmation.confirmationId, true), true);
+    await expect(pending).resolves.toMatchObject({ result: { ready: true } });
+    eqAll(pageCalls.length, 1, tabCalls.length, 1);
+  });
 });

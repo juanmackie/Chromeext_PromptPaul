@@ -23,6 +23,6 @@ const copyMethods = (target, source) => {
   delete descriptors.constructor;
   Object.defineProperties(target.prototype, descriptors);
 };
-export class ActExecutionMethods {}
+class ActExecutionMethods {}
 for (const Methods of EXECUTION_METHOD_MODULES) copyMethods(ActExecutionMethods, Methods);
 export const installActExecutionMethods = (target) => copyMethods(target, ActExecutionMethods);

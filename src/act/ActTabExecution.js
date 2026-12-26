@@ -215,7 +215,6 @@ export class ActTabExecutionMethods {
       isSensitiveOrigin(destination.origin) || isSensitiveOrigin(actionSourceUrl || sourceOrigin);
     const strictConfirmation =
       run.pageActions.strictMode === true && !run.pageActions.sessionApproval;
-    if (!sourceOrigin || destination.origin === sourceOrigin) return null;
     if (!sensitiveContext && !strictConfirmation) return null;
     const approved = await this._requestPageActionConfirmation(
       run,
@@ -226,8 +225,8 @@ export class ActTabExecutionMethods {
         risk: 'medium',
         requiresConfirmation: true,
         reason: sensitiveContext
-          ? 'Opening a cross-origin destination from a sensitive context requires confirmation.'
-          : 'Opening a cross-origin destination requires confirmation in strict mode.',
+          ? 'Opening a destination from a sensitive context requires confirmation.'
+          : 'Opening a destination requires confirmation in strict mode.',
       }
     );
     return approved ? null : blocked('PAGE_ACTION_DENIED', 'User denied opening that destination.');
@@ -260,7 +259,12 @@ export class ActTabExecutionMethods {
       /* invalid link origin */
     }
     const confirm = this._requestPageActionConfirmation.bind(this);
-    if (policy.risk === RISKS.HIGH || isSensitiveOrigin(origin)) {
+    const requiresConfirmation =
+      policy.risk === RISKS.HIGH ||
+      isSensitiveOrigin(origin) ||
+      isSensitiveOrigin(linkOrigin) ||
+      (policy.requiresConfirmation && !pa.sessionApproval);
+    if (requiresConfirmation) {
       if (!(await confirm(run, actionName, args, target, policy)))
         return blocked('PAGE_ACTION_DENIED', 'The user denied this page action.', {
           risk: policy.risk,

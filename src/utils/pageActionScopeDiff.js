@@ -1,6 +1,6 @@
 /** @fileoverview Bounded indexed page-region and snapshot-diff measurements.
  * @module pageActionScopeDiff */
-export const PAGE_SCOPE_DIFF_CAPS = Object.freeze({
+const PAGE_SCOPE_DIFF_CAPS = Object.freeze({
   maxRegions: 12,
   maxElementsPerRegion: 32,
   maxChanges: 64,
@@ -101,8 +101,6 @@ export function diffPageActionSnapshots(before = {}, after = {}, limits = {}) {
     });
   }
   return {
-    beforeSnapshotId: boundedText(before.snapshotId, 128),
-    afterSnapshotId: boundedText(after.snapshotId, 128),
     requiresFreshSnapshot: String(before.snapshotId || '') !== String(after.snapshotId || ''),
     fingerprintChanged: String(before.fingerprint || '') !== String(after.fingerprint || ''),
     changedCount: changes.length,
