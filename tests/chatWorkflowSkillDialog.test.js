@@ -2,33 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { openWorkflowSkillDialog } from '../src/chat/ChatWorkflowSkillDialog.js';
 import { buildReplayPreview } from '../src/act/ActProcedureReplay.js';
 import { FakeElement, fakeDocument, findByAttribute } from './helpers/fakeDom.js';
-function procedure() {
-  return {
-    version: 1,
-    origin: 'https://example.com',
-    createdAt: '2026-01-01T00:00:00.000Z',
-    steps: [
-      {
-        index: 0,
-        tool: 'page_click',
-        role: 'button',
-        label: 'Apply filter',
-        valueSlot: null,
-        expect: null,
-        riskClass: 'low',
-      },
-      {
-        index: 1,
-        tool: 'page_input',
-        role: 'textbox',
-        label: 'Search',
-        valueSlot: { key: 'query', label: 'Search query', sensitive: false },
-        expect: null,
-        riskClass: 'medium',
-      },
-    ],
-  };
-}
+import { makeProcedure } from './helpers/runOrchestrator.js';
 function draft() {
   return {
     name: 'archive-builds',
@@ -48,7 +22,7 @@ it('embeds the step summary and carries the toggle in the saved draft', async ()
     host,
     draft: draft(),
     permissionPreview: 'Tools this workflow used: page_click, page_input.',
-    procedurePreview: buildReplayPreview(procedure()),
+    procedurePreview: buildReplayPreview(makeProcedure()),
     onSave,
   });
   const toggle = findByAttribute(host, 'data-skill-include-procedure');

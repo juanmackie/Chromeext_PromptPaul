@@ -5,7 +5,7 @@ import {
   createActNotificationController,
   safeNotificationHost,
 } from '../src/background/actNotifications.js';
-const eq = (actual, expected) => expect(actual).toBe(expected);
+import { eq } from './helpers/assertions.js';
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 function makeChrome(overrides = {}) {
   const clicked = [];

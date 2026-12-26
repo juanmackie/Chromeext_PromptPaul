@@ -3,35 +3,30 @@ const {
   dispatchDocumentDrop,
   fixtureUrl,
   openPage,
-  seedBrowserProfile,
+  scriptedProviderSuite,
   setupSharedBrowserSuite,
-  startScriptedProvider,
   waitForChatState,
 } = require('./browserTestSupport.js');
-let providerServer;
-const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-setup-draft-', {
-  beforeEach: async () => {
-    providerServer = await startProviderServer();
-  },
-});
-test.afterEach(async () => {
-  await providerServer?.close();
-  providerServer = null;
-});
-const startProviderServer = () =>
-  startScriptedProvider({
+const providerServer = scriptedProviderSuite({
+  providerOptions: {
     reply: 'Fixture reply with the preserved context.',
     recordAuthorization: true,
-  });
+  },
+  profileId: 'setup-draft-fixture',
+  name: 'Setup draft fixture',
+  seed: false,
+});
+const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-setup-draft-', {
+  beforeEach: providerServer.beforeEach,
+  afterEach: providerServer.afterEach,
+});
 const seedProfile = (
-  endpoint,
   profileId = 'setup-draft-fixture',
   apiKey = 'pp-local-fixture-not-a-real-key'
-) =>
-  seedBrowserProfile(shared.harness, endpoint, { profileId, name: 'Setup draft fixture', apiKey });
+) => providerServer.seedProfile({ profileId, apiKey });
 test('guided setup shows provider paths, opens Options, and verifies only on user action', async () => {
   test.setTimeout(90_000);
-  await seedProfile(providerServer.endpoint, 'setup-existing-api', '');
+  await seedProfile('setup-existing-api', '');
   const target = await openPage(shared.context, fixtureUrl(fixtureServer, 'article.html'));
   await target.bringToFront();
   const chat = await shared.openChat();
@@ -65,7 +60,7 @@ test('guided setup shows provider paths, opens Options, and verifies only on use
   await expect(codexOptions.locator('#newProfileProviderInput')).toHaveValue('codex');
   await codexOptions.locator('.profile-name-cancel').click();
   await codexOptions.close();
-  await seedProfile(providerServer.endpoint);
+  await seedProfile();
   providerServer.state.modelRequests = 0;
   await chat.reload();
   await chat.waitForSelector('#user-input', { timeout: 20_000 });
@@ -90,7 +85,7 @@ test('rejected setup sends keep the draft and document without provider calls', 
   expect(providerServer.state.chatRequests).toHaveLength(0);
 });
 test('asynchronous failures restore the draft and document; duplicate sends make one request', async () => {
-  await seedProfile(providerServer.endpoint);
+  await seedProfile();
   providerServer.state.chatMode = 'fail';
   const chat = await shared.openChat();
   await dispatchDocumentDrop(chat, [

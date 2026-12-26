@@ -10,10 +10,8 @@ import {
   isVoiceStopCommand,
   setHandsFreeEnabled,
 } from '../src/chat/ChatVoiceLoop.js';
-import { same } from './helpers/assertions.js';
+import { eq, match as matches, same } from './helpers/assertions.js';
 const { IDLE, LISTENING, THINKING, SPEAKING, PAUSED } = VOICE_LOOP_STATES;
-const eq = (actual, expected) => expect(actual).toBe(expected);
-const matches = (actual, expected) => expect(actual).toMatchObject(expected);
 function installStorage(store) {
   globalThis.chrome = {
     runtime: { lastError: null },

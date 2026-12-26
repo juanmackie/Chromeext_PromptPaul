@@ -2,21 +2,12 @@ import { expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import {
   createStubSkillManager as createSkillManager,
+  makeChatRun as chatRun,
   makeToolCall as makeCall,
 } from './helpers/runOrchestrator.js';
 import { normalizeBackupPayload } from '../src/utils/validation.js';
 import { runRecentWorkQuery } from '../src/context/index.js';
 import { match } from './helpers/assertions.js';
-function chatRun(overrides = {}) {
-  return {
-    id: 'run-1',
-    sourceTabId: 7,
-    config: { provider: 'api', modelName: 'gpt-4o' },
-    pageActions: { enabled: false },
-    abortController: new AbortController(),
-    ...overrides,
-  };
-}
 function makeOrchestrator(options = {}) {
   return new RunOrchestrator(createSkillManager(), { webSearchPageReader: vi.fn(), ...options });
 }

@@ -13,11 +13,8 @@
     "smoke": "node scripts/smoke-check.js",
     "verify:licenses": "node scripts/verify-vendored-licenses.js",
     "audit": "npm audit --audit-level=high --omit=optional",
-    "check": "npm run smoke",
     "lint": "eslint . --cache --cache-location .cache/eslint-cache",
     "test": "node scripts/test-runner.js",
-    "test:unit": "node scripts/test-runner.js --unit",
-    "test:integration": "node scripts/test-runner.js --integration",
     "test:behavior": "vitest run",
     "test:browser": "node scripts/test-browser.js",
     "test:browser:prod": "node scripts/test-browser.js --prod",
@@ -30,7 +27,6 @@
     "format:check": "prettier --check . --cache --cache-location .cache/prettier-cache --no-editorconfig",
     "validate": "node scripts/validate.js",
     "ci": "npm run validate && npm run audit && npm run test:browser:prod",
-    "stage:browser-harness": "node scripts/stage-browser-harness.js",
     "benchmark:act": "node scripts/act-benchmark.js"
   },
   "devDependencies": {

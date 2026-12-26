@@ -5,8 +5,7 @@ vi.mock('../loadingManager.js', () => ({ loadingManager: { showToast: vi.fn() } 
 import { ChatUI } from '../src/chat/ChatUI.js';
 import { StreamStateManager } from '../src/chat/ChatStream.js';
 import { renderMarkdown } from '../src/utils/domSanitizer.js';
-const eq = (actual, expected) => expect(actual).toBe(expected);
-const same = (actual, expected) => expect(actual).toEqual(expected);
+import { eq, same } from './helpers/assertions.js';
 function makeFakeElement(tagName = 'div') {
   return {
     tagName: tagName.toUpperCase(),

@@ -9,24 +9,16 @@ import {
   lookAtPageAvailable,
   lookAtRunPage,
 } from '../src/vision/index.js';
-import { createStubSkillManager, makeToolCall as makeCall } from './helpers/runOrchestrator.js';
-import { same } from './helpers/assertions.js';
+import {
+  createStubSkillManager,
+  makeChatRun as chatRun,
+  makeToolCall as makeCall,
+} from './helpers/runOrchestrator.js';
+import { eq, match as matches, same } from './helpers/assertions.js';
 const SMALL_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AF+g6wAAAAASUVORK5CYII=';
 const PAGE_URL = 'https://example.test/page';
 const pageSnap = { url: PAGE_URL };
-const eq = (actual, expected) => expect(actual).toBe(expected);
-const matches = (actual, expected) => expect(actual).toMatchObject(expected);
-function chatRun(overrides = {}) {
-  return {
-    id: 'run-1',
-    sourceTabId: 7,
-    config: { provider: 'api', modelName: 'gpt-4o' },
-    pageActions: { enabled: false },
-    abortController: new AbortController(),
-    ...overrides,
-  };
-}
 const actPageRun = (pageActions = {}, extra = {}) =>
   chatRun({ pageActions: { enabled: true, ...pageActions }, ...extra });
 const captureReturning = (value) => vi.fn().mockResolvedValue(value);

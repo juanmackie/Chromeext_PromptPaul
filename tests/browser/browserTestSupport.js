@@ -594,6 +594,36 @@ async function startScriptedProvider(options = {}) {
     close,
   };
 }
+function scriptedProviderSuite(options = {}) {
+  const {
+    providerOptions = {},
+    profileId = 'fixture-profile',
+    name = 'Fixture profile',
+    seed = true,
+  } = options;
+  const state = { server: null, shared: null };
+  const seedProfile = (overrides = {}) =>
+    seedBrowserProfile(state.shared.harness, state.server.endpoint, {
+      profileId,
+      name,
+      ...overrides,
+    });
+  return {
+    get state() {
+      return state.server?.state;
+    },
+    seedProfile,
+    beforeEach: async ({ shared }) => {
+      state.shared = shared;
+      state.server = await startScriptedProvider(providerOptions);
+      if (seed) await seedProfile();
+    },
+    afterEach: async () => {
+      await state.server?.close();
+      state.server = null;
+    },
+  };
+}
 function harnessCall(harness, method, ...args) {
   return harness.evaluate(({ method, args }) => window.pageActionHarness[method](...args), {
     method,
@@ -758,6 +788,7 @@ module.exports = {
   resolveConfirmation,
   runDirectPageAction,
   runPageTool,
+  scriptedProviderSuite,
   seedBrowserProfile,
   seedSkillRecords,
   sendChatMessage,

@@ -9,11 +9,11 @@ import {
   makeToolCall as callOf,
 } from './helpers/runOrchestrator.js';
 import { fetchStreamResponse, sseFetchResponse as sse } from './helpers/fetch.js';
+import { match } from './helpers/assertions.js';
 const fnTool = (name, description, parameters = { type: 'object', properties: {} }) => ({
   type: 'function',
   function: { name, description, parameters },
 });
-const match = (actual, expected) => expect(actual).toMatchObject(expected);
 const lookupTool = fnTool('lookup', 'Lookup');
 const webSearchTool = fnTool('web_search', 'Search', {
   type: 'object',

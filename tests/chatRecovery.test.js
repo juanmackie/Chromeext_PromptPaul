@@ -22,6 +22,7 @@ import {
 import { FakeElement as DomElement } from './helpers/fakeDom.js';
 vi.mock('../loadingManager.js', () => ({ loadingManager: { showToast: vi.fn() } }));
 import { loadingManager } from '../loadingManager.js';
+import { eq, match as matches, same } from './helpers/assertions.js';
 const {
   startRun,
   executeRun,
@@ -33,9 +34,6 @@ const {
 } = await import('../src/chat/ChatAPI.js');
 const { friendlyRuntimeErrorMessage } = await import('../src/utils/runtimeErrors.js');
 const { createRunController } = await import('../src/chat/ChatRunController.js');
-const eq = (actual, expected) => expect(actual).toBe(expected);
-const same = (actual, expected) => expect(actual).toEqual(expected);
-const matches = (actual, expected) => expect(actual).toMatchObject(expected);
 const rejects = (promise, expected) => expect(promise).rejects.toMatchObject(expected);
 const rejectsThrow = (promise, pattern) => expect(promise).rejects.toThrow(pattern);
 const resolvesSame = (promise, expected) => expect(promise).resolves.toEqual(expected);

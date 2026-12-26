@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import { RUN_JOURNAL_CAPS } from '../src/orchestrator/RunJournal.js';
-import { match } from './helpers/assertions.js';
+import { eq, match, same } from './helpers/assertions.js';
 const RUN_JOURNAL_STORAGE_KEY = 'promptPaulRunJournalsV1';
-const eq = (actual, expected) => expect(actual).toBe(expected);
-const same = (actual, expected) => expect(actual).toEqual(expected);
 const probe = () => ({ type: 'tool_start', toolCall: { function: { name: 'probe' } } });
 function deferred() {
   let resolve;

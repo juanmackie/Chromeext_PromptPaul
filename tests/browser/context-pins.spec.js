@@ -3,26 +3,17 @@ const {
   fixtureUrl,
   lastUserText,
   openPage,
-  seedBrowserProfile,
+  scriptedProviderSuite,
   setupSharedBrowserSuite,
-  startScriptedProvider,
 } = require('./browserTestSupport.js');
-let providerServer;
+const providerServer = scriptedProviderSuite({
+  profileId: 'context-pins-fixture',
+  name: 'Context pins fixture',
+});
 const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-context-pins-', {
-  beforeEach: async () => {
-    providerServer = await startScriptedProvider();
-    await seedProfile(providerServer.endpoint);
-  },
+  beforeEach: providerServer.beforeEach,
+  afterEach: providerServer.afterEach,
 });
-test.afterEach(async () => {
-  await providerServer?.close();
-  providerServer = null;
-});
-const seedProfile = (endpoint) =>
-  seedBrowserProfile(shared.harness, endpoint, {
-    profileId: 'context-pins-fixture',
-    name: 'Context pins fixture',
-  });
 const lastChatPrompt = () => lastUserText(providerServer.state.chatRequests.at(-1));
 test('a pinned source survives detaching the page and rides along with the next request', async () => {
   test.setTimeout(120_000);

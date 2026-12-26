@@ -8,7 +8,11 @@ import {
 } from '../src/utils/runResilience.js';
 import { getRetryDelay } from '../src/utils/retryBackoff.js';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
-import { createStubSkillManager } from './helpers/runOrchestrator.js';
+import {
+  createStubSkillManager,
+  makePageSnapshot,
+  makeToolCall,
+} from './helpers/runOrchestrator.js';
 import { openAiStreamResponse } from './helpers/fetch.js';
 import { eq } from './helpers/assertions.js';
 const streamResponse = (content) => openAiStreamResponse(content);
@@ -148,23 +152,6 @@ it('caps retry delays deterministically and rejects on abort', async () => {
     vi.useRealTimers();
   }
 });
-function makePageSnapshot() {
-  return {
-    snapshotId: 'page-snap-1',
-    url: 'https://example.test/form',
-    title: 'Example form',
-    header: 'Current page',
-    content: '[0] <input label="Search">\\n[1] <button label="Open details">',
-    footer: 'End of page',
-    elements: [
-      { index: 0, tag: 'input', label: 'Search', type: 'text', sensitive: false },
-      { index: 1, tag: 'button', label: 'Open details', text: 'Open details', sensitive: false },
-    ],
-  };
-}
-function makePageCall(id, name, args) {
-  return { id, function: { name, arguments: JSON.stringify(args) } };
-}
 it('extends the run deadline by the time an approval card waits', async () => {
   vi.useFakeTimers();
   try {
@@ -181,10 +168,10 @@ it('extends the run deadline by the time an approval card waits', async () => {
     });
     const run = orch.activeRuns.get(runId);
     expect(run.resilience.approvalWaitStartedAt).toBeUndefined();
-    await orch.executeTool(runId, makePageCall('wait-state', 'page_get_state', {}));
+    await orch.executeTool(runId, makeToolCall('wait-state', 'page_get_state', {}));
     const pending = orch.executeTool(
       runId,
-      makePageCall('wait-click', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
+      makeToolCall('wait-click', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
     );
     await vi.advanceTimersByTimeAsync(0);
     expect(run.resilience.approvalWaitStartedAt).toBeTypeOf('number');
@@ -233,10 +220,10 @@ it('extends the deadline without treating an approval timeout as a user denial',
       pageActionConfirmationTimeoutMs: 60_000,
     });
     const run = orch.activeRuns.get(runId);
-    await orch.executeTool(runId, makePageCall('timeout-state', 'page_get_state', {}));
+    await orch.executeTool(runId, makeToolCall('timeout-state', 'page_get_state', {}));
     const pending = orch.executeTool(
       runId,
-      makePageCall('timeout-click', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
+      makeToolCall('timeout-click', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
     );
     await vi.advanceTimersByTimeAsync(0);
     const deadlineBefore = run.resilience.deadlineAt;

@@ -1,13 +1,12 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { same } from './helpers/assertions.js';
+import { eq, same } from './helpers/assertions.js';
 const rootDir = new URL('../', import.meta.url);
 const read = (name) => fs.readFileSync(new URL(name, rootDir), 'utf8');
 const fmtSrc = read('content_script_site_formatters.js');
 const uniSrc = read('content_script_unified.js');
 const bgSrc = read('background.js');
-const eq = (actual, expected) => expect(actual).toBe(expected);
 const contains = (actual, expected) => expect(actual).toContain(expected);
 const context = vm.createContext({});
 vm.runInContext(fmtSrc, context);

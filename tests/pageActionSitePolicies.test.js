@@ -11,8 +11,7 @@ import {
   makeToolCall as makeCall,
   pageElement,
 } from './helpers/runOrchestrator.js';
-const eq = (actual, expected) => expect(actual).toBe(expected);
-const matches = (actual, expected) => expect(actual).toMatchObject(expected);
+import { eq, match as matches } from './helpers/assertions.js';
 const policies = { 'https://example.test': 'allow_low_risk', 'https://blocked.test': 'block' };
 const input = { actionName: 'page_input', target: { tag: 'input', label: 'City' } };
 async function startOrchestrator(options = {}, events = [], runOverrides = {}) {

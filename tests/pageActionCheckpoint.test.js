@@ -16,15 +16,14 @@ import {
   resetPageActionCheckpointsForTests as reset,
   savePageActionCheckpoint,
 } from '../src/utils/pageActionCheckpoint.js';
+import { eq, match } from './helpers/assertions.js';
 const save = savePageActionCheckpoint;
 const ck = getPageActionCheckpoint;
 const list = listPageActionCheckpoints;
 const clear = clearPageActionCheckpoint;
-const eq = (actual, expected) => expect(actual).toBe(expected);
 const eqAll = (...pairs) => {
   for (let index = 0; index < pairs.length; index += 2) eq(pairs[index], pairs[index + 1]);
 };
-const match = (actual, expected) => expect(actual).toMatchObject(expected);
 const g = (description, status, extra = {}) => ({ description, status, ...extra });
 const plan = (subGoals, extra = {}) => ({ active: true, ...extra, subGoals });
 const entry = (key, status, evidenceVersion = 1, extra = {}) => ({

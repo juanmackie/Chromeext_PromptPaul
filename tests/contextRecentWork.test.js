@@ -27,10 +27,8 @@ import {
   setRecentWorkEnabled,
 } from '../src/context/index.js';
 import { createMemoryStorage } from './helpers/storage.js';
+import { eq, match as matches, same } from './helpers/assertions.js';
 const NOW = Date.UTC(2026, 0, 5, 12, 0, 0);
-const eq = (actual, expected) => expect(actual).toBe(expected);
-const same = (actual, expected) => expect(actual).toEqual(expected);
-const matches = (actual, expected) => expect(actual).toMatchObject(expected);
 const createFakeStorage = (initial = {}) => createMemoryStorage(initial);
 const visit = (url, title, visitedAt = NOW, extra = {}) => ({ url, title, visitedAt, ...extra });
 const sanitized = (url, title, visitedAt = NOW, extra = {}) =>

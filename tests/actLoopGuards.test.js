@@ -9,8 +9,8 @@ import {
   pageActionReceipt,
   pageElement,
 } from './helpers/runOrchestrator.js';
+import { eq } from './helpers/assertions.js';
 const skills = createStubSkillManager();
-const eq = (actual, expected) => expect(actual).toBe(expected);
 const makeSnapshot = (overrides = {}) =>
   makePageSnapshot({
     title: 'Example',

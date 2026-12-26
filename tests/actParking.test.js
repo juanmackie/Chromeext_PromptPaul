@@ -12,7 +12,7 @@ import {
   resetPageActionCheckpointsForTests,
 } from '../src/utils/pageActionCheckpoint.js';
 import { deriveActOutcome, recordActOutcomeResult } from '../src/act/ActOutcome.js';
-const eq = (actual, expected) => expect(actual).toBe(expected);
+import { eq } from './helpers/assertions.js';
 const MANUAL = 'page_manual_intervention_request';
 afterEach(() => {
   vi.useRealTimers();

@@ -19,9 +19,7 @@ import {
 } from '../src/utils/hermesKeys.js';
 import { buildHermesTurn, resolveHistoryBudget } from '../src/utils/hermesContext.js';
 import { createMemoryStorage } from './helpers/storage.js';
-const eq = (actual, expected) => expect(actual).toBe(expected);
-const same = (actual, expected) => expect(actual).toEqual(expected);
-const matches = (actual, expected) => expect(actual).toMatchObject(expected);
+import { eq, match as matches, same } from './helpers/assertions.js';
 const contains = (actual, item) => expect(actual).toContain(item);
 const hasLength = (actual, length) => expect(actual).toHaveLength(length);
 const throws = (fn, expected) => expect(fn).toThrow(expected);

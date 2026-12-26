@@ -2,33 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { openProcedurePreview } from '../src/chat/ChatProcedurePreview.js';
 import { buildReplayPreview } from '../src/act/ActProcedureReplay.js';
 import { FakeElement, fakeDocument, findByAttribute } from './helpers/fakeDom.js';
-function procedure() {
-  return {
-    version: 1,
-    origin: 'https://example.com',
-    createdAt: '2026-01-01T00:00:00.000Z',
-    steps: [
-      {
-        index: 0,
-        tool: 'page_click',
-        role: 'button',
-        label: 'Apply filter',
-        valueSlot: null,
-        expect: null,
-        riskClass: 'low',
-      },
-      {
-        index: 1,
-        tool: 'page_input',
-        role: 'textbox',
-        label: 'Search',
-        valueSlot: { key: 'query', label: 'Search query', sensitive: false },
-        expect: null,
-        riskClass: 'medium',
-      },
-    ],
-  };
-}
+import { makeProcedure } from './helpers/runOrchestrator.js';
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -37,7 +11,7 @@ it('summarizes steps and slots, then runs with the typed values', async () => {
   const host = new FakeElement('div');
   const onRun = vi.fn(async () => {});
   const onRunWithModel = vi.fn(async () => {});
-  const preview = buildReplayPreview(procedure());
+  const preview = buildReplayPreview(makeProcedure());
   openProcedurePreview({ host, preview, onRun, onRunWithModel });
   const card = findByAttribute(host, 'data-procedure-preview');
   expect(card).toBeTruthy();
@@ -61,7 +35,7 @@ it('falls back to the model run and cancel without starting the fast path', asyn
   const host = new FakeElement('div');
   const onRun = vi.fn(async () => {});
   const onRunWithModel = vi.fn(async () => {});
-  const preview = buildReplayPreview(procedure());
+  const preview = buildReplayPreview(makeProcedure());
   openProcedurePreview({ host, preview, onRun, onRunWithModel });
   await findByAttribute(host, 'data-procedure-run-model').click();
   expect(onRunWithModel).toHaveBeenCalledTimes(1);

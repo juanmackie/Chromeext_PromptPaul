@@ -64,7 +64,7 @@ export function eventOf(events, type) {
 export function hasEvent(events, type) {
   return events.some((event) => event.type === type);
 }
-export async function flushEvents() {
+async function flushEvents() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 export async function waitForEvent(events, type) {
@@ -73,12 +73,6 @@ export async function waitForEvent(events, type) {
     await flushEvents();
   }
   throw new Error(`Timed out waiting for ${type}`);
-}
-export function createActOrchestrator(options = {}, skillOverrides = {}) {
-  const events = [];
-  const orch = new RunOrchestrator(createStubSkillManager(skillOverrides), options);
-  orch._emitEvent = (_runId, event) => events.push(event);
-  return { orch, events };
 }
 export function createTestOrchestrator(options = {}, skillOverrides = {}) {
   const orch = new RunOrchestrator(createStubSkillManager(skillOverrides), {
@@ -111,9 +105,6 @@ export function makePageActionExecutor({
     return { success: true, snapshot: value };
   };
 }
-export function ok(overrides = {}) {
-  return { success: true, ...overrides };
-}
 export function pageElement(index, tag, label, overrides = {}) {
   return { index, tag, label, sensitive: false, ...overrides };
 }
@@ -126,9 +117,42 @@ export function pageActionFailure(code, message, extra = {}) {
 export function pageTarget(index = 1, overrides = {}) {
   return { snapshotId: 'page-snap-1', index, ...overrides };
 }
-export function extendPageSnapshot(...elements) {
-  const base = makePageSnapshot();
-  return { ...base, elements: [...base.elements, ...elements] };
+export function makeProcedure() {
+  return {
+    version: 1,
+    origin: 'https://example.com',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    steps: [
+      {
+        index: 0,
+        tool: 'page_click',
+        role: 'button',
+        label: 'Apply filter',
+        valueSlot: null,
+        expect: null,
+        riskClass: 'low',
+      },
+      {
+        index: 1,
+        tool: 'page_input',
+        role: 'textbox',
+        label: 'Search',
+        valueSlot: { key: 'query', label: 'Search query', sensitive: false },
+        expect: null,
+        riskClass: 'medium',
+      },
+    ],
+  };
+}
+export function makeChatRun(overrides = {}) {
+  return {
+    id: 'run-1',
+    sourceTabId: 7,
+    config: { provider: 'api', modelName: 'gpt-4o' },
+    pageActions: { enabled: false },
+    abortController: new AbortController(),
+    ...overrides,
+  };
 }
 export async function startMissionRun(
   options = {},

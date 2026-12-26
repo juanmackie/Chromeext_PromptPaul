@@ -1,12 +1,11 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { afterEach, expect, it, vi } from 'vitest';
+import { eq, same } from './helpers/assertions.js';
 const feedbackSource = fs.readFileSync(
   new URL('../content_script_act_feedback.js', import.meta.url),
   'utf8'
 );
-const eq = (actual, expected) => expect(actual).toBe(expected);
-const same = (actual, expected) => expect(actual).toEqual(expected);
 function createGlowElement() {
   const attributes = new Map();
   const element = {

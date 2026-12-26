@@ -9,13 +9,12 @@ import {
 import { getPageActionTools, getPageTabTools } from '../src/act/ActTools.js';
 import { normalizePageSnapshot } from '../src/utils/pageDom.js';
 import { normalizePageActionArgs } from '../src/utils/pageActionPolicy.js';
-import { same } from './helpers/assertions.js';
+import { match as matches, same } from './helpers/assertions.js';
 const LINK_URLS = [
   'https://external.example/docs',
   'https://external.example/plain',
   'http://127.0.0.1:8080/admin',
 ];
-const matches = (actual, expected) => expect(actual).toMatchObject(expected);
 const names = (tools) => tools.map((tool) => tool.function.name);
 const link = (index, label, target) => ({
   index,

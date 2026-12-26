@@ -1,30 +1,21 @@
 const { expect, test } = require('@playwright/test');
 const {
   getStorage,
-  seedBrowserProfile,
+  scriptedProviderSuite,
   seedSkillRecords,
   sendChatMessage,
   setStorage,
   setupSharedBrowserSuite,
-  startScriptedProvider,
 } = require('./browserTestSupport.js');
-let providerServer;
+const providerServer = scriptedProviderSuite({
+  profileId: 'workflow-skill-fixture',
+  name: 'Workflow skill fixture',
+});
 const { shared } = setupSharedBrowserSuite(test, 'prompt-paul-workflow-skill-', {
   withFixtureServer: false,
-  beforeEach: async () => {
-    providerServer = await startScriptedProvider();
-    await seedProfile(providerServer.endpoint);
-  },
+  beforeEach: providerServer.beforeEach,
+  afterEach: providerServer.afterEach,
 });
-test.afterEach(async () => {
-  await providerServer?.close();
-  providerServer = null;
-});
-const seedProfile = (endpoint) =>
-  seedBrowserProfile(shared.harness, endpoint, {
-    profileId: 'workflow-skill-fixture',
-    name: 'Workflow skill fixture',
-  });
 async function sendAndWait(chat, instruction, expectedRequests) {
   await expect(chat.locator('#send-button')).toBeEnabled({ timeout: 20_000 });
   await sendChatMessage(chat, instruction, { state: null });

@@ -2,9 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import { createStubSkillManager } from './helpers/runOrchestrator.js';
 import { sseFetchResponse } from './helpers/fetch.js';
-const eq = (actual, expected) => expect(actual).toBe(expected);
-const same = (actual, expected) => expect(actual).toEqual(expected);
-const matches = (actual, expected) => expect(actual).toMatchObject(expected);
+import { eq, match as matches, same } from './helpers/assertions.js';
 const searchTool = {
   name: 'lookup',
   endpointUrl: 'https://example.com/lookup',
