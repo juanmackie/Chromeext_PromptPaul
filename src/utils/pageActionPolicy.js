@@ -104,6 +104,10 @@ function isSameOriginSearchForm(target) {
   );
 }
 export function classifyPageAction(target = {}, actionName = '', args = {}) {
+  if (actionName === 'page_mark' && args?.clear !== true) {
+    const sensitive = Boolean(target.sensitive) || isSensitivePageElement(target);
+    if (sensitive) return outcome(RISK_PROHIBITED, true, true, REASON_SENSITIVE);
+  }
   if (isPageActionReadOnly(actionName)) {
     return outcome(RISK_READ_ONLY, false, false, REASON_READ_ONLY);
   }

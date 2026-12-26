@@ -136,7 +136,9 @@ export class ActPageExecutionMethods {
     const args = normalized.value;
     const readOnly = isReadOnly(actionName);
     const indexedObservation =
-      actionName === 'page_hover' || (actionName === 'page_scroll' && args.index != null);
+      actionName === 'page_hover' ||
+      (actionName === 'page_mark' && args.clear !== true) ||
+      (actionName === 'page_scroll' && args.index != null);
     if (actionName === 'page_keypress' && args.index == null) {
       args.snapshotId ||= pa.snapshot?.snapshotId;
       args.focused = true;
@@ -186,7 +188,12 @@ export class ActPageExecutionMethods {
       emit
     );
     if (mutationBlock) return mutationBlock;
-    if ((!readOnly || actionName === 'page_hover') && !target)
+    if (
+      (!readOnly ||
+        actionName === 'page_hover' ||
+        (actionName === 'page_mark' && args.clear !== true)) &&
+      !target
+    )
       return this._staleSnapshotRecovery(run, toolCall);
     if (isMutation && this._needsFreshPageInspection(run))
       return this._pageActionInspectionRequiredResult();

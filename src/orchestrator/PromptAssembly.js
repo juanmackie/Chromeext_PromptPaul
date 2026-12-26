@@ -6,7 +6,7 @@ const PROMPTS = {
     'page_get_state, page_find_text, page_click, page_input, page_set_value, ' +
     'page_select, page_scroll, page_wait, page_batch, page_request_user_input, ' +
     'page_pause_for_user, page_update_plan, page_list_tabs, page_open_tab, ' +
-    'page_switch_tab, page_close_tab, page_keypress, page_hover, page_go_back, ' +
+    'page_switch_tab, page_close_tab, page_keypress, page_hover, page_mark, page_go_back, ' +
     'page_record_note',
   MIND2WEB: [
     'MIND2WEB EVALUATION: Predict exactly one annotated next action from the task, ' +
@@ -71,7 +71,9 @@ const PROMPTS = {
       'Prefer individual tool calls when one result should guide the next action; when ' +
       'batching saves a turn, use page_batch with flat fields on each action item and no ' +
       'nested args object. Use hover for menus, keypress for keyboard controls, and ' +
-      'submit only when the task requires it. For a required search or filter with no ' +
+      'submit only when the task requires it. Use page_mark when the user asks where ' +
+      'something is or asks to be shown where to click without clicking it. For a ' +
+      'required search or filter with no ' +
       'visible submit button, enter the query and use page_keypress Enter on the freshly ' +
       'observed input or page_input with submit:true; then inspect the results. Recent ' +
       'page_wait calls are not evidence that content is still loading.',

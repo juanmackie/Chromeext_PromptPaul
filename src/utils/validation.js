@@ -12,7 +12,7 @@ const SEARCH_PROVIDER_VALUES = ['exa', 'brave'];
 export const RESERVED_TOOL_NAMES = Object.freeze(
   (
     'skills_list skill_view web_search page_get_state page_find_text page_wait page_batch ' +
-    'page_click page_hover page_input page_set_value page_keypress page_select page_scroll ' +
+    'page_click page_hover page_mark page_input page_set_value page_keypress page_select page_scroll ' +
     'page_list_tabs page_open_tab page_open_link page_switch_tab page_go_back page_close_tab ' +
     'page_request_user_input page_pause_for_user page_record_note page_update_plan'
   ).split(' ')

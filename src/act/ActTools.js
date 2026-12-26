@@ -54,6 +54,8 @@ const PAGE_ACTION_DESCRIPTIONS = {
   page_keypress:
     'Press an allowed key on one indexed control, or the freshly observed focused element when index is omitted. Enter uses the form submit risk; inspect changed state after.',
   page_hover: 'Hover one indexed control to reveal a menu, then read the refreshed snapshot.',
+  page_mark:
+    'Highlight one indexed non-sensitive control without clicking or changing page state. Use it when the user asks where something is or wants to be shown where to click. Set clear:true to remove the active mark; snapshotId and index may be omitted then.',
   page_get_state:
     'Take a fresh snapshot before acting. After a mutation, use its returned snapshot when present; otherwise call this before another state change and before final verification. Pass regionId only as a region-N id from the snapshot regions list; never a snapshotId; omit for the full page.',
   page_find_text:
@@ -83,6 +85,27 @@ const PAGE_ACTION_TOOL_SCHEMAS = [
     ['key'],
   ],
   ['page_hover', snapshotProps(), ['snapshotId', 'index']],
+  [
+    'page_mark',
+    snapshotProps({
+      label: {
+        type: 'string',
+        maxLength: 80,
+        description: 'Optional short callout label; never include typed text or secrets.',
+      },
+      clear: {
+        type: 'boolean',
+        description: 'Remove the active mark; snapshotId and index may be omitted.',
+      },
+    }),
+    [],
+    {
+      anyOf: [
+        { required: ['clear'], properties: { clear: { const: true } } },
+        { required: ['snapshotId', 'index'] },
+      ],
+    },
+  ],
   ['page_get_state', { regionId: STATE_REGION, title: TITLE }, []],
   ['page_find_text', { query: TEXT, regionId: REGION, title: TITLE }, ['query']],
   ['page_webmcp_tools', { title: TITLE }, []],
@@ -162,8 +185,8 @@ const PAGE_ACTION_TOOL_SCHEMAS = [
     }),
     ['direction'],
   ],
-].map(([name, properties, required]) =>
-  tool(name, PAGE_ACTION_DESCRIPTIONS[name], properties, required)
+].map(([name, properties, required, extra]) =>
+  tool(name, PAGE_ACTION_DESCRIPTIONS[name], properties, required, extra)
 );
 const TAB_DESCRIPTIONS = {
   page_go_back: 'Go back in one owned tab, then inspect its state before acting.',

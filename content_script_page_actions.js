@@ -18,6 +18,8 @@
   const MAX_TEXT_CHARS = 320;
   const MAX_ATTRIBUTE_CHARS = 120;
   const MAX_INPUT_CHARS = 2000;
+  const MAX_MARK_LABEL_CHARS = 80;
+  const MARK_TIMEOUT_MS = 15_000;
   const MAX_FIND_QUERY_CHARS = 160;
   const MAX_FIND_RESULTS = 8;
   const MAX_FIND_SNIPPET_CHARS = 280;
@@ -802,14 +804,17 @@
   }
   function clearHighlight(session) {
     const highlighted = session?.highlighted;
-    if (highlighted?.element && highlighted.element.isConnected) {
+    if (!highlighted) return;
+    if (highlighted.cleanup) highlighted.cleanup();
+    if (highlighted.element && highlighted.element.isConnected) {
       highlighted.element.style.outline = highlighted.outline;
       highlighted.element.style.outlineOffset = highlighted.outlineOffset;
     }
-    if (highlighted?.overlay?.isConnected) highlighted.overlay.remove();
+    if (highlighted.overlay?.isConnected) highlighted.overlay.remove();
+    if (highlighted.callout?.isConnected) highlighted.callout.remove();
     if (session) session.highlighted = null;
   }
-  function highlightPageActionTarget(session, record) {
+  function highlightPageActionTarget(session, record, options = {}) {
     clearHighlight(session);
     const element = record?.ref;
     if (!element || !element.isConnected) return;
@@ -824,7 +829,7 @@
       pointer-events: none; z-index: 2147483646;
     `;
     document.documentElement.appendChild(overlay);
-    session.highlighted = {
+    const highlighted = {
       element,
       outline: element.style.outline,
       outlineOffset: element.style.outlineOffset,
@@ -832,6 +837,52 @@
     };
     element.style.outline = '2px solid #2249e9';
     element.style.outlineOffset = '2px';
+    if (options.persistent === true) {
+      const label = capText(options.label, MAX_MARK_LABEL_CHARS);
+      if (label) {
+        const callout = document.createElement('div');
+        callout.dataset.pageAgentIgnore = 'true';
+        callout.setAttribute('aria-hidden', 'true');
+        const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 0;
+        const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+        const width = Math.min(320, Math.max(80, rect.width));
+        const left = Math.max(4, Math.min(Math.max(4, viewportWidth - width - 4), rect.left));
+        const below = rect.bottom + 6;
+        const top =
+          below + 30 > viewportHeight && rect.top > 36 ? rect.top - 34 : Math.max(4, below);
+        callout.style.cssText = `
+          position: fixed; left: ${Math.round(left)}px; top: ${Math.round(top)}px;
+          max-width: ${Math.round(width)}px; padding: 4px 8px; border-radius: 999px;
+          background: #2249e9; color: #ffffff; font: 600 12px/16px system-ui, sans-serif;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+          pointer-events: none; z-index: 2147483647; box-sizing: border-box;
+        `;
+        callout.textContent = label;
+        document.documentElement.appendChild(callout);
+        highlighted.callout = callout;
+      }
+      const timer = setTimeout(() => {
+        if (session.highlighted === highlighted) clearHighlight(session);
+      }, MARK_TIMEOUT_MS);
+      const onNextClick = () => {
+        if (session.highlighted === highlighted) clearHighlight(session);
+      };
+      const onEscape = (event) => {
+        if (event.key === 'Escape' && session.highlighted === highlighted) clearHighlight(session);
+      };
+      document.addEventListener('click', onNextClick, true);
+      document.addEventListener('keydown', onEscape, true);
+      let cleaned = false;
+      highlighted.cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        clearTimeout(timer);
+        document.removeEventListener('click', onNextClick, true);
+        document.removeEventListener('keydown', onEscape, true);
+      };
+    }
+    session.highlighted = highlighted;
+    return highlighted;
   }
   let collectionOverflow = 0;
   function collectElements(session) {
@@ -1749,6 +1800,44 @@
       );
     }
   }
+  function handleMark(context) {
+    const { element, record, args, session } = context;
+    clearHighlight(session);
+    if (args?.clear === true) {
+      return {
+        success: true,
+        ok: true,
+        cleared: true,
+        actionReceipt: buildReceipt('delivered_verified', 'mark_cleared'),
+      };
+    }
+    if (!element) throw staleError('The target is no longer available. Call page_get_state again.');
+    if (record?.sensitive || isSensitive(element, record?.label, record?.text, record?.title))
+      throw actionError('Sensitive controls are blocked.', 'PAGE_ACTION_BLOCKED');
+    if (!element.isConnected)
+      throw staleError('The target is no longer available. Call page_get_state again.');
+    if (!isVisible(element)) throw staleError('The target is hidden. Call page_get_state again.');
+    const rect = element.getBoundingClientRect();
+    const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 0;
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+    const inView =
+      rect.top >= 0 &&
+      rect.left >= 0 &&
+      rect.bottom <= viewportHeight &&
+      rect.right <= viewportWidth;
+    if (!inView)
+      element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    const label = typeof args?.label === 'string' ? capText(args.label, MAX_MARK_LABEL_CHARS) : '';
+    highlightPageActionTarget(session, record, { persistent: true, label });
+    const targetName = record?.label || record?.tag || 'target';
+    return {
+      success: true,
+      ok: true,
+      marked: true,
+      message: label ? `Highlighted ${targetName} with label.` : `Highlighted ${targetName}.`,
+      actionReceipt: buildReceipt('delivered_verified', 'element_marked'),
+    };
+  }
   function handleKeypress(context) {
     dispatchKey(context.element, String(context.args.key || ''), {
       expectedDestination: context.record,
@@ -1854,6 +1943,7 @@
     ['page_open_link', resolveLink],
     ['page_click', handleClick],
     ['page_hover', handleHover],
+    ['page_mark', handleMark],
     ['page_keypress', handleKeypress],
     ['page_input', handleInput],
     ['page_set_value', handleSetValue],
@@ -1990,7 +2080,7 @@
       actionReceipt: buildReceipt('delivered_unverified', 'action_dispatched'),
     };
     try {
-      highlightPageActionTarget(session, record);
+      if (action !== 'page_mark') highlightPageActionTarget(session, record);
       const handler = TARGET_HANDLERS.get(action);
       if (!handler) throw new Error('Unsupported page action.');
       const earlyResult = await handler(context);
@@ -2018,7 +2108,7 @@
         actionReceipt,
       };
     } finally {
-      clearHighlight(session);
+      if (action !== 'page_mark') clearHighlight(session);
     }
   }
   // --- WEBMCP PAGE TOOLS (OPTIONAL) ---
@@ -2225,6 +2315,13 @@
         throw actionError(`Page action limit reached (${MAX_ACTIONS}).`, 'PAGE_ACTION_LIMIT');
       session.actions += 1;
     }
+    if (action === 'page_mark' && request.args?.clear === true)
+      return TARGET_HANDLERS.get('page_mark')({
+        session,
+        request,
+        action,
+        args: request.args || {},
+      });
     const directHandler = DIRECT_HANDLERS.get(action);
     if (directHandler) return directHandler(session, request);
     const settleContext = {

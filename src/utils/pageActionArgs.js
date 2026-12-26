@@ -8,10 +8,10 @@ import {
 } from './pageDom.js';
 const freezeList = (text) => Object.freeze(text.split(' '));
 export const PAGE_ACTION_NAMES = freezeList(
-  'page_get_state page_click page_hover page_input page_set_value page_keypress page_select page_scroll page_find_text page_wait page_batch page_webmcp_tools page_webmcp_call'
+  'page_get_state page_click page_hover page_mark page_input page_set_value page_keypress page_select page_scroll page_find_text page_wait page_batch page_webmcp_tools page_webmcp_call'
 );
 export const READ_ONLY_PAGE_ACTIONS = freezeList(
-  'page_get_state page_hover page_scroll page_find_text page_wait page_batch page_webmcp_tools'
+  'page_get_state page_hover page_mark page_scroll page_find_text page_wait page_batch page_webmcp_tools'
 );
 export const PAGE_WEBMCP_CAPS = Object.freeze({
   maxTools: 24,
@@ -193,7 +193,7 @@ const ACTION_ARG_PARSERS = {
       );
       const name = String(entry.name || '');
       need(
-        READ_ONLY_PAGE_ACTIONS.includes(name) && name !== 'page_batch',
+        READ_ONLY_PAGE_ACTIONS.includes(name) && !['page_batch', 'page_mark'].includes(name),
         'Page batches support only non-nested read-only actions.'
       );
       const entryArgs =
@@ -207,6 +207,24 @@ const ACTION_ARG_PARSERS = {
       actions.push({ name, args: normalized.value });
     }
     return { actions };
+  },
+  page_mark(args) {
+    need(args.clear == null || typeof args.clear === 'boolean', 'Clear must be a boolean.');
+    if (args.clear === true) return { clear: true };
+    const label =
+      args.label == null ? '' : typeof args.label === 'string' ? args.label.trim() : null;
+    need(label !== null, 'Label must be a string.');
+    need(
+      label.length <= PAGE_ACTION_TITLE_MAX_CHARS,
+      `Label is limited to ${PAGE_ACTION_TITLE_MAX_CHARS} characters.`
+    );
+    // eslint-disable-next-line no-control-regex
+    need(!/[\u0000-\u001f\u007f]/.test(label), 'Label cannot contain control characters.');
+    need(
+      !CREDENTIAL_TITLE_PATTERN.test(label),
+      'Label cannot reference credentials, secret, or payment data.'
+    );
+    return { ...snapshotAndIndex(args), ...(label ? { label } : {}) };
   },
   page_find_text(args) {
     const query = capPageText(args.query, CAPS.maxFindQueryChars);

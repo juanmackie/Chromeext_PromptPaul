@@ -5,6 +5,7 @@ import {
   buildPageActionOcclusionFailure,
   evaluatePageActionPolicy as evaluate,
   isPageActionPreDispatchFailure as preDispatch,
+  isPageActionReadOnly as readOnly,
   isPrivateDestinationBlocked as privateBlocked,
   normalizePageActionArgs as N,
   normalizePageActionOccluder as O,
@@ -406,6 +407,43 @@ describe('pageActionPolicy', () => {
     const bare = buildPageActionOcclusionFailure({});
     eq(bare.occluder, null);
     expect(bare.message).toContain('another element');
+  });
+  it('treats page_mark as a read-only highlight and validates its arguments', () => {
+    eq(readOnly('page_mark'), true);
+    ok(
+      'page_mark',
+      { snapshotId: 'snap-1', index: 2, label: 'Open this link' },
+      { snapshotId: 'snap-1', index: 2, label: 'Open this link' }
+    );
+    ok('page_mark', { snapshotId: 'snap-1', index: 2 }, { snapshotId: 'snap-1', index: 2 });
+    ok('page_mark', { clear: true }, { clear: true });
+    ok(
+      'page_mark',
+      { clear: true, snapshotId: 'snap-1', index: 2, label: 'ignored' },
+      { clear: true }
+    );
+    yes('page_mark', { snapshotId: 'snap-1', index: 2, label: 'x'.repeat(81) }, false);
+    no('page_mark', { snapshotId: 'snap-1', index: 2, label: 42 }, 'Label must be a string.');
+    no('page_mark', { snapshotId: 'snap-1', index: 2, clear: 'yes' }, 'Clear must be a boolean.');
+    no('page_mark', { snapshotId: 'snap-1' }, 'Element index is outside the allowed range.');
+    match(P('page_mark', { target: { tag: 'button', label: 'Open menu' } }), {
+      allowed: true,
+      risk: RISK.READ_ONLY,
+      requiresConfirmation: false,
+    });
+    match(P('page_mark', { target: { tag: 'button', label: 'Open menu' }, strictMode: true }), {
+      allowed: true,
+      requiresConfirmation: false,
+    });
+    match(P('page_mark', { target: CONFIDENTIAL }), PROHIBITED);
+    match(
+      P('page_mark', { target: { tag: 'input', type: 'password', label: 'API token' } }),
+      PROHIBITED
+    );
+    match(P('page_mark', { target: CONFIDENTIAL, args: { clear: true } }), {
+      allowed: true,
+      risk: RISK.READ_ONLY,
+    });
   });
   it('only treats a flagged, known pre-dispatch code as pre-dispatch', () => {
     eq(preDispatch({ code: OCCLUSION, preDispatch: true }), true);

@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import {
   createStubSkillManager,
@@ -118,6 +118,71 @@ it('blocks a page_click on a _blank private link before opening or clicking', as
     [],
   ]);
 });
+it('advertises page_mark with a bounded label, clear mode, and conditional target requirements', () => {
+  const mark = getPageActionTools().find((tool) => tool.function.name === 'page_mark');
+  expect(mark).toBeTruthy();
+  const { properties, anyOf } = mark.function.parameters;
+  expect(properties.snapshotId).toMatchObject({ type: 'string' });
+  expect(properties.index).toMatchObject({ type: 'integer', minimum: 0 });
+  expect(properties.label).toMatchObject({ type: 'string', maxLength: 80 });
+  expect(properties.clear).toMatchObject({ type: 'boolean' });
+  expect(properties.title).toMatchObject({ type: 'string', maxLength: 80 });
+  expect(anyOf).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ required: ['clear'] }),
+      expect.objectContaining({ required: ['snapshotId', 'index'] }),
+    ])
+  );
+});
+it('routes page_mark through the read-only executor and rejects sensitive targets', async () => {
+  const calls = [];
+  const snapshot = makeSnapshot();
+  const orch = new RunOrchestrator(createStubSkillManager(), {
+    pageActionExecutor: async (_tabId, actionName, args) => {
+      calls.push({ actionName, args });
+      if (actionName === 'page_get_state') return { success: true, snapshot };
+      return {
+        success: true,
+        actionReceipt: pageActionReceipt('delivered_verified', { kind: 'element_marked' }),
+      };
+    },
+  });
+  orch._emitEvent = () => {};
+  const runId = await orch.startRun({ pageActions: true, sourceTabId: 7, tool_choice: 'auto' });
+  await orch.executeTool(runId, makeCall('state', 'page_get_state', {}));
+  const marked = await orch.executeTool(
+    runId,
+    makeCall('mark', 'page_mark', { snapshotId: 'page-snap-1', index: 1, label: 'Open this link' })
+  );
+  expect(marked.result.error).toBeUndefined();
+  expect(calls.at(-1)).toMatchObject({
+    actionName: 'page_mark',
+    args: { snapshotId: 'page-snap-1', index: 1, label: 'Open this link' },
+  });
+  const cleared = await orch.executeTool(runId, makeCall('clear', 'page_mark', { clear: true }));
+  expect(cleared.result.error).toBeUndefined();
+  expect(calls.at(-1)).toEqual({ actionName: 'page_mark', args: { clear: true } });
+  const callsBeforeSensitive = calls.length;
+  orch.activeRuns.get(runId).pageActions.snapshot.elements[1].sensitive = true;
+  const blocked = await orch.executeTool(
+    runId,
+    makeCall('sensitive-mark', 'page_mark', { snapshotId: 'page-snap-1', index: 1 })
+  );
+  expect([blocked.result.error, calls.length]).toEqual([
+    'PAGE_ACTION_BLOCKED',
+    callsBeforeSensitive,
+  ]);
+});
+
+describe('Act prompt guidance for page_mark', () => {
+  it('lists page_mark and tells the agent to use it when asked where to click', () => {
+    const orch = new RunOrchestrator(createStubSkillManager());
+    const prompt = orch._buildSystemPrompt({ config: {}, pageActions: { enabled: true } }, []);
+    expect(prompt).toContain('page_mark');
+    expect(prompt).toContain('Use page_mark when the user asks where');
+  });
+});
+
 it('omits WebMCP tools unless webMcpAvailable is true and keeps page_open_link internal', async () => {
   const defaultNames = names(getPageActionTools());
   expect(defaultNames).not.toContain('page_webmcp_tools');
