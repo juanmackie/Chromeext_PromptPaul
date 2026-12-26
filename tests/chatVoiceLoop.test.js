@@ -2,9 +2,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   HANDS_FREE_ENABLED_KEY,
   VOICE_LOOP_STATES,
+  classifyVoiceConfirmation,
   createVoiceLoop,
   describeVoiceLoopState,
   getHandsFreeEnabled,
+  isPhantomTranscript,
+  isVoiceStopCommand,
   setHandsFreeEnabled,
 } from '../src/chat/ChatVoiceLoop.js';
 import { same } from './helpers/assertions.js';
@@ -205,4 +208,232 @@ it('persists handsFreeVoiceEnabled with default false', async () => {
     ariaPressed: 'false',
     statusText: 'Hands-free off',
   });
+});
+it('recognizes phantom transcripts without flagging real instructions', () => {
+  for (const text of [
+    'thank you',
+    'Thank you.',
+    'THANKS!',
+    'thanks for watching',
+    'Thank you for watching.',
+    'you',
+    'bye',
+    'Bye-bye.',
+  ])
+    expect(isPhantomTranscript(text)).toBe(true);
+  for (const text of ['thank you for the update', 'open settings', 'stop', '', '   ', null])
+    expect(isPhantomTranscript(text)).toBe(false);
+});
+it('detects unambiguous stop commands but not phrases containing stop', () => {
+  for (const text of [
+    'stop',
+    'Stop!',
+    'stop it',
+    'stop that',
+    'please stop',
+    'okay stop',
+    'cancel',
+    'cancel that',
+    'abort',
+    'never mind',
+    'stop it now',
+  ])
+    expect(isVoiceStopCommand(text)).toBe(true);
+  for (const text of [
+    'stop the music',
+    "don't stop",
+    'stop by the store',
+    'please stop the music',
+    'no',
+    'open settings',
+    '',
+  ])
+    expect(isVoiceStopCommand(text)).toBe(false);
+});
+it('classifies clear voice confirmations and leaves ambiguous utterances null', () => {
+  for (const text of [
+    'yes',
+    'Yes!',
+    'yeah',
+    'yep',
+    'sure',
+    'allow',
+    'approve',
+    'confirm',
+    'go ahead',
+    'okay',
+    'Yes, go ahead.',
+    'go ahead please',
+  ])
+    eq(classifyVoiceConfirmation(text), 'approve');
+  for (const text of [
+    'no',
+    'Nope.',
+    'nah',
+    'deny',
+    'reject',
+    'cancel',
+    "don't",
+    'do not',
+    'stop',
+    'never mind',
+  ])
+    eq(classifyVoiceConfirmation(text), 'deny');
+  for (const text of [
+    'maybe',
+    'yes and open settings',
+    "don't stop",
+    'stop the music',
+    'open settings',
+    '',
+  ])
+    eq(classifyVoiceConfirmation(text), null);
+});
+it('re-listens after a phantom transcript without sending or pausing', async () => {
+  const h = createHarness();
+  await h.loop.toggleHandsFree();
+  h.listens[0].callbacks.onFinal('Thank you.');
+  expect([
+    calls(h.sendInstruction),
+    h.speaks.length,
+    h.loop.getState(),
+    calls(h.listenOnce),
+  ]).toEqual([0, 0, LISTENING, 2]);
+  eq(h.listens[0].stopped, true);
+  h.listens[1].callbacks.onFinal('open settings');
+  expect(h.sendInstruction).toHaveBeenCalledWith('open settings');
+  eq(h.loop.getState(), THINKING);
+});
+it('bounds repeated phantom transcripts and resets the guard on a real transcript', async () => {
+  const h = createHarness();
+  await h.loop.toggleHandsFree();
+  h.listens[0].callbacks.onFinal('thanks');
+  h.listens[1].callbacks.onFinal('thanks');
+  h.listens[2].callbacks.onFinal('thanks');
+  expect([h.loop.getState(), calls(h.listenOnce), calls(h.sendInstruction)]).toEqual([
+    PAUSED,
+    3,
+    0,
+  ]);
+  eq(h.loop.getSnapshot().error, 'No speech detected');
+  const syncListen = vi.fn((callbacks) => {
+    callbacks.onFinal('thank you');
+    return () => {};
+  });
+  const syncLoop = createVoiceLoop({
+    listenOnce: syncListen,
+    speakText: vi.fn(),
+    stopSpeaking: vi.fn(),
+    sendInstruction: vi.fn(),
+  });
+  await syncLoop.toggleHandsFree();
+  expect([syncLoop.getState(), calls(syncListen)]).toEqual([PAUSED, 3]);
+  const h2 = createHarness();
+  await h2.loop.toggleHandsFree();
+  h2.listens[0].callbacks.onFinal('thanks');
+  h2.listens[1].callbacks.onFinal('real instruction');
+  expect(h2.sendInstruction).toHaveBeenCalledWith('real instruction');
+  eq(h2.loop.getState(), THINKING);
+});
+it('routes stop commands to onStopCommand instead of sending a chat prompt', async () => {
+  const onStopCommand = vi.fn();
+  const h = createHarness({ onStopCommand });
+  await h.loop.toggleHandsFree();
+  h.listens[0].callbacks.onFinal('stop');
+  expect([
+    calls(onStopCommand),
+    calls(h.sendInstruction),
+    h.loop.getState(),
+    calls(h.listenOnce),
+  ]).toEqual([1, 0, LISTENING, 2]);
+  h.listens[1].callbacks.onFinal('stop the music');
+  expect(h.sendInstruction).toHaveBeenCalledWith('stop the music');
+  eq(h.loop.getState(), THINKING);
+});
+it('keeps listening when a stop callback fails and respects a stop that disables hands-free', async () => {
+  const throwing = vi.fn(() => {
+    throw new Error('stop hook failed');
+  });
+  const h = createHarness({ onStopCommand: throwing });
+  await h.loop.toggleHandsFree();
+  h.listens[0].callbacks.onFinal('cancel');
+  expect([h.loop.getState(), calls(h.listenOnce), calls(h.sendInstruction)]).toEqual([
+    LISTENING,
+    2,
+    0,
+  ]);
+  const rejecting = vi.fn(() => Promise.reject(new Error('stop failed')));
+  const h2 = createHarness({ onStopCommand: rejecting });
+  await h2.loop.toggleHandsFree();
+  h2.listens[0].callbacks.onFinal('never mind');
+  await Promise.resolve();
+  expect([h2.loop.getState(), calls(h2.listenOnce)]).toEqual([LISTENING, 2]);
+  let h3 = null;
+  const stopLoop = vi.fn(() => h3.loop.stop());
+  h3 = createHarness({ onStopCommand: stopLoop });
+  await h3.loop.toggleHandsFree();
+  h3.listens[0].callbacks.onFinal('stop');
+  expect([h3.loop.getState(), calls(h3.listenOnce), calls(h3.sendInstruction)]).toEqual([
+    IDLE,
+    1,
+    0,
+  ]);
+});
+it('handles approve and deny voice confirmations through the optional hook before sending', async () => {
+  const handleConfirmation = vi.fn(() => true);
+  const h = createHarness({ handleConfirmation });
+  await h.loop.toggleHandsFree();
+  h.listens[0].callbacks.onFinal('Yes.');
+  expect(handleConfirmation).toHaveBeenCalledWith('approve');
+  expect([calls(h.sendInstruction), h.loop.getState(), calls(h.listenOnce)]).toEqual([
+    0,
+    LISTENING,
+    2,
+  ]);
+  h.listens[1].callbacks.onFinal('nope');
+  expect(handleConfirmation).toHaveBeenLastCalledWith('deny');
+  expect([calls(h.sendInstruction), h.loop.getState(), calls(h.listenOnce)]).toEqual([
+    0,
+    LISTENING,
+    3,
+  ]);
+  handleConfirmation.mockReturnValue(false);
+  h.listens[2].callbacks.onFinal('yes');
+  expect(h.sendInstruction).toHaveBeenCalledWith('yes');
+  eq(h.loop.getState(), THINKING);
+});
+it('falls through to the model when confirmation handling throws or is absent', async () => {
+  const throwing = vi.fn(() => {
+    throw new Error('confirmation failed');
+  });
+  const h = createHarness({ handleConfirmation: throwing });
+  await h.loop.toggleHandsFree();
+  h.listens[0].callbacks.onFinal('approve');
+  expect(throwing).toHaveBeenCalledWith('approve');
+  expect(h.sendInstruction).toHaveBeenCalledWith('approve');
+  eq(h.loop.getState(), THINKING);
+  const plain = createHarness();
+  await plain.loop.toggleHandsFree();
+  plain.listens[0].callbacks.onFinal('no');
+  expect(plain.sendInstruction).toHaveBeenCalledWith('no');
+});
+it('does not route ambiguous or stop-phrase utterances through confirmation', async () => {
+  const handleConfirmation = vi.fn(() => true);
+  const onStopCommand = vi.fn();
+  const h = createHarness({ handleConfirmation, onStopCommand });
+  await h.loop.toggleHandsFree();
+  h.listens[0].callbacks.onFinal('stop the music');
+  expect(handleConfirmation).not.toHaveBeenCalled();
+  expect(onStopCommand).not.toHaveBeenCalled();
+  expect(h.sendInstruction).toHaveBeenCalledWith('stop the music');
+});
+it('treats an unambiguous stop command as a stop even when a confirmation hook exists', async () => {
+  const handleConfirmation = vi.fn(() => true);
+  const onStopCommand = vi.fn();
+  const h = createHarness({ handleConfirmation, onStopCommand });
+  await h.loop.toggleHandsFree();
+  h.listens[0].callbacks.onFinal('stop');
+  expect(onStopCommand).toHaveBeenCalledTimes(1);
+  expect(handleConfirmation).not.toHaveBeenCalled();
+  expect([calls(h.sendInstruction), h.loop.getState()]).toEqual([0, LISTENING]);
 });

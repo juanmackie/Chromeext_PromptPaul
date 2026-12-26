@@ -187,6 +187,36 @@ it('removes bare URLs and redacts secret-shaped values', () => {
   expect(result).not.toContain('hunter2');
   expect(result).toContain('redacted');
 });
+it('normalizes currency, clock times, and simple math operators for speech', () => {
+  expect(prepareTextForSpeech('Total $19.99 now')).toBe('Total 19 dollars and 99 cents now');
+  expect(prepareTextForSpeech('$5')).toBe('5 dollars');
+  expect(prepareTextForSpeech('$1')).toBe('1 dollar');
+  expect(prepareTextForSpeech('$0.99')).toBe('99 cents');
+  expect(prepareTextForSpeech('€10')).toBe('10 euros');
+  expect(prepareTextForSpeech('£2.50')).toBe('2 pounds and 50 pence');
+  expect(prepareTextForSpeech('Meet at 14:05')).toBe('Meet at 14 oh 5');
+  expect(prepareTextForSpeech('Meet at 9:00')).toBe("Meet at 9 o'clock");
+  expect(prepareTextForSpeech('Meet at 9:00 am')).toBe('Meet at 9:00 am');
+  expect(prepareTextForSpeech('Timestamp 15:04:05')).toBe('Timestamp 15:04:05');
+  expect(prepareTextForSpeech('18 x 24')).toBe('18 times 24');
+  expect(prepareTextForSpeech('18×24')).toBe('18 times 24');
+  expect(prepareTextForSpeech('2 * 3')).toBe('2 times 3');
+  expect(prepareTextForSpeech('10 / 2')).toBe('10 divided by 2');
+});
+it('keeps markdown, code, URL, and secret redaction intact alongside number normalization', () => {
+  const result = prepareTextForSpeech(
+    'Pay **$5** at 14:05 via `$10` https://example.test/$20 password: hunter2 sk-abcdefghijklmnopqrstuvwx. Use $19.99 for 18 x 24.'
+  );
+  expect(result).toContain('Pay 5 dollars at 14 oh 5 via');
+  expect(result).toContain('password redacted');
+  expect(result).toContain('Use 19 dollars and 99 cents for 18 times 24.');
+  expect(result).not.toContain('**');
+  expect(result).not.toContain('$10');
+  expect(result).not.toContain('https://example.test');
+  expect(result).not.toContain('hunter2');
+  expect(result).not.toContain('sk-abcdefghijklmnopqrstuvwx');
+  expect(result).not.toContain('$20');
+});
 it('returns empty text when nothing speakable remains', () => {
   expect([prepareTextForSpeech(''), prepareTextForSpeech('   \n  ')]).toEqual(['', '']);
   expect(prepareTextForSpeech('```js\nconst x = 1;\n```')).toBe('');

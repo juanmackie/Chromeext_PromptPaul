@@ -89,6 +89,10 @@ export function createVoiceUiController(chat) {
         if (!streamState.getRunId() && !chat.hasLiveStreamingRun())
           throw new Error('Voice instruction was not sent');
       },
+      onStopCommand: () => {
+        stopSpeaking();
+        if (chat.isResponseBusy?.()) void Promise.resolve(chat.stopApiRequest?.()).catch(() => {});
+      },
       onStateChange: updateUi,
     });
     updateUi(chat.voiceLoopManager.getSnapshot());

@@ -48,6 +48,38 @@ const BLOCK_RULES = [
 ];
 const applyReplacements = (value, rules) =>
   rules.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), value);
+const CURRENCY_UNITS = {
+  $: { major: ['dollar', 'dollars'], minor: ['cent', 'cents'] },
+  '€': { major: ['euro', 'euros'], minor: ['cent', 'cents'] },
+  '£': { major: ['pound', 'pounds'], minor: ['penny', 'pence'] },
+};
+const SPEECH_OPERATOR_RULES = [
+  [/(?<![A-Za-z0-9])(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)(?![A-Za-z0-9])/gi, '$1 times $2'],
+  [/(?<![\d/])(\d+(?:\.\d+)?)\s*[÷/]\s*(\d+(?:\.\d+)?)(?![\d/])/g, '$1 divided by $2'],
+];
+const CURRENCY_PATTERN = /([$€£])\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?(?!\d|\.\d)/g;
+const O_CLOCK_PATTERN = /\b(?<![\d:])([01]?\d|2[0-3]):00(?![0-9:])(?!\s*(?:a\.?m\.?|p\.?m\.?)\b)/gi;
+const LEADING_MINUTE_PATTERN = /\b(?<![\d:])([01]?\d|2[0-3]):0([1-9])(?![0-9:])/g;
+const pluralizeCount = (count, [singular, plural]) => `${count} ${count === 1 ? singular : plural}`;
+function formatCurrencyAmount(symbol, whole, cents) {
+  const units = CURRENCY_UNITS[symbol];
+  const major = Number(whole.replace(/,/g, ''));
+  const minor = cents ? Number(cents.padEnd(2, '0')) : 0;
+  if (minor <= 0) return pluralizeCount(major, units.major);
+  if (major <= 0) return pluralizeCount(minor, units.minor);
+  return `${pluralizeCount(major, units.major)} and ${pluralizeCount(minor, units.minor)}`;
+}
+function normalizeSpeechNumbers(value) {
+  let normalized = applyReplacements(value, SPEECH_OPERATOR_RULES);
+  normalized = normalized.replace(CURRENCY_PATTERN, (_, symbol, whole, cents) =>
+    formatCurrencyAmount(symbol, whole, cents)
+  );
+  normalized = normalized.replace(O_CLOCK_PATTERN, (_, hour) => `${Number(hour)} o'clock`);
+  return normalized.replace(
+    LEADING_MINUTE_PATTERN,
+    (_, hour, minute) => `${Number(hour)} oh ${Number(minute)}`
+  );
+}
 let speechGeneration = 0;
 let pendingSpeechCancel = null;
 function getTtsApi() {
@@ -250,6 +282,7 @@ export function prepareTextForSpeech(text, maxChars = DEFAULT_MAX_CHARS) {
   value = value.replace(/<[^>]+>/g, ' ');
   value = applyReplacements(value, HTML_ENTITY_RULES);
   value = applyReplacements(value, LINK_RULES);
+  value = normalizeSpeechNumbers(value);
   value = value.replace(/^[ \t]*\|?[ \t:|-]*-[ \t:|-]*\|?[ \t]*$/gm, ' ');
   value = value.replace(/\|/g, ' ');
   value = applyReplacements(value, BLOCK_RULES);

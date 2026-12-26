@@ -24,6 +24,107 @@ const ACTIVE_STATES = [
   VOICE_LOOP_STATES.SPEAKING,
 ];
 const isActiveState = (state) => ACTIVE_STATES.includes(state);
+const MAX_PHANTOM_TRANSCRIPTS = 3;
+const PHANTOM_TRANSCRIPTS = new Set([
+  'thank you',
+  'thank you very much',
+  'thank you so much',
+  'thank you for watching',
+  'thanks',
+  'thanks a lot',
+  'thanks for watching',
+  'you',
+  'bye',
+  'bye bye',
+  'goodbye',
+]);
+const STOP_COMMAND_PATTERN =
+  /^(?:(?:please|okay|ok|just|now)\s+){0,2}(?:stop|cancel|abort|never\s*mind|nevermind)(?:\s+(?:it|that|this|now|please|everything|already|right)){0,2}$/;
+const APPROVE_LEAD_WORDS = new Set(['yes', 'yeah', 'yep', 'yup', 'sure', 'okay', 'ok']);
+const APPROVE_PHRASES = new Set([
+  'yes',
+  'yeah',
+  'yep',
+  'yup',
+  'yes please',
+  'yes thanks',
+  'yes thank you',
+  'sure',
+  'allow',
+  'allow it',
+  'approve',
+  'approved',
+  'confirm',
+  'confirmed',
+  'go ahead',
+  'go for it',
+  'proceed',
+  'continue',
+  'do it',
+  'ok',
+  'okay',
+]);
+const DENY_PHRASES = new Set([
+  'no',
+  'nope',
+  'nah',
+  'no thanks',
+  'no thank you',
+  'no please',
+  'deny',
+  'denied',
+  'reject',
+  'decline',
+  'declined',
+  'cancel',
+  'cancel it',
+  'cancel that',
+  'abort',
+  "don't",
+  'do not',
+  'stop',
+  'stop it',
+  'stop that',
+  'never mind',
+  'nevermind',
+]);
+function normalizeUtterance(text) {
+  return String(text ?? '')
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/[^\p{L}\p{N}'\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+/** Returns true for common speech-recognition silence/noise hallucinations. */
+export function isPhantomTranscript(text) {
+  const normalized = normalizeUtterance(text);
+  return normalized.length > 0 && PHANTOM_TRANSCRIPTS.has(normalized);
+}
+/** Returns true for unambiguous stop/cancel utterances. */
+export function isVoiceStopCommand(text) {
+  const normalized = normalizeUtterance(text);
+  return normalized.length > 0 && STOP_COMMAND_PATTERN.test(normalized);
+}
+/** Classifies a voice confirmation as 'approve', 'deny', or null when ambiguous. */
+export function classifyVoiceConfirmation(text) {
+  const normalized = normalizeUtterance(text);
+  if (!normalized) return null;
+  if (APPROVE_PHRASES.has(normalized)) return 'approve';
+  if (DENY_PHRASES.has(normalized)) return 'deny';
+  const trimmed = normalized
+    .replace(/^please\s+/, '')
+    .replace(/\s+(?:please|thanks|thank you)$/, '');
+  if (trimmed !== normalized) {
+    if (APPROVE_PHRASES.has(trimmed)) return 'approve';
+    if (DENY_PHRASES.has(trimmed)) return 'deny';
+  }
+  const [lead, ...rest] = trimmed.split(' ');
+  if (lead && APPROVE_LEAD_WORDS.has(lead) && rest.length > 0) {
+    if (APPROVE_PHRASES.has(rest.join(' '))) return 'approve';
+  }
+  return null;
+}
 export const getHandsFreeEnabled = async () => {
   const result = await chromeStorageGet('local', [HANDS_FREE_ENABLED_KEY]);
   return Boolean(result?.[HANDS_FREE_ENABLED_KEY]);
@@ -57,6 +158,8 @@ export function createVoiceLoop({
   sendInstruction,
   onStateChange,
   setListeningUI,
+  onStopCommand,
+  handleConfirmation,
 } = {}) {
   let enabled = false;
   let state = VOICE_LOOP_STATES.IDLE;
@@ -66,6 +169,7 @@ export function createVoiceLoop({
   let runToken = 0;
   let speechToken = 0;
   let speechErrorCount = 0;
+  let phantomCount = 0;
   let persistQueue = Promise.resolve();
   function getSnapshot() {
     const base = STATUS_TEXT[state] || STATUS_TEXT.idle;
@@ -96,6 +200,7 @@ export function createVoiceLoop({
     cancelActiveListen();
     cancelActiveSpeech();
     runToken += 1;
+    phantomCount = 0;
     enabled = false;
     state = VOICE_LOOP_STATES.PAUSED;
     error = message || 'Hands-free voice stopped';
@@ -144,6 +249,43 @@ export function createVoiceLoop({
     listenCancel = null;
     listenToken += 1;
     callSafely(cancelListen);
+    if (isPhantomTranscript(text)) {
+      phantomCount += 1;
+      if (phantomCount >= MAX_PHANTOM_TRANSCRIPTS) {
+        pauseWithError('No speech detected');
+        return;
+      }
+      state = VOICE_LOOP_STATES.IDLE;
+      startListening();
+      return;
+    }
+    phantomCount = 0;
+    if (isVoiceStopCommand(text)) {
+      try {
+        const result = onStopCommand?.();
+        if (result && typeof result.then === 'function') result.catch(() => {});
+      } catch (_) {
+        /* stop callbacks must never break the loop */
+      }
+      if (!enabled) return;
+      state = VOICE_LOOP_STATES.IDLE;
+      startListening();
+      return;
+    }
+    const decision = classifyVoiceConfirmation(text);
+    if (decision && typeof handleConfirmation === 'function') {
+      let handled = false;
+      try {
+        handled = handleConfirmation(decision) === true;
+      } catch (_) {
+        /* treat a failing confirmation hook as unhandled */
+      }
+      if (handled) {
+        state = VOICE_LOOP_STATES.IDLE;
+        startListening();
+        return;
+      }
+    }
     const thisRun = ++runToken;
     state = VOICE_LOOP_STATES.THINKING;
     error = null;
@@ -235,6 +377,7 @@ export function createVoiceLoop({
     state = VOICE_LOOP_STATES.IDLE;
     error = null;
     speechErrorCount = 0;
+    phantomCount = 0;
     emit();
     if (persist) persistEnabled(false);
     return getSnapshot();
@@ -254,6 +397,7 @@ export function createVoiceLoop({
     enabled = true;
     error = null;
     speechErrorCount = 0;
+    phantomCount = 0;
     runToken += 1;
     state = VOICE_LOOP_STATES.IDLE;
     persistEnabled(true);
