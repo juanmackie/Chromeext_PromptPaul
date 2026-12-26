@@ -7,6 +7,7 @@ import { recordDevDiagnostic } from '../utils/devDiagnostics.js';
 import * as policy from '../utils/pageActionPolicy.js';
 import { formatToolsForLlm, normalizeToolChoice } from '../utils/toolChoiceBuilder.js';
 import { MAX_TOOL_ARGUMENTS_BYTES, normalizeToolDefinition } from '../utils/validation.js';
+import { fnTool } from './RunConstants.js';
 const ok = (result) => ({ success: true, result });
 const SIMPLE_ROUTES = {
   page_update_plan: '_toolUpdatePlan',
@@ -34,17 +35,6 @@ function toolChoiceState(run) {
 const textEncoder = new TextEncoder();
 
 const RESERVED_MODEL_TOOLS = new Set(['page_record_note', 'page_update_plan']);
-
-function fnTool(name, description, properties = {}, required = []) {
-  return {
-    type: 'function',
-    function: {
-      name,
-      description,
-      parameters: { type: 'object', properties, required },
-    },
-  };
-}
 
 const SKILL_LOADER_TOOLS = [
   fnTool('skills_list', 'List available skills with names and descriptions.'),

@@ -4,6 +4,7 @@ import {
   resolveResumeInstruction,
   safeTabOrigin,
 } from '../utils/pageActionCheckpoint.js';
+import { loadStoredProfiles } from './providerRuntime.js';
 import {
   actionDispatcher,
   extensionOnly,
@@ -259,15 +260,10 @@ async function approveSite(d, request, decisionRun, pending) {
     : replyFailure(d.sendResponse, 'The approval is no longer waiting.', { expired: true });
 }
 async function modelSupport(d) {
-  const { profiles, lastSelectedProfileId } = await d.chrome.storage.local.get([
-    'profiles',
-    'lastSelectedProfileId',
-  ]);
-  const saved = Array.isArray(profiles) ? profiles : [];
-  const profile = d.resolvePreferredProfile({
-    selectedProfile: saved.find((entry) => entry.id === lastSelectedProfileId),
-    defaultProfile: saved.find((entry) => entry.id === 'default') || saved[0],
+  const { selectedProfile, defaultProfile } = await loadStoredProfiles(d.chrome.storage.local, {
+    fallbackToFirst: true,
   });
+  const profile = d.resolvePreferredProfile({ selectedProfile, defaultProfile });
   return {
     ...{ success: true, supportsTools: d.getProfileToolSupport(profile) },
     modelName: String(profile?.modelName || '').slice(0, 256),

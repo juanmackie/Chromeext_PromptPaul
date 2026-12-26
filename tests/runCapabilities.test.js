@@ -4,7 +4,9 @@ import {
   createCapabilityRegistry,
   createDefaultRunCapabilities,
 } from '../src/orchestrator/RunCapabilities.js';
+import { ToolRuntimeMethods } from '../src/orchestrator/ToolRuntime.js';
 import { createStubSkillManager, makeToolCall } from './helpers/runOrchestrator.js';
+const toolRuntime = new ToolRuntimeMethods();
 
 const API_CONFIG = { provider: 'api', modelName: 'gpt-4o' };
 const GROUNDING_CONTEXT = { mind2web: false, placement: 'grounding' };
@@ -40,6 +42,7 @@ function makeHost(overrides = {}) {
     braveSearchExecutor: vi.fn(),
     activeRuns: new Map(),
     _terminateRun: vi.fn(),
+    _parseToolArguments: (rawArgs) => toolRuntime._parseToolArguments(rawArgs),
     ...overrides,
   };
 }

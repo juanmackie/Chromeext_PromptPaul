@@ -3,7 +3,7 @@ import { ACT_OUTCOME_REASONS } from '../act/index.js';
 import { randomId } from '../utils/ids.js';
 import { INSTRUCTION_SOURCES } from './messageUtils.js';
 import { validateConfig } from './providerRuntime.js';
-export const ACT_TELEMETRY_EVENT_NAME = 'act_run_outcome';
+const ACT_TELEMETRY_EVENT_NAME = 'act_run_outcome';
 const ACT_OUTCOMES = new Set(['done', 'failed', 'blocked']);
 const ACT_REASONS = new Set(['none', ...ACT_OUTCOME_REASONS]);
 const DURATION_BUCKETS = [

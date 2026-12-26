@@ -6,15 +6,14 @@ import {
   handleDevDiagnosticsMessage,
   handleExternalPanelMessage,
   handleImproveInstructionMessage,
-  handleNotchMessage,
-  handlePageActionMessage,
   handlePageContentMessage,
   handlePanelMessage,
-  handleProviderMessage,
-  handleRunMessage,
   handleSearchMessage,
   handleSkillMessage,
-} from '../src/background/index.js';
+} from '../src/background/panelMessages.js';
+import { handleNotchMessage } from '../src/background/notch.js';
+import { handlePageActionMessage, handleRunMessage } from '../src/background/runMessages.js';
+import { handleProviderMessage } from '../src/background/providerMessages.js';
 const EXT = 'chrome-extension://prompt-paul';
 const eq = (actual, expected) => expect(actual).toBe(expected);
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));

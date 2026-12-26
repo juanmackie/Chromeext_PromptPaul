@@ -2,6 +2,7 @@
  * @fileoverview Shared orchestrator constants and prompt fragments.
  * @module RunConstants
  */
+import { codedError } from '../utils/runtimeErrors.js';
 
 const TOKEN_LIMIT_REASONS = new Set([
   'length',
@@ -24,8 +25,22 @@ const PAGE_TASK_PROGRESS_TRIGGER_TYPES = new Set([
   'page_action_warning',
 ]);
 
-function codedError(message, code) {
-  return Object.assign(new Error(message), { code });
+export function fnTool(name, description, properties = {}, required = []) {
+  return {
+    type: 'function',
+    function: {
+      name,
+      description,
+      parameters: { type: 'object', properties, required },
+    },
+  };
+}
+
+export function appendSyntheticToolTurn(run, toolCall, content) {
+  run.conversationHistory.push(
+    { role: 'assistant', content: null, tool_calls: [toolCall] },
+    { role: 'tool', tool_call_id: toolCall.id, name: toolCall.function.name, content }
+  );
 }
 
 function isTokenLimitReason(reason) {

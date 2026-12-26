@@ -23,7 +23,7 @@ export function findMessageUrls(content) {
   }
   return urls;
 }
-export function getReachState(run) {
+function getReachState(run) {
   if (!run.reach) {
     run.reach = {
       reads: 0,

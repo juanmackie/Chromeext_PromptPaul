@@ -9,9 +9,7 @@ import {
 } from '../utils/hermesKeys.js';
 import { getHermesEndpoint, resolvePreferredProfile } from '../utils/profileRouting.js';
 import { normalizeProfileRecord } from '../utils/validation.js';
-import { isRunOwner } from '../utils/runtimeAuthorization.js';
 import { readStorageMap, updateStorageMap, writeStorageMap } from './messageUtils.js';
-import { getExtensionOrigin } from './panelTabs.js';
 export async function getHermesCredential(profileId) {
   return (await readStorageMap(chrome.storage.local, HERMES_API_KEYS_KEY))[profileId] || '';
 }
@@ -48,15 +46,27 @@ export function createProviderRuntime({ HermesTransport }) {
   });
   return { codexAuthManager: createCodexAuthManager(), hermesSessionResetLock, hermesTransport };
 }
-export async function validateConfig() {
-  const result = await chrome.storage.local.get(['profiles', 'lastSelectedProfileId']);
-  const profiles = result.profiles || [];
+export function readStoredProfiles(result, { profileId = '', fallbackToFirst = false } = {}) {
+  const profiles = Array.isArray(result?.profiles) ? result.profiles : [];
+  const requestedId = typeof profileId === 'string' ? profileId.trim() : '';
   const selectedProfile = profiles.find(
-    (p) => p.id === (result.lastSelectedProfileId || 'default')
+    (entry) => entry.id === (result?.lastSelectedProfileId || 'default')
   );
-  const defaultProfile = profiles.find((p) => p.id === 'default');
-  const valid = resolvePreferredProfile({ selectedProfile, defaultProfile });
-  if (valid) return valid;
+  const defaultProfile =
+    profiles.find((entry) => entry.id === 'default') || (fallbackToFirst ? profiles[0] : null);
+  const profile = requestedId
+    ? profiles.find((entry) => entry.id === requestedId)
+    : resolvePreferredProfile({ selectedProfile, defaultProfile });
+  return { profiles, selectedProfile, defaultProfile, profile };
+}
+export async function loadStoredProfiles(storage, options) {
+  return readStoredProfiles(await storage.get(['profiles', 'lastSelectedProfileId']), options);
+}
+export async function validateConfig() {
+  const { selectedProfile, defaultProfile, profile } = await loadStoredProfiles(
+    chrome.storage.local
+  );
+  if (profile) return profile;
   throw new Error(
     !selectedProfile && !defaultProfile
       ? 'No valid profiles found. Please create a profile in the options page.'
@@ -93,5 +103,3 @@ export async function resolveStoredRunConfig(config) {
       : {}),
   };
 }
-export const isAuthorizedRunRequest = (runOrchestrator, request, sender) =>
-  isRunOwner(runOrchestrator.activeRuns.get(request?.runId), request, sender, getExtensionOrigin());

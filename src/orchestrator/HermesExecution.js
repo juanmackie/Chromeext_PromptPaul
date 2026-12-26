@@ -1,22 +1,10 @@
 /** @fileoverview Hermes session execution and client-tool lifecycle. @module HermesExecution */
 import { buildHermesTurn } from '../utils/hermesContext.js';
+import { waitForRetry } from '../utils/retryBackoff.js';
 import * as hermes1 from './HermesTransport.js';
 import * as policy from '../utils/pageActionPolicy.js';
 import { startProviderTiming } from './ProviderSupport.js';
 const abortError = () => new DOMException('The operation was aborted.', 'AbortError');
-function sleepWithSignal(ms, signal) {
-  return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(abortError());
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
 export class HermesExecutionMethods {
   _getHermesProfile(config) {
     return {
@@ -54,7 +42,7 @@ export class HermesExecutionMethods {
         if ([400, 401, 403, 404].includes(error?.status)) throw error;
         lastError = error;
       }
-      await sleepWithSignal(1000, signal);
+      await waitForRetry(0, { baseMs: 1000, maxMs: 1000, jitter: 0, signal });
     }
     throw lastError || new Error('Hermes run status did not reach a terminal state.');
   }

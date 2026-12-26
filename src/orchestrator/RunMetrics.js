@@ -393,7 +393,7 @@ export function createRunBudgetState(config, now = Date.now()) {
     emptyStreak: 0,
   };
 }
-export function claimProviderCall(state, startedAt, now = Date.now()) {
+function claimProviderCall(state, startedAt, now = Date.now()) {
   if (now >= startedAt + state.runBudgetMs * 0.8) state.wrapUpNotice = true;
   const exhausted = state.apiCallCount >= state.maxIterations || now >= state.deadlineAt;
   if (!exhausted) {
@@ -405,7 +405,7 @@ export function claimProviderCall(state, startedAt, now = Date.now()) {
   state.apiCallCount += 1;
   return { claimed: true, wrapUp: true };
 }
-export function extendDeadlineForApprovalWait(state, now = Date.now()) {
+function extendDeadlineForApprovalWait(state, now = Date.now()) {
   const started = state?.approvalWaitStartedAt;
   if (!started) return false;
   const elapsed = now - Number(started);

@@ -10,11 +10,12 @@ import {
 } from '../utils/pageActionSitePolicies.js';
 import { waitForRetry } from '../utils/retryBackoff.js';
 import {
+  codedError,
   friendlyRuntimeErrorMessage,
   isRuntimeMessageUndelivered,
 } from '../utils/runtimeErrors.js';
 import { ACT_PAGE_DOM_CAPS, createPageFrameCoordinator } from '../act/index.js';
-import { codedError, executeScript, sendTabMessage, withTimeout } from './messageUtils.js';
+import { executeScript, sendTabMessage, withTimeout } from './messageUtils.js';
 const PAGE_ACTION_PING_TIMEOUT_MS = 1500;
 const PAGE_ACTION_INJECTION_TIMEOUT_MS = 5000;
 const PAGE_ACTION_READY_TIMEOUT_MS = 30_000;
@@ -35,7 +36,7 @@ const noScript = (message) => codedError(message, 'PAGE_ACTION_NO_CONTENT_SCRIPT
 const unavailable = (message) => codedError(message, 'PAGE_ACTION_UNAVAILABLE');
 const timeoutError = () =>
   codedError('The page did not respond to the action in time.', 'PAGE_ACTION_TIMEOUT');
-export const pageActionReadinessCache = createPageActionReadinessCache({
+const pageActionReadinessCache = createPageActionReadinessCache({
   ttlMs: 60_000,
   maxEntries: 32,
 });
@@ -46,7 +47,7 @@ export const pageActionStrictModeProvider = async () => {
   return result.pageActionsStrictMode === true;
 };
 export const invalidatePageActionReadiness = (tabId) => pageActionReadinessCache.invalidate(tabId);
-export const pingPageActionContentScript = async (tabId) => {
+const pingPageActionContentScript = async (tabId) => {
   const { response, error } = await withTimeout(
     sendTabMessage(tabId, { action: 'pageActionPing' }, { frameId: 0 }),
     PAGE_ACTION_PING_TIMEOUT_MS,
@@ -54,7 +55,7 @@ export const pingPageActionContentScript = async (tabId) => {
   );
   return { connected: !error && Boolean(response?.success) };
 };
-export const verifyPageActionConnection = async (tabId, signal) => {
+const verifyPageActionConnection = async (tabId, signal) => {
   if ((await pingPageActionContentScript(tabId)).connected) return true;
   await waitForRetry(0, { ...PING_RETRY, signal });
   return (await pingPageActionContentScript(tabId)).connected;
@@ -129,7 +130,7 @@ export async function ensurePageActionContentScript(tabId, signal) {
   error.cause = lastError?.message || '';
   throw error;
 }
-export const markPageActionReadiness = async (tabId, documentUrl) => {
+const markPageActionReadiness = async (tabId, documentUrl) => {
   try {
     const tab = await chrome.tabs.get(tabId);
     if (tab?.status === 'loading') return false;
@@ -168,7 +169,7 @@ export const pageActionDocumentProvider = async (tabId) => {
     return null;
   }
 };
-export const getPageActionTabUrl = async (tabId) => {
+const getPageActionTabUrl = async (tabId) => {
   const tab = await chrome.tabs.get(tabId);
   return sanitizePageActionUrl(tab?.url || '');
 };
@@ -209,9 +210,9 @@ async function pollBridge(tabId, signal, previousUrl) {
         'PAGE_ACTION_NAVIGATION_TIMEOUT'
       );
 }
-export const waitForPageActionNavigation = (tabId, previousUrl, signal) =>
+const waitForPageActionNavigation = (tabId, previousUrl, signal) =>
   pollBridge(tabId, signal, previousUrl);
-export const waitForPageActionBridge = (tabId, signal) => pollBridge(tabId, signal, null);
+const waitForPageActionBridge = (tabId, signal) => pollBridge(tabId, signal, null);
 function messageDeliveryError(runtimeMessage) {
   const error = new Error(friendlyRuntimeErrorMessage(runtimeMessage));
   error.code = 'PAGE_ACTION_MESSAGE_FAILED';
@@ -226,7 +227,7 @@ function pageResponseError(response) {
     error.occluder = response.occluder;
   return error;
 }
-export function sendPageActionMessage(
+function sendPageActionMessage(
   tabId,
   message,
   signal,
@@ -258,7 +259,7 @@ export function sendPageActionMessage(
     });
   });
 }
-export const getPageActionMessageTimeoutMs = (actionName, args = {}) => {
+const getPageActionMessageTimeoutMs = (actionName, args = {}) => {
   if (actionName !== 'page_batch' || !Array.isArray(args.actions))
     return PAGE_ACTION_MESSAGE_TIMEOUT_MS;
   const waitMs = args.actions.reduce((total, action) => {

@@ -1,12 +1,12 @@
 import { expect, it, vi } from 'vitest';
-import { handleAnalyticsMessage } from '../src/background/index.js';
-import { buildActRunOutcomePayload } from '../src/background/actTelemetry.js';
+import { handleAnalyticsMessage } from '../src/background/panelMessages.js';
 import {
+  buildActRunOutcomePayload,
   buildUsageEventPayload,
   normalizeAnalyticsTools,
   sanitizeAnalyticsLabel,
   sanitizeModelLabel,
-} from '../src/background/usageAnalytics.js';
+} from '../src/background/analytics.js';
 import { match } from './helpers/assertions.js';
 function dependencies(overrides = {}) {
   return {

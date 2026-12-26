@@ -22,7 +22,7 @@ const viewBase = (skill) => ({
   ...{ allowedTools: skill.metadata['allowed-tools'], metadata: skill.metadata.metadata },
   type: skill.type,
 });
-export class SkillManager {
+class SkillManager {
   constructor({ maxImportedRecords = 500 } = {}) {
     this.maxImportedRecords = maxImportedRecords;
     this.skills = new Map();

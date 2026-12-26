@@ -69,7 +69,7 @@ export function buildCodexRequest(options) {
   }
   return body;
 }
-export function createCodexHeaders({ accessToken, accountId, sessionId }) {
+function createCodexHeaders({ accessToken, accountId, sessionId }) {
   let clientVersion = '0.0.0';
   try {
     clientVersion = chrome.runtime.getManifest()?.version || clientVersion;

@@ -115,13 +115,6 @@ class RunOrchestrator {
     this._cleanupToolExecutions(runId);
     return true;
   }
-  cleanup() {
-    for (const [runId] of this.activeRuns) this.abort(runId);
-    for (const buffer of this.streamEventBuffers.values()) clearTimeout(buffer.timer);
-    this.streamEventBuffers.clear();
-    this.toolExecutions.clear();
-    console.log('[Orchestrator] Full cleanup completed - all runs terminated and caches cleared');
-  }
   getRun(runId) {
     return this.activeRuns.get(runId);
   }

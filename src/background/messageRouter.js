@@ -7,6 +7,7 @@ import {
 import {
   isContentScriptSender,
   isExtensionSender,
+  isRunOwner,
   requestMatchesSenderTab,
 } from '../utils/runtimeAuthorization.js';
 import {
@@ -29,7 +30,6 @@ import {
   getHermesCredential,
   removeHermesCredential,
   setHermesCredential,
-  isAuthorizedRunRequest as authorizeRunRequest,
   resolveStoredRunConfig,
 } from './providerRuntime.js';
 import {
@@ -96,7 +96,7 @@ export function createMessageRouter({
     ...{ clearPageActionCheckpoint, getPageActionCheckpoint, getRunJournalStorageKey },
     ...{ randomId, resolveStoredRunConfig, runOrchestrator },
     isAuthorizedRunRequest: (request, sender) =>
-      authorizeRunRequest(runOrchestrator, request, sender),
+      isRunOwner(runOrchestrator.activeRuns.get(request?.runId), request, sender, extensionOrigin),
     ...{ getPageActionSiteOrigin, getProfileToolSupport, pageActionDocumentProvider },
     ...{ pageActionSitePolicyStore, resolvePreferredProfile },
   };

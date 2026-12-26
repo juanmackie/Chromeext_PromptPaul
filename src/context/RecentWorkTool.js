@@ -35,14 +35,6 @@ export function getRecentWorkTool() {
 }
 export const recentWorkAvailable = (run) =>
   Boolean(run && !run.pageActions?.enabled && run.config?.provider !== 'hermes');
-export function getRecentWorkState(run) {
-  if (!run || typeof run !== 'object') return { queries: 0 };
-  if (!run.recentWork || typeof run.recentWork !== 'object') {
-    run.recentWork = { queries: 0 };
-  }
-  if (!Number.isFinite(run.recentWork.queries)) run.recentWork.queries = 0;
-  return run.recentWork;
-}
 function parseToolArgs(rawArgs) {
   let parsed = rawArgs;
   if (rawArgs === undefined || rawArgs === null) {
@@ -119,7 +111,11 @@ export async function runRecentWorkQuery(run, rawArgs, deps = {}) {
       }
       if (enabled === false) return disabledFailure();
     }
-    const state = getRecentWorkState(run);
+    if (!run.recentWork || typeof run.recentWork !== 'object') {
+      run.recentWork = { queries: 0 };
+    }
+    if (!Number.isFinite(run.recentWork.queries)) run.recentWork.queries = 0;
+    const state = run.recentWork;
     if (state.queries >= MAX_RECENT_WORK_QUERIES_PER_RUN) {
       return failure(
         'RECENT_WORK_LIMIT',

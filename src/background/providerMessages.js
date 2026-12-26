@@ -1,7 +1,8 @@
 /** @fileoverview Runtime message handling for provider accounts, connections, and instruction improvement. @module providerMessages */
-import { isProfileUsable, resolvePreferredProfile } from '../utils/profileRouting.js';
+import { isProfileUsable } from '../utils/profileRouting.js';
 import { redactProviderErrorMessage as redact } from '../utils/runResilience.js';
 import { actionDispatcher, extensionOnly, reply, respondAsync } from './messageUtils.js';
+import { loadStoredProfiles, readStoredProfiles } from './providerRuntime.js';
 import { normalizeProfileRecord } from '../utils/validation.js';
 import { readBoundedResponseText } from '../utils/streamSafety.js';
 const profileIdOf = (request) => (typeof request.profileId === 'string' ? request.profileId : '');
@@ -14,6 +15,11 @@ const hostOf = (endpoint) => {
     return '';
   }
 };
+const checkHermesProfileConnection = (d, profile) =>
+  d.hermesTransport.checkConnection({
+    ...profile,
+    hermesEndpoint: d.getHermesEndpoint(profile),
+  });
 const asyncAuthAction = (method, build) =>
   extensionOnly((request, sender, d) =>
     respondAsync(d.sendResponse, d.codexAuthManager[method](request.profileId), build)
@@ -25,16 +31,7 @@ const withHermesProfile = (handler) =>
   });
 function handleVerifyProfileConnection(request, sender, d) {
   d.chrome.storage.local.get(['profiles', 'lastSelectedProfileId'], (result) => {
-    const profiles = Array.isArray(result?.profiles) ? result.profiles : [];
-    const requestedId = typeof request.profileId === 'string' ? request.profileId.trim() : '';
-    const profile = requestedId
-      ? profiles.find((entry) => entry.id === requestedId)
-      : resolvePreferredProfile({
-          selectedProfile: profiles.find(
-            (entry) => entry.id === (result?.lastSelectedProfileId || 'default')
-          ),
-          defaultProfile: profiles.find((entry) => entry.id === 'default'),
-        });
+    const { profile } = readStoredProfiles(result, { profileId: request.profileId });
     if (!profile)
       return d.sendResponse({ success: false, error: 'Choose a saved connection profile first.' });
     const endpoint =
@@ -54,8 +51,7 @@ function handleVerifyProfileConnection(request, sender, d) {
     if (provider === 'hermes') {
       if (!isProfileUsable(profile))
         return fail(new Error('Save the Hermes gateway endpoint before checking the connection.'));
-      d.hermesTransport
-        .checkConnection({ ...profile, hermesEndpoint: d.getHermesEndpoint(profile) })
+      checkHermesProfileConnection(d, profile)
         .then((check) =>
           d.sendResponse({
             success: true,
@@ -133,10 +129,7 @@ const handlers = {
         const profile = profiles.find((entry) => entry.id === request.profileId);
         if (!profile || profile.provider !== 'hermes')
           throw new Error('Save the selected profile as Hermes before testing the connection.');
-        const result = await d.hermesTransport.checkConnection({
-          ...profile,
-          hermesEndpoint: d.getHermesEndpoint(profile),
-        });
+        const result = await checkHermesProfileConnection(d, profile);
         const capabilities = result?.capabilities;
         d.sendResponse({
           success: true,
@@ -213,10 +206,7 @@ const IMPROVE_INSTRUCTION_SYSTEM_PROMPT =
 export async function improveInstructionForProfile(prompt) {
   if (typeof prompt !== 'string' || !prompt.trim())
     throw new Error('The instruction is empty; nothing to improve.');
-  const result = await chrome.storage.local.get(['profiles', 'lastSelectedProfileId']);
-  const storedProfile = (result.profiles || []).find(
-    (entry) => entry.id === (result.lastSelectedProfileId || 'default')
-  );
+  const { selectedProfile: storedProfile } = await loadStoredProfiles(chrome.storage.local);
   if (!storedProfile) throw new Error('The selected connection profile was not found.');
   const normalizedProfile = normalizeProfileRecord(storedProfile);
   if (!normalizedProfile.valid) throw new Error(normalizedProfile.error);

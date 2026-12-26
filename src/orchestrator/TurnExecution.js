@@ -10,7 +10,7 @@ import { recordDevDiagnostic } from '../utils/devDiagnostics.js';
 import { recordEvalTrace } from '../utils/evalTrace.js';
 import * as act from '../act/index.js';
 import { isPageActionName, isPageActionReadOnly } from '../utils/pageActionPolicy.js';
-import { P } from './RunConstants.js';
+import { P, appendSyntheticToolTurn } from './RunConstants.js';
 import { withServiceWorkerKeepAlive } from './ServiceWorkerKeepAlive.js';
 const REFRESH_REQUIRED_MESSAGE =
   'Only one state-changing page action can run from a provider turn. The previous action may ' +
@@ -36,12 +36,6 @@ function traceAction(run, toolCall, actionResult, extra = {}) {
     actionResult,
     ...extra,
   });
-}
-function appendSyntheticToolTurn(run, toolCall, content) {
-  run.conversationHistory.push(
-    { role: 'assistant', content: null, tool_calls: [toolCall] },
-    { role: 'tool', tool_call_id: toolCall.id, name: toolCall.function.name, content }
-  );
 }
 export class TurnExecutionMethods {
   async execute(runId, requestConfig, internalContinuation = false) {

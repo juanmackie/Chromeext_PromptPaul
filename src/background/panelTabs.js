@@ -8,7 +8,7 @@ import {
 } from './messageUtils.js';
 export const getExtensionOrigin = () => chrome.runtime.getURL('');
 const trimText = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
-export async function queuePendingPanelAction(payload) {
+async function queuePendingPanelAction(payload) {
   if (!chrome.storage?.session) return false;
   try {
     await chrome.storage.session.set({
@@ -163,7 +163,7 @@ const MIME_TYPES = Object.fromEntries(
     .split(',')
     .map((pair) => pair.split(' '))
 );
-export function getMimeTypeFromUrl(url) {
+function getMimeTypeFromUrl(url) {
   try {
     const extension = url.split('?')[0].split('#')[0].split('.').pop().toLowerCase();
     return MIME_TYPES[extension] || null;
@@ -183,7 +183,7 @@ function readBlobAsBase64DataUrl(blob) {
     reader.readAsDataURL(blob);
   });
 }
-export async function fetchMediaAsBase64(url) {
+async function fetchMediaAsBase64(url) {
   if (!isSafePublicHttpUrl(url)) throw new Error('Media URL must be a public HTTP(S) URL.');
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), MEDIA_FETCH_TIMEOUT_MS);

@@ -5,6 +5,7 @@
 import { getRecentWorkTool, recentWorkAvailable, runRecentWorkQuery } from '../context/index.js';
 import { executeRemember, getRememberTool } from '../memory/index.js';
 import { resolveUserInstruction } from '../prompts.js';
+import { appendSyntheticToolTurn, fnTool } from './RunConstants.js';
 import { claimAutoReadUrls, getReadUrlTool, readRunUrl } from '../reach/index.js';
 import { extractGroundingPages } from '../utils/webFetchGrounding.js';
 import {
@@ -57,17 +58,6 @@ const PROMPTS = {
 
 const ok = (result) => ({ success: true, result });
 
-function fnTool(name, description, properties = {}, required = []) {
-  return {
-    type: 'function',
-    function: {
-      name,
-      description,
-      parameters: { type: 'object', properties, required },
-    },
-  };
-}
-
 const SEARCH_TOOL = fnTool(
   'web_search',
   'Search the web for current or verifiable information. Use ONLY when freshness, ' +
@@ -93,32 +83,6 @@ const SEARCH_TOOL = fnTool(
   },
   ['query']
 );
-
-function parseToolArgs(rawArgs, host) {
-  if (typeof host?._parseToolArguments === 'function') return host._parseToolArguments(rawArgs);
-  if (rawArgs == null || rawArgs === '') return {};
-  if (typeof rawArgs === 'object') return rawArgs;
-  const text = String(rawArgs).trim();
-  if (!text) return {};
-  try {
-    const parsed = JSON.parse(text);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch (error) {
-    throw Object.assign(
-      new Error(
-        `Invalid tool arguments format: ${error?.message || 'Could not parse JSON arguments.'}`
-      ),
-      { code: 'MALFORMED_TOOL_ARGUMENTS' }
-    );
-  }
-}
-
-function appendSyntheticToolTurn(run, toolCall, content) {
-  run.conversationHistory.push(
-    { role: 'assistant', content: null, tool_calls: [toolCall] },
-    { role: 'tool', tool_call_id: toolCall.id, name: toolCall.function.name, content }
-  );
-}
 
 function groundingCompleted(resultState) {
   return (
@@ -196,7 +160,7 @@ export function createDefaultRunCapabilities() {
       isAvailable: isReachAvailable,
       getTools: () => [getReadUrlTool()],
       async executeTool(runId, run, name, rawArgs, host) {
-        const args = parseToolArgs(rawArgs, host);
+        const args = host._parseToolArguments(rawArgs);
         return await readRunUrl(
           run,
           args?.url,
@@ -263,7 +227,7 @@ export function createDefaultRunCapabilities() {
       isAvailable: isMemoryAvailable,
       getTools: () => [getRememberTool()],
       async executeTool(runId, run, name, rawArgs, host) {
-        const args = parseToolArgs(rawArgs, host);
+        const args = host._parseToolArguments(rawArgs);
         if (!(await isMemoryAvailable(run, host)))
           return ok({
             error: 'MEMORY_DISABLED',
@@ -284,7 +248,7 @@ export function createDefaultRunCapabilities() {
       isAvailable: isRecentWorkOffered,
       getTools: () => [getRecentWorkTool()],
       async executeTool(runId, run, name, rawArgs, host) {
-        const args = parseToolArgs(rawArgs, host);
+        const args = host._parseToolArguments(rawArgs);
         return await runRecentWorkQuery(run, args, {
           loadEntries: recentWorkAvailable(run) ? host?.recentWorkLoader : null,
           isEnabled: host?.recentWorkEnabledProvider || undefined,
@@ -315,7 +279,7 @@ export function createDefaultRunCapabilities() {
               'Web search has already been used for this response. Continue with the existing result ' +
               'without searching again.',
           });
-        const args = parseToolArgs(rawArgs, host);
+        const args = host._parseToolArguments(rawArgs);
         const query = String(args.query || '').trim();
         if (!query)
           return ok({ error: 'INVALID_QUERY', message: 'A non-empty search query is required.' });

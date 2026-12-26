@@ -43,7 +43,8 @@ export function friendlyRuntimeErrorMessage(error) {
   const kind = classifyRuntimeMessageError(error);
   return FRIENDLY_MESSAGES[kind] || toErrorMessage(error) || 'Unexpected runtime error.';
 }
-export function toErrorMessage(error) {
+export const codedError = (message, code) => Object.assign(new Error(message), { code });
+function toErrorMessage(error) {
   if (error instanceof Error) return error.message;
   return String(error ?? '');
 }

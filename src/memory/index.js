@@ -6,10 +6,6 @@ export {
   MEMORY_ENTRIES_KEY,
   memoryDedupeKey,
   normalizeMemoryEntriesForBackup,
-  normalizeMemoryId,
-  normalizeMemoryText,
-  normalizeMemoryTimestamp,
-  normalizeStoredMemoryEntries,
   validateMemoryText,
 } from '../utils/memoryEntries.js';
 export { createMemoryStore, getDefaultMemoryStore } from './MemoryStore.js';

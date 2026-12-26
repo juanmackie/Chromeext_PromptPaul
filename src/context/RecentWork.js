@@ -12,8 +12,8 @@ export const MAX_RECENT_WORK_RESULT_CHARS = 1_500;
 export const MAX_RECENT_WORK_QUERIES_PER_RUN = 3;
 export const MIN_RECENT_WORK_QUERY_CHARS = 2;
 export const MAX_RECENT_WORK_QUERY_CHARS = 120;
-export const MAX_RECENT_WORK_QUERY_TOKENS = 8;
-export const MAX_RECENT_WORK_TOKEN_CHARS = 40;
+const MAX_RECENT_WORK_QUERY_TOKENS = 8;
+const MAX_RECENT_WORK_TOKEN_CHARS = 40;
 const MAX_ENTRIES_CONSIDERED = MAX_RECENT_WORK_ENTRIES * 4;
 const BLOCKED_STORE_PATHS = Object.freeze([
   { host: 'chrome.google.com', prefix: '/webstore' },

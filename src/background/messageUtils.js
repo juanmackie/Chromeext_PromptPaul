@@ -6,7 +6,6 @@ export const PENDING_PANEL_ACTION_KEY = 'pendingPanelAction';
 export const INSTRUCTION_SOURCES = new Set(
   'custom_menu predefined_menu side_panel notch'.split(' ')
 );
-export const codedError = (message, code) => Object.assign(new Error(message), { code });
 export const rejectUnauthorizedMessage = (send, error = 'Prompt Paul authorization is required.') =>
   reply(send, { success: false, error });
 export const actionDispatcher = (handlers) => (request, sender, dependencies) => {
