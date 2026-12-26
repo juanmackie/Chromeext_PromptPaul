@@ -25,7 +25,6 @@ Run `npm run build:dev`, then load `dist-dev/` from `chrome://extensions/`. Brow
 - `content_script_page_actions.js` - semantic Act runtime, injected on demand when an Act run needs it
 - `content_script_site_formatters.js` - Reddit/GitHub/feed formatters shared by page extraction (classic content script; loads before `content_script_unified.js`)
 - `content_script_notch.js` - optional isolated browser-page quick-action notch
-- `pdfContentScript.js` - PDF extraction
 - `src/act/` - Act planning, execution, outcomes, limits, and the Act procedure compiler/replay modules
 - `src/background/` - background message routing and capability handlers
 - `src/chat/` - chat UI, API, media, skills, streaming, controllers, and saved-workflow/fast-path UI modules

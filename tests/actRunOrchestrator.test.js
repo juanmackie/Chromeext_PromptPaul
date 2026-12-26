@@ -2137,6 +2137,21 @@ describe('RunOrchestrator Act autonomy and errands', () => {
     await expect(pending).resolves.toMatchObject({ result: { ready: true } });
     eq(tabCalls.length, 1);
   });
+  it('confirms page_open_tab to a sensitive destination even when source origin is missing', async () => {
+    const tabCalls = [];
+    const { orch, events, runId, call } = await start({
+      executor: async (_tabId, actionName) =>
+        stateOr(actionName, snap({ url: '', title: 'Blank' })),
+      tab: onTab(tabCalls, (_actionName, args) => openTab(args.url)),
+    });
+    const pending = call('open', 'page_open_tab', { url: 'https://accounts.google.com/signin' });
+    const confirmation = await waitForEvent(events, CONFIRM);
+    match(confirmation, { action: 'page_open_tab' });
+    eq(tabCalls.length, 0);
+    eq(orch.resolvePageActionDecision(runId, confirmation.confirmationId, true), true);
+    await expect(pending).resolves.toMatchObject({ result: { ready: true } });
+    eq(tabCalls.length, 1);
+  });
   it('confirms page_open_link in strict mode before resolving or navigating', async () => {
     const pageCalls = [];
     const tabCalls = [];

@@ -215,7 +215,7 @@ export class ActTabExecutionMethods {
       isSensitiveOrigin(destination.origin) || isSensitiveOrigin(actionSourceUrl || sourceOrigin);
     const strictConfirmation =
       run.pageActions.strictMode === true && !run.pageActions.sessionApproval;
-    if (!sourceOrigin || (destination.origin === sourceOrigin && !sensitiveContext)) return null;
+    if (sourceOrigin && destination.origin === sourceOrigin && !sensitiveContext) return null;
     if (!sensitiveContext && !strictConfirmation) return null;
     const approved = await this._requestPageActionConfirmation(
       run,
