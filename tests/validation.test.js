@@ -204,7 +204,6 @@ it('round-trips profiles, instructions, skills, tools, pins, and theme together'
         { name: 'lookup', description: 'Lookup', endpointUrl: 'https://example.com/tool' },
       ],
       pinnedQuickActions: ['instruction_123'],
-      customSiteSuggestions: [{ url: 'https://example.com', label: 'Example' }],
     },
     sync: { themePreference: 'dark' },
   });
@@ -213,8 +212,19 @@ it('round-trips profiles, instructions, skills, tools, pins, and theme together'
   expect(result.value.local.instructions).toHaveLength(1);
   expect(result.value.local.customSkills).toHaveLength(1);
   expect(result.value.local.promptPaulTools).toHaveLength(1);
-  expect(result.value.local.customSiteSuggestions).toHaveLength(1);
   expect(result.value.sync.themePreference).toBe('dark');
+});
+it('skips removed legacy customSiteSuggestions key with a warning on restore', () => {
+  const result = backup({
+    local: {
+      pinnedQuickActions: ['instruction_123'],
+      customSiteSuggestions: [{ url: 'https://example.com', label: 'Example' }],
+    },
+  });
+  expect(result.valid).toBe(true);
+  expect(result.value.local.customSiteSuggestions).toBeUndefined();
+  expect(result.value.local.pinnedQuickActions).toEqual(['instruction_123']);
+  expect(result.warnings).toContain("Skipped unsupported local key 'customSiteSuggestions'.");
 });
 it('restores a boundary file (exactly MAX_BACKUP_ARRAY_ITEMS records) fully', () => {
   const records = Array.from({ length: 500 }, (_, i) => ({

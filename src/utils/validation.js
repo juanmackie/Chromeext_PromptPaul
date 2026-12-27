@@ -29,7 +29,7 @@ export const BACKUP_LOCAL_KEYS = Object.freeze(
     'voiceInputPermissionState voiceInputPermissionLastChecked webSearchEnabled searchProvider ' +
     'pageActionsTrustedMode pageActionsStrictMode pageActionsPreciseInput pageActionSitePolicies ' +
     'pageActionsMultiTabEnabled notchEnabled notchPosition notchPlacement pinnedQuickActions ' +
-    'customSiteSuggestions memoryEntries memoryEnabled recentWorkEnabled'
+    'memoryEntries memoryEnabled recentWorkEnabled'
   ).split(' ')
 );
 export const BACKUP_SYNC_KEYS = Object.freeze(['darkTheme', 'themePreference']);
@@ -251,7 +251,6 @@ const STORAGE_KEY_RULES = {
   promptPaulTools: listRule('Tools', normalizeToolDefinition),
   instructions: (value) => normalizeRecordArray(value, 'instructions'),
   customSkills: (value) => normalizeRecordArray(value, 'customSkills'),
-  customSiteSuggestions: (value) => normalizeRecordArray(value, 'customSiteSuggestions'),
   pageActionSitePolicies: normalizePageActionSitePolicies,
   pinnedQuickActions: (value) => normalizePinArray(value, 'pinnedQuickActions'),
   memoryEntries: normalizeMemoryEntriesForBackup,

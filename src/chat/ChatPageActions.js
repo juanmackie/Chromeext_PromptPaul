@@ -1,6 +1,5 @@
 /** @fileoverview Preset prompt assembly, site action cards, and preset analysis. */
 /** @module ChatPageActions */
-import { getSuggestionsForSite, extractSiteKey } from '../utils/suggestionStorage.js';
 import { inferActionCards } from './ChatActionCards.js';
 import { friendlyRuntimeErrorMessage } from '../utils/runtimeErrors.js';
 import { requestBackground } from './ChatDom.js';
@@ -19,21 +18,15 @@ export function buildSmartPromptRequest(presetKey, content, metadata, presetMode
   return buildCardPromptRequest(preset.prompt, content, metadata);
 }
 export async function buildSiteActions({ url, platform = null, platformInfo = null, onRun }) {
-  const siteKey = extractSiteKey(url);
-  const suggestions = siteKey ? await getSuggestionsForSite(siteKey) : [];
   const actionCards = inferActionCards({ url, platform, platformInfo });
-  const action = (label, prompt, primary = false) => ({
-    id: `site:${label}`,
-    label,
-    title: prompt || label,
+  return actionCards.map((card) => ({
+    id: `site:${card.title}`,
+    label: card.title,
+    title: card.prompt || card.title,
     type: 'site',
-    primary,
-    run: () => onRun?.(prompt),
-  });
-  return [
-    ...actionCards.map((card) => action(card.title, card.prompt, true)),
-    ...suggestions.map((entry) => action(entry.command, entry.prompt)),
-  ];
+    primary: true,
+    run: () => onRun?.(card.prompt),
+  }));
 }
 export async function executePresetAnalysis(input) {
   const {
@@ -73,10 +66,11 @@ export async function executePresetAnalysis(input) {
     showSiteSuggestions(response.url, response.platform, response.platformInfo);
     if (metadata.siteName === 'YouTube' || response.type?.includes('youtube'))
       chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        if (!tabs[0]) return;
+        if (chrome.runtime?.lastError || tabs?.[0]?.id == null) return;
         chrome.tabs.sendMessage(tabs[0].id, { action: 'captureVideoFrames' }, (frameRes) => {
+          if (chrome.runtime?.lastError) return;
           if (frameRes?.success && frameRes.frame) {
-            chatUI.addMessage('System', '📸 Visual context captured from video:');
+            chatUI.addMessage('System', 'Visual context captured from video:');
             chatUI.addMediaPreview({
               type: 'image',
               mimeType: 'image/jpeg',

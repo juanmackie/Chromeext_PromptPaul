@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 import {
   getInstructionSearchTerms,
   matchesInstructionSearch,
@@ -11,11 +11,6 @@ import {
   MAX_IMPORTED_RECORDS,
 } from '../src/options/OptionsLimits.js';
 import { normalizeToolsForImport } from '../src/options/OptionsTools.js';
-import {
-  extractSiteKey,
-  getAllSuggestions,
-  getSuggestionsForSite,
-} from '../src/utils/suggestionStorage.js';
 it('normalizes tags, removes case-insensitive duplicates, and enforces bounds', () => {
   expect(normalizeInstructionTags('  Research   Notes, research notes; Planning ')).toEqual([
     'Research Notes',
@@ -105,83 +100,5 @@ it('rejects malformed and over-limit imports before merging them', () => {
   expect(normalizeToolsForImport(Array.from({ length: MAX_IMPORTED_RECORDS + 1 }))).toEqual({
     valid: false,
     reason: 'too_many',
-  });
-});
-describe('site suggestions', () => {
-  const store = {};
-  const chromeMock = {
-    storage: {
-      local: {
-        async get(key) {
-          if (typeof key === 'string') return { [key]: store[key] };
-          const out = {};
-          for (const k of key) out[k] = store[k];
-          return out;
-        },
-        async set(values) {
-          Object.assign(store, values);
-        },
-      },
-    },
-  };
-  beforeEach(() => {
-    for (const key of Object.keys(store)) delete store[key];
-    globalThis.chrome = chromeMock;
-  });
-  afterEach(() => {
-    delete globalThis.chrome;
-  });
-  it('canonicalizes full URLs and bare hostnames into one site key', () => {
-    expect(extractSiteKey('https://www.Example.com/path?q=1')).toBe('example.com');
-    expect(extractSiteKey('example.com')).toBe('example.com');
-    expect(extractSiteKey('  sub.example.org  ')).toBe('sub.example.org');
-    expect([extractSiteKey(''), extractSiteKey('   ')]).toEqual([null, null]);
-  });
-  it('reads, canonicalizes, dedupes, and filters stored suggestions', async () => {
-    store.customSiteSuggestions = [
-      {
-        id: 'full-url',
-        siteKey: 'https://www.Example.com/path?q=1',
-        siteLabel: 'Example',
-        command: '/go',
-        prompt: 'Do the thing',
-        createdAt: 2,
-      },
-      {
-        id: 'duplicate',
-        siteKey: 'example.com',
-        siteLabel: 'Example',
-        command: '/go',
-        prompt: 'Do the thing',
-        createdAt: 1,
-      },
-      {
-        id: 'second',
-        siteKey: 'example.com',
-        siteLabel: 'Example',
-        command: '/other',
-        prompt: 'A different prompt',
-        createdAt: 3,
-      },
-      {
-        id: 'invalid',
-        siteKey: 'example.com',
-        siteLabel: 'Example',
-        command: '',
-        prompt: 'Missing command',
-        createdAt: 4,
-      },
-    ];
-    const reloaded = await getAllSuggestions();
-    expect(reloaded.map((suggestion) => suggestion.id)).toEqual(['second', 'full-url']);
-    expect(reloaded.map((suggestion) => suggestion.siteKey)).toEqual([
-      'example.com',
-      'example.com',
-    ]);
-    expect((await getSuggestionsForSite('example.com')).map((s) => s.prompt)).toEqual([
-      'A different prompt',
-      'Do the thing',
-    ]);
-    expect(await getSuggestionsForSite('')).toEqual([]);
   });
 });

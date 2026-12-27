@@ -68,7 +68,6 @@ storage, message, provider, and run-event contracts intact when moving modules.
 - `src/utils/hermesContext.js` builds bounded Hermes current-turn input and explicit transcript history while removing historical binary media
 - `src/utils/permissionGuards.js` blocks unsupported browser pages
 - `src/chat/ChatActionCards.js` generates site-specific quick actions (used only by `ChatPageActions.js`)
-- `src/utils/suggestionStorage.js` stores custom site suggestions
 - `src/utils/skillParser.js` parses and validates `SKILL.md`
 - `src/utils/toolChoiceBuilder.js` normalizes tool choice payloads
 - `src/utils/validation.js` owns HTTP(S)-only endpoint validation, custom-tool/profile normalization, and bounded backup restore validation
