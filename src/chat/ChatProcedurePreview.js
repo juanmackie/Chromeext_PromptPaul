@@ -112,7 +112,11 @@ export function openProcedureRepairCard({ host, repair, onUpdate, onDismiss } = 
   host.querySelector?.('[data-procedure-repair]')?.remove();
   const removed = Array.isArray(repair.removedLabels) ? repair.removedLabels : [];
   const added = Array.isArray(repair.addedLabels) ? repair.addedLabels : [];
-  const stepNum = Number.isInteger(repair.failedStepIndex) ? repair.failedStepIndex + 1 : 1;
+  const stepNum = Number.isInteger(repair.replacedFromIndex)
+    ? repair.replacedFromIndex + 1
+    : Number.isInteger(repair.failedStepIndex)
+      ? repair.failedStepIndex + 1
+      : 1;
   const section = el(
     'section',
     {

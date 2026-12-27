@@ -2631,11 +2631,18 @@
   }
   function onProcedureCaptureClick(event) {
     if (!canCaptureProcedure()) return;
-    if (procedureCapture.receipts.length >= procedureCapture.maxSteps) return;
     const element = findProcedureClickControl(event.target);
     if (!element) return;
     const tag = String(element.tagName || '').toLowerCase();
     const type = tag === 'input' ? getAttributeValue(element, 'type', 32).toLowerCase() : '';
+    const label = capText(getLabel(element), 160);
+    const title = getAttributeValue(element, 'title');
+    const text = tag === 'input' ? '' : capText(element.textContent || '');
+    if (isProcedureTargetSensitive(element, label, text, title)) {
+      refuseSensitiveProcedureCapture();
+      return;
+    }
+    if (procedureCapture.receipts.length >= procedureCapture.maxSteps) return;
     const isValueFocusInput =
       tag === 'textarea' ||
       tag === 'select' ||
@@ -2644,10 +2651,6 @@
       (tag === 'input' &&
         !['checkbox', 'radio', 'submit', 'button', 'reset', 'image'].includes(type));
     if (isValueFocusInput) {
-      if (['password', 'file', 'hidden'].includes(type)) {
-        refuseSensitiveProcedureCapture();
-        return;
-      }
       if (
         PROCEDURE_SKIP_CLICK_INPUT_TYPES.has(type) ||
         tag === 'textarea' ||
@@ -2657,13 +2660,6 @@
         !type
       )
         return;
-    }
-    const label = capText(getLabel(element), 160);
-    const title = getAttributeValue(element, 'title');
-    const text = tag === 'input' ? '' : capText(element.textContent || '');
-    if (isProcedureTargetSensitive(element, label, text, title)) {
-      refuseSensitiveProcedureCapture();
-      return;
     }
     if (!label) return;
     const role = getProcedureRole(element);
@@ -2741,7 +2737,6 @@
   }
   function onProcedureCaptureSubmit(event) {
     if (!canCaptureProcedure()) return;
-    if (procedureCapture.receipts.length >= procedureCapture.maxSteps) return;
     const form = event.target;
     if (!form || form.nodeType !== Node.ELEMENT_NODE) return;
     const submitter = event.submitter?.nodeType === Node.ELEMENT_NODE ? event.submitter : form;
@@ -2758,6 +2753,7 @@
       refuseSensitiveProcedureCapture();
       return;
     }
+    if (procedureCapture.receipts.length >= procedureCapture.maxSteps) return;
     if (!label) return;
     const role = getProcedureRole(submitter);
     procedureCapture.receipts.push({

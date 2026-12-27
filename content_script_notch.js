@@ -611,7 +611,7 @@
     button.dataset.notchAction = 'runOriginProcedure';
     button.dataset.skillName = item.name;
     const stepsText = `${item.stepCount} step${item.stepCount === 1 ? '' : 's'}`;
-    button.title = `${item.name} (${stepsText}, no LLM calls)`;
+    button.title = `${item.name} (${stepsText}, verified fast path)`;
     button.innerHTML = `
       <span class="notch-action-icon">${icons.act}</span>
       <span class="notch-action-copy"><span class="notch-action-label"></span></span>
@@ -819,6 +819,7 @@
     if (expanded) {
       updateSelectionState();
       void renderPinnedActions();
+      void renderOriginProcedures();
     }
   }
   function sendAction(notchAction, details = {}) {

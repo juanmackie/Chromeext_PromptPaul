@@ -463,7 +463,7 @@ export class RunLifecycleMethods {
       pa.actOutcome = act.deriveActOutcome(run, event.type);
       event.actOutcome = pa.actOutcome;
       if (event.actOutcome?.status === 'done' && pa.procedureOverflow !== true) {
-        const origin = run.config?.sourceTabOrigin || pa.trustedSourceUrl || pa.documentUrl;
+        const origin = pa.documentUrl || pa.trustedSourceUrl || run.config?.sourceTabOrigin;
         if (pa.procedureSteps?.length) {
           const compiled = act.compileActProcedure({
             actOutcome: event.actOutcome,
@@ -484,11 +484,15 @@ export class RunLifecycleMethods {
             repairedReceipts: (pa.procedureSteps || []).slice(startIndex),
             actOutcome: event.actOutcome,
             origin,
+            requireReceiptOrigin: true,
           });
           if (spliced.ok) {
             event.actProcedureRepair = {
               skillName: pa.procedureBailout.skillName,
+              origin: spliced.procedure.origin,
+              baseCreatedAt: pa.procedureBailout.procedure.createdAt,
               failedStepIndex: pa.procedureBailout.failedStepIndex,
+              replacedFromIndex: spliced.replacedFromIndex,
               reason: pa.procedureBailout.reason,
               removedCount: spliced.removedSteps.length,
               addedCount: spliced.addedSteps.length,

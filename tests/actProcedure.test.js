@@ -493,4 +493,19 @@ it('refuses invalid splice inputs, origin mismatch, sensitive steps, and limit o
   );
   const tooBig = spliceRepairedProcedure({ ...baseArgs, repairedReceipts: large });
   expect(tooBig.ok).toBe(true);
+  match(
+    spliceRepairedProcedure({
+      ...baseArgs,
+      repairedReceipts: [verifiedReceipt({ label: 'Cross', origin: 'https://other.example' })],
+    }),
+    { ok: false, error: 'origin_mismatch' }
+  );
+  match(
+    spliceRepairedProcedure({
+      ...baseArgs,
+      requireReceiptOrigin: true,
+      repairedReceipts: [verifiedReceipt({ label: 'Missing origin' })],
+    }),
+    { ok: false, error: 'origin_mismatch' }
+  );
 });

@@ -6,6 +6,8 @@ import { buildExplainPrompt } from '../prompts.js';
 import { getMediaAnalysisPrompt } from './ChatMedia.js';
 import { buildSmartPromptRequest, pageMetadata } from './ChatPageActions.js';
 import { setPageActionsEnabled } from './ChatPageAutomation.js';
+import { openProcedurePreview } from './ChatProcedurePreview.js';
+import { summarizeWorkflowProcedure } from './ChatWorkflowSkills.js';
 import { trackInstructionUsage } from './ChatUsageAnalytics.js';
 import { PRESET_MODES } from './ChatSelectionController.js';
 import { showChatArea, showOneOffArea } from './ChatDom.js';
@@ -281,9 +283,31 @@ export function createPanelActionsController(chat) {
     state.selectionOwnsTabId = false;
     showChat();
     void (async () => {
-      refs.userInput.value = `/skill ${skillName}`;
-      refs.userInput.dispatchEvent(new Event('input'));
-      await chat.sendMessage();
+      const savedProcedure = await chat.getSavedSkillProcedure?.(skillName);
+      if (!savedProcedure) {
+        loadingManager.showToast('Saved workflow is no longer available.', 'warning');
+        return;
+      }
+      const preview = summarizeWorkflowProcedure(savedProcedure);
+      openProcedurePreview({
+        host: refs.inputArea,
+        preview,
+        onRun: (values) =>
+          chat.makeApiCall(
+            { instruction: `Run saved workflow "${skillName}".` },
+            'auto',
+            skillName,
+            undefined,
+            null,
+            values
+          ),
+        onRunWithModel: () =>
+          chat.makeApiCall(
+            { instruction: `Run saved workflow "${skillName}".` },
+            'auto',
+            skillName
+          ),
+      });
     })().catch((error) => {
       loadingManager.showToast(`Could not open workflow: ${error.message}`, 'error');
     });

@@ -327,6 +327,7 @@ export function createSelectionController(chat) {
     });
   }
   let procedureCaptureActive = false;
+  let procedureCaptureTabId = null;
   function handleProcedureRepairOffer(repair) {
     if (!repair?.skillName || !repair?.procedure) return;
     openProcedureRepairCard({
@@ -340,6 +341,18 @@ export function createSelectionController(chat) {
         const rawMarkdown = fetched?.content?.rawMarkdown;
         if (!rawMarkdown) {
           loadingManager.showToast('Could not load the saved skill to update it.', 'error');
+          return false;
+        }
+        const currentProcedure = readWorkflowProcedure(fetched?.content?.instructions || '');
+        if (
+          !currentProcedure ||
+          (offer.origin && currentProcedure.origin !== offer.origin) ||
+          (offer.baseCreatedAt && currentProcedure.createdAt !== offer.baseCreatedAt)
+        ) {
+          loadingManager.showToast(
+            'This saved skill changed since the run started. Reload or re-run before updating its fast path.',
+            'warning'
+          );
           return false;
         }
         const replaced = replaceProcedureBlockInMarkdown(rawMarkdown, offer.procedure);
@@ -377,6 +390,7 @@ export function createSelectionController(chat) {
         return;
       }
       procedureCaptureActive = true;
+      procedureCaptureTabId = Number.isInteger(started.tabId) ? started.tabId : null;
       setTeachButtonState(button, true);
       loadingManager.showToast(
         'Recording clicks and fields locally — no typed values or passwords are saved. Click Stop teaching when done.',
@@ -384,9 +398,16 @@ export function createSelectionController(chat) {
       );
       return;
     }
+    const captureTabId = procedureCaptureTabId;
     procedureCaptureActive = false;
+    procedureCaptureTabId = null;
     setTeachButtonState(button, false);
-    const stopped = await queryBackground({ action: 'stopProcedureCapture' }, null);
+    const stopped = await queryBackground(
+      captureTabId != null
+        ? { action: 'stopProcedureCapture', tabId: captureTabId }
+        : { action: 'stopProcedureCapture' },
+      null
+    );
     if (!stopped?.success || !stopped.procedure) {
       loadingManager.showToast(
         stopped?.error || 'No replayable steps were captured.',

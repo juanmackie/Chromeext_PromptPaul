@@ -479,7 +479,7 @@ describe('procedure capture background bridge and message gates', () => {
         };
       },
     });
-    expect(await startProcedureCapture(7)).toEqual({ success: true, origin: ORIGIN });
+    expect(await startProcedureCapture(7)).toEqual({ success: true, origin: ORIGIN, tabId: 7 });
     expect(sendMessage).toHaveBeenCalledWith(
       7,
       { action: 'startProcedureCapture' },
@@ -513,6 +513,30 @@ describe('procedure capture background bridge and message gates', () => {
       success: false,
       reason: 'sensitive_step',
       error: 'Recording included a sensitive field and was discarded.',
+    });
+
+    stubChrome({
+      policies: { [ORIGIN]: 'block' },
+      onMessage: () => ({
+        success: true,
+        origin: ORIGIN,
+        refusedSensitive: false,
+        receipts: [
+          {
+            disposition: 'delivered_verified',
+            tool: 'page_click',
+            role: 'button',
+            label: 'Apply filter',
+            riskClass: 'medium',
+            sensitive: false,
+          },
+        ],
+        count: 1,
+      }),
+    });
+    expect(await stopProcedureCapture(7)).toMatchObject({
+      success: false,
+      reason: 'site_blocked',
     });
   });
 

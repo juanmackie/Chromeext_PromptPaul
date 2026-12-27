@@ -507,9 +507,14 @@ export class TurnExecutionMethods {
     if (
       summary.status === 'bailout' &&
       skill.type === 'custom' &&
-      summary.reason !== 'aborted' &&
-      summary.reason !== 'user_declined' &&
-      summary.reason !== 'origin_mismatch'
+      ![
+        'aborted',
+        'user_declined',
+        'origin_mismatch',
+        'policy_blocked',
+        'confirmation_unavailable',
+        'missing_value',
+      ].includes(summary.reason)
     ) {
       run.pageActions.procedureBailout = {
         skillName: skill.name,

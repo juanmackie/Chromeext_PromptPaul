@@ -1940,6 +1940,7 @@ describe('RunOrchestrator saved procedure replay', () => {
         disposition: DV,
         role: 'button',
         label: 'Continue',
+        origin: 'https://example.test',
         sensitive: false,
         riskClass: 'low',
       });
@@ -1959,6 +1960,7 @@ describe('RunOrchestrator saved procedure replay', () => {
       disposition: DV,
       role: 'button',
       label: 'New apply',
+      origin: 'https://example.test',
       sensitive: false,
       riskClass: 'low',
     });

@@ -391,7 +391,7 @@ export async function startProcedureCapture(tabId) {
   if (error) return { success: false, error: friendlyRuntimeErrorMessage(error) };
   if (response?.success !== true)
     return { success: false, error: response?.error || 'Could not start recording on this page.' };
-  return { success: true, origin: response.origin || origin };
+  return { success: true, origin: response.origin || origin, tabId: numericTabId };
 }
 export async function stopProcedureCapture(tabId) {
   const numericTabId = Number(tabId);
@@ -405,13 +405,37 @@ export async function stopProcedureCapture(tabId) {
   if (error) return { success: false, error: friendlyRuntimeErrorMessage(error) };
   if (response?.success !== true)
     return { success: false, error: response?.error || 'Could not stop recording on this page.' };
+  let tab;
+  try {
+    tab = await chrome.tabs.get(numericTabId);
+  } catch (_) {
+    return { success: false, error: 'The recorded tab is no longer available.' };
+  }
+  const currentUrl = String(tab?.url || tab?.pendingUrl || '').trim();
+  if (!getCurrentPageSupport(currentUrl).available)
+    return {
+      success: false,
+      error: 'Recording stopped, but this page is no longer supported.',
+    };
+  const currentOrigin = getPageActionSiteOrigin(currentUrl);
+  const policies = await pageActionSitePolicyProvider().catch(() => ({}));
+  const recordedOrigin = String(response.origin || '');
+  if (
+    (currentOrigin && policies?.[currentOrigin] === 'block') ||
+    (recordedOrigin && policies?.[recordedOrigin] === 'block')
+  )
+    return {
+      success: false,
+      reason: 'site_blocked',
+      error: 'Act is blocked on this site. The recording was discarded.',
+    };
   if (response.refusedSensitive === true)
     return {
       success: false,
       reason: 'sensitive_step',
       error: 'Recording included a sensitive field and was discarded.',
     };
-  const origin = String(response.origin || '');
+  const origin = recordedOrigin;
   const receipts = Array.isArray(response.receipts) ? response.receipts : [];
   const compiled = compileActProcedure({
     actOutcome: { status: 'done' },

@@ -284,6 +284,7 @@ export function spliceRepairedProcedure({
   actOutcome,
   origin,
   now,
+  requireReceiptOrigin = false,
 } = {}) {
   const baseValidation = validateActProcedure(procedure);
   if (!baseValidation.ok) return refuse('invalid_procedure', baseValidation.error);
@@ -296,6 +297,20 @@ export function spliceRepairedProcedure({
   const cutIndex = resolveSpliceCutIndex(base.steps, completedCount, failedStepIndex);
   if (cutIndex < 0)
     return refuse('invalid_cut_index', 'A valid completedCount or failedStepIndex is required.');
+  if (Array.isArray(repairedReceipts)) {
+    for (const receipt of repairedReceipts) {
+      if (!isPlainObject(receipt) || receipt.disposition !== 'delivered_verified') continue;
+      if (!ALLOWED_PROCEDURE_TOOLS.has(String(receipt.tool || ''))) continue;
+      const stepOrigin =
+        receipt.origin === undefined || receipt.origin === null
+          ? ''
+          : normalizeOrigin(String(receipt.origin));
+      if (requireReceiptOrigin && !stepOrigin)
+        return refuse('origin_mismatch', 'Repaired step origin is missing.');
+      if (stepOrigin && stepOrigin !== base.origin)
+        return refuse('origin_mismatch', 'Repaired step origin does not match procedure origin.');
+    }
+  }
   const compiledSuffix = compileActProcedure({
     actOutcome,
     origin: normalizedOrigin,

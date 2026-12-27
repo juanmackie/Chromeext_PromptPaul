@@ -193,7 +193,9 @@ class SkillManager {
   getProceduresForOrigin(origin, limit = 4) {
     const expected = typeof origin === 'string' ? origin.trim() : '';
     if (!expected || !/^https?:\/\//i.test(expected)) return [];
-    const cap = Math.max(0, Math.min(8, Number(limit) || 4));
+    const parsedLimit = Number(limit);
+    const cap = Number.isFinite(parsedLimit) ? Math.max(0, Math.min(8, parsedLimit)) : 4;
+    if (cap === 0) return [];
     const matches = [];
     for (const skill of this.skills.values()) {
       if (skill.type !== 'custom' || !skill.parsed?.valid) continue;

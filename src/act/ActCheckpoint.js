@@ -123,7 +123,7 @@ export class ActCheckpointMethods {
     run.pageActions.lastActionReceipt = actionReceipt;
     await this._settlePageActionCheckpoint(run, actionName, toolCall, actionHash, actionReceipt);
   }
-  _recordProcedureStep(run, { tool, target, riskClass, receipt, navigationObserved } = {}) {
+  _recordProcedureStep(run, { tool, target, riskClass, receipt, navigationObserved, origin } = {}) {
     const steps = (run.pageActions.procedureSteps ||= []);
     if (steps.length >= LIMITS.maxSteps) {
       run.pageActions.procedureOverflow = true;
@@ -141,6 +141,9 @@ export class ActCheckpointMethods {
         : receipt?.evidence?.changed === true
           ? { type: 'state_change' }
           : null;
+    const stepOrigin = tabOrigin(
+      origin || target?.frameOrigin || run.pageActions.documentUrl || run.pageActions.snapshot?.url
+    );
     steps.push({
       tool,
       disposition: 'delivered_verified',
@@ -149,6 +152,7 @@ export class ActCheckpointMethods {
       sensitive: target?.sensitive === true,
       inputType: String(target?.type || ''),
       riskClass: RISK_CLASSES.includes(riskClass) ? riskClass : 'low',
+      ...(stepOrigin ? { origin: stepOrigin } : {}),
       ...(expect ? { expect } : {}),
     });
   }

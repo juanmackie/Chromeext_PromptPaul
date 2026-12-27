@@ -437,6 +437,7 @@ export class ActPageExecutionMethods {
           riskClass: policy.risk,
           receipt,
           navigationObserved: navObserved,
+          origin: target?.frameOrigin || prevDocumentUrl || pa.snapshot?.url || '',
         });
       }
       const memoryResult = recordAction(pa.memory, {

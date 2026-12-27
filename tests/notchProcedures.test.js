@@ -118,6 +118,7 @@ describe('origin-matched procedure discovery and Notch routing', () => {
     expect(manager.getProceduresForOrigin('https://sub.example.com', 4)).toEqual([]);
     expect(manager.getProceduresForOrigin('http://example.com', 4)).toEqual([]);
     expect(manager.getProceduresForOrigin('chrome://settings', 4)).toEqual([]);
+    expect(manager.getProceduresForOrigin('https://example.com', 0)).toEqual([]);
   });
 
   it('handles listOriginProcedures without opening side panel or tracking usage', async () => {
