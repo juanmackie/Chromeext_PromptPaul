@@ -44,7 +44,6 @@ const pageActionState = (overrides = {}) => ({
   notes: [],
   unavailableTabs: new Set(),
   targetTabId: 7,
-  allowedOrigins: new Set(),
   ...overrides,
 });
 const clientToolsHermes = () => ({

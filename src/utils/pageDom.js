@@ -276,7 +276,7 @@ export function normalizePageSnapshot(input = {}) {
   if (input.focusedElement) {
     payloadBase.focusedElement = normalizePageElement(
       { ...input.focusedElement, value: undefined },
-      0
+      input.focusedElement.index ?? 0
     );
   }
   if (/^[a-f0-9]{8}$/iu.test(String(input.routeId || ''))) {

@@ -14,3 +14,4 @@ export * from './ActWorkingMemory.js';
 export * from './PageTaskMemory.js';
 export * from './PageFrameSnapshots.js';
 export * from './PageFrameCoordinator.js';
+export { clearScrollStall } from './ActLoopGuards.js';

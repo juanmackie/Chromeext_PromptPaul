@@ -67,7 +67,7 @@ export class ActTabExecutionMethods {
       const openBlock = await this._checkExternalTabOpen(run, args, sourceUrl);
       if (openBlock) return openBlock;
       try {
-        pa.allowedOrigins.add(new URL(args.url).origin);
+        new URL(args.url);
       } catch (_) {
         return blocked('PAGE_TAB_INVALID', 'A valid destination URL is required.');
       }
@@ -277,7 +277,6 @@ export class ActTabExecutionMethods {
       target.href
     );
     if (linkBlock) return linkBlock;
-    if (linkOrigin) pa.allowedOrigins.add(linkOrigin);
     const budget = consumeBudget(
       run,
       this._pageActionBudgetBucket(actionName, target, policy),

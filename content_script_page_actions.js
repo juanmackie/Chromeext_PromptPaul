@@ -1226,7 +1226,10 @@
     }
     session.snapshotId = snapshotId;
     const focused = getFocusedElement();
-    session.focusedRecord = focused ? getElementRecord(focused, 0) : null;
+    const focusedRecord = focused ? records.find((record) => record.ref === focused) : null;
+    session.focusedRecord = focused
+      ? getElementRecord(focused, focusedRecord ? focusedRecord.index : 0)
+      : null;
     if (session.focusedRecord) {
       delete session.focusedRecord.value;
       session.focusedRecord.elementKey = `${snapshotId}:focus`;
@@ -1929,6 +1932,7 @@
         'The target is covered by another element, so the click was not delivered.',
         describeOccluder(clickTarget.top, session)
       );
+    context.deliveryElement = clickTarget.deliveryElement;
     const count = args.count ?? 1;
     if (![1, 2].includes(count)) throw new Error('Click count must be 1 or 2.');
     for (let clickIndex = 0; clickIndex < count; clickIndex += 1)
@@ -2114,6 +2118,7 @@
       args,
       beforeChecked,
       beforeUrl,
+      beforeFingerprint,
       beforeFocus,
       beforeAria,
       beforePopups,
@@ -2121,6 +2126,11 @@
       owningDialogWasVisible,
     } = context;
     let receipt = context.actionReceipt;
+    const afterFocus = getFocusedElement();
+    const pageFocusChanged =
+      afterFocus !== beforeFocus &&
+      afterFocus !== element &&
+      afterFocus !== context.deliveryElement;
     const afterChecked =
       typeof element.checked === 'boolean'
         ? element.checked
@@ -2128,14 +2138,18 @@
     const checkedChanged = beforeChecked !== null && afterChecked !== beforeChecked;
     const navigationChanged = sanitizeUrl(window.location.href) !== beforeUrl;
     const routeChanged = snapshot.routeChanged === true;
+    const contentChanged = Boolean(
+      beforeFingerprint && snapshot.fingerprint && snapshot.fingerprint !== beforeFingerprint
+    );
     if (
       action === 'page_keypress' &&
-      (checkedChanged || navigationChanged || routeChanged || beforeFocus !== getFocusedElement())
+      (checkedChanged || navigationChanged || routeChanged || contentChanged || pageFocusChanged)
     ) {
       const kind =
         (checkedChanged && 'checked_state') ||
         (navigationChanged && 'navigation_observed') ||
         (routeChanged && 'route_changed') ||
+        (contentChanged && 'page_content_changed') ||
         'focus_changed';
       receipt = buildReceipt('delivered_verified', kind);
     }
@@ -2156,7 +2170,8 @@
         (ariaChanged && 'aria_state_changed') ||
         (popupAppeared && 'popup_appeared') ||
         (!element.isConnected && 'target_removed') ||
-        (beforeFocus !== getFocusedElement() && 'focus_changed');
+        (contentChanged && 'page_content_changed') ||
+        (pageFocusChanged && 'focus_changed');
       if (kind) receipt = buildReceipt('delivered_verified', kind);
     }
     if (args.expect) {
@@ -2205,6 +2220,7 @@
       };
     }
     const beforeUrl = sanitizeUrl(window.location.href);
+    const beforeFingerprint = session.fingerprint;
     const beforeChecked =
       typeof record.checked === 'boolean' || record.checked === 'mixed' ? record.checked : null;
     const beforeFocus = getFocusedElement();
@@ -2230,6 +2246,7 @@
       settleContext,
       beforeChecked,
       beforeUrl,
+      beforeFingerprint,
       beforeFocus,
       beforeAria,
       beforePopups,

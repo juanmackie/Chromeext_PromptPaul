@@ -391,14 +391,8 @@ export class ToolRuntimeMethods {
   }
   _buildActPageTools(run) {
     const locationKey = act.pageScrollLocationKey(run);
-    if (run.pageActions?.scrollStalled && run.pageActions.scrollStallLocationKey !== locationKey) {
-      run.pageActions.scrollStalled = false;
-      run.pageActions.scrollStallLocationKey = '';
-      run.pageActions.scrollStallRejectedCalls = 0;
-      run.pageActions.scrollPositionVisits?.clear();
-      run.pageActions.noProgressScrollCount = 0;
-      run.pageActions.noProgressScrollKeys?.clear();
-    }
+    if (run.pageActions?.scrollStalled && run.pageActions.scrollStallLocationKey !== locationKey)
+      act.clearScrollStall(run);
     if (!run.pageActions?.enabled) return [];
     if (run.config?.evalTaskMode === 'mind2web') return act.getMind2WebPageTools();
     return [

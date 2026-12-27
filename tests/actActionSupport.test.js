@@ -19,6 +19,53 @@ it('overrides an executor supplied verified receipt on unexpected navigation', (
     pageActionReceipt('delivered_unverified', { kind: 'page_changed_during_action', changed: true })
   );
 });
+it('preserves a supplied verified scroll receipt when top-frame scroll is unchanged', () => {
+  const unchanged = { scroll: { x: 0, y: 0 } };
+  const receipt = buildPageActionReceipt(
+    'page_scroll',
+    {
+      actionReceipt: pageActionReceipt('delivered_verified', {
+        kind: 'scroll_position',
+        changed: true,
+        scope: 'frame',
+      }),
+    },
+    unchanged,
+    unchanged,
+    false,
+    false
+  );
+  expect(receipt).toEqual(
+    pageActionReceipt('delivered_verified', {
+      kind: 'scroll_position',
+      changed: true,
+      scope: 'frame',
+    })
+  );
+});
+it('derives a page_scroll receipt from snapshots when none is supplied', () => {
+  const before = { scroll: { x: 0, y: 0 } };
+  const after = { scroll: { x: 0, y: 200 } };
+  expect(buildPageActionReceipt('page_scroll', {}, before, after, false, false)).toEqual(
+    pageActionReceipt('delivered_verified', { kind: 'scroll_position', changed: true })
+  );
+  expect(buildPageActionReceipt('page_scroll', {}, before, before, false, false)).toEqual(
+    pageActionReceipt('delivered_unverified', { kind: 'scroll_position', changed: false })
+  );
+});
+it('overrides a page_scroll supplied receipt on unexpected navigation', () => {
+  const receipt = buildPageActionReceipt(
+    'page_scroll',
+    { actionReceipt: pageActionReceipt('delivered_verified', { kind: 'scroll_position' }) },
+    null,
+    null,
+    true,
+    true
+  );
+  expect(receipt).toEqual(
+    pageActionReceipt('delivered_unverified', { kind: 'page_changed_during_action', changed: true })
+  );
+});
 describe('already satisfied page actions', () => {
   const target = (overrides = {}) => ({
     tag: 'input',

@@ -100,14 +100,6 @@ export function buildPageActionReceipt(
   navigationObserved,
   unexpectedNavigation = false
 ) {
-  if (actionName === 'page_scroll') {
-    const changed = hasObservedPageScrollMovement(previousSnapshot, nextSnapshot);
-    return actionReceipt(
-      changed ? 'delivered_verified' : 'delivered_unverified',
-      'scroll_position',
-      { changed }
-    );
-  }
   if (unexpectedNavigation)
     return unverifiedReceipt('page_changed_during_action', { changed: true });
   const supplied = result?.actionReceipt;
@@ -120,6 +112,14 @@ export function buildPageActionReceipt(
     }
     if (source.scope) evidence.scope = String(source.scope).slice(0, 32);
     return { disposition, evidence };
+  }
+  if (actionName === 'page_scroll') {
+    const changed = hasObservedPageScrollMovement(previousSnapshot, nextSnapshot);
+    return actionReceipt(
+      changed ? 'delivered_verified' : 'delivered_unverified',
+      'scroll_position',
+      { changed }
+    );
   }
   if (actionName === 'page_get_state')
     return verifiedReceipt('snapshot_captured', { snapshotId: nextSnapshot?.snapshotId || '' });

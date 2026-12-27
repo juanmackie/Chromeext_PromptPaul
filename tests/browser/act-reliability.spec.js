@@ -10,6 +10,7 @@ const {
   setActStrictMode,
   setupSharedBrowserSuite,
   startAndInspect,
+  targetArgs,
   waitForConfirmation,
 } = require('./browserTestSupport.js');
 const { shared, fixtureServer } = setupSharedBrowserSuite(test, 'prompt-paul-act-reliability-', {});
@@ -131,4 +132,89 @@ test('shadow-DOM waits, nested shadow scrolling, and busy settlement are observe
   expect(busyClick.success, JSON.stringify(busyClick)).toBe(true);
   expect(busyClick.settle?.waitedMs).toBeGreaterThanOrEqual(700);
   await expect(busyTarget.locator('body')).toHaveAttribute('data-shadow-busy-done', 'true');
+});
+test('a no-op click below the fold and a no-op Enter keypress are not falsely verified', async () => {
+  const url = fixtureUrl(fixtureServer, 'act-verification.html?case=noop-focus');
+  const target = await openPage(shared.context, url);
+  await target.bringToFront();
+  const started = await startAndInspect(shared.harness, url, 'noop-self-effects');
+  const runTool = toolFor(started.runId);
+  const noop = elementByLabel(started.snapshot, 'No-op button');
+  const before = await target.locator('#noop-button').evaluate((node) => ({
+    top: node.getBoundingClientRect().top,
+    viewportHeight: window.innerHeight,
+    scrollY: window.scrollY,
+  }));
+  expect(before.scrollY).toBe(0);
+  expect(before.top).toBeGreaterThan(before.viewportHeight);
+  const clicked = await runTool.click('noop-click', started.snapshot, noop);
+  expect(clicked.result.error, JSON.stringify(clicked)).toBeUndefined();
+  expect(clicked.result.actionReceipt, JSON.stringify(clicked)).toEqual({
+    disposition: 'delivered_unverified',
+    evidence: { kind: 'action_dispatched' },
+  });
+  const afterClick = await target.evaluate(() => ({
+    activeId: document.activeElement?.id || '',
+    scrollY: window.scrollY,
+  }));
+  expect(afterClick.activeId).toBe('noop-button');
+  expect(afterClick.scrollY).toBeGreaterThan(0);
+  const keyField = elementByLabel(clicked.result.snapshot, 'No-op key field');
+  expect(await target.evaluate(() => document.activeElement?.id || '')).toBe('noop-button');
+  const pressed = await runTool.keypress('noop-enter', clicked.result.snapshot, keyField, 'Enter');
+  expect(pressed.result.error, JSON.stringify(pressed)).toBeUndefined();
+  expect(pressed.result.actionReceipt, JSON.stringify(pressed)).toEqual({
+    disposition: 'delivered_unverified',
+    evidence: { kind: 'action_dispatched' },
+  });
+  expect(await target.evaluate(() => document.activeElement?.id || '')).toBe('noop-key');
+});
+test('a click whose handler moves focus to another field verifies as focus_changed', async () => {
+  const url = fixtureUrl(fixtureServer, 'act-verification.html?case=noop-focus');
+  const target = await openPage(shared.context, url);
+  await target.bringToFront();
+  const started = await startAndInspect(shared.harness, url, 'page-driven-focus');
+  const focusButton = elementByLabel(started.snapshot, 'Focus another field');
+  const clicked = await toolFor(started.runId).click(
+    'focus-field-click',
+    started.snapshot,
+    focusButton
+  );
+  expect(clicked.result.error, JSON.stringify(clicked)).toBeUndefined();
+  expect(clicked.result.actionReceipt, JSON.stringify(clicked)).toEqual({
+    disposition: 'delivered_verified',
+    evidence: { kind: 'focus_changed' },
+  });
+  expect(await target.evaluate(() => document.activeElement?.id || '')).toBe('focus-target');
+});
+test('iframe page_scroll verifies and repeated scrolling does not wedge scroll guards', async () => {
+  const url = fixtureUrl(fixtureServer, 'act-verification.html?case=frame-scroll');
+  const target = await openPage(shared.context, url);
+  await target.bringToFront();
+  const child = target.frames().find((frame) => frame.url().includes('case=frame-scroll-child'));
+  expect(child, 'scrollable same-origin frame must be present').toBeTruthy();
+  await expect(child.locator('#frame-activity')).toBeVisible();
+  const started = await startAndInspect(shared.harness, url, 'frame-scroll');
+  const runTool = toolFor(started.runId);
+  let snapshot = started.snapshot;
+  let previousTop = 0;
+  for (const step of [1, 2, 3, 4]) {
+    const panel = elementByLabel(snapshot, 'Frame activity panel');
+    const scrolled = await runTool(`frame-scroll-${step}`, 'page_scroll', {
+      ...targetArgs(snapshot, panel),
+      direction: 'down',
+      pages: 1,
+    });
+    expect(scrolled.result.error, JSON.stringify(scrolled)).toBeUndefined();
+    expect(scrolled.result.actionReceipt, JSON.stringify(scrolled)).toMatchObject({
+      disposition: 'delivered_verified',
+      evidence: { kind: 'scroll_position', changed: true },
+    });
+    snapshot = scrolled.result.snapshot;
+    expect(snapshot, JSON.stringify(scrolled)).toBeTruthy();
+    const scrollTop = await child.locator('#frame-activity').evaluate((node) => node.scrollTop);
+    expect(scrollTop).toBeGreaterThan(previousTop);
+    previousTop = scrollTop;
+  }
+  expect(await target.evaluate(() => window.scrollY)).toBe(0);
 });

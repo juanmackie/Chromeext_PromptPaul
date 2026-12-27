@@ -5,21 +5,32 @@
 import { buildIndexedPageRegions, diffPageActionSnapshots } from '../utils/pageActionScopeDiff.js';
 import { hasObservedPageScrollMovement } from './ActScrollState.js';
 import { makeActSnapshotStateKey } from './ActWorkingMemory.js';
+const TARGETED_MUTATION_ACTIONS = new Set([
+  'page_click',
+  'page_input',
+  'page_select',
+  'page_keypress',
+  'page_set_value',
+]);
+const normalizeElementKey = (rawKey) => {
+  const key = String(rawKey || '');
+  const separator = key.lastIndexOf(':');
+  return separator > 0 && /^(?:page|frames)-[^:]+$/u.test(key.slice(0, separator))
+    ? key.slice(separator + 1)
+    : key;
+};
 const pageFocusIdentity = (snapshot) => {
   const focused =
     snapshot?.focusedElement ||
     (Array.isArray(snapshot?.elements)
       ? snapshot.elements.find((element) => element?.focused === true)
       : null);
-  const rawKey = String(focused?.elementKey || '');
-  const separator = rawKey.lastIndexOf(':');
-  const focusedKey =
-    separator > 0 && /^(?:page|frames)-[^:]+$/u.test(rawKey.slice(0, separator))
-      ? rawKey.slice(separator + 1)
-      : rawKey;
+  const focusedKey = normalizeElementKey(focused?.elementKey);
   return {
     focusedIndex: Number.isInteger(focused?.index) ? focused.index : null,
     focusedLabel: String(focused?.label || focused?.name || '').trim(),
+    focusedTag: String(focused?.tag || '').toLowerCase(),
+    focusedOrigin: String(focused?.frameOrigin || '').toLowerCase(),
     focusedKey,
   };
 };
@@ -46,25 +57,56 @@ const EMPTY_SIGNALS = {
   stateChanged: false,
 };
 const changedValue = (a, b) => Boolean(a && b && a !== b);
-export const pageChangeSignals = (previousSnapshot, nextSnapshot, scopeDiff = null) => {
+export const pageChangeSignals = (
+  previousSnapshot,
+  nextSnapshot,
+  scopeDiff = null,
+  options = {}
+) => {
   if (!previousSnapshot || !nextSnapshot) return EMPTY_SIGNALS;
+  const { actionName = '', target = null } = options || {};
   const previousFocus = pageFocusIdentity(previousSnapshot);
   const nextFocus = pageFocusIdentity(nextSnapshot);
   const diff = scopeDiff || diffPageActionSnapshots(previousSnapshot, nextSnapshot);
+  const rawFocusChanged =
+    previousFocus.focusedIndex !== nextFocus.focusedIndex ||
+    previousFocus.focusedLabel !== nextFocus.focusedLabel ||
+    previousFocus.focusedOrigin !== nextFocus.focusedOrigin ||
+    previousFocus.focusedKey !== nextFocus.focusedKey;
+  const targetLabel = String(target?.label || target?.name || '').trim();
+  const targetTag = String(target?.tag || '').toLowerCase();
+  const targetOrigin = String(target?.frameOrigin || '').toLowerCase();
+  const identityCompatible =
+    (!nextFocus.focusedLabel || !targetLabel || nextFocus.focusedLabel === targetLabel) &&
+    (!nextFocus.focusedTag || !targetTag || nextFocus.focusedTag === targetTag) &&
+    (!nextFocus.focusedOrigin || !targetOrigin || nextFocus.focusedOrigin === targetOrigin);
+  const targetSelfFocused =
+    Boolean(target) &&
+    identityCompatible &&
+    ((Boolean(nextFocus.focusedKey) &&
+      nextFocus.focusedKey !== 'focus' &&
+      normalizeElementKey(target.elementKey) === nextFocus.focusedKey) ||
+      (Number.isInteger(nextFocus.focusedIndex) &&
+        Number.isInteger(target.index) &&
+        nextFocus.focusedIndex === target.index));
+  const targetedMutation = TARGETED_MUTATION_ACTIONS.has(actionName);
+  const stateSnapshot = (snapshot) =>
+    targetedMutation
+      ? { ...snapshot, focusedElement: null, scroll: null, scrollContainers: [] }
+      : snapshot;
   return {
     fingerprintChanged: changedValue(previousSnapshot.fingerprint, nextSnapshot.fingerprint),
     urlChanged: changedValue(previousSnapshot.url, nextSnapshot.url),
     scopeChanged:
       Number(diff?.changedCount || 0) > 0 ||
       pageRegionSignature(previousSnapshot) !== pageRegionSignature(nextSnapshot),
-    focusChanged:
-      previousFocus.focusedIndex !== nextFocus.focusedIndex ||
-      previousFocus.focusedLabel !== nextFocus.focusedLabel ||
-      previousFocus.focusedKey !== nextFocus.focusedKey,
-    scrollChanged: hasObservedPageScrollMovement(previousSnapshot, nextSnapshot),
+    focusChanged: rawFocusChanged && !(targetedMutation && targetSelfFocused),
+    scrollChanged: targetedMutation
+      ? false
+      : hasObservedPageScrollMovement(previousSnapshot, nextSnapshot),
     stateChanged: changedValue(
-      makeActSnapshotStateKey(previousSnapshot),
-      makeActSnapshotStateKey(nextSnapshot)
+      makeActSnapshotStateKey(stateSnapshot(previousSnapshot)),
+      makeActSnapshotStateKey(stateSnapshot(nextSnapshot))
     ),
   };
 };

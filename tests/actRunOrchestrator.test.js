@@ -498,7 +498,7 @@ describe('RunOrchestrator page actions', () => {
   });
   it('navigates a cross-origin HTTP link under the bounded Act lease', async () => {
     let currentUrl = FORM;
-    const { orch, runId, call } = await start({
+    const { call } = await start({
       doc: async () => ({ url: currentUrl }),
       executor: async (_t, actionName) => {
         if (actionName === GS)
@@ -512,7 +512,6 @@ describe('RunOrchestrator page actions', () => {
     });
     await state(call);
     eq((await call('click', 'page_click', target(2))).result.navigated, true);
-    expect(pa(orch, runId).allowedOrigins).toContain('https://external.example');
   });
   it('confirms model-entered unrequested cross-origin tab URLs before opening them', async () => {
     const tabCalls = [];

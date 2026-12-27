@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import { clearScrollStall, evaluateScrollGuards } from '../src/act/ActLoopGuards.js';
+import { pageChangeSignals } from '../src/act/ActPageSignals.js';
 import { pageScrollLocationKey } from '../src/act/ActScrollState.js';
 import {
   createStubSkillManager,
@@ -46,19 +47,24 @@ const mutate = (orch, runId, id, text) =>
     makeCall(id, 'page_input', { snapshotId: 'page-snap-1', index: 0, text })
   );
 const actionsNamed = (calls, actionName) => calls.filter((call) => call.actionName === actionName);
-it('resets the no-progress streak on focus, scroll, and indexed scope changes', async () => {
-  const base = makeSnapshot();
-  const focusedElement = {
-    index: 0,
-    elementKey: 'focus-search',
-    tag: 'input',
-    role: 'textbox',
-    label: 'Search',
-  };
-  const focusSnapshot = makeSnapshot({ focusedElement });
-  const scrollSnapshot = makeSnapshot({ focusedElement, scroll: { x: 0, y: 240 } });
-  const scopeSnapshot = makeSnapshot({
-    focusedElement,
+it('resets the no-progress streak on non-target focus, page scroll, and indexed scope changes', async () => {
+  const base = makeSnapshot({ scroll: { x: 0, y: 0 } });
+  const focusedOther = makeSnapshot({
+    focusedElement: {
+      index: 1,
+      elementKey: 'other-button',
+      tag: 'button',
+      role: 'button',
+      label: 'Open details',
+    },
+    scroll: { x: 0, y: 0 },
+  });
+  const scrolled = makeSnapshot({
+    focusedElement: focusedOther.focusedElement,
+    scroll: { x: 0, y: 240 },
+  });
+  const scoped = makeSnapshot({
+    focusedElement: focusedOther.focusedElement,
     scroll: { x: 0, y: 240 },
     elements: [
       { index: 0, tag: 'input', label: 'Search', type: 'text', sensitive: false },
@@ -68,29 +74,107 @@ it('resets the no-progress streak on focus, scroll, and indexed scope changes', 
   const snapshots = {
     'noop-1': base,
     'noop-2': base,
-    focus: focusSnapshot,
-    scroll: scrollSnapshot,
-    scope: scopeSnapshot,
-    after: scopeSnapshot,
+    'focus-other': focusedOther,
+    'noop-3': focusedOther,
+    'noop-4': focusedOther,
+    'noop-5': scrolled,
+    'noop-6': scrolled,
+    scope: scoped,
+    after: scoped,
   };
-  const { orch, runId, run } = await startWithState(({ actionName, args }) =>
-    actionName === 'page_get_state'
-      ? { success: true, snapshot: base }
-      : { success: true, snapshot: snapshots[args.text] || base }
-  );
+  const { orch, runId, run } = await startWithState(({ actionName, args }) => {
+    if (actionName === 'page_get_state') return { success: true, snapshot: base };
+    if (actionName === 'page_scroll') return { success: true, snapshot: scrolled };
+    return { success: true, snapshot: snapshots[args.text] || base };
+  });
   const count = () => run.pageActions.noProgressMutationCount;
   await mutate(orch, runId, 'noop-1', 'noop-1');
   eq(count(), 1);
   await mutate(orch, runId, 'noop-2', 'noop-2');
   eq(count(), 2);
-  const focused = await mutate(orch, runId, 'focus', 'focus');
+  const focused = await mutate(orch, runId, 'focus-other', 'focus-other');
   expect([focused.result.error, count()]).toEqual([undefined, 0]);
-  const scrolled = await mutate(orch, runId, 'scroll', 'scroll');
-  expect([scrolled.result.error, count()]).toEqual([undefined, 0]);
-  const scoped = await mutate(orch, runId, 'scope', 'scope');
-  expect([scoped.result.error, count()]).toEqual([undefined, 0]);
+  await mutate(orch, runId, 'noop-3', 'noop-3');
+  eq(count(), 1);
+  await mutate(orch, runId, 'noop-4', 'noop-4');
+  eq(count(), 2);
+  const scrolledResult = await orch.executeTool(
+    runId,
+    makeCall('scroll-progress', 'page_scroll', { direction: 'down' })
+  );
+  expect([scrolledResult.result.error, count()]).toEqual([undefined, 0]);
+  await mutate(orch, runId, 'noop-5', 'noop-5');
+  eq(count(), 1);
+  await mutate(orch, runId, 'noop-6', 'noop-6');
+  eq(count(), 2);
+  const scopedResult = await mutate(orch, runId, 'scope', 'scope');
+  expect([scopedResult.result.error, count()]).toEqual([undefined, 0]);
   const after = await mutate(orch, runId, 'after', 'after');
   expect([after.result.error, count()]).toEqual([undefined, 1]);
+});
+it('does not count dispatcher self-focus or self-scroll as mutation progress', async () => {
+  const base = makeSnapshot({ scroll: { x: 0, y: 0, width: 800, height: 2000 } });
+  const selfInput = makeSnapshot({
+    focusedElement: {
+      index: 0,
+      elementKey: 'search-input',
+      tag: 'input',
+      role: 'textbox',
+      label: 'Search',
+    },
+    scroll: { x: 0, y: 120, width: 800, height: 2000 },
+  });
+  const selfClick = makeSnapshot({
+    focusedElement: {
+      index: 1,
+      elementKey: 'open-button',
+      tag: 'button',
+      role: 'button',
+      label: 'Open details',
+    },
+    scroll: { x: 0, y: 240, width: 800, height: 2000 },
+  });
+  const { orch, runId, run } = await startWithState(({ actionName }) => {
+    if (actionName === 'page_get_state') return { success: true, snapshot: base };
+    if (actionName === 'page_click') return { success: true, snapshot: selfClick };
+    return { success: true, snapshot: selfInput };
+  });
+  const count = () => run.pageActions.noProgressMutationCount;
+  const first = await mutate(orch, runId, 'self-1', 'self-1');
+  expect([first.result.error, count()]).toEqual([undefined, 1]);
+  await mutate(orch, runId, 'self-2', 'self-2');
+  eq(count(), 2);
+  const clicked = await orch.executeTool(
+    runId,
+    makeCall('self-click', 'page_click', { snapshotId: 'page-snap-1', index: 1 })
+  );
+  expect([clicked.result.error, count()]).toEqual([undefined, 3]);
+});
+it('does not stall iframe page_scroll receipts with unchanged top-frame scroll coordinates', async () => {
+  const topFrame = makeSnapshot({ scroll: { x: 0, y: 0, width: 800, height: 2000 } });
+  const scrollCalls = [];
+  const { orch, runId, run } = await startWithState(({ actionName }) => {
+    if (actionName === 'page_get_state') return { success: true, snapshot: topFrame };
+    scrollCalls.push(actionName);
+    return {
+      success: true,
+      snapshot: topFrame,
+      actionReceipt: pageActionReceipt('delivered_verified', {
+        kind: 'scroll_position',
+        changed: true,
+        scope: 'frame',
+      }),
+    };
+  });
+  for (const id of ['scroll-1', 'scroll-2', 'scroll-3', 'scroll-4']) {
+    const result = await orch.executeTool(
+      runId,
+      makeCall(id, 'page_scroll', { direction: 'down' })
+    );
+    expect(result.result.error).toBeUndefined();
+  }
+  eq(run.pageActions.scrollStalled, false);
+  eq(scrollCalls.filter((name) => name === 'page_scroll').length, 4);
 });
 it('includes the current snapshot in a no-progress guard and clears the streak on inspection', async () => {
   const { orch, runId, run, calls } = await staticState();
@@ -386,4 +470,47 @@ it('returns a fresh snapshot inline when an open-link snapshot is stale', async 
   expect(result.result.error).toBe('PAGE_STATE_STALE');
   expect(result.result.snapshot).toMatchObject({ snapshotId: 'page-snap-1' });
   expect(calls).toEqual(['page_get_state', 'page_get_state']);
+});
+it('handles :focus sentinel keys, cross-frame origins, and non-targeted actions in pageChangeSignals', () => {
+  const targetFocused = {
+    index: 0,
+    elementKey: 'page-snap-1:focus',
+    tag: 'input',
+    label: 'Search',
+    frameOrigin: 'https://example.test',
+  };
+  const nextDifferent = {
+    index: 1,
+    elementKey: 'page-snap-2:focus',
+    tag: 'button',
+    label: 'Open details',
+    frameOrigin: 'https://example.test',
+  };
+  const prev = makeSnapshot({ focusedElement: targetFocused });
+  const movedTab = makeSnapshot({ snapshotId: 'page-snap-2', focusedElement: nextDifferent });
+  expect(
+    pageChangeSignals(prev, movedTab, null, {
+      actionName: 'page_keypress',
+      target: targetFocused,
+    }).focusChanged
+  ).toBe(true);
+  const crossFrame = makeSnapshot({
+    snapshotId: 'page-snap-2',
+    focusedElement: {
+      ...targetFocused,
+      elementKey: 'page-snap-2:focus',
+      frameOrigin: 'https://sub.example',
+    },
+  });
+  expect(
+    pageChangeSignals(prev, crossFrame, null, {
+      actionName: 'page_click',
+      target: targetFocused,
+    }).focusChanged
+  ).toBe(true);
+  const scrolled = makeSnapshot({ scroll: { x: 0, y: 200 } });
+  expect(
+    pageChangeSignals(prev, scrolled, null, { actionName: 'page_batch', target: null })
+      .scrollChanged
+  ).toBe(true);
 });

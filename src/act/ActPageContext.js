@@ -139,11 +139,6 @@ export class ActPageContextMethods {
       occludedTargetKey: '',
       occludedRepeatCount: 0,
     });
-    try {
-      pa.allowedOrigins.add(new URL(nextUrl).origin);
-    } catch (_) {
-      /* invalid URL ignored */
-    }
   }
   _mergePageActionElements(run, snapshot) {
     const pa = run?.pageActions;

@@ -369,11 +369,6 @@ export class ActPageExecutionMethods {
         if (nextSnapshot.url) {
           if (!pa.documentUrl) pa.documentUrl = nextSnapshot.url;
           pa.trustedSourceUrl = nextSnapshot.url;
-          try {
-            pa.allowedOrigins.add(new URL(nextSnapshot.url).origin);
-          } catch (_) {
-            /* invalid URL ignored */
-          }
         }
       }
       if (actionName === 'page_find_text' && result && typeof result === 'object')
@@ -385,7 +380,7 @@ export class ActPageExecutionMethods {
       if (scopeDiff) result.scopeDiff = scopeDiff;
       const signals =
         prevSnapshot && nextSnapshot
-          ? pageChangeSignals(prevSnapshot, nextSnapshot, scopeDiff)
+          ? pageChangeSignals(prevSnapshot, nextSnapshot, scopeDiff, { actionName, target })
           : null;
       const receipt = buildReceipt(
         actionName,

@@ -358,7 +358,6 @@ export class RunLifecycleMethods {
         trustedSourceUrl:
           errandTargetUrl || normalizePageActionHttpUrl(config.sourceTabOrigin) || null,
         targetTabId: errandRequested ? null : config.sourceTabId || null,
-        allowedOrigins: new Set(),
         procedureSteps: [],
         procedureOverflow: false,
       },

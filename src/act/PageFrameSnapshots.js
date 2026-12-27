@@ -15,6 +15,7 @@ export const createPageFrameSnapshots = () => {
     let contentChars = 0;
     let valueBudget = CAPS.maxTotalValueChars;
     let topFrameRemap = null;
+    const remapsByFrame = new Map();
     for (const [frameIndex, frame] of frameSnapshots.entries()) {
       const local = frame.snapshot;
       if (!local) continue;
@@ -42,6 +43,7 @@ export const createPageFrameSnapshots = () => {
           elementKey: element.elementKey,
         };
       }
+      remapsByFrame.set(frame.frameId, markerRemap);
       if (frame.isTop) topFrameRemap = markerRemap;
       const frameContent = String(local.content || '').replace(
         /^(\s*)\[(\d+)\](?=\s<)/gm,
@@ -68,9 +70,13 @@ export const createPageFrameSnapshots = () => {
       if (content.length >= CAPS.maxOutlineChars) break;
     }
     const focusedFrame = frameSnapshots.find((frame) => frame.snapshot?.focusedElement);
+    const focusedIndex = remapsByFrame
+      .get(focusedFrame?.frameId)
+      ?.get(Number(focusedFrame?.snapshot?.focusedElement?.index));
     const focusedElement = focusedFrame
       ? {
           ...focusedFrame.snapshot.focusedElement,
+          ...(Number.isInteger(focusedIndex) ? { index: focusedIndex } : {}),
           elementKey: `${snapshotId}:focus`.slice(0, 64),
           frameOrigin: focusedFrame.origin,
         }

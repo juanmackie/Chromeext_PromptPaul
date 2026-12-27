@@ -360,16 +360,21 @@ export const updateScrollLoopState = (
     pa.noProgressScrollCount += 1;
     pa.noProgressScrollKeys.set(scrollProgressKey, Date.now());
     trimMap(pa.noProgressScrollKeys, 12);
-  } else if (hasObservedPageScrollMovement(previousSnapshot, normalizedSnapshot)) {
-    pa.noProgressScrollKeys.clear();
-    pa.noProgressScrollCount = 0;
-    pa.noProgressScrollStateKey = pageScrollStateKey(normalizedSnapshot);
-    pa.scrollPositionVisits ||= new Map();
-    const key = pageScrollVisitKey(normalizedSnapshot);
-    const priorVisits = pa.scrollPositionVisits.get(key) || 0;
-    pa.scrollPositionVisits.set(key, priorVisits + 1);
-    trimMap(pa.scrollPositionVisits, 16);
-    if (priorVisits > 0) stalled = true;
+  } else {
+    const moved = hasObservedPageScrollMovement(previousSnapshot, normalizedSnapshot);
+    if (receipt?.disposition === 'delivered_verified' || moved) {
+      pa.noProgressScrollKeys.clear();
+      pa.noProgressScrollCount = 0;
+      pa.noProgressScrollStateKey = pageScrollStateKey(normalizedSnapshot);
+      if (moved) {
+        pa.scrollPositionVisits ||= new Map();
+        const key = pageScrollVisitKey(normalizedSnapshot);
+        const priorVisits = pa.scrollPositionVisits.get(key) || 0;
+        pa.scrollPositionVisits.set(key, priorVisits + 1);
+        trimMap(pa.scrollPositionVisits, 16);
+        if (priorVisits > 0) stalled = true;
+      }
+    }
   }
   if (pa.noProgressScrollCount >= MAX_UNPRODUCTIVE_SCROLLS_PER_STATE) stalled = true;
   if (stalled) {
