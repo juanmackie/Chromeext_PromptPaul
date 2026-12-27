@@ -19,6 +19,7 @@ const EVENT_KEYS = [
   'confirmationId',
   'approved',
   'approveAll',
+  'siteTrustAllowed',
   'timedOut',
   'actions',
   'limit',
@@ -41,6 +42,72 @@ const capTrim = (value, max) =>
   String(value || '')
     .trim()
     .slice(0, max);
+const GROUNDING_MAX_SOURCES = 8;
+const GROUNDING_MAX_PAGES = 8;
+const GROUNDING_OUTCOMES = ['idle', 'searching', 'succeeded', 'no_results', 'failed'];
+function sanitizeGroundingEntry(entry, { includeTitle = false } = {}) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  const safe = {};
+  const id = capTrim(entry.id, 80);
+  const url = capTrim(entry.url, 2048);
+  const title = includeTitle ? capTrim(entry.title, 200) : '';
+  const status = typeof entry.status === 'string' ? capTrim(entry.status, 32) : '';
+  const error = typeof entry.error === 'string' ? capTrim(entry.error, 240) : '';
+  const domain = typeof entry.domain === 'string' ? capTrim(entry.domain, 160) : '';
+  if (id) safe.id = id;
+  if (url) safe.url = url;
+  if (title) safe.title = title;
+  if (status) safe.status = status;
+  if (error) safe.error = error;
+  if (domain) safe.domain = domain;
+  if (entry.truncated !== undefined) safe.truncated = entry.truncated === true;
+  if (entry.chars !== undefined && Number.isFinite(Number(entry.chars)))
+    safe.chars = Math.max(0, Math.floor(Number(entry.chars)));
+  return Object.keys(safe).length ? safe : null;
+}
+function sanitizeGrounding(grounding) {
+  if (!grounding || typeof grounding !== 'object' || Array.isArray(grounding)) return null;
+  const safe = {};
+  if (grounding.enabled !== undefined) safe.enabled = Boolean(grounding.enabled);
+  if (grounding.attempts !== undefined)
+    safe.attempts = Math.max(0, Math.floor(Number(grounding.attempts) || 0));
+  if (GROUNDING_OUTCOMES.includes(grounding.outcome)) safe.outcome = grounding.outcome;
+  if (Array.isArray(grounding.queries))
+    safe.queries = grounding.queries
+      .filter((query) => typeof query === 'string')
+      .slice(0, GROUNDING_MAX_SOURCES)
+      .map((query) => query.slice(0, 200));
+  if (Array.isArray(grounding.sources))
+    safe.sources = grounding.sources
+      .slice(0, GROUNDING_MAX_SOURCES)
+      .map((source) => {
+        const url = capTrim(source?.url, 2048);
+        if (!/^https?:\/\//i.test(url)) return null;
+        return {
+          id: capTrim(source?.id, 80) || url.slice(0, 80),
+          title: capTrim(source?.title, 200),
+          url,
+        };
+      })
+      .filter(Boolean);
+  if (Array.isArray(grounding.extractedPages))
+    safe.extractedPages = grounding.extractedPages
+      .slice(0, GROUNDING_MAX_PAGES)
+      .map((page) => sanitizeGroundingEntry(page, { includeTitle: true }))
+      .filter(Boolean);
+  if (Array.isArray(grounding.extractionOutcomes))
+    safe.extractionOutcomes = grounding.extractionOutcomes
+      .slice(0, GROUNDING_MAX_PAGES)
+      .map((outcome) => sanitizeGroundingEntry(outcome))
+      .filter(Boolean);
+  if (grounding.extraction && typeof grounding.extraction === 'object')
+    safe.extraction = {
+      successful: Math.max(0, Math.floor(Number(grounding.extraction.successful) || 0)),
+      partial: grounding.extraction.partial === true,
+      totalPages: Math.max(0, Math.floor(Number(grounding.extraction.totalPages) || 0)),
+    };
+  return Object.keys(safe).length ? safe : null;
+}
 const stepCount = (value) => Math.min(Number(value) || 0, ACT_PROGRESS_CAPS.maxSteps);
 export class RunJournal {
   constructor() {
@@ -78,7 +145,8 @@ export class RunJournal {
         safe.contentTruncated = true;
         safe.originalLength = full.length;
       }
-      if (event.grounding) safe.grounding = event.grounding;
+      const grounding = sanitizeGrounding(event.grounding);
+      if (grounding) safe.grounding = grounding;
       if (event.completion) safe.completion = event.completion;
     }
     if (event.type === 'error') safe.error = redactProviderErrorMessage(event.error, 240);

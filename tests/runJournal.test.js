@@ -250,6 +250,74 @@ describe('run journal persistence', () => {
     eq(journal.events.at(-1).content.length, 8_000);
     expect(JSON.stringify(journal)).not.toContain('private stream value');
   });
+  it('strips extracted page text from complete grounding while keeping page metadata', async () => {
+    const orch = new RunOrchestrator({});
+    const safe = orch.runJournal.sanitizeEvent({
+      sequence: 4,
+      timestamp: 10,
+      type: 'complete',
+      content: 'Answer',
+      grounding: {
+        enabled: true,
+        outcome: 'succeeded',
+        attempts: 1,
+        queries: ['latest'],
+        sources: [{ id: 'src-1', title: 'Page', url: 'https://x.test/page' }],
+        extractedPages: [
+          {
+            id: 'page-1',
+            title: 'Page',
+            url: 'https://x.test/page',
+            markdown: 'PRIVATE PAGE TEXT',
+            chars: 17,
+            truncated: true,
+          },
+        ],
+        extractionOutcomes: [{ url: 'https://x.test/page', status: 'success' }],
+        extraction: { successful: 1, partial: true, totalPages: 1 },
+      },
+    });
+    expect(JSON.stringify(safe)).not.toContain('PRIVATE PAGE TEXT');
+    match(safe.grounding, {
+      enabled: true,
+      outcome: 'succeeded',
+      attempts: 1,
+      queries: ['latest'],
+      sources: [{ id: 'src-1', title: 'Page', url: 'https://x.test/page' }],
+      extractedPages: [
+        {
+          id: 'page-1',
+          title: 'Page',
+          url: 'https://x.test/page',
+          chars: 17,
+          truncated: true,
+        },
+      ],
+      extractionOutcomes: [{ url: 'https://x.test/page', status: 'success' }],
+      extraction: { successful: 1, partial: true, totalPages: 1 },
+    });
+    expect(safe.grounding.extractedPages[0]).not.toHaveProperty('markdown');
+  });
+  it('preserves the sensitive-site trust flag on confirmation events', () => {
+    const orch = new RunOrchestrator({});
+    const safe = orch.runJournal.sanitizeEvent({
+      sequence: 1,
+      timestamp: 1,
+      type: 'page_action_confirmation',
+      confirmationId: 'confirm-1',
+      action: 'page_click',
+      siteOrigin: 'https://mail.example.com',
+      siteTrustAllowed: false,
+    });
+    eq(safe.siteTrustAllowed, false);
+  });
+  it('records a stopped run status for aborted runs', async () => {
+    const { storageData, orch, run } = setupJournal('stopped-run');
+    orch._emitEvent(run.id, { type: 'aborted' });
+    await orch.runJournal.writePromise;
+    eq(run.status, 'stopped');
+    eq(storageData[RUN_JOURNAL_STORAGE_KEY][run.id].status, 'stopped');
+  });
   it('keeps the canonical run journal schema', async () => {
     const { storageData, orch, run } = setupJournal('schema-run');
     orch._emitEvent(run.id, probe());

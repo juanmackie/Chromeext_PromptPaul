@@ -12,6 +12,7 @@ import { waitForRetry } from '../utils/retryBackoff.js';
 import { hasActiveToolCall } from './ProviderSupport.js';
 import { buildPageTaskProgressEvent, capturePageTaskTarget } from './PageTaskProgress.js';
 import { P } from './RunConstants.js';
+import { RUN_STATES } from '../utils/runState.js';
 const toCount = (v) => Math.max(0, Math.floor(Number(v) || 0));
 const toMs = (v) => Math.max(0, Math.round(Number(v) || 0));
 const asList = (v) => (Array.isArray(v) ? v : []);
@@ -323,7 +324,12 @@ export class RunMetricsMethods {
       run.journalUpdatedAt = enrichedEvent.timestamp;
       if (['complete', 'error', 'aborted'].includes(enrichedEvent.type)) {
         run.terminal = true;
-        run.status = enrichedEvent.type === 'complete' ? 'complete' : enrichedEvent.type;
+        run.status =
+          enrichedEvent.type === 'complete'
+            ? RUN_STATES.COMPLETE
+            : enrichedEvent.type === 'aborted'
+              ? RUN_STATES.STOPPED
+              : enrichedEvent.type;
       }
       if (!P.STREAM_EVENT_TYPES.has(enrichedEvent.type))
         this.runJournal.recordEvent(run, enrichedEvent);

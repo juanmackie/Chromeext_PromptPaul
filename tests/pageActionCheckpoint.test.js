@@ -37,6 +37,7 @@ const saveP = (runId, extra = {}) => save(paused(runId, extra));
 afterEach(() => {
   reset();
   delete globalThis.chrome;
+  vi.unstubAllGlobals();
 });
 function freezeNow(start) {
   let now = start;
@@ -97,15 +98,67 @@ async function calls(orch, runId, list) {
   for (const [id, name, args] of list) await orch.executeTool(runId, callOf(id, name, args));
 }
 describe('pageActionCheckpoint', () => {
-  it('hydrates durable mission records once and avoids read-modify-write for each checkpoint update', async () => {
+  it('reads fresh storage inside every write so a concurrent update is never overwritten', async () => {
     const storageData = {};
     const local = installStorage(storageData);
     reset();
     await save({ runId: 'run-cache', status: 'in_flight' });
     await save({ runId: 'run-cache', status: 'uncertain_delivery' });
     await clear('run-cache');
-    eqAll(local.get.mock.calls.length, 1, local.set.mock.calls.length, 3);
+    eqAll(local.get.mock.calls.length, 3, local.set.mock.calls.length, 3);
     expect(storageData.promptPaulActCheckpointsV1).toEqual([]);
+  });
+  it('preserves an unnotified cross-context write during local save and clear', async () => {
+    const storageData = {};
+    const local = installStorage(storageData);
+    reset();
+    expect(await list()).toEqual([]);
+    const savedAt = Date.now();
+    storageData[KEY] = [{ runId: 'other-context', status: 'in_flight', savedAt }];
+    await saveP('local-run', { savedAt });
+    eq(
+      storageData[KEY].map((record) => record.runId)
+        .sort()
+        .join(','),
+      'local-run,other-context'
+    );
+    storageData[KEY] = [
+      ...storageData[KEY],
+      { runId: 'other-context-2', status: 'in_flight', savedAt },
+    ];
+    await clear('local-run');
+    eq(
+      storageData[KEY].map((record) => record.runId)
+        .sort()
+        .join(','),
+      'other-context,other-context-2'
+    );
+    eq(local.get.mock.calls.length, 3);
+  });
+  it('serializes checkpoint writes through Web Locks across extension contexts', async () => {
+    let tail = Promise.resolve();
+    const lockCalls = [];
+    vi.stubGlobal('navigator', {
+      locks: {
+        request(name, callback) {
+          lockCalls.push(name);
+          const pending = tail.then(() => callback());
+          tail = pending.catch(() => {});
+          return pending;
+        },
+      },
+    });
+    installStorage({});
+    reset();
+    await Promise.all([saveP('run-one'), saveP('run-two'), clear('run-one')]);
+    eq(lockCalls.length, 3);
+    expect(lockCalls.every((name) => name === 'prompt-paul-act-checkpoints-v1')).toBe(true);
+    expect(
+      (await list())
+        .map((record) => record.runId)
+        .sort()
+        .join(',')
+    ).toBe('run-two');
   });
   it('invalidates the mission cache when another extension context writes checkpoints', async () => {
     const storageData = {};

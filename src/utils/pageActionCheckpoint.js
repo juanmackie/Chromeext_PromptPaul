@@ -5,6 +5,7 @@ import { capPageText, parsePageActionUrl } from './pageDom.js';
 import { containsSecretValue } from './secretValueFilter.js';
 export const PAGE_ACTION_CHECKPOINT_STORAGE_KEY = 'promptPaulActCheckpointsV1';
 export const PAGE_ACTION_CHECKPOINT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const CHECKPOINT_LOCK_NAME = 'prompt-paul-act-checkpoints-v1';
 const PAGE_ACTION_CHECKPOINT_CAPS = Object.freeze({
   maxRecords: 8,
   maxGoals: 12,
@@ -179,12 +180,16 @@ const normalizeStoredRecords = (records, oldest) =>
     .map(normalizeRecord)
     .filter((record) => record && record.savedAt >= oldest)
     .slice(-CAPS.maxRecords);
-async function readRecords() {
+async function readRecords({ fresh = false } = {}) {
   const oldest = Date.now() - TTL_MS;
   if (!hasCheckpointStorage()) {
     return Array.from(memoryCheckpoints.values()).filter((record) => record.savedAt >= oldest);
   }
   ensureStorageChangeListener();
+  if (fresh) {
+    const stored = await storageGet(chrome.storage.local, [STORAGE_KEY]);
+    return normalizeStoredRecords(stored?.[STORAGE_KEY], Date.now() - TTL_MS);
+  }
   if (!sessionRecordsPromise) {
     let pending;
     pending = storageGet(chrome.storage.local, [STORAGE_KEY])
@@ -213,16 +218,23 @@ async function writeRecords(records) {
     sessionRecordsPromise = Promise.resolve(bounded);
   }
 }
-function queueStorage(operation) {
+function enqueueStorage(operation) {
   const next = storageQueue.then(operation, operation);
   storageQueue = next.catch(() => {});
   return next;
+}
+function queueStorage(operation) {
+  const locks = globalThis.navigator?.locks;
+  if (locks && typeof locks.request === 'function') {
+    return locks.request(CHECKPOINT_LOCK_NAME, () => enqueueStorage(operation));
+  }
+  return enqueueStorage(operation);
 }
 export function savePageActionCheckpoint(record) {
   const normalized = normalizeRecord(record);
   if (!normalized) return Promise.reject(new Error('A checkpoint run ID is required.'));
   return queueStorage(async () => {
-    const records = await readRecords();
+    const records = await readRecords({ fresh: true });
     const next = records.filter((entry) => entry.runId !== normalized.runId);
     next.push(normalized);
     await writeRecords(next);
@@ -233,7 +245,7 @@ export function clearPageActionCheckpoint(runId) {
   const id = boundedText(runId, 128);
   if (!id) return Promise.resolve();
   return queueStorage(async () => {
-    const records = await readRecords();
+    const records = await readRecords({ fresh: true });
     await writeRecords(records.filter((record) => record.runId !== id));
   });
 }
