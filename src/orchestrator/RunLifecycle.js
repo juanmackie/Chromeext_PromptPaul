@@ -70,6 +70,7 @@ const PAGE_DEFAULTS = {
   pendingManualIntervention: null,
   procedureCompleted: false,
   procedureAttempted: false,
+  procedureBailout: null,
 };
 const HERMES_DEFAULTS = {
   remoteRunId: null,
@@ -461,17 +462,42 @@ export class RunLifecycleMethods {
     if (pa?.enabled) {
       pa.actOutcome = act.deriveActOutcome(run, event.type);
       event.actOutcome = pa.actOutcome;
-      if (
-        event.actOutcome?.status === 'done' &&
-        pa.procedureOverflow !== true &&
-        pa.procedureSteps?.length
-      ) {
-        const compiled = act.compileActProcedure({
-          actOutcome: event.actOutcome,
-          origin: run.config?.sourceTabOrigin || pa.trustedSourceUrl || pa.documentUrl,
-          receipts: pa.procedureSteps,
-        });
-        if (compiled.ok) event.actProcedure = compiled.procedure;
+      if (event.actOutcome?.status === 'done' && pa.procedureOverflow !== true) {
+        const origin = run.config?.sourceTabOrigin || pa.trustedSourceUrl || pa.documentUrl;
+        if (pa.procedureSteps?.length) {
+          const compiled = act.compileActProcedure({
+            actOutcome: event.actOutcome,
+            origin,
+            receipts: pa.procedureSteps,
+          });
+          if (compiled.ok) event.actProcedure = compiled.procedure;
+        }
+        if (pa.procedureBailout) {
+          const startIndex = Math.max(
+            0,
+            Math.floor(Number(pa.procedureBailout.receiptStartIndex) || 0)
+          );
+          const spliced = act.spliceRepairedProcedure({
+            procedure: pa.procedureBailout.procedure,
+            failedStepIndex: pa.procedureBailout.failedStepIndex,
+            completedCount: pa.procedureBailout.completedSteps,
+            repairedReceipts: (pa.procedureSteps || []).slice(startIndex),
+            actOutcome: event.actOutcome,
+            origin,
+          });
+          if (spliced.ok) {
+            event.actProcedureRepair = {
+              skillName: pa.procedureBailout.skillName,
+              failedStepIndex: pa.procedureBailout.failedStepIndex,
+              reason: pa.procedureBailout.reason,
+              removedCount: spliced.removedSteps.length,
+              addedCount: spliced.addedSteps.length,
+              removedLabels: spliced.removedSteps.map((s) => s.label),
+              addedLabels: spliced.addedSteps.map((s) => s.label),
+              procedure: spliced.procedure,
+            };
+          }
+        }
       }
       keepMission = Boolean(
         typeof this._shouldKeepActMission === 'function' &&

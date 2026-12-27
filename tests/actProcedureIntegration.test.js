@@ -5,6 +5,7 @@ import {
   parseActProcedureFromMarkdown,
   replayActProcedure,
   serializeActProcedureBlock,
+  spliceRepairedProcedure,
 } from '../src/act/index.js';
 import { generateSkillMarkdown, parseSkillMarkdown } from '../src/utils/skillParser.js';
 import { pageActionReceipt } from './helpers/runOrchestrator.js';
@@ -211,5 +212,51 @@ describe('Act procedure end-to-end SKILL.md round-trip and drift bailout', () =>
     );
     expect([abortedMidConfirm.status, abortedMidConfirm.reason]).toEqual(['bailout', 'aborted']);
     expect(executeAfterAbort).not.toHaveBeenCalled();
+  });
+  it('splices a bailout repair back into SKILL.md without colliding valueSlot keys', async () => {
+    const procedure = compileSampleProcedure();
+    const executeAction = verifiedAction();
+    const getState = vi.fn().mockResolvedValue(
+      state({
+        snapshotId: 'snap-drift',
+        elements: [
+          elements[0],
+          { index: 1, role: 'button', label: 'Run filter', sensitive: false },
+          elements[2],
+        ],
+      })
+    );
+    const bailout = await replay(procedure, { getState, executeAction });
+    expect([bailout.status, bailout.failedStepIndex, bailout.completedSteps]).toEqual([
+      'bailout',
+      1,
+      1,
+    ]);
+    const spliced = spliceRepairedProcedure({
+      procedure,
+      failedStepIndex: bailout.failedStepIndex,
+      completedCount: bailout.completedSteps,
+      origin,
+      actOutcome: { status: 'done', reason: null },
+      now: '2026-12-21T04:00:00.000Z',
+      repairedReceipts: [
+        receipt({ tool: 'page_input', role: 'textbox', label: 'Sort order', value: 'newest' }),
+        receipt({ tool: 'page_click', role: 'button', label: 'Run filter' }),
+      ],
+    });
+    expect(spliced.ok).toBe(true);
+    expect(spliced.procedure.steps[0].valueSlot.key).toBe('input_1');
+    expect(spliced.procedure.steps[1].valueSlot.key).toBe('input_2');
+    const skillMd = generateSkillMarkdown({
+      name: 'filter-and-archive-issues',
+      description: 'Filter issues and archive matching entries.',
+      instructions: `Repaired flow.\n\n${serializeActProcedureBlock(spliced.procedure)}`,
+    });
+    const parsedSkill = parseSkillMarkdown(skillMd);
+    expect(parsedSkill.valid).toBe(true);
+    expect(parseActProcedureFromMarkdown(parsedSkill.instructions)).toEqual({
+      ok: true,
+      procedure: spliced.procedure,
+    });
   });
 });

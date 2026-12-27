@@ -14,7 +14,11 @@ import {
   friendlyRuntimeErrorMessage,
   isRuntimeMessageUndelivered,
 } from '../utils/runtimeErrors.js';
-import { ACT_PAGE_DOM_CAPS, createPageFrameCoordinator } from '../act/index.js';
+import {
+  ACT_PAGE_DOM_CAPS,
+  compileActProcedure,
+  createPageFrameCoordinator,
+} from '../act/index.js';
 import { executeScript, sendTabMessage, withTimeout } from './messageUtils.js';
 const PAGE_ACTION_PING_TIMEOUT_MS = 1500;
 const PAGE_ACTION_INJECTION_TIMEOUT_MS = 5000;
@@ -40,7 +44,10 @@ const pageActionReadinessCache = createPageActionReadinessCache({
   ttlMs: 60_000,
   maxEntries: 32,
 });
-export const pageActionSitePolicyStore = createPageActionSitePolicyStore(chrome.storage.local);
+export const pageActionSitePolicyStore = createPageActionSitePolicyStore({
+  get: (keys) => chrome.storage.local.get(keys),
+  set: (values) => chrome.storage.local.set(values),
+});
 export const pageActionSitePolicyProvider = () => pageActionSitePolicyStore.read();
 export const pageActionStrictModeProvider = async () => {
   const result = await chrome.storage.local.get(['pageActionsStrictMode']);
@@ -270,7 +277,7 @@ const getPageActionMessageTimeoutMs = (actionName, args = {}) => {
   return Math.min(PAGE_ACTION_BATCH_TIMEOUT_MAX_MS, PAGE_ACTION_MESSAGE_TIMEOUT_MS + waitMs);
 };
 export const pageFrameCoordinator = createPageFrameCoordinator({
-  chrome,
+  chrome: { scripting: { executeScript: (details) => chrome.scripting.executeScript(details) } },
   getCurrentPageSupport,
   getPageActionSiteOrigin,
   sendPageActionMessage,
@@ -345,6 +352,90 @@ const mapFindTextResult = (runId, actionName, response, args) => {
     ),
   };
 };
+export async function startProcedureCapture(tabId) {
+  const numericTabId = Number(tabId);
+  if (!Number.isInteger(numericTabId) || numericTabId <= 0)
+    return { success: false, error: 'A valid tab is required to record a procedure.' };
+  let tab;
+  try {
+    tab = await chrome.tabs.get(numericTabId);
+  } catch (_) {
+    return { success: false, error: 'The selected tab is no longer available.' };
+  }
+  const url = String(tab?.url || tab?.pendingUrl || '').trim();
+  if (!getCurrentPageSupport(url).available)
+    return {
+      success: false,
+      error: 'This browser page cannot be recorded. Open a regular web page and try again.',
+    };
+  const origin = getPageActionSiteOrigin(url);
+  const policies = await pageActionSitePolicyProvider().catch(() => ({}));
+  if (origin && policies?.[origin] === 'block')
+    return {
+      success: false,
+      error: 'Act is blocked on this site. Review site policies in Options.',
+    };
+  try {
+    await ensurePageActionContentScript(numericTabId);
+  } catch (error) {
+    return {
+      success: false,
+      error: error?.message || 'The page could not prepare procedure recording.',
+    };
+  }
+  const { response, error } = await withTimeout(
+    sendTabMessage(numericTabId, { action: 'startProcedureCapture' }, { frameId: 0 }),
+    PAGE_ACTION_MESSAGE_TIMEOUT_MS,
+    { response: null, error: 'timeout' }
+  );
+  if (error) return { success: false, error: friendlyRuntimeErrorMessage(error) };
+  if (response?.success !== true)
+    return { success: false, error: response?.error || 'Could not start recording on this page.' };
+  return { success: true, origin: response.origin || origin };
+}
+export async function stopProcedureCapture(tabId) {
+  const numericTabId = Number(tabId);
+  if (!Number.isInteger(numericTabId) || numericTabId <= 0)
+    return { success: false, error: 'A valid tab is required to stop recording.' };
+  const { response, error } = await withTimeout(
+    sendTabMessage(numericTabId, { action: 'stopProcedureCapture' }, { frameId: 0 }),
+    PAGE_ACTION_MESSAGE_TIMEOUT_MS,
+    { response: null, error: 'timeout' }
+  );
+  if (error) return { success: false, error: friendlyRuntimeErrorMessage(error) };
+  if (response?.success !== true)
+    return { success: false, error: response?.error || 'Could not stop recording on this page.' };
+  if (response.refusedSensitive === true)
+    return {
+      success: false,
+      reason: 'sensitive_step',
+      error: 'Recording included a sensitive field and was discarded.',
+    };
+  const origin = String(response.origin || '');
+  const receipts = Array.isArray(response.receipts) ? response.receipts : [];
+  const compiled = compileActProcedure({
+    actOutcome: { status: 'done' },
+    origin,
+    receipts,
+  });
+  if (!compiled.ok)
+    return {
+      success: false,
+      origin,
+      procedure: null,
+      reason: compiled.error,
+      error: compiled.reason,
+      count: receipts.length,
+    };
+  return {
+    success: true,
+    origin,
+    procedure: compiled.procedure,
+    reason: null,
+    error: null,
+    count: compiled.procedure.steps.length,
+  };
+}
 export function createPageActionExecutor({ getRunOrchestrator }) {
   return async function pageActionExecutor(tabId, actionName, args, options = {}) {
     const startedAt = Date.now();

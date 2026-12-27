@@ -5,6 +5,7 @@ import {
   safeTabOrigin,
 } from '../utils/pageActionCheckpoint.js';
 import { loadStoredProfiles } from './providerRuntime.js';
+import { startProcedureCapture, stopProcedureCapture } from './pageAction.js';
 import {
   actionDispatcher,
   extensionOnly,
@@ -495,6 +496,39 @@ const actHandlers = {
       (error) => ({ success: false, error: error.message })
     );
   }, 'Act task changes must come from Prompt Paul.'),
+  startProcedureCapture: extensionOnly(
+    (request, sender, d) =>
+      respondAsync(
+        d.sendResponse,
+        (async () => {
+          const tabId = await resolveActSourceTab(d, sender, request.tabId);
+          if (tabId == null)
+            return { success: false, error: 'Open a supported web page to record a procedure.' };
+          return (d.startProcedureCapture || startProcedureCapture)(tabId);
+        })(),
+        (result) => result,
+        (error) => ({ success: false, error: error.message })
+      ),
+    'Procedure recording requires a Prompt Paul extension page.'
+  ),
+  stopProcedureCapture: extensionOnly(
+    (request, sender, d) =>
+      respondAsync(
+        d.sendResponse,
+        (async () => {
+          const tabId = await resolveActSourceTab(d, sender, request.tabId);
+          if (tabId == null)
+            return {
+              success: false,
+              error: 'Open a supported web page to stop procedure recording.',
+            };
+          return (d.stopProcedureCapture || stopProcedureCapture)(tabId);
+        })(),
+        (result) => result,
+        (error) => ({ success: false, error: error.message })
+      ),
+    'Procedure recording requires a Prompt Paul extension page.'
+  ),
 };
 export const runActionHandlers = runHandlers;
 export const pageActionActionHandlers = actHandlers;

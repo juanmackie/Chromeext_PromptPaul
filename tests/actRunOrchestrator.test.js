@@ -1912,6 +1912,157 @@ describe('RunOrchestrator saved procedure replay', () => {
       steps: [{ index: 0, tool: 'page_click', label: 'Continue' }],
     });
   });
+  it('captures custom skill bailout and attaches actProcedureRepair on done', async () => {
+    const baseProcedure = compileProcedure([
+      { tool: 'page_click', label: 'Continue', role: 'button' },
+      { tool: 'page_click', label: 'Old apply', role: 'button' },
+    ]);
+    const { orch, events } = procedureRun(baseProcedure);
+    const runId = await orch.startRun({ ...procedureConfig, sourceTabOrigin: ROOT });
+    const run = runOf(orch, runId);
+    orch.executeTool = vi.fn(async (_runId, call) => {
+      if (call.function.name === GS) {
+        return {
+          result: {
+            snapshot: {
+              snapshotId: 'snap-1',
+              url: FORM,
+              elements: [
+                { index: 0, role: 'button', label: 'Continue', sensitive: false },
+                { index: 1, role: 'button', label: 'New apply', sensitive: false },
+              ],
+            },
+          },
+        };
+      }
+      run.pageActions.procedureSteps.push({
+        tool: 'page_click',
+        disposition: DV,
+        role: 'button',
+        label: 'Continue',
+        sensitive: false,
+        riskClass: 'low',
+      });
+      return { result: { actionReceipt: { disposition: DV } } };
+    });
+    await expect(orch._replaySavedProcedure(run)).resolves.toBe(false);
+    match(run.pageActions.procedureBailout, {
+      skillName: 'fast-skill',
+      failedStepIndex: 1,
+      completedSteps: 1,
+      reason: 'target_missing',
+      receiptStartIndex: 1,
+    });
+    run.pageActions.snapshot = { snapshotId: 'snap-2', url: FORM };
+    run.pageActions.procedureSteps.push({
+      tool: 'page_click',
+      disposition: DV,
+      role: 'button',
+      label: 'New apply',
+      sensitive: false,
+      riskClass: 'low',
+    });
+    orch._terminateRun(runId, { type: 'complete', content: 'Recovered.' });
+    const repair = event(events, 'complete').actProcedureRepair;
+    match(repair, {
+      skillName: 'fast-skill',
+      failedStepIndex: 1,
+      reason: 'target_missing',
+      removedCount: 1,
+      addedCount: 1,
+      removedLabels: ['Old apply'],
+      addedLabels: ['New apply'],
+    });
+    deep(
+      repair.procedure.steps.map((s) => s.label),
+      ['Continue', 'New apply']
+    );
+  });
+  it('skips procedureBailout for built-in skills and excluded bailout reasons', async () => {
+    const baseProcedure = compileProcedure([
+      { tool: 'page_click', label: 'Continue', role: 'button' },
+    ]);
+    const builtinOrch = orchOf(
+      {},
+      createStubSkillManager({
+        resolveSkill: (name) =>
+          name === 'fast-skill'
+            ? {
+                name,
+                description: 'Built-in',
+                instructions: serializeActProcedureBlock(baseProcedure),
+                type: 'builtin',
+              }
+            : null,
+      })
+    );
+    builtinOrch._emitEvent = () => {};
+    builtinOrch.executeTool = procedureExecutor(
+      { snapshotId: 'snap-1', url: FORM, elements: [] },
+      { actionReceipt: { disposition: DV } }
+    );
+    const builtinRun = runOf(builtinOrch, await builtinOrch.startRun(procedureConfig));
+    await expect(builtinOrch._replaySavedProcedure(builtinRun)).resolves.toBe(false);
+    eq(builtinRun.pageActions.procedureBailout, null);
+
+    const { orch: originOrch } = procedureRun(baseProcedure);
+    originOrch.executeTool = procedureExecutor(
+      { snapshotId: 'snap-1', url: 'https://other.example.com/form', elements: [] },
+      { actionReceipt: { disposition: DV } }
+    );
+    const originRun = runOf(originOrch, await originOrch.startRun(procedureConfig));
+    await expect(originOrch._replaySavedProcedure(originRun)).resolves.toBe(false);
+    eq(originRun.pageActions.procedureBailout, null);
+
+    const { orch: declineOrch } = procedureRun(baseProcedure);
+    declineOrch.executeTool = vi.fn(async (_runId, call) => {
+      if (call.function.name === GS) {
+        return {
+          result: {
+            snapshot: {
+              snapshotId: 'snap-1',
+              url: FORM,
+              elements: [{ index: 0, role: 'button', label: 'Continue', sensitive: false }],
+            },
+          },
+        };
+      }
+      return { result: { actionReceipt: { disposition: 'not_delivered' } } };
+    });
+    const declinedRun = runOf(declineOrch, await declineOrch.startRun(procedureConfig));
+    await expect(declineOrch._replaySavedProcedure(declinedRun)).resolves.toBe(false);
+    match(declinedRun.pageActions.procedureBailout, { reason: 'not_delivered' });
+  });
+  it('omits actProcedureRepair when procedureOverflow is true or outcome is not done', async () => {
+    const baseProcedure = compileProcedure([
+      { tool: 'page_click', label: 'Continue', role: 'button' },
+    ]);
+    const { orch, events } = procedureRun(baseProcedure);
+    const runId = await orch.startRun({ ...procedureConfig, sourceTabOrigin: ROOT });
+    const run = runOf(orch, runId);
+    run.pageActions.snapshot = { snapshotId: 'snap-1', url: FORM };
+    run.pageActions.procedureOverflow = true;
+    run.pageActions.procedureBailout = {
+      skillName: 'fast-skill',
+      procedure: baseProcedure,
+      failedStepIndex: 0,
+      completedSteps: 0,
+      reason: 'target_missing',
+      receiptStartIndex: 0,
+    };
+    run.pageActions.procedureSteps = [
+      {
+        tool: 'page_click',
+        disposition: DV,
+        role: 'button',
+        label: 'Replacement',
+        sensitive: false,
+        riskClass: 'low',
+      },
+    ];
+    orch._terminateRun(runId, { type: 'complete', content: 'Done.' });
+    eq(event(events, 'complete').actProcedureRepair, undefined);
+  });
 });
 describe('RunOrchestrator Act autonomy and errands', () => {
   it('auto-approves ordinary low and medium actions by default and still confirms high risk', async () => {

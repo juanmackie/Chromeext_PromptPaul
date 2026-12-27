@@ -504,6 +504,24 @@ export class TurnExecutionMethods {
       });
       return true;
     }
+    if (
+      summary.status === 'bailout' &&
+      skill.type === 'custom' &&
+      summary.reason !== 'aborted' &&
+      summary.reason !== 'user_declined' &&
+      summary.reason !== 'origin_mismatch'
+    ) {
+      run.pageActions.procedureBailout = {
+        skillName: skill.name,
+        procedure: parsed.procedure,
+        failedStepIndex: summary.failedStepIndex,
+        completedSteps: summary.completedSteps,
+        reason: summary.reason,
+        receiptStartIndex: Array.isArray(run.pageActions.procedureSteps)
+          ? run.pageActions.procedureSteps.length
+          : 0,
+      };
+    }
     run.conversationHistory.push({
       role: 'user',
       content: this._procedureHandoffMessage(summary),
