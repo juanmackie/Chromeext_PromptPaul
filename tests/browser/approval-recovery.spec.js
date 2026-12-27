@@ -92,12 +92,12 @@ test('an approved input executes once and a misbound or replayed decision does n
   expect(replay.success, JSON.stringify(replay)).toBe(false);
   expect((await target.locator('#body').innerText()).split(APPROVED_BODY_TEXT).length - 1).toBe(1);
 });
-test('denial, Stop and a run-wide approval never deliver a high-risk Send', async () => {
+test('denial, Stop and a run-wide approval never deliver a high-risk Delete', async () => {
   const targetUrl = fixtureUrl(fixtureServer, 'form.html');
   const target = await openPage(shared.context, targetUrl);
   let runId;
   await target.locator('#continue').evaluate((button) => {
-    button.textContent = 'Send';
+    button.textContent = 'Delete';
   });
   const inspected = await startInspectedRun(targetUrl, { planner: true });
   runId = inspected.runId;
@@ -138,8 +138,8 @@ test('denial, Stop and a run-wide approval never deliver a high-risk Send', asyn
     .toMatchObject({ result: { actionReceipt: { disposition: 'delivered_verified' } } });
   await expect(target.locator('#subject')).toHaveValue('Explicitly approved subject');
   const navState = await runTool('send-state', 'page_get_state');
-  const send = elementByLabel(navState.result.snapshot, 'Send');
-  const navigation = runTool.click('send-click', navState.result.snapshot, send);
+  const deleteControl = elementByLabel(navState.result.snapshot, 'Delete');
+  const navigation = runTool.click('send-click', navState.result.snapshot, deleteControl);
   await waitForConfirmation(shared.harness, runId, { action: 'page_click' });
   const sendConfirmation = await call('getConfirmation', runId);
   expect(sendConfirmation.confirmationId).not.toBe(firstConfirmation.confirmationId);

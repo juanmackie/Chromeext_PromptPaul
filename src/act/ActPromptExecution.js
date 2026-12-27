@@ -86,8 +86,18 @@ export class ActPromptMethods {
       key: 'pendingManualIntervention',
       requestId,
       timeoutMs: 300_000,
-      timeoutResult: () =>
-        blocked('PAGE_MANUAL_INTERVENTION_TIMEOUT', 'Manual request expired; inspect the page.'),
+      timeoutResult: () => {
+        this._emitEvent(run.id, {
+          type: 'page_manual_intervention_resumed',
+          requestId,
+          state: 'timed_out',
+          timedOut: true,
+        });
+        return blocked(
+          'PAGE_MANUAL_INTERVENTION_TIMEOUT',
+          'Manual request expired; inspect the page.'
+        );
+      },
       resolve: async () => {
         try {
           await this.pageActionExecutor(
@@ -128,7 +138,15 @@ export class ActPromptMethods {
       key: 'pendingUserInput',
       requestId,
       timeoutMs: 120_000,
-      timeoutResult: () => blocked('PAGE_USER_INPUT_TIMEOUT', 'No answer in time.'),
+      timeoutResult: () => {
+        this._emitEvent(run.id, {
+          type: 'page_user_input_resolved',
+          requestId,
+          state: 'timed_out',
+          timedOut: true,
+        });
+        return blocked('PAGE_USER_INPUT_TIMEOUT', 'No answer in time.');
+      },
       emit: () =>
         this._emitEvent(run.id, {
           type: 'page_user_input_request',
@@ -136,7 +154,14 @@ export class ActPromptMethods {
           question: normalized.value.question,
           options: normalized.value.options,
         }),
-      resolve: (value) => ok({ answer: String(value || '').slice(0, 2_000) }),
+      resolve: (value) => {
+        this._emitEvent(run.id, {
+          type: 'page_user_input_resolved',
+          requestId,
+          state: 'resolved',
+        });
+        return ok({ answer: String(value || '').slice(0, 2_000) });
+      },
     });
   }
   resolvePageUserInput(runId, requestId, answer) {

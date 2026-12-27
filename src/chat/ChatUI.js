@@ -133,7 +133,7 @@ class ChatUI {
       if (message) attachCopyListeners(message, contentElement, rawIcon, formattedIcon);
     } else messageDiv.textContent = message;
     this.chatArea.appendChild(messageDiv);
-    this.trimExcessMessages();
+    this.trimExcessMessages(sender === 'LLM' ? messageDiv : null);
     setTimeout(() => this.scrollToBottom(), 10);
     return { messageDiv, contentElement, uniqueIdString };
   }
@@ -305,7 +305,7 @@ class ChatUI {
     if (this.chatArea) this.chatArea.innerHTML = '';
     loadingManager.showToast('Chat history cleared', 'info');
   }
-  trimExcessMessages(protectedMessage = this.currentStreamingMessageDiv) {
+  trimExcessMessages(protectedMessage = null) {
     if (!this.chatArea) return;
     let index = 0;
     while (this.chatArea.children.length > ChatUI.MAX_VISIBLE) {

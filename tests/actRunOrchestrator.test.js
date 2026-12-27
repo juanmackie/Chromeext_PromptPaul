@@ -915,7 +915,11 @@ describe('RunOrchestrator page actions', () => {
     eq(orch.resolvePageActionDecision(runId, confirmation.confirmationId, false), true);
     checkError(await pending, DENIED);
     match(run.pageActions.lastDeniedAction, { action: 'page_click' });
-    match(event(events, 'page_action_decision'), { approved: false, action: 'page_click' });
+    match(event(events, 'page_action_decision'), {
+      confirmationId: confirmation.confirmationId,
+      approved: false,
+      action: 'page_click',
+    });
     eq(orch._buildPageTaskProgressEvent(run).outcome.declined, true);
     const prompt = orch._buildSystemPrompt(run, []);
     for (const expected of ['DECLINED ACTION', 'page_click', 'Do NOT repeat it'])

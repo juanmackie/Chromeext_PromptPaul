@@ -158,5 +158,9 @@ describe('walk-away Act mission parking', () => {
     const result = await pending;
     eq(run.pageActions.parkedForUser, false);
     eq(result.result.answer, 'First');
+    const resolved = events.find((event) => event.type === 'page_user_input_resolved');
+    expect(resolved).toMatchObject({ requestId: request.requestId, state: 'resolved' });
+    expect(resolved).not.toHaveProperty('answer');
+    expect(JSON.stringify(resolved)).not.toContain('First');
   });
 });

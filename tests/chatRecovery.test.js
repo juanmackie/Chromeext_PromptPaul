@@ -475,6 +475,8 @@ describe('side-panel run lifecycle reconciliation', () => {
     let runId = null;
     let contentElement = null;
     let sourceTabId = null;
+    const history = [];
+    let requireUserFirstHistory = false;
     const streamState = {
       getRunId: () => runId,
       setRunId: (value) => {
@@ -491,7 +493,15 @@ describe('side-panel run lifecycle reconciliation', () => {
       }),
       setNextOrchestratorEventSequence: vi.fn(),
       initStreamingElements: vi.fn(),
-      addMessageToHistory: vi.fn(),
+      getConversationHistory: () => history,
+      setRequireUserFirstHistory: vi.fn((required = true) => {
+        requireUserFirstHistory = Boolean(required);
+      }),
+      addMessageToHistory: vi.fn((message) => {
+        if (requireUserFirstHistory && message?.role === 'assistant' && history.length === 0)
+          return;
+        history.push(message);
+      }),
     };
     const chatUI = {
       addMessage: vi.fn((sender, message) => {
@@ -525,6 +535,7 @@ describe('side-panel run lifecycle reconciliation', () => {
     return {
       refs,
       streamState,
+      history,
       chatUI,
       controller: createRunController(chat),
       setStreamingRun: (id, element = null) => {
@@ -594,11 +605,12 @@ describe('side-panel run lifecycle reconciliation', () => {
           runId: 'run-terminal',
           status: 'complete',
           terminal: true,
+          objective: 'Recovered task prompt',
           events: [{ type: 'complete', content: 'Recovered final answer', timing: null }],
         },
       },
     });
-    const { refs, controller, chatUI, streamState } = makeRunControllerChat();
+    const { refs, controller, chatUI, streamState, history } = makeRunControllerChat();
     const staleRecovery = {
       pointer: { runId: 'run-stale', sourceTabId: 7 },
       journal: { runId: 'run-stale', status: 'running', objective: 'Stale task', events: [] },
@@ -611,13 +623,268 @@ describe('side-panel run lifecycle reconciliation', () => {
       expect.stringContaining('Recovered final answer')
     );
     expect(textOf(refs.chatArea)).toContain('Recovered final answer');
+    expect(streamState.addMessageToHistory).toHaveBeenNthCalledWith(1, {
+      role: 'user',
+      content: 'Recovered task prompt',
+    });
+    expect(streamState.addMessageToHistory).toHaveBeenNthCalledWith(2, {
+      role: 'assistant',
+      content: 'Recovered final answer',
+    });
+    same(history, [
+      { role: 'user', content: 'Recovered task prompt' },
+      { role: 'assistant', content: 'Recovered final answer' },
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    eq(sessionRemove.mock.calls.length, 1);
+    expectClearedKey(sessionRemove.mock.calls);
+  });
+  it('never restores an assistant-first history when the terminal journal has no objective', async () => {
+    stubRunChrome({
+      pointer: { runId: 'run-terminal', sourceTabId: 9 },
+      journalResponse: {
+        success: true,
+        active: false,
+        journal: {
+          runId: 'run-terminal',
+          status: 'complete',
+          terminal: true,
+          objective: '',
+          events: [{ type: 'complete', content: 'Recovered final answer' }],
+        },
+      },
+    });
+    const { controller, chatUI, streamState, history } = makeRunControllerChat();
+    same(
+      await controller.watchActiveRun({
+        pointer: { runId: 'run-stale' },
+        journal: { runId: 'run-stale', status: 'running', events: [] },
+        active: true,
+        ownerToken: 'owner-stale',
+      }),
+      { status: 'restored_terminal' }
+    );
+    expect(chatUI.addMessage).toHaveBeenCalledWith(
+      'LLM',
+      expect.stringContaining('Recovered final answer')
+    );
+    eq(streamState.addMessageToHistory.mock.calls.length, 0);
+    same(history, []);
+  });
+  it('does not duplicate the user prompt when reconnecting inside an existing conversation', async () => {
+    stubRunChrome({
+      pointer: { runId: 'run-terminal' },
+      journalResponse: {
+        success: true,
+        active: false,
+        journal: {
+          runId: 'run-terminal',
+          status: 'complete',
+          terminal: true,
+          objective: 'Recovered task prompt',
+          events: [{ type: 'complete', content: 'Recovered final answer' }],
+        },
+      },
+    });
+    const { controller, streamState, history } = makeRunControllerChat();
+    history.push(
+      { role: 'user', content: 'Earlier prompt' },
+      { role: 'assistant', content: 'Earlier answer' }
+    );
+    await controller.watchActiveRun({
+      pointer: { runId: 'run-stale' },
+      journal: { runId: 'run-stale', status: 'running', events: [] },
+      active: true,
+      ownerToken: 'owner-stale',
+    });
+    expect(streamState.addMessageToHistory).toHaveBeenCalledTimes(1);
     expect(streamState.addMessageToHistory).toHaveBeenCalledWith({
       role: 'assistant',
       content: 'Recovered final answer',
     });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    eq(sessionRemove.mock.calls.length, 1);
-    expectClearedKey(sessionRemove.mock.calls);
+    same(history, [
+      { role: 'user', content: 'Earlier prompt' },
+      { role: 'assistant', content: 'Earlier answer' },
+      { role: 'assistant', content: 'Recovered final answer' },
+    ]);
+  });
+  it('seeds the live run objective into empty history before its eventual assistant reply', async () => {
+    stubRunChrome({
+      pointer: { runId: 'run-live', sourceTabId: 9 },
+      journalResponse: {
+        success: true,
+        active: true,
+        ownerToken: 'owner-1',
+        journal: {
+          runId: 'run-live',
+          status: 'running',
+          objective: 'Live task prompt',
+          events: [],
+        },
+      },
+    });
+    const { controller, streamState, history } = makeRunControllerChat();
+    same(
+      await controller.watchActiveRun({
+        pointer: { runId: 'run-live' },
+        journal: { runId: 'run-live', status: 'running', events: [] },
+        active: true,
+        ownerToken: 'owner-1',
+      }),
+      { status: 'watching' }
+    );
+    expect(streamState.addMessageToHistory).toHaveBeenCalledTimes(1);
+    expect(streamState.addMessageToHistory).toHaveBeenCalledWith({
+      role: 'user',
+      content: 'Live task prompt',
+    });
+    streamState.addMessageToHistory({ role: 'assistant', content: 'Live answer' });
+    same(history, [
+      { role: 'user', content: 'Live task prompt' },
+      { role: 'assistant', content: 'Live answer' },
+    ]);
+  });
+  it('never lets an adopted live run with no objective create assistant-first history', async () => {
+    stubRunChrome({
+      pointer: { runId: 'run-live' },
+      journalResponse: {
+        success: true,
+        active: true,
+        ownerToken: 'owner-1',
+        journal: { runId: 'run-live', status: 'running', objective: '', events: [] },
+      },
+    });
+    const { controller, streamState, history } = makeRunControllerChat();
+    same(
+      await controller.watchActiveRun({
+        pointer: { runId: 'run-live' },
+        journal: { runId: 'run-live', status: 'running', events: [] },
+        active: true,
+        ownerToken: 'owner-1',
+      }),
+      { status: 'watching' }
+    );
+    eq(streamState.addMessageToHistory.mock.calls.length, 0);
+    expect(streamState.setRequireUserFirstHistory).toHaveBeenCalledWith(true);
+    streamState.addMessageToHistory({ role: 'assistant', content: 'Orphan reply' });
+    same(history, []);
+    streamState.addMessageToHistory({ role: 'user', content: 'Next question' });
+    streamState.addMessageToHistory({ role: 'assistant', content: 'Next answer' });
+    same(history, [
+      { role: 'user', content: 'Next question' },
+      { role: 'assistant', content: 'Next answer' },
+    ]);
+  });
+  it('does not reseed user history when a live run reconnects inside the same panel session', async () => {
+    stubRunChrome({
+      pointer: { runId: 'run-live' },
+      journalResponse: {
+        success: true,
+        active: true,
+        ownerToken: 'owner-1',
+        journal: { runId: 'run-live', status: 'running', objective: 'Live task', events: [] },
+      },
+    });
+    const { controller, streamState, history } = makeRunControllerChat();
+    history.push({ role: 'user', content: 'Same session prompt' });
+    await controller.watchActiveRun({
+      pointer: { runId: 'run-live' },
+      journal: { runId: 'run-live', status: 'running', events: [] },
+      active: true,
+      ownerToken: 'owner-1',
+    });
+    eq(streamState.addMessageToHistory.mock.calls.length, 0);
+    same(history, [{ role: 'user', content: 'Same session prompt' }]);
+  });
+  it('skips journal-replayed request cards whose IDs were already resolved', async () => {
+    const events = [
+      {
+        type: 'page_action_confirmation',
+        confirmationId: 'confirm-1',
+        action: 'page_click',
+        risk: 'high',
+      },
+      { type: 'page_action_confirmation_resolved', confirmationId: 'confirm-1', state: 'resolved' },
+      { type: 'page_action_confirmation', confirmationId: 'confirm-2', action: 'page_click' },
+      { type: 'page_action_decision', confirmationId: 'confirm-2', approved: true },
+      { type: 'page_user_input_request', requestId: 'input-1', question: 'Which one?' },
+      { type: 'page_user_input_resolved', requestId: 'input-1', state: 'resolved' },
+      { type: 'page_manual_intervention_request', requestId: 'manual-1', question: 'Finish it' },
+      { type: 'page_manual_intervention_resumed', requestId: 'manual-1', state: 'resumed' },
+      { type: 'hermes_approval_required', approvalId: 'approval-1', summary: 'Run tool' },
+      { type: 'hermes_approval_updated', approvalId: 'approval-1', choice: 'once' },
+    ];
+    stubRunChrome({
+      pointer: { runId: 'run-live' },
+      journalResponse: {
+        success: true,
+        active: true,
+        ownerToken: 'owner-1',
+        journal: { runId: 'run-live', status: 'running', objective: 'Check cards', events },
+      },
+    });
+    const { refs, controller } = makeRunControllerChat();
+    same(
+      await controller.watchActiveRun({
+        pointer: { runId: 'run-live' },
+        journal: { runId: 'run-live', status: 'running', objective: 'Check cards', events },
+        active: true,
+        ownerToken: 'owner-1',
+      }),
+      { status: 'watching' }
+    );
+    const requestCards = refs.chatArea.children.filter(
+      (child) =>
+        child.dataset?.pageActionConfirmation ||
+        child.dataset?.pageUserInput ||
+        child.dataset?.pageManualIntervention ||
+        child.dataset?.hermesApproval
+    );
+    eq(requestCards.length, 0);
+  });
+  it('still renders unresolved request cards during journal replay', async () => {
+    const events = [
+      {
+        type: 'page_action_confirmation',
+        confirmationId: 'confirm-1',
+        action: 'page_click',
+        risk: 'high',
+      },
+      { type: 'page_manual_intervention_request', requestId: 'manual-1', question: 'Finish it' },
+      { type: 'hermes_approval_required', approvalId: 'approval-1', summary: 'Run tool' },
+    ];
+    stubRunChrome({
+      pointer: { runId: 'run-live' },
+      journalResponse: {
+        success: true,
+        active: true,
+        ownerToken: 'owner-1',
+        journal: { runId: 'run-live', status: 'running', objective: 'Check cards', events },
+      },
+    });
+    const { refs, controller } = makeRunControllerChat();
+    await controller.watchActiveRun({
+      pointer: { runId: 'run-live' },
+      journal: { runId: 'run-live', status: 'running', objective: 'Check cards', events },
+      active: true,
+      ownerToken: 'owner-1',
+    });
+    const requestCards = refs.chatArea.children.filter(
+      (child) =>
+        child.dataset?.pageActionConfirmation ||
+        child.dataset?.pageManualIntervention ||
+        child.dataset?.hermesApproval
+    );
+    eq(requestCards.length, 3);
+    same(
+      requestCards.map(
+        (card) =>
+          card.dataset.pageActionConfirmation ||
+          card.dataset.pageManualIntervention ||
+          card.dataset.hermesApproval
+      ),
+      ['confirm-1', 'manual-1', 'approval-1']
+    );
   });
   it('treats an inactive or missing fresh journal as stale without attaching a bubble', async () => {
     for (const { pointer, journalResponse } of [

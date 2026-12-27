@@ -229,6 +229,21 @@ it('passes through events from legacy senders without sequence metadata', () => 
   const event = { type: 'content', data: 'Hello' };
   same(state.queueOrchestratorEvent(event), [event]);
 });
+it('keeps a recovered conversation valid for user-first providers', () => {
+  const state = new StreamStateManager();
+  state.setRequireUserFirstHistory(true);
+  state.addMessageToHistory({ role: 'assistant', content: 'orphan reply' });
+  same(state.getConversationHistory(), []);
+  state.addMessageToHistory({ role: 'user', content: 'next prompt' });
+  state.addMessageToHistory({ role: 'assistant', content: 'next reply' });
+  same(state.getConversationHistory(), [
+    { role: 'user', content: 'next prompt' },
+    { role: 'assistant', content: 'next reply' },
+  ]);
+  state.startNewConversation();
+  state.addMessageToHistory({ role: 'assistant', content: 'fresh reply' });
+  same(state.getConversationHistory(), [{ role: 'assistant', content: 'fresh reply' }]);
+});
 it('protects the active response from transcript trimming', () => {
   const chatArea = {
     children: [],
@@ -242,8 +257,7 @@ it('protects the active response from transcript trimming', () => {
   chatArea.children.push(...Array.from({ length: 100 }, () => ({ parentNode: chatArea })));
   const ui = new ChatUI();
   ui.chatArea = chatArea;
-  ui.currentStreamingMessageDiv = response;
-  ui.trimExcessMessages();
+  ui.trimExcessMessages(response);
   eq(chatArea.children.length, 100);
   expect(chatArea.children).toContain(response);
 });

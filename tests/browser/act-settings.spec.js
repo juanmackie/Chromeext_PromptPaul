@@ -71,11 +71,14 @@ test('site approval persists low-risk trust while Options can block and remove i
   await expect(target.locator('#body')).toHaveText('Low-risk site note');
   expect(await harnessCall(shared.harness, 'getConfirmation', inspected.runId)).toBeNull();
   await target.locator('#continue').evaluate((button) => {
-    button.textContent = 'Send';
+    button.textContent = 'Delete';
   });
   state = (await act('fresh-send', 'page_get_state')).result.snapshot;
-  const send = state.elements.find((entry) => entry.label === 'Send');
-  const highRisk = act('send', 'page_click', { snapshotId: state.snapshotId, index: send.index });
+  const deleteControl = state.elements.find((entry) => entry.label === 'Delete');
+  const highRisk = act('send', 'page_click', {
+    snapshotId: state.snapshotId,
+    index: deleteControl.index,
+  });
   await waitForConfirmation(shared.harness, inspected.runId, { risk: 'high' });
   expect(await resolveConfirmation(shared.harness, url, inspected.runId, false)).toMatchObject({
     success: true,

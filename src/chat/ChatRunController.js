@@ -53,6 +53,16 @@ export function createRunController(chat) {
     );
   }
   const isResponseBusy = () => isResponseInFlight || hasLiveStreamingRun();
+  function seedRecoveredUserHistory(objective) {
+    const history = streamState.getConversationHistory?.();
+    if (Array.isArray(history) && history.length > 0) return { empty: false, seeded: false };
+    if (objective) {
+      streamState.addMessageToHistory({ role: 'user', content: objective });
+      return { empty: true, seeded: true };
+    }
+    streamState.setRequireUserFirstHistory?.(true);
+    return { empty: true, seeded: false };
+  }
   function beginLlmBubble() {
     const { messageDiv, contentElement, uniqueIdString } = chatUI.addMessage('LLM', '');
     streamState.initStreamingElements(messageDiv, contentElement, uniqueIdString);
@@ -240,6 +250,9 @@ export function createRunController(chat) {
       latestRecovery.pointer?.sourceTabId ?? latestRecovery.journal?.sourceTabId ?? null,
       latestRecovery.journal?.pageActions?.enabled === true
     );
+    seedRecoveredUserHistory(
+      String(latestRecovery.journal?.objective || latestRecovery.pointer?.objective || '').trim()
+    );
     beginRunUi();
     const sourceTabId = streamState.getSourceTabId();
     const handleInput = (event) => {
@@ -314,12 +327,39 @@ export function createRunController(chat) {
       'page_manual_intervention_request',
       'hermes_approval_required',
     ];
-    for (const event of latestRecovery.journal?.events || []) {
+    const events = latestRecovery.journal?.events || [];
+    const resolvedConfirmationIds = new Set();
+    const resolvedUserInputIds = new Set();
+    const resolvedManualIds = new Set();
+    const resolvedHermesIds = new Set();
+    for (const event of events) {
+      if (
+        event.type === 'page_action_confirmation_resolved' ||
+        event.type === 'page_action_decision'
+      ) {
+        if (event.confirmationId) resolvedConfirmationIds.add(event.confirmationId);
+      } else if (event.type === 'page_user_input_resolved') {
+        if (event.requestId) resolvedUserInputIds.add(event.requestId);
+      } else if (event.type === 'page_manual_intervention_resumed') {
+        if (event.requestId) resolvedManualIds.add(event.requestId);
+      } else if (event.type === 'hermes_approval_updated') {
+        if (event.approvalId) resolvedHermesIds.add(event.approvalId);
+      }
+    }
+    const isResolvedRequest = (event) =>
+      (event.type === 'page_action_confirmation' &&
+        resolvedConfirmationIds.has(event.confirmationId)) ||
+      (event.type === 'page_user_input_request' && resolvedUserInputIds.has(event.requestId)) ||
+      (event.type === 'page_manual_intervention_request' &&
+        resolvedManualIds.has(event.requestId)) ||
+      (event.type === 'hermes_approval_required' && resolvedHermesIds.has(event.approvalId));
+    for (const event of events) {
       if (['complete', 'error', 'aborted'].includes(event.type)) {
         replaySawTerminal = true;
         continue;
       }
       if (replaySawTerminal && terminalGated.includes(event.type)) continue;
+      if (isResolvedRequest(event)) continue;
       handlers[event.type]?.(event);
     }
     return { status: 'watching' };
@@ -334,7 +374,14 @@ export function createRunController(chat) {
       const recoveredMessage = chatUI.addMessage('LLM', body);
       chatUI.appendRunTiming(recoveredMessage?.messageDiv, event.timing, event.completion);
       const answer = resolveAssistantHistoryContent(event);
-      if (answer.trim()) streamState.addMessageToHistory({ role: 'assistant', content: answer });
+      if (answer.trim()) {
+        const objective = String(
+          recovery?.journal?.objective || recovery?.pointer?.objective || ''
+        ).trim();
+        const { empty, seeded } = seedRecoveredUserHistory(objective);
+        if (!empty || seeded)
+          streamState.addMessageToHistory({ role: 'assistant', content: answer });
+      }
     } else if (event.type === 'aborted') chatUI.addMessage('System', 'Response stopped');
     else
       chatUI.addMessage('System', `❌ Error: ${event.error || event.message || 'The run failed.'}`);

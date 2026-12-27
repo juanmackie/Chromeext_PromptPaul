@@ -36,6 +36,7 @@ export class StreamStateManager {
     this.nextOrchestratorEventSequence = 1;
     this.pendingOrchestratorEvents = new Map();
     this.conversationHistory = [];
+    this.requireUserFirstHistory = false;
     this.conversationId = randomId();
   }
   setChatAreaRef = (element) => {
@@ -167,6 +168,9 @@ export class StreamStateManager {
     this.nextOrchestratorEventSequence = 1;
     this.pendingOrchestratorEvents.clear();
   }
+  setRequireUserFirstHistory(required = true) {
+    this.requireUserFirstHistory = Boolean(required);
+  }
   setNextOrchestratorEventSequence(sequence) {
     const next = Number(sequence) + 1;
     if (Number.isInteger(next) && next > 0) {
@@ -263,6 +267,12 @@ export class StreamStateManager {
     this.currentMediaData = null;
   };
   addMessageToHistory(message) {
+    if (
+      this.requireUserFirstHistory &&
+      message?.role === 'assistant' &&
+      this.conversationHistory.length === 0
+    )
+      return;
     this.conversationHistory.push(message);
     if (this.conversationHistory.length > MAX_HISTORY_MESSAGES)
       this.conversationHistory.splice(0, this.conversationHistory.length - MAX_HISTORY_MESSAGES);
@@ -270,6 +280,7 @@ export class StreamStateManager {
   getConversationHistory = () => this.conversationHistory;
   startNewConversation() {
     this.conversationHistory = [];
+    this.requireUserFirstHistory = false;
     this.conversationId = randomId();
     return this.conversationId;
   }
