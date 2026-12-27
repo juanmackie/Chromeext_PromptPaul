@@ -2510,9 +2510,329 @@
     clearHighlight(session);
     sessions.delete(String(runId || ''));
   }
+  const PROCEDURE_CAPTURE_MAX_STEPS = 16;
+  const PROCEDURE_CLICK_SELECTOR = [
+    'button, a, summary',
+    '[role="button"], [role="link"], [role="menuitem"], [role="tab"]',
+    '[role="checkbox"], [role="radio"], [role="switch"]',
+    'input[type="checkbox"], input[type="radio"], input[type="submit"], input[type="button"]',
+  ].join(', ');
+  const PROCEDURE_CHECKABLE_ROLES = new Set(['checkbox', 'radio', 'switch']);
+  const PROCEDURE_LOW_RISK_ROLES = new Set([
+    'tab',
+    'menuitem',
+    'menuitemcheckbox',
+    'menuitemradio',
+    'checkbox',
+    'radio',
+    'switch',
+    'option',
+  ]);
+  const PROCEDURE_SCALAR_INPUT_TYPES = new Set(['range', 'number', 'date', 'time', 'color']);
+  const PROCEDURE_SKIP_CLICK_INPUT_TYPES = new Set([
+    'text',
+    'email',
+    'search',
+    'tel',
+    'url',
+    'number',
+    'range',
+    'date',
+    'time',
+    'datetime-local',
+    'month',
+    'week',
+    'color',
+  ]);
+  const PROCEDURE_SENSITIVE_AUTOCOMPLETE = /(?:password|one-time-code|\bcc-|transaction-|billing)/i;
+  const PROCEDURE_HIGH_RISK_PATTERN =
+    /\b(?:delete|remove|purchase|buy|checkout|pay|payment|send|publish|submit|transfer|sign[- ]?out|log[- ]?out|account|deactivate|cancel subscription|unsubscribe)\b/i;
+  const PROCEDURE_SENSITIVE_LABEL_PATTERN =
+    /password|passcode|passphrase|one[-_ ]?time|\botp\b|\b2fa\b|\bmfa\b|verification code|security code|\bcvv\b|\bcvc\b|\bcard\b|credit card|debit card|\bssn\b|social security|api[-_ ]?key|secret|credential|token|\bpin\b|payment|checkout|purchase|billing/i;
+  let procedureCapture = {
+    active: false,
+    origin: '',
+    receipts: [],
+    refusedSensitive: false,
+    maxSteps: PROCEDURE_CAPTURE_MAX_STEPS,
+    lastElement: null,
+  };
+  function getProcedureRole(element) {
+    const explicit = getAttributeValue(element, 'role', 40).toLowerCase();
+    if (explicit) return explicit;
+    const tag = String(element.tagName || '').toLowerCase();
+    const type = tag === 'input' ? getAttributeValue(element, 'type', 32).toLowerCase() : '';
+    if (tag === 'a') return 'link';
+    if (tag === 'button' || tag === 'summary') return 'button';
+    if (tag === 'select') return 'combobox';
+    if (tag === 'textarea') return 'textbox';
+    if (tag === 'form') return 'form';
+    if (tag === 'input') {
+      if (type === 'checkbox') return 'checkbox';
+      if (type === 'radio') return 'radio';
+      if (type === 'range') return 'slider';
+      if (type === 'number') return 'spinbutton';
+      if (type === 'search') return 'searchbox';
+      if (['submit', 'button', 'reset', 'image'].includes(type)) return 'button';
+      return 'textbox';
+    }
+    return 'generic';
+  }
+  function isProcedureTargetSensitive(element, label, text = '', title = '') {
+    const autocomplete = getAttributeValue(element, 'autocomplete', 64).toLowerCase();
+    if (PROCEDURE_SENSITIVE_AUTOCOMPLETE.test(autocomplete)) return true;
+    const name = getAttributeValue(element, 'name', 120);
+    if (isSensitive(element, label, text, title)) return true;
+    const tag = String(element.tagName || '').toLowerCase();
+    if (['input', 'textarea', 'select'].includes(tag) || element.isContentEditable)
+      return PROCEDURE_SENSITIVE_LABEL_PATTERN.test(`${label} ${text} ${title} ${name}`);
+    return false;
+  }
+  function refuseSensitiveProcedureCapture() {
+    procedureCapture.refusedSensitive = true;
+    procedureCapture.receipts = [];
+    procedureCapture.lastElement = null;
+  }
+  function classifyProcedureRisk(element, role, label, type, link) {
+    const text = `${label} ${getAttributeValue(element, 'name', 80)}`;
+    if (PROCEDURE_HIGH_RISK_PATTERN.test(text)) return 'high';
+    if (PROCEDURE_LOW_RISK_ROLES.has(role)) return 'low';
+    if (type === 'submit' || link?.href || role === 'link') return 'medium';
+    return 'medium';
+  }
+  function canCaptureProcedure() {
+    return (
+      procedureCapture.active &&
+      !procedureCapture.refusedSensitive &&
+      location.origin === procedureCapture.origin
+    );
+  }
+  function findProcedureClickControl(target) {
+    const start = target?.nodeType === Node.ELEMENT_NODE ? target : target?.parentElement || null;
+    if (!start) return null;
+    return findAncestor(
+      start,
+      (node) =>
+        node.nodeType === Node.ELEMENT_NODE &&
+        (node.matches?.(PROCEDURE_CLICK_SELECTOR) || isControl(node))
+    );
+  }
+  function onProcedureCaptureClick(event) {
+    if (!canCaptureProcedure()) return;
+    if (procedureCapture.receipts.length >= procedureCapture.maxSteps) return;
+    const element = findProcedureClickControl(event.target);
+    if (!element) return;
+    const tag = String(element.tagName || '').toLowerCase();
+    const type = tag === 'input' ? getAttributeValue(element, 'type', 32).toLowerCase() : '';
+    const isValueFocusInput =
+      tag === 'textarea' ||
+      tag === 'select' ||
+      tag === 'option' ||
+      element.isContentEditable ||
+      (tag === 'input' &&
+        !['checkbox', 'radio', 'submit', 'button', 'reset', 'image'].includes(type));
+    if (isValueFocusInput) {
+      if (['password', 'file', 'hidden'].includes(type)) {
+        refuseSensitiveProcedureCapture();
+        return;
+      }
+      if (
+        PROCEDURE_SKIP_CLICK_INPUT_TYPES.has(type) ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        tag === 'option' ||
+        element.isContentEditable ||
+        !type
+      )
+        return;
+    }
+    const label = capText(getLabel(element), 160);
+    const title = getAttributeValue(element, 'title');
+    const text = tag === 'input' ? '' : capText(element.textContent || '');
+    if (isProcedureTargetSensitive(element, label, text, title)) {
+      refuseSensitiveProcedureCapture();
+      return;
+    }
+    if (!label) return;
+    const role = getProcedureRole(element);
+    const link = getLinkMetadata(element);
+    const riskClass = classifyProcedureRisk(element, role, label, type, link);
+    const expect = link?.href
+      ? { type: 'url_change' }
+      : PROCEDURE_CHECKABLE_ROLES.has(role)
+        ? { type: 'checked' }
+        : undefined;
+    procedureCapture.receipts.push({
+      disposition: 'delivered_verified',
+      tool: 'page_click',
+      role,
+      label,
+      riskClass,
+      sensitive: false,
+      ...(expect ? { expect } : {}),
+    });
+    procedureCapture.lastElement = element;
+  }
+  function onProcedureCaptureChange(event) {
+    if (!canCaptureProcedure()) return;
+    const element = event.target;
+    if (!element || element.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = String(element.tagName || '').toLowerCase();
+    if (!['input', 'textarea', 'select'].includes(tag)) return;
+    const inputType = tag === 'input' ? getAttributeValue(element, 'type', 32).toLowerCase() : '';
+    if (['checkbox', 'radio', 'button', 'submit', 'reset', 'image'].includes(inputType)) return;
+    if (['password', 'file', 'hidden'].includes(inputType)) {
+      refuseSensitiveProcedureCapture();
+      return;
+    }
+    const label = capText(getLabel(element), 160);
+    const title = getAttributeValue(element, 'title');
+    const placeholder = getAttributeValue(element, 'placeholder');
+    const autocomplete = getAttributeValue(element, 'autocomplete', 64).toLowerCase();
+    if (isProcedureTargetSensitive(element, label, placeholder, title)) {
+      refuseSensitiveProcedureCapture();
+      return;
+    }
+    if (!label) return;
+    const tool =
+      tag === 'select'
+        ? 'page_select'
+        : tag === 'input' && PROCEDURE_SCALAR_INPUT_TYPES.has(inputType)
+          ? 'page_set_value'
+          : 'page_input';
+    const role = getProcedureRole(element);
+    const receipt = {
+      disposition: 'delivered_verified',
+      tool,
+      role,
+      label,
+      riskClass: 'medium',
+      sensitive: false,
+      ...(inputType ? { inputType } : {}),
+      ...(autocomplete ? { autocomplete } : {}),
+      expect: { type: 'value_set' },
+    };
+    const lastIndex = procedureCapture.receipts.length - 1;
+    const lastReceipt = lastIndex >= 0 ? procedureCapture.receipts[lastIndex] : null;
+    if (
+      procedureCapture.lastElement === element &&
+      lastReceipt &&
+      (lastReceipt.tool === 'page_input' || lastReceipt.tool === 'page_set_value') &&
+      (tool === 'page_input' || tool === 'page_set_value')
+    ) {
+      procedureCapture.receipts[lastIndex] = receipt;
+      return;
+    }
+    if (procedureCapture.receipts.length >= procedureCapture.maxSteps) return;
+    procedureCapture.receipts.push(receipt);
+    procedureCapture.lastElement = element;
+  }
+  function onProcedureCaptureSubmit(event) {
+    if (!canCaptureProcedure()) return;
+    if (procedureCapture.receipts.length >= procedureCapture.maxSteps) return;
+    const form = event.target;
+    if (!form || form.nodeType !== Node.ELEMENT_NODE) return;
+    const submitter = event.submitter?.nodeType === Node.ELEMENT_NODE ? event.submitter : form;
+    const lastReceipt = procedureCapture.receipts[procedureCapture.receipts.length - 1] || null;
+    if (lastReceipt?.tool === 'page_click' && procedureCapture.lastElement === submitter) return;
+    const tag = String(submitter.tagName || '').toLowerCase();
+    const type = tag === 'input' ? getAttributeValue(submitter, 'type', 32).toLowerCase() : '';
+    const label = capText(
+      submitter === form ? getLabel(form) || 'Submit form' : getLabel(submitter),
+      160
+    );
+    const title = getAttributeValue(submitter, 'title');
+    if (isProcedureTargetSensitive(submitter, label, '', title)) {
+      refuseSensitiveProcedureCapture();
+      return;
+    }
+    if (!label) return;
+    const role = getProcedureRole(submitter);
+    procedureCapture.receipts.push({
+      disposition: 'delivered_verified',
+      tool: 'page_click',
+      role,
+      label,
+      riskClass: classifyProcedureRisk(submitter, role, label, type || 'submit', null),
+      sensitive: false,
+      expect: { type: 'state_change' },
+    });
+    procedureCapture.lastElement = submitter;
+  }
+  function detachProcedureCaptureListeners() {
+    document.removeEventListener('click', onProcedureCaptureClick, true);
+    document.removeEventListener('change', onProcedureCaptureChange, true);
+    document.removeEventListener('submit', onProcedureCaptureSubmit, true);
+    window.removeEventListener('pagehide', onProcedureCapturePageHide);
+  }
+  function resetProcedureCaptureState() {
+    procedureCapture = {
+      active: false,
+      origin: '',
+      receipts: [],
+      refusedSensitive: false,
+      maxSteps: PROCEDURE_CAPTURE_MAX_STEPS,
+      lastElement: null,
+    };
+  }
+  function onProcedureCapturePageHide() {
+    detachProcedureCaptureListeners();
+    resetProcedureCaptureState();
+  }
+  function startProcedureCapture() {
+    detachProcedureCaptureListeners();
+    procedureCapture = {
+      active: true,
+      origin: location.origin,
+      receipts: [],
+      refusedSensitive: false,
+      maxSteps: PROCEDURE_CAPTURE_MAX_STEPS,
+      lastElement: null,
+    };
+    document.addEventListener('click', onProcedureCaptureClick, true);
+    document.addEventListener('change', onProcedureCaptureChange, true);
+    document.addEventListener('submit', onProcedureCaptureSubmit, true);
+    window.addEventListener('pagehide', onProcedureCapturePageHide);
+    return { success: true, active: true, origin: procedureCapture.origin };
+  }
+  function stopProcedureCapture() {
+    const refusedSensitive = procedureCapture.refusedSensitive;
+    const origin = procedureCapture.origin;
+    const receipts = refusedSensitive ? [] : procedureCapture.receipts.slice();
+    detachProcedureCaptureListeners();
+    resetProcedureCaptureState();
+    return {
+      success: true,
+      origin,
+      receipts,
+      refusedSensitive,
+      count: receipts.length,
+    };
+  }
+  function getProcedureCaptureStatus() {
+    return {
+      success: true,
+      active: procedureCapture.active,
+      origin: procedureCapture.origin,
+      count: procedureCapture.receipts.length,
+      refusedSensitive: procedureCapture.refusedSensitive,
+    };
+  }
   chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     if (request.action === 'pageActionPing') {
       sendResponse({ success: true });
+      return true;
+    }
+    if (request.action === 'startProcedureCapture') {
+      sendResponse(startProcedureCapture());
+      return true;
+    }
+    if (request.action === 'stopProcedureCapture') {
+      sendResponse(stopProcedureCapture());
+      return true;
+    }
+    if (request.action === 'getProcedureCaptureStatus') {
+      sendResponse(getProcedureCaptureStatus());
       return true;
     }
     if (request.action === 'clearSession' || request.action === 'clearPageActionSession') {
