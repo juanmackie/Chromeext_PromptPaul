@@ -33,6 +33,7 @@ const EXPECT_TYPES = setOf('url_change state_change checked value_set'),
   SLOT_KEY_PREFIXES = { page_input: 'input', page_set_value: 'value', page_select: 'select' },
   MAX_ORIGIN_CHARS = 2_048,
   SLOT_KEY_PATTERN = /^[a-z][a-z0-9_]*$/,
+  SLOT_COUNTER_PATTERN = /^(input|value|select)_(\d+)$/,
   PROCEDURE_KEYS = setOf('version origin steps createdAt'),
   STEP_KEYS = setOf('index tool role label valueSlot expect riskClass'),
   SLOT_KEYS = setOf('key label sensitive'),
@@ -260,12 +261,104 @@ export function validateActProcedure(value) {
   };
   return { ok: true, procedure };
 }
+const formatProcedureBlock = (procedure) =>
+  `${FENCE}${ACT_PROCEDURE_FENCE}\n${JSON.stringify(procedure, null, 2)}\n${FENCE}`;
 export function serializeActProcedureBlock(procedure) {
   const validation = validateActProcedure(procedure);
   if (!validation.ok) throw new TypeError(`Invalid Act procedure: ${validation.error}`);
-  const block = `${FENCE}${ACT_PROCEDURE_FENCE}\n${JSON.stringify(validation.procedure, null, 2)}\n${FENCE}`;
+  const block = formatProcedureBlock(validation.procedure);
   if (block.length > L.maxSerializedChars) throw new RangeError('Act procedure block too large.');
   return block;
+}
+function resolveSpliceCutIndex(steps, completedCount, failedStepIndex) {
+  if (Number.isInteger(completedCount) && completedCount >= 0 && completedCount <= steps.length)
+    return completedCount;
+  if (Number.isInteger(failedStepIndex)) return steps.findIndex((s) => s.index === failedStepIndex);
+  return -1;
+}
+export function spliceRepairedProcedure({
+  procedure,
+  failedStepIndex,
+  completedCount,
+  repairedReceipts,
+  actOutcome,
+  origin,
+  now,
+} = {}) {
+  const baseValidation = validateActProcedure(procedure);
+  if (!baseValidation.ok) return refuse('invalid_procedure', baseValidation.error);
+  if (actOutcome?.status !== 'done') return refuse('outcome_not_done', 'Run not done.');
+  const base = baseValidation.procedure;
+  const normalizedOrigin = normalizeOrigin(origin);
+  if (!normalizedOrigin) return refuse('invalid_origin', 'Invalid origin.');
+  if (normalizedOrigin !== base.origin)
+    return refuse('origin_mismatch', 'Origin does not match procedure origin.');
+  const cutIndex = resolveSpliceCutIndex(base.steps, completedCount, failedStepIndex);
+  if (cutIndex < 0)
+    return refuse('invalid_cut_index', 'A valid completedCount or failedStepIndex is required.');
+  const compiledSuffix = compileActProcedure({
+    actOutcome,
+    origin: normalizedOrigin,
+    receipts: repairedReceipts,
+    now,
+  });
+  if (!compiledSuffix.ok) return compiledSuffix;
+  const prefix = base.steps.slice(0, cutIndex);
+  const removedSteps = base.steps.slice(cutIndex);
+  if (prefix.length + compiledSuffix.procedure.steps.length > L.maxSteps)
+    return refuse('too_many_steps', 'Too many steps.');
+  const usedKeys = new Set();
+  const slotCounters = new Map();
+  const mergedSteps = prefix.map((step, index) => {
+    if (step.valueSlot) {
+      usedKeys.add(step.valueSlot.key);
+      const match = SLOT_COUNTER_PATTERN.exec(step.valueSlot.key);
+      if (match) {
+        const count = Number(match[2]);
+        if (count > (slotCounters.get(match[1]) || 0)) slotCounters.set(match[1], count);
+      }
+    }
+    return {
+      ...step,
+      index,
+      valueSlot: step.valueSlot ? { ...step.valueSlot } : null,
+      expect: step.expect ? { ...step.expect } : null,
+    };
+  });
+  for (const suffixStep of compiledSuffix.procedure.steps) {
+    let valueSlot = null;
+    if (suffixStep.valueSlot) {
+      let key;
+      do {
+        key = nextSlotKey(slotCounters, suffixStep.tool);
+      } while (usedKeys.has(key));
+      usedKeys.add(key);
+      valueSlot = { ...suffixStep.valueSlot, key };
+    }
+    mergedSteps.push({
+      ...suffixStep,
+      index: mergedSteps.length,
+      valueSlot,
+      expect: suffixStep.expect ? { ...suffixStep.expect } : null,
+    });
+  }
+  const candidate = {
+    version: ACT_PROCEDURE_VERSION,
+    origin: base.origin,
+    steps: mergedSteps,
+    createdAt: normalizeTimestamp(now),
+  };
+  const validation = validateActProcedure(candidate);
+  if (!validation.ok) return refuse('invalid_procedure', validation.error);
+  if (formatProcedureBlock(validation.procedure).length > L.maxSerializedChars)
+    return refuse('procedure_too_large', 'Act procedure block too large.');
+  return {
+    ok: true,
+    procedure: validation.procedure,
+    replacedFromIndex: cutIndex,
+    removedSteps,
+    addedSteps: validation.procedure.steps.slice(cutIndex),
+  };
 }
 export function parseActProcedureFromMarkdown(markdown) {
   if (typeof markdown !== 'string') return null;

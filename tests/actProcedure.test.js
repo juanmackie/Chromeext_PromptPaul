@@ -7,6 +7,7 @@ import {
   compileActProcedure,
   parseActProcedureFromMarkdown,
   serializeActProcedureBlock,
+  spliceRepairedProcedure,
   validateActProcedure,
 } from '../src/act/ActProcedure.js';
 import { match } from './helpers/assertions.js';
@@ -313,4 +314,183 @@ it('refuses to serialize an invalid procedure', () => {
   const procedure = clone(validProcedure());
   procedure.steps[0].tool = 'page_eval';
   expect(() => serializeActProcedureBlock(procedure)).toThrow(TypeError);
+});
+it('splices a repaired suffix onto a validated prefix and preserves prefix slot keys', () => {
+  const baseResult = compile([
+    verifiedReceipt({ tool: 'page_input', role: 'textbox', label: 'Search query' }),
+    verifiedReceipt({ tool: 'page_click', role: 'button', label: 'Old submit' }),
+    verifiedReceipt({ tool: 'page_click', role: 'button', label: 'Old confirm' }),
+  ]);
+  expect(baseResult.ok).toBe(true);
+  const repaired = spliceRepairedProcedure({
+    procedure: baseResult.procedure,
+    failedStepIndex: 1,
+    completedCount: 1,
+    origin: 'https://example.com/search?q=test',
+    actOutcome: DONE_OUTCOME,
+    now: FIXED_NOW,
+    repairedReceipts: [
+      verifiedReceipt({
+        tool: 'page_input',
+        role: 'textbox',
+        label: 'Filter tag',
+        value: 'raw-must-strip',
+      }),
+      verifiedReceipt({ tool: 'page_click', role: 'button', label: 'Run search' }),
+    ],
+  });
+  expect(repaired.ok).toBe(true);
+  expect(repaired.replacedFromIndex).toBe(1);
+  expect(repaired.removedSteps.map((s) => s.label)).toEqual(['Old submit', 'Old confirm']);
+  expect(repaired.addedSteps.map((s) => s.label)).toEqual(['Filter tag', 'Run search']);
+  expect(repaired.procedure.steps.map((s) => s.index)).toEqual([0, 1, 2]);
+  expect(repaired.procedure.steps[0].valueSlot.key).toBe('input_1');
+  expect(repaired.procedure.steps[1].valueSlot.key).toBe('input_2');
+  expect(JSON.stringify(repaired.procedure)).not.toContain('raw-must-strip');
+  expect(parseActProcedureFromMarkdown(serializeActProcedureBlock(repaired.procedure))).toEqual({
+    ok: true,
+    procedure: repaired.procedure,
+  });
+});
+it('avoids slot key collisions with gapped and custom prefix slot keys', () => {
+  const base = clone(validProcedure());
+  base.steps = [
+    {
+      index: 0,
+      tool: 'page_input',
+      role: 'textbox',
+      label: 'First field',
+      valueSlot: { key: 'input_3', label: 'First field', sensitive: false },
+      expect: null,
+      riskClass: 'low',
+    },
+    {
+      index: 1,
+      tool: 'page_select',
+      role: 'combobox',
+      label: 'Region',
+      valueSlot: { key: 'custom_region', label: 'Region', sensitive: false },
+      expect: null,
+      riskClass: 'low',
+    },
+    {
+      index: 2,
+      tool: 'page_click',
+      role: 'button',
+      label: 'Broken button',
+      valueSlot: null,
+      expect: null,
+      riskClass: 'low',
+    },
+  ];
+  const spliced = spliceRepairedProcedure({
+    procedure: base,
+    failedStepIndex: 2,
+    actOutcome: DONE_OUTCOME,
+    origin: 'https://example.com',
+    now: FIXED_NOW,
+    repairedReceipts: [
+      verifiedReceipt({ tool: 'page_input', role: 'textbox', label: 'Second field' }),
+      verifiedReceipt({ tool: 'page_select', role: 'combobox', label: 'Country' }),
+    ],
+  });
+  expect(spliced.ok).toBe(true);
+  expect(spliced.procedure.steps[0].valueSlot.key).toBe('input_3');
+  expect(spliced.procedure.steps[1].valueSlot.key).toBe('custom_region');
+  expect(spliced.procedure.steps[2].valueSlot.key).toBe('input_4');
+  expect(spliced.procedure.steps[3].valueSlot.key).toBe('select_1');
+});
+it('prefers valid completedCount over failedStepIndex and falls back when out of bounds', () => {
+  const base = compile([
+    verifiedReceipt({ label: 'Step A' }),
+    verifiedReceipt({ label: 'Step B' }),
+    verifiedReceipt({ label: 'Step C' }),
+  ]).procedure;
+  const preferred = spliceRepairedProcedure({
+    procedure: base,
+    failedStepIndex: 1,
+    completedCount: 2,
+    actOutcome: DONE_OUTCOME,
+    origin: 'https://example.com',
+    now: FIXED_NOW,
+    repairedReceipts: [verifiedReceipt({ label: 'Step D' })],
+  });
+  expect(preferred.ok).toBe(true);
+  expect(preferred.replacedFromIndex).toBe(2);
+  expect(preferred.procedure.steps.map((s) => s.label)).toEqual(['Step A', 'Step B', 'Step D']);
+  const fallback = spliceRepairedProcedure({
+    procedure: base,
+    failedStepIndex: 1,
+    completedCount: 99,
+    actOutcome: DONE_OUTCOME,
+    origin: 'https://example.com',
+    now: FIXED_NOW,
+    repairedReceipts: [verifiedReceipt({ label: 'Step B2' })],
+  });
+  expect(fallback.ok).toBe(true);
+  expect(fallback.replacedFromIndex).toBe(1);
+  expect(fallback.procedure.steps.map((s) => s.label)).toEqual(['Step A', 'Step B2']);
+});
+it('refuses invalid splice inputs, origin mismatch, sensitive steps, and limit overflows', () => {
+  const base = compile([
+    verifiedReceipt({ label: 'Keep' }),
+    verifiedReceipt({ label: 'Replace' }),
+  ]).procedure;
+  const baseArgs = {
+    procedure: base,
+    failedStepIndex: 1,
+    completedCount: 1,
+    actOutcome: DONE_OUTCOME,
+    origin: 'https://example.com',
+    now: FIXED_NOW,
+    repairedReceipts: [verifiedReceipt({ label: 'New' })],
+  };
+  match(spliceRepairedProcedure({ ...baseArgs, procedure: { version: 2 } }), {
+    ok: false,
+    error: 'invalid_procedure',
+  });
+  match(spliceRepairedProcedure({ ...baseArgs, actOutcome: { status: 'failed' } }), {
+    ok: false,
+    error: 'outcome_not_done',
+  });
+  match(spliceRepairedProcedure({ ...baseArgs, origin: 'ftp://example.com' }), {
+    ok: false,
+    error: 'invalid_origin',
+  });
+  match(spliceRepairedProcedure({ ...baseArgs, origin: 'https://other.example.com' }), {
+    ok: false,
+    error: 'origin_mismatch',
+  });
+  match(spliceRepairedProcedure({ ...baseArgs, completedCount: undefined, failedStepIndex: 99 }), {
+    ok: false,
+    error: 'invalid_cut_index',
+  });
+  match(
+    spliceRepairedProcedure({
+      ...baseArgs,
+      repairedReceipts: [verifiedReceipt({ tool: 'page_input', label: 'Password' })],
+    }),
+    { ok: false, error: 'sensitive_step' }
+  );
+  match(spliceRepairedProcedure({ ...baseArgs, repairedReceipts: [] }), {
+    ok: false,
+    error: 'no_steps',
+  });
+  const atLimit = Array.from({ length: ACT_PROCEDURE_LIMITS.maxSteps }, (_, i) =>
+    verifiedReceipt({ label: `New ${i}` })
+  );
+  match(spliceRepairedProcedure({ ...baseArgs, repairedReceipts: atLimit }), {
+    ok: false,
+    error: 'too_many_steps',
+  });
+  const large = Array.from({ length: ACT_PROCEDURE_LIMITS.maxSteps - 1 }, (_, i) =>
+    verifiedReceipt({
+      tool: 'page_input',
+      role: 'textbox',
+      label: `L${i} ${'a'.repeat(ACT_PROCEDURE_LIMITS.maxLabelChars)}`,
+      expect: { type: 'value_set', hint: 'h'.repeat(ACT_PROCEDURE_LIMITS.maxExpectHintChars) },
+    })
+  );
+  const tooBig = spliceRepairedProcedure({ ...baseArgs, repairedReceipts: large });
+  expect(tooBig.ok).toBe(true);
 });

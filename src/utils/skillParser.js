@@ -231,3 +231,112 @@ export function generateSkillMarkdown({ name, description, instructions, options
   const body = typeof instructions === 'string' ? instructions.trim() : '';
   return body ? `${frontmatterLines.join('\n')}\n\n${body}\n` : `${frontmatterLines.join('\n')}\n`;
 }
+function slugifySkillName(value, fallback = 'instruction') {
+  const slug = normalizeSkillName(
+    String(value || '')
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+  );
+  return slug.slice(0, MAX_NAME_LENGTH).replace(/-+$/g, '') || fallback;
+}
+function allocateUniqueSkillName(base, takenSkills) {
+  const isTaken = (candidate) =>
+    takenSkills.some((skill) => skill?.name === candidate) ||
+    Boolean(findNormalizedSkillNameConflict(takenSkills, candidate));
+  if (!isTaken(base)) return base;
+  for (let suffix = 2; suffix < 10_000; suffix += 1) {
+    const tail = `-${suffix}`;
+    const stem = base.slice(0, Math.max(1, MAX_NAME_LENGTH - tail.length)).replace(/-+$/g, '');
+    const candidate = `${stem}${tail}`;
+    if (!isTaken(candidate)) return candidate;
+  }
+  return '';
+}
+export function convertInstructionsToSkills(instructions, pinnedIds = [], existingSkills = []) {
+  const list = Array.isArray(instructions) ? instructions : [];
+  const pinnedOrder = new Map(
+    (Array.isArray(pinnedIds) ? pinnedIds : []).map((id, index) => [id, index])
+  );
+  const taken = (Array.isArray(existingSkills) ? existingSkills : [])
+    .filter((skill) => skill && typeof skill.name === 'string')
+    .map((skill) => ({ name: skill.name }));
+  const converted = [];
+  const skipped = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') {
+      skipped.push({ id: null, name: '', reason: 'invalid_record' });
+      continue;
+    }
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    const content = typeof item.content === 'string' ? item.content.trim() : '';
+    if (!name || !content) {
+      skipped.push({
+        id: item.id ?? null,
+        name,
+        reason: !name ? 'missing_name' : 'missing_content',
+      });
+      continue;
+    }
+    const fallbackSlug = item.id ? slugifySkillName(`instruction-${item.id}`) : 'instruction';
+    const uniqueName = allocateUniqueSkillName(slugifySkillName(name, fallbackSlug), taken);
+    if (!uniqueName) {
+      skipped.push({ id: item.id ?? null, name, reason: 'name_collision' });
+      continue;
+    }
+    const firstLine = content.split(/\r?\n/).find((line) => line.trim()) || name;
+    const description = firstLine.replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPTION_LENGTH);
+    const pinnedIndex = pinnedOrder.has(item.id) ? pinnedOrder.get(item.id) : -1;
+    const tags = Array.isArray(item.tags)
+      ? item.tags.map((tag) => String(tag ?? '').trim()).filter(Boolean)
+      : [];
+    const modalities = Array.isArray(item.modalities)
+      ? item.modalities.map((mod) => String(mod ?? '').trim()).filter(Boolean)
+      : [];
+    const toolChoice = Array.isArray(item.tool_choice)
+      ? item.tool_choice.map((choice) => String(choice ?? '').trim()).filter(Boolean)
+      : typeof item.tool_choice === 'string'
+        ? item.tool_choice.trim()
+        : '';
+    const metadata = {
+      source: 'instruction',
+      ...(item.id != null && String(item.id).trim()
+        ? { instructionId: String(item.id).trim() }
+        : {}),
+      ...(pinnedIndex >= 0 ? { pinned: true, pinnedOrder: pinnedIndex } : {}),
+      ...(tags.length ? { tags } : {}),
+      ...(modalities.length ? { modalities } : {}),
+      ...(Array.isArray(toolChoice)
+        ? toolChoice.length
+          ? { toolChoice }
+          : {}
+        : toolChoice
+          ? { toolChoice }
+          : {}),
+    };
+    const skillMd = generateSkillMarkdown({
+      name: uniqueName,
+      description,
+      instructions: content,
+      options: { metadata },
+    });
+    const parsed = parseSkillMarkdown(skillMd);
+    if (!parsed.valid) {
+      skipped.push({ id: item.id ?? null, name, reason: parsed.error });
+      continue;
+    }
+    taken.push({ name: uniqueName });
+    converted.push({
+      id: item.id ?? null,
+      originalName: name,
+      name: uniqueName,
+      pinned: pinnedIndex >= 0,
+      skillMd,
+      metadata: parsed.metadata,
+    });
+  }
+  return { converted, skipped };
+}
