@@ -300,47 +300,73 @@ export class ApiProviderExecutionMethods {
             ? { type: 'auto' }
             : { type: 'tool', name: effectiveToolChoice };
     }
+    const requestTimeout = rr.createTimeoutSignal(
+      run.abortController.signal,
+      rr.getProviderTimeoutMs(modelName, this.runResilience.requestTimeoutMs)
+    );
     let response;
     try {
-      response = await fetch(llmEndpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify(body),
-        signal: run.abortController.signal,
-      });
-    } catch (error) {
-      timing.trace('request_failed', {
-        error: error?.code || error?.message || 'provider request failed',
-      });
-      throw error;
-    }
-    timing.trace('response_headers_received');
-    if (!response.ok) {
-      const errorText = await readBoundedResponseText(response);
-      const toolHint = provider1.providerToolHint(run, response.status);
-      timing.trace('request_rejected', { error: `http_${response.status}` });
-      throw new Error(`Anthropic API error ${response.status}: ${errorText}${toolHint}`);
-    }
-    try {
-      for await (const data of provider1.streamSseData(response, {
-        trimLine: true,
-        onFirstChunk: () => timing.trace('first_stream_chunk'),
-      }))
+      try {
+        response = await fetch(llmEndpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': apiKey,
+            'anthropic-version': '2023-06-01',
+          },
+          body: JSON.stringify(body),
+          signal: requestTimeout.signal,
+        });
+      } catch (error) {
+        timing.trace('request_failed', {
+          error: error?.code || error?.message || 'provider request failed',
+        });
+        if (requestTimeout.timedOut && !run.abortController.signal.aborted)
+          throw this._markProviderError(provider1.providerTimeoutError());
+        throw this._markProviderError(error);
+      }
+      timing.trace('response_headers_received');
+      if (!response.ok) {
+        let errorText = '';
         try {
-          await this._processAnthropicEvent(run, JSON.parse(data));
-        } catch (e) {
-          console.warn('[Orchestrator] Failed to parse Anthropic event:', e.message);
+          errorText = await readBoundedResponseText(response);
+        } catch (error) {
+          if (requestTimeout.timedOut && !run.abortController.signal.aborted)
+            throw this._markProviderError(provider1.providerTimeoutError());
+          throw this._markProviderError(error);
         }
-      timing.trace('stream_completed');
-    } catch (error) {
-      timing.trace('stream_failed', {
-        error: error?.code || error?.message || 'provider stream failed',
-      });
-      throw error;
+        const toolHint = provider1.providerToolHint(run, response.status);
+        timing.trace('request_rejected', { error: `http_${response.status}` });
+        const error = new Error(
+          `Anthropic API error ${response.status}: ${rr.redactProviderErrorMessage(errorText)}${toolHint}`
+        );
+        throw this._markProviderError(error, response.status);
+      }
+      try {
+        for await (const data of provider1.streamSseData(response, {
+          trimLine: true,
+          onFirstChunk: () => timing.trace('first_stream_chunk'),
+        })) {
+          let event;
+          try {
+            event = JSON.parse(data);
+          } catch (e) {
+            console.warn('[Orchestrator] Failed to parse Anthropic event:', e.message);
+            continue;
+          }
+          await this._processAnthropicEvent(run, event);
+        }
+        timing.trace('stream_completed');
+      } catch (error) {
+        timing.trace('stream_failed', {
+          error: error?.code || error?.message || 'provider stream failed',
+        });
+        if (requestTimeout.timedOut && !run.abortController.signal.aborted)
+          throw this._markProviderError(provider1.providerTimeoutError());
+        throw this._markProviderError(error);
+      }
+    } finally {
+      requestTimeout.cleanup();
     }
     await provider1.finalizeProviderTurn(this, run, {
       allowRecovery,
@@ -370,11 +396,17 @@ export class ApiProviderExecutionMethods {
       } else if (event.delta.type === 'signature_delta') {
         if (!run.thinkingBlock) run.thinkingBlock = { thinking: '', signature: '' };
         run.thinkingBlock.signature += event.delta.signature || '';
-      } else if (event.delta.type === 'input_json_delta' && run.activeToolCall)
-        run.activeToolCall.function.arguments = this._mergeToolArguments(
-          run.activeToolCall.function.arguments,
-          event.delta.partial_json
-        );
+      } else if (event.delta.type === 'input_json_delta') {
+        const block =
+          (Number.isInteger(event.index)
+            ? run.activeToolCalls?.get(event.index)
+            : run.activeToolCall) || run.activeToolCall;
+        if (block)
+          block.function.arguments = this._mergeToolArguments(
+            block.function.arguments,
+            event.delta.partial_json
+          );
+      }
       return;
     }
     if (event.type !== 'content_block_start' || event.content_block.type !== 'tool_use') return;
@@ -383,7 +415,7 @@ export class ApiProviderExecutionMethods {
     const hasInitialInput =
       initialInput != null &&
       !(typeof initialInput === 'object' && Object.keys(initialInput).length === 0);
-    run.activeToolCall = {
+    const toolCall = {
       id: contentBlock.id,
       type: 'function',
       function: {
@@ -391,6 +423,10 @@ export class ApiProviderExecutionMethods {
         arguments: hasInitialInput ? this._normalizeToolArguments(initialInput) : '',
       },
     };
-    provider1.emitToolStart(this, run, run.activeToolCall);
+    run.activeToolCalls ||= new Map();
+    const index = Number.isInteger(event.index) ? event.index : run.activeToolCalls.size;
+    run.activeToolCalls.set(index, toolCall);
+    run.activeToolCall = toolCall;
+    provider1.emitToolStart(this, run, toolCall);
   }
 }

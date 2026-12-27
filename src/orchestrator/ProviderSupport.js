@@ -41,9 +41,26 @@ export async function* streamSseData(response, opts = {}) {
   const decoder = new TextDecoder();
   let buffer = '';
   let first = true;
+  const dataPayload = (raw) => {
+    const line = trimLine ? raw.trim() : raw;
+    return line.startsWith('data:') ? line.slice(5).trim() : null;
+  };
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) break;
+    if (done) {
+      buffer = appendSse(buffer, decoder.decode(), maxBufferBytes);
+      let idx;
+      while ((idx = buffer.indexOf('\n')) >= 0) {
+        const payload = dataPayload(buffer.slice(0, idx));
+        buffer = buffer.slice(idx + 1);
+        if (payload !== null) yield payload;
+      }
+      if (buffer.length > 0) {
+        const payload = dataPayload(buffer);
+        if (payload !== null) yield payload;
+      }
+      break;
+    }
     if (first) {
       first = false;
       onFirstChunk?.();
@@ -51,10 +68,9 @@ export async function* streamSseData(response, opts = {}) {
     buffer = appendSse(buffer, decoder.decode(value, { stream: true }), maxBufferBytes);
     let idx;
     while ((idx = buffer.indexOf('\n')) >= 0) {
-      const raw = buffer.slice(0, idx);
+      const payload = dataPayload(buffer.slice(0, idx));
       buffer = buffer.slice(idx + 1);
-      const line = trimLine ? raw.trim() : raw;
-      if (line.startsWith('data:')) yield line.slice(5).trim();
+      if (payload !== null) yield payload;
     }
   }
 }

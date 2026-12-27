@@ -8,7 +8,13 @@ import {
   pageActionReceipt,
   makeToolCall as callOf,
 } from './helpers/runOrchestrator.js';
-import { fetchStreamResponse, sseFetchResponse as sse } from './helpers/fetch.js';
+import {
+  fetchStreamResponse,
+  sseFetchResponse as sse,
+  sseEventsFetchResponse,
+} from './helpers/fetch.js';
+import { classifyProviderError, isRetryableProviderError } from '../src/utils/runResilience.js';
+import { streamSseData } from '../src/orchestrator/ProviderSupport.js';
 import { match } from './helpers/assertions.js';
 const fnTool = (name, description, parameters = { type: 'object', properties: {} }) => ({
   type: 'function',
@@ -892,5 +898,238 @@ describe('local run timing', () => {
     orch._emitReadableAnswer(run, ' again');
     expect(run.timing.firstTokenMs).toBe(first);
     expect(run.accumulatedText).toBe('hello again');
+  });
+});
+describe('Anthropic provider resilience', () => {
+  const anthropicConfig = {
+    llmEndpoint: 'https://api.anthropic.com/v1/messages',
+    apiKey: 'fixture-key',
+    modelName: 'anthropic:claude-haiku-4-5',
+  };
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    delete globalThis.fetch;
+  });
+  it('marks an Anthropic request timeout as a retryable provider timeout', async () => {
+    vi.useFakeTimers();
+    global.fetch = (_url, options) =>
+      new Promise((_resolve, reject) => {
+        options.signal.addEventListener('abort', () =>
+          reject(new DOMException('The operation was aborted.', 'AbortError'))
+        );
+      });
+    const orch = testOrch({ requestTimeoutMs: 1_000 });
+    const run = makeProviderRun({ id: 'anthropic-timeout', config: anthropicConfig });
+    const settled = orch._executeAnthropic(run, []).then(
+      () => null,
+      (error) => error
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    const error = await settled;
+    expect(error).toMatchObject({ code: 'provider_timeout', provider: true });
+    expect(classifyProviderError(error)).toBe('timeout');
+    expect(isRetryableProviderError('timeout')).toBe(true);
+  });
+  it.each([429, 529, 500])(
+    'marks and redacts an Anthropic HTTP %i rejection as a retryable provider error',
+    async (status) => {
+      global.fetch = async () =>
+        fetchStreamResponse(['upstream api_key=sk-ant-secret rejected'], {
+          ok: false,
+          status,
+        });
+      const orch = testOrch();
+      const run = makeProviderRun({ id: `anthropic-http-${status}`, config: anthropicConfig });
+      const error = await orch._executeAnthropic(run, []).catch((caught) => caught);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).toMatchObject({ provider: true, status });
+      expect(error.message).toContain(`Anthropic API error ${status}:`);
+      expect(error.message).toContain('api_key=[redacted]');
+      expect(error.message).not.toContain('sk-ant-secret');
+      expect(isRetryableProviderError(classifyProviderError(error))).toBe(true);
+    }
+  );
+  it('recovers an Anthropic transient rejection through the bounded provider retry', async () => {
+    let calls = 0;
+    global.fetch = async () => {
+      calls += 1;
+      if (calls === 1) return fetchStreamResponse(['overloaded'], { ok: false, status: 529 });
+      return sseEventsFetchResponse([
+        {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'text_delta', text: 'Recovered answer.' },
+        },
+        { type: 'message_stop' },
+      ]);
+    };
+    const events = [];
+    const orch = testOrch({ maxProviderRetries: 1 });
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const runId = await orch.startRun({
+      provider: 'api',
+      ...anthropicConfig,
+      messages: [{ role: 'user', content: 'Answer' }],
+    });
+    await orch.execute(runId, {});
+    expect(calls).toBe(2);
+    const complete = events.find((event) => event.type === 'complete');
+    expect(complete?.content).toBe('Recovered answer.');
+    expect(complete?.timing).toMatchObject({ retries: 1, providerCalls: 2 });
+    expect(orch.activeRuns.size).toBe(0);
+  });
+  it('propagates REPETITIVE_OUTPUT from Anthropic streaming instead of swallowing it', async () => {
+    const repeated = 'This is a repeated provider fragment that is long enough to detect. '.repeat(
+      8
+    );
+    global.fetch = async () =>
+      sseEventsFetchResponse([
+        {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'text_delta', text: repeated },
+        },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn' } },
+        { type: 'message_stop' },
+      ]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const orch = testOrch();
+    orch._emitEvent = () => {};
+    const run = makeProviderRun({ id: 'anthropic-repetition', config: anthropicConfig });
+    await expect(orch._executeAnthropic(run, [])).rejects.toMatchObject({
+      code: 'REPETITIVE_OUTPUT',
+    });
+    expect(warn).not.toHaveBeenCalled();
+    expect(run.completionReason).toBeUndefined();
+  });
+  it('logs malformed Anthropic JSON events and keeps streaming', async () => {
+    global.fetch = async () =>
+      fetchStreamResponse([
+        'data: {not valid json}\n\n',
+        `data: ${JSON.stringify({
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'text_delta', text: 'Kept going.' },
+        })}\n\n`,
+        `data: ${JSON.stringify({ type: 'message_stop' })}\n\n`,
+      ]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const orch = testOrch();
+    orch._emitEvent = () => {};
+    const run = makeProviderRun({ id: 'anthropic-bad-json', config: anthropicConfig });
+    await orch._executeAnthropic(run, []);
+    expect(warn).toHaveBeenCalledWith(
+      '[Orchestrator] Failed to parse Anthropic event:',
+      expect.any(String)
+    );
+    expect(run.accumulatedText).toBe('Kept going.');
+  });
+  it('executes both parallel Anthropic tool_use blocks and keeps them in history', async () => {
+    global.fetch = async () =>
+      sseEventsFetchResponse([
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        {
+          type: 'content_block_start',
+          index: 1,
+          content_block: { type: 'tool_use', id: 'toolu_one', name: 'lookup', input: {} },
+        },
+        {
+          type: 'content_block_start',
+          index: 2,
+          content_block: { type: 'tool_use', id: 'toolu_two', name: 'fetch', input: {} },
+        },
+        {
+          type: 'content_block_delta',
+          index: 2,
+          delta: { type: 'input_json_delta', partial_json: '{"url":' },
+        },
+        {
+          type: 'content_block_delta',
+          index: 1,
+          delta: { type: 'input_json_delta', partial_json: '{"query":"alpha"}' },
+        },
+        {
+          type: 'content_block_delta',
+          index: 2,
+          delta: { type: 'input_json_delta', partial_json: '"https://example.test"}' },
+        },
+        { type: 'content_block_stop', index: 1 },
+        { type: 'content_block_stop', index: 2 },
+        { type: 'message_stop' },
+      ]);
+    const dispatched = [];
+    const events = [];
+    const orch = testOrch();
+    orch._emitEvent = (_runId, event) => events.push(event);
+    orch.execute = async () => {};
+    orch.executeTool = async (_runId, toolCall) => {
+      dispatched.push(toolCall);
+      return { success: true, result: { tool: toolCall.function.name } };
+    };
+    const run = makeProviderRun({
+      id: 'anthropic-parallel-tools',
+      toolCallIterations: 0,
+      config: anthropicConfig,
+    });
+    orch.activeRuns.set(run.id, run);
+    await orch._executeAnthropic(run, [lookupTool, fnTool('fetch', 'Fetch')]);
+    expect(dispatched.map((toolCall) => toolCall.function.name)).toEqual(['lookup', 'fetch']);
+    expect(dispatched.map((toolCall) => JSON.parse(toolCall.function.arguments))).toEqual([
+      { query: 'alpha' },
+      { url: 'https://example.test' },
+    ]);
+    expect(events.filter((event) => event.type === 'tool_start')).toHaveLength(2);
+    const assistant = run.conversationHistory.find((message) => message.role === 'assistant');
+    expect(assistant?.tool_calls).toMatchObject([
+      { id: 'toolu_one', function: { name: 'lookup', arguments: '{"query":"alpha"}' } },
+      { id: 'toolu_two', function: { name: 'fetch', arguments: '{"url":"https://example.test"}' } },
+    ]);
+    const toolResults = run.conversationHistory.filter((message) => message.role === 'tool');
+    expect(toolResults.map((message) => message.tool_call_id)).toEqual(['toolu_one', 'toolu_two']);
+    const anthropicMessages = orch._buildAnthropicMessages(run);
+    const assistantWire = anthropicMessages.find((message) => message.role === 'assistant');
+    expect(assistantWire.content).toMatchObject([
+      { type: 'tool_use', id: 'toolu_one', name: 'lookup', input: { query: 'alpha' } },
+      { type: 'tool_use', id: 'toolu_two', name: 'fetch', input: { url: 'https://example.test' } },
+    ]);
+    const toolResultWire = anthropicMessages.at(-1);
+    expect(toolResultWire.role).toBe('user');
+    expect(toolResultWire.content).toMatchObject([
+      { type: 'tool_result', tool_use_id: 'toolu_one' },
+      { type: 'tool_result', tool_use_id: 'toolu_two' },
+    ]);
+  });
+  it('yields an unterminated final SSE data line after decoding split UTF-8 at EOF', async () => {
+    const bytes = new TextEncoder().encode('data: {"text":"héllo"}');
+    const splitAt = bytes.indexOf(0xc3) + 1;
+    const chunks = [bytes.slice(0, splitAt), bytes.slice(splitAt)];
+    let index = 0;
+    const response = {
+      body: {
+        getReader: () => ({
+          read: async () =>
+            index < chunks.length ? { done: false, value: chunks[index++] } : { done: true },
+        }),
+      },
+    };
+    const lines = [];
+    for await (const data of streamSseData(response)) lines.push(data);
+    expect(lines).toEqual(['{"text":"héllo"}']);
+  });
+  it('flushes an incomplete UTF-8 tail at EOF into the final SSE data line', async () => {
+    const chunks = [new TextEncoder().encode('data: {"text":"x'), new Uint8Array([0xc3])];
+    let index = 0;
+    const response = {
+      body: {
+        getReader: () => ({
+          read: async () =>
+            index < chunks.length ? { done: false, value: chunks[index++] } : { done: true },
+        }),
+      },
+    };
+    const lines = [];
+    for await (const data of streamSseData(response)) lines.push(data);
+    expect(lines).toEqual(['{"text":"x\ufffd']);
   });
 });
