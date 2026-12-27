@@ -268,6 +268,27 @@ export function createPanelActionsController(chat) {
     void chat.makeApiCall(promptRequest, 'auto');
     return true;
   }
+  function applyNotchProcedureAction(request) {
+    if (!chat.processedPanelActions.accept(request.actionId)) return false;
+    const skillName = String(request.skillName || '')
+      .trim()
+      .slice(0, 64);
+    if (!skillName) {
+      loadingManager.showToast('Saved workflow is not available.', 'warning');
+      return false;
+    }
+    state.tabId = request.tabId;
+    state.selectionOwnsTabId = false;
+    showChat();
+    void (async () => {
+      refs.userInput.value = `/skill ${skillName}`;
+      refs.userInput.dispatchEvent(new Event('input'));
+      await chat.sendMessage();
+    })().catch((error) => {
+      loadingManager.showToast(`Could not open workflow: ${error.message}`, 'error');
+    });
+    return true;
+  }
   const pendingActionHandlers = {
     setSelectedText: applySetSelectedTextAction,
     setMediaForAnalysis: applySetMediaForAnalysisAction,
@@ -276,6 +297,7 @@ export function createPanelActionsController(chat) {
     notchPinnedAction: applyNotchPinnedAction,
     notchSelectionAction: applyNotchSelectionAction,
     notchPageAction: applyNotchPageAction,
+    notchProcedureAction: applyNotchProcedureAction,
   };
   function consumePendingPanelAction(pendingAction) {
     if (!pendingAction || !pendingActionHandlers[pendingAction.action]) return;
@@ -309,6 +331,7 @@ export function createPanelActionsController(chat) {
     applyNotchPinnedAction,
     applyNotchSelectionAction,
     applyNotchPageAction,
+    applyNotchProcedureAction,
     consumePendingPanelAction,
     consumePendingPanelActionOnLoad,
   };

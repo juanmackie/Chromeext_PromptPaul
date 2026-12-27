@@ -145,7 +145,7 @@
         linear-gradient(180deg, var(--notch-surface), var(--notch-surface-deep));
       box-shadow: inset 0 1px rgba(255, 255, 255, 0.035);
       backdrop-filter: blur(28px) saturate(1.22); }
-    :is(.notch-panel, .notch-act-form, .notch-pinned-section)[hidden] {
+    :is(.notch-panel, .notch-act-form, .notch-pinned-section, .notch-procedures-section)[hidden] {
       display: none; }
     .notch-panel.notch-collapsing {
       animation: notch-fold 200ms ease both; pointer-events: none; }
@@ -261,7 +261,8 @@
       color: var(--notch-ink-subtle); font-size: 9px; line-height: 1.25; text-overflow: ellipsis; }
     :is(.notch-primary-actions .notch-action-hint, .notch-action:disabled .notch-action-hint) {
       display: block; }
-    .notch-pinned-section {
+    .notch-pinned-section,
+    .notch-procedures-section {
       margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--notch-edge-soft); }
     .notch-section-heading { display: flex; align-items: center; justify-content: space-between;
       margin: 0 3px 7px; color: var(--notch-ink-subtle); font-size: 9px; font-weight: 700; }
@@ -603,6 +604,46 @@
       more.textContent = more.hidden ? '' : `+ ${total - items.length} more in All actions`;
     }
   }
+  function createProcedureAction(item) {
+    const button = document.createElement('button');
+    button.className = 'notch-action notch-pinned-action';
+    button.type = 'button';
+    button.dataset.notchAction = 'runOriginProcedure';
+    button.dataset.skillName = item.name;
+    const stepsText = `${item.stepCount} step${item.stepCount === 1 ? '' : 's'}`;
+    button.title = `${item.name} (${stepsText}, no LLM calls)`;
+    button.innerHTML = `
+      <span class="notch-action-icon">${icons.act}</span>
+      <span class="notch-action-copy"><span class="notch-action-label"></span></span>
+    `;
+    button.querySelector('.notch-action-label').textContent = `${item.name} · ${stepsText}`;
+    button.addEventListener('click', () =>
+      sendAction('runOriginProcedure', { skillName: item.name })
+    );
+    return button;
+  }
+  async function renderOriginProcedures() {
+    const section = shadow?.querySelector('.notch-procedures-section');
+    const container = shadow?.querySelector('.notch-procedures-actions');
+    const count = shadow?.querySelector('.notch-procedures-count');
+    if (!section || !container) return;
+    let procedures = [];
+    try {
+      const response = await new Promise((resolve) => {
+        chrome.runtime.sendMessage(
+          { action: 'notchAction', notchAction: 'listOriginProcedures' },
+          (res) => resolve(chrome.runtime.lastError ? null : res)
+        );
+      });
+      if (response?.success && Array.isArray(response.procedures)) procedures = response.procedures;
+    } catch (_) {
+      procedures = [];
+    }
+    if (!shadow || !section.isConnected) return;
+    container.replaceChildren(...procedures.map(createProcedureAction));
+    section.hidden = procedures.length === 0;
+    if (count) count.textContent = String(procedures.length);
+  }
   function setActEnabled(next) {
     actEnabled = Boolean(next);
     const toggle = shadow?.querySelector('.notch-act-toggle');
@@ -911,6 +952,11 @@
             <button class="notch-act-submit" type="submit" title="Run Act task" aria-label="Run Act task">
               <span class="notch-action-icon">${icons.send}</span></button>
           </form>
+          <section class="notch-procedures-section" aria-labelledby="notch-procedures-title" hidden>
+            <div class="notch-section-heading"><span id="notch-procedures-title">Site workflows</span>
+              <span class="notch-section-count notch-procedures-count" aria-label="Site workflow count"></span></div>
+            <div class="notch-actions notch-pinned-actions notch-procedures-actions" role="toolbar" aria-label="Site workflows"></div>
+          </section>
           <section class="notch-pinned-section" aria-labelledby="notch-pinned-title" hidden>
             <div class="notch-section-heading"><span id="notch-pinned-title">Pinned prompts</span>
               <span class="notch-section-count" aria-label="Pinned prompt count"></span></div>
@@ -995,6 +1041,7 @@
     document.addEventListener('keydown', handleDocumentKeydown, true);
     updateSelectionState();
     void renderPinnedActions();
+    void renderOriginProcedures();
   }
   function applyEnabled(enabled) {
     if (enabled) mount();
@@ -1022,6 +1069,7 @@
       applyNotchPlacement(changes[PLACEMENT_STORAGE_KEY].newValue);
     if (changes.profiles || changes.lastSelectedProfileId) refreshProfileStatus();
     if (changes[PINNED_ACTIONS_KEY] || changes[INSTRUCTIONS_KEY]) void renderPinnedActions();
+    if (changes.customSkills) void renderOriginProcedures();
   });
   chrome.runtime.onMessage.addListener((request) => {
     if (request?.action === 'notchPreferenceChanged') applyEnabled(request.enabled === true);

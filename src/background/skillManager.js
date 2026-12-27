@@ -1,4 +1,5 @@
 /** @fileoverview Background-owned skill catalog manager (Agent Skills spec). @module skillManager */
+import { parseActProcedureFromMarkdown } from '../act/index.js';
 import { parseSkillMarkdown } from '../utils/skillParser.js';
 import { planCustomSkillWrite } from '../utils/skillStorage.js';
 const metadataFlags = (m) => ({
@@ -188,6 +189,29 @@ class SkillManager {
         commandDispatch: skill.parsed.metadata['command-dispatch'] || null,
         commandTool: skill.parsed.metadata['command-tool'] || null,
       }));
+  }
+  getProceduresForOrigin(origin, limit = 4) {
+    const expected = typeof origin === 'string' ? origin.trim() : '';
+    if (!expected || !/^https?:\/\//i.test(expected)) return [];
+    const cap = Math.max(0, Math.min(8, Number(limit) || 4));
+    const matches = [];
+    for (const skill of this.skills.values()) {
+      if (skill.type !== 'custom' || !skill.parsed?.valid) continue;
+      if (skill.parsed.metadata['user-invocable'] === false) continue;
+      const parsed = parseActProcedureFromMarkdown(skill.parsed.instructions);
+      if (!parsed?.ok || parsed.procedure.origin !== expected) continue;
+      const steps = parsed.procedure.steps || [];
+      matches.push({
+        name: skill.parsed.metadata.name,
+        description: String(skill.parsed.metadata.description || '').slice(0, 140),
+        origin: expected,
+        stepCount: steps.length,
+        hasSlots: steps.some((step) => Boolean(step.valueSlot)),
+        hasHighRisk: steps.some((step) => step.riskClass === 'high'),
+      });
+      if (matches.length >= cap) break;
+    }
+    return matches;
   }
 }
 export function createSkillManager(options = {}) {

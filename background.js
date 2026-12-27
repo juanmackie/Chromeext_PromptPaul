@@ -75,6 +75,7 @@ let runOrchestrator = null;
 const notchService = createNotchService({
   executeTabContentExtraction,
   getRunOrchestrator: () => runOrchestrator,
+  skillManager,
 });
 const actNotificationController = createActNotificationController({ chrome, logger: console });
 const menuController = createMenuController({ executeTabContentExtraction });

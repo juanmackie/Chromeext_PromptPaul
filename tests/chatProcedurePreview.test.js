@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { openProcedurePreview } from '../src/chat/ChatProcedurePreview.js';
+import { openProcedurePreview, openProcedureRepairCard } from '../src/chat/ChatProcedurePreview.js';
 import { buildReplayPreview } from '../src/act/ActProcedureReplay.js';
 import { FakeElement, fakeDocument, findByAttribute } from './helpers/fakeDom.js';
 import { makeProcedure } from './helpers/runOrchestrator.js';
@@ -69,4 +69,58 @@ it('disables the fast path for a sensitive slot but keeps the model run', () => 
   expect(findByAttribute(host, 'data-procedure-run-model').disabled).toBe(false);
   expect(findByAttribute(host, 'data-procedure-slot')).toBeNull();
   expect(host.text()).toContain('sensitive');
+});
+it('renders an OSR repair card and closes only when update succeeds', async () => {
+  vi.stubGlobal('document', fakeDocument);
+  const host = new FakeElement('div');
+  const repair = {
+    skillName: 'filter-report',
+    failedStepIndex: 1,
+    reason: 'target_missing',
+    removedCount: 1,
+    addedCount: 1,
+    removedLabels: ['Apply'],
+    addedLabels: ['Apply filter'],
+    procedure: makeProcedure(),
+  };
+  let shouldSucceed = false;
+  const onUpdate = vi.fn(async () => shouldSucceed);
+  openProcedureRepairCard({ host, repair, onUpdate });
+  const card = findByAttribute(host, 'data-procedure-repair');
+  expect(card).toBeTruthy();
+  expect(card.text()).toContain('filter-report');
+  expect(card.text()).toContain('Apply');
+  expect(card.text()).toContain('Apply filter');
+  const update = findByAttribute(host, 'data-procedure-repair-update');
+  await update.click();
+  await Promise.resolve();
+  expect(onUpdate).toHaveBeenCalledTimes(1);
+  expect(findByAttribute(host, 'data-procedure-repair')).toBeTruthy();
+  shouldSucceed = true;
+  await update.click();
+  await Promise.resolve();
+  expect(findByAttribute(host, 'data-procedure-repair')).toBeNull();
+});
+it('dismisses the repair card without updating', async () => {
+  vi.stubGlobal('document', fakeDocument);
+  const host = new FakeElement('div');
+  const onUpdate = vi.fn();
+  const onDismiss = vi.fn();
+  openProcedureRepairCard({
+    host,
+    repair: {
+      skillName: 'filter-report',
+      failedStepIndex: 0,
+      reason: 'target_missing',
+      removedLabels: ['Old'],
+      addedLabels: ['New'],
+      procedure: makeProcedure(),
+    },
+    onUpdate,
+    onDismiss,
+  });
+  await findByAttribute(host, 'data-procedure-repair-dismiss').click();
+  expect(findByAttribute(host, 'data-procedure-repair')).toBeNull();
+  expect(onUpdate).not.toHaveBeenCalled();
+  expect(onDismiss).toHaveBeenCalledTimes(1);
 });

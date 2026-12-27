@@ -106,3 +106,76 @@ export function openProcedurePreview({ host, preview, onRun, onRunWithModel } = 
   (inputs.values().next().value || runButton).focus?.();
   return { close, getValues };
 }
+export function openProcedureRepairCard({ host, repair, onUpdate, onDismiss } = {}) {
+  if (!host || typeof document === 'undefined' || !repair?.skillName || !repair?.procedure)
+    return null;
+  host.querySelector?.('[data-procedure-repair]')?.remove();
+  const removed = Array.isArray(repair.removedLabels) ? repair.removedLabels : [];
+  const added = Array.isArray(repair.addedLabels) ? repair.addedLabels : [];
+  const stepNum = Number.isInteger(repair.failedStepIndex) ? repair.failedStepIndex + 1 : 1;
+  const section = el(
+    'section',
+    {
+      class: 'procedure-preview',
+      'data-procedure-repair': 'true',
+      role: 'dialog',
+      'aria-label': 'Update saved fast path',
+    },
+    el('h2', { text: 'Update fast path?' }),
+    pEl(
+      `Skill "${repair.skillName}" recovered from "${repair.reason || 'drift'}" at step ${stepNum} (${repair.removedCount ?? removed.length} replaced, ${repair.addedCount ?? added.length} verified).`,
+      'procedure-preview-origin'
+    )
+  );
+  if (removed.length > 0 || added.length > 0) {
+    const list = el('ul', { class: 'procedure-preview-steps' });
+    if (removed.length > 0)
+      list.appendChild(el('li', { text: `Replaced: ${removed.join(' -> ')}` }));
+    if (added.length > 0) list.appendChild(el('li', { text: `Verified: ${added.join(' -> ')}` }));
+    section.appendChild(list);
+  }
+  section.appendChild(
+    pEl(
+      'Replaces only the saved fast path steps (no input values or page text). Nothing changes until you click Update.',
+      'procedure-preview-note'
+    )
+  );
+  const updateButton = actionBtn('Update fast path', 'primary', null, {
+    'data-procedure-repair-update': 'true',
+  });
+  const dismissButton = actionBtn('Dismiss', 'ghost', null, {
+    'data-procedure-repair-dismiss': 'true',
+  });
+  section.appendChild(divEl('procedure-preview-actions', updateButton, dismissButton));
+  const close = () => {
+    if (typeof section.remove === 'function') section.remove();
+  };
+  let busy = false;
+  updateButton.addEventListener('click', () => {
+    if (busy) return;
+    busy = true;
+    updateButton.disabled = true;
+    dismissButton.disabled = true;
+    Promise.resolve(onUpdate?.(repair))
+      .then((ok) => {
+        if (ok !== false) close();
+        else {
+          busy = false;
+          updateButton.disabled = false;
+          dismissButton.disabled = false;
+        }
+      })
+      .catch(() => {
+        busy = false;
+        updateButton.disabled = false;
+        dismissButton.disabled = false;
+      });
+  });
+  dismissButton.addEventListener('click', () => {
+    close();
+    onDismiss?.(repair);
+  });
+  host.appendChild(section);
+  updateButton.focus?.();
+  return { close };
+}

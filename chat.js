@@ -52,7 +52,7 @@ document.addEventListener('DOMContentLoaded', () => {
     reasoningElement: 'sidebar-reasoning-value',
   };
   const REF_KEYS =
-    'chatArea userInput sendButton selectedTextDiv selectedTextStrip selectedTextSnippet selectedTextRemoveButton instructionInput submitBtn chatMainArea oneoffInstructionArea addPageButton analyzeButton analyzeDropdown proofreadButton explainButton pinnedActionsContainer inputArea contextTray quickActionsRow clearButton customPromptsDropdown quickActionsSidebar quickActionsMenu pageActionsToggle webSearchToggle darkThemeToggle setupGuideContainer modelStatusElement modelModeElement modelElement reasoningElement'.split(
+    'chatArea userInput sendButton selectedTextDiv selectedTextStrip selectedTextSnippet selectedTextRemoveButton instructionInput submitBtn chatMainArea oneoffInstructionArea addPageButton analyzeButton analyzeDropdown proofreadButton explainButton pinnedActionsContainer inputArea contextTray quickActionsRow clearButton customPromptsDropdown quickActionsSidebar quickActionsMenu pageActionsToggle webSearchToggle teachProcedureButton darkThemeToggle setupGuideContainer modelStatusElement modelModeElement modelElement reasoningElement'.split(
       ' '
     );
   const refs = Object.fromEntries(REF_KEYS.map((key) => [key, byId(REF_IDS[key] || refId(key))]));
@@ -154,6 +154,10 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   initPageActionsToggle(refs.pageActionsToggle, loadingManager);
   initWebSearchToggle(refs.webSearchToggle, loadingManager);
+  refs.teachProcedureButton?.addEventListener(
+    'click',
+    () => void chat.toggleProcedureCapture(refs.teachProcedureButton)
+  );
   if (refs.darkThemeToggle) setupThemeToggle(refs.darkThemeToggle);
   initChatModelStatus({
     statusElement: refs.modelStatusElement,

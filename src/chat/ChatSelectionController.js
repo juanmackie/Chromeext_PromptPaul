@@ -16,10 +16,11 @@ import {
   buildWorkflowSkillMarkdown,
   formatPermissionPreview,
   readWorkflowProcedure,
+  replaceProcedureBlockInMarkdown,
   summarizeWorkflowProcedure,
 } from './ChatWorkflowSkills.js';
 import { openWorkflowSkillDialog } from './ChatWorkflowSkillDialog.js';
-import { openProcedurePreview } from './ChatProcedurePreview.js';
+import { openProcedurePreview, openProcedureRepairCard } from './ChatProcedurePreview.js';
 import { queryBackground, requestBackground, showChatArea } from './ChatDom.js';
 const preset = (key, label, icon, prompt) => ({ key, label, icon, prompt });
 export const PRESET_MODES = {
@@ -325,6 +326,135 @@ export function createSelectionController(chat) {
       },
     });
   }
+  let procedureCaptureActive = false;
+  function handleProcedureRepairOffer(repair) {
+    if (!repair?.skillName || !repair?.procedure) return;
+    openProcedureRepairCard({
+      host: refs.inputArea,
+      repair,
+      onUpdate: async (offer) => {
+        const fetched = await queryBackground(
+          { action: 'getSkillContent', name: offer.skillName },
+          null
+        );
+        const rawMarkdown = fetched?.content?.rawMarkdown;
+        if (!rawMarkdown) {
+          loadingManager.showToast('Could not load the saved skill to update it.', 'error');
+          return false;
+        }
+        const replaced = replaceProcedureBlockInMarkdown(rawMarkdown, offer.procedure);
+        if (!replaced.valid) {
+          loadingManager.showToast(replaced.error || 'Could not update fast path.', 'error');
+          return false;
+        }
+        const saved = await saveSkillMessage(replaced.skillMd);
+        if (!saved?.success) {
+          loadingManager.showToast(saved?.error || 'Could not save the updated skill.', 'error');
+          return false;
+        }
+        loadingManager.showToast(`Updated fast path for "${saved.name}".`, 'success');
+        return true;
+      },
+    });
+  }
+  function setTeachButtonState(button, active) {
+    if (!button) return;
+    button.setAttribute('aria-pressed', String(active));
+    button.title = active
+      ? 'Stop recording and save this workflow as a reusable skill'
+      : 'Record clicks and fields locally (no values saved) to teach a zero-LLM fast path';
+    const label = button.querySelector?.('.sidebar-label');
+    if (label) label.textContent = active ? 'Stop teaching' : 'Teach';
+  }
+  async function toggleProcedureCapture(button = refs.teachProcedureButton) {
+    if (!procedureCaptureActive) {
+      const started = await queryBackground({ action: 'startProcedureCapture' }, null);
+      if (!started?.success) {
+        loadingManager.showToast(
+          started?.error || 'Could not start recording on this page.',
+          'error'
+        );
+        return;
+      }
+      procedureCaptureActive = true;
+      setTeachButtonState(button, true);
+      loadingManager.showToast(
+        'Recording clicks and fields locally — no typed values or passwords are saved. Click Stop teaching when done.',
+        'info'
+      );
+      return;
+    }
+    procedureCaptureActive = false;
+    setTeachButtonState(button, false);
+    const stopped = await queryBackground({ action: 'stopProcedureCapture' }, null);
+    if (!stopped?.success || !stopped.procedure) {
+      loadingManager.showToast(
+        stopped?.error || 'No replayable steps were captured.',
+        stopped?.reason === 'sensitive_step' ? 'warning' : 'info'
+      );
+      return;
+    }
+    const procedure = stopped.procedure;
+    const procedurePreview = summarizeWorkflowProcedure(procedure);
+    const hostLabel = (() => {
+      try {
+        return new URL(procedure.origin).hostname.replace(/^www\./, '');
+      } catch (_) {
+        return 'this site';
+      }
+    })();
+    const draft = buildWorkflowSkillDraft({
+      instruction: `Replay recorded workflow on ${hostLabel}.`,
+      description: `Recorded fast path (${procedure.steps.length} steps) on ${hostLabel}.`,
+      toolsUsed: procedure.steps.map((step) => step.tool),
+    });
+    openWorkflowSkillDialog({
+      host: refs.inputArea,
+      draft,
+      procedurePreview,
+      permissionPreview: formatPermissionPreview({
+        toolsUsed: draft.tools,
+        procedure,
+      }),
+      onSave: async (current) => {
+        const built = buildWorkflowSkillMarkdown(current, {
+          procedure: current.includeProcedure ? procedure : null,
+        });
+        if (!built.valid) return { success: false, error: built.error };
+        const response = await saveSkillMessage(built.skillMd);
+        if (response?.success)
+          loadingManager.showToast(
+            `Saved workflow "${response.name}"${response.updated ? ' (updated)' : ''}.`,
+            'success'
+          );
+        return response;
+      },
+      onRun: async (current, saved, runInput) => {
+        const effectiveInstruction =
+          String(runInput || '').trim() || draft.instructions || 'Run the saved workflow.';
+        const runSaved = (values) =>
+          chat.makeApiCall(
+            { instruction: effectiveInstruction },
+            'auto',
+            saved.name,
+            undefined,
+            null,
+            values
+          );
+        if (current.includeProcedure && procedurePreview) {
+          if (procedurePreview.slots.length === 0) return void (await runSaved({}));
+          openProcedurePreview({
+            host: refs.inputArea,
+            preview: procedurePreview,
+            onRun: runSaved,
+            onRunWithModel: () => runSaved(),
+          });
+          return;
+        }
+        await runSaved();
+      },
+    });
+  }
   async function sendComposerPrompt(instruction, actionLabel) {
     if (instruction && typeof instruction === 'object' && instruction.request) {
       const replay = instruction.request;
@@ -356,6 +486,8 @@ export function createSelectionController(chat) {
     pinAttachedContext,
     getSavedSkillProcedure,
     openSaveWorkflowSkillDialog,
+    handleProcedureRepairOffer,
+    toggleProcedureCapture,
     sendComposerPrompt,
     hasConversation,
     hasPreviousAssistantResponse,

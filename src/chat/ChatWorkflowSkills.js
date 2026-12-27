@@ -6,6 +6,7 @@ import {
   validateMetadata,
 } from '../utils/skillParser.js';
 import {
+  ACT_PROCEDURE_FENCE,
   buildReplayPreview,
   parseActProcedureFromMarkdown,
   serializeActProcedureBlock,
@@ -110,6 +111,26 @@ export function formatPermissionPreview({ toolsUsed, procedure } = {}) {
 export function readWorkflowProcedure(instructions) {
   const parsed = parseActProcedureFromMarkdown(instructions);
   return parsed?.ok ? parsed.procedure : null;
+}
+const PROCEDURE_BLOCK_REPLACE_RE = new RegExp(
+  `^[ \\t]*\`\`\`${ACT_PROCEDURE_FENCE}[ \\t]*\\r?\\n[\\s\\S]*?\\r?\\n[ \\t]*\`\`\`[ \\t]*$`,
+  'm'
+);
+export function replaceProcedureBlockInMarkdown(skillMd, procedure) {
+  const parsed = parseSkillMarkdown(skillMd);
+  if (!parsed.valid) return { valid: false, error: parsed.error };
+  let block;
+  try {
+    block = serializeActProcedureBlock(procedure);
+  } catch (error) {
+    return { valid: false, error: error.message };
+  }
+  const updated = PROCEDURE_BLOCK_REPLACE_RE.test(skillMd)
+    ? skillMd.replace(PROCEDURE_BLOCK_REPLACE_RE, () => block)
+    : `${skillMd.trimEnd()}\n\n${block}\n`;
+  const rechecked = parseSkillMarkdown(updated);
+  if (!rechecked.valid) return { valid: false, error: rechecked.error };
+  return { valid: true, skillMd: updated, name: rechecked.metadata.name };
 }
 export const summarizeWorkflowProcedure = (procedure) => buildReplayPreview(procedure);
 export const formatStepCount = (count) => `${count} step${count === 1 ? '' : 's'}`;

@@ -281,6 +281,7 @@ export function createStreamEventsController(chat) {
         if (chat.proceduresByRunId.size > 8)
           chat.proceduresByRunId.delete(chat.proceduresByRunId.keys().next().value);
       }
+      if (event.actProcedureRepair) chat.handleProcedureRepairOffer?.(event.actProcedureRepair);
       const wasNearBottom = chatUI.isNearBottom();
       hermesChat.settleHermesApprovals(refs.chatArea, 'complete');
       finalizeReasoningIfOpen();
@@ -361,6 +362,7 @@ export function createStreamEventsController(chat) {
     notchPinnedAction: (request) => chat.applyNotchPinnedAction(request),
     notchSelectionAction: (request) => chat.applyNotchSelectionAction(request),
     notchPageAction: (request) => chat.applyNotchPageAction(request),
+    notchProcedureAction: (request) => chat.applyNotchProcedureAction(request),
   };
   function handleOrchestratorEvent(request, sendResponse) {
     const { runId, sourceTabId } = request;

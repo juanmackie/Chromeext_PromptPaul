@@ -7,6 +7,7 @@ import {
   normalizeWorkflowTools,
   readWorkflowProcedure,
   redactWorkflowSensitiveText,
+  replaceProcedureBlockInMarkdown,
   suggestWorkflowSkillName,
   summarizeWorkflowProcedure,
   validateWorkflowSkillDraft,
@@ -173,5 +174,32 @@ describe('validateWorkflowSkillDraft and markdown', () => {
       origin: 'https://app.example.com',
       stepCount: 2,
     });
+  });
+  it('replaces only the fenced procedure block inside an existing SKILL.md', () => {
+    const initial = sampleProcedure();
+    const built = buildWorkflowSkillMarkdown(draft, { procedure: initial });
+    const replacement = compileActProcedure({
+      actOutcome: { status: 'done', reason: null },
+      origin: 'https://app.example.com/issues',
+      now: '2026-01-03T03:04:05.000Z',
+      receipts: [
+        pageActionReceipt(
+          'delivered_verified',
+          { kind: 'state_change', matched: true },
+          {
+            tool: 'page_click',
+            role: 'button',
+            label: 'Apply filter now',
+            riskClass: 'low',
+          }
+        ),
+      ],
+    }).procedure;
+    const updated = replaceProcedureBlockInMarkdown(built.skillMd, replacement);
+    expect(updated.valid).toBe(true);
+    expect(updated.skillMd).toContain('Archive failed builds and summarize them.');
+    expect(updated.skillMd).toContain('allowed-tools');
+    same(readWorkflowProcedure(parseSkillMarkdown(updated.skillMd).instructions), replacement);
+    expect(updated.skillMd.match(/```promptpaul-procedure/g)).toHaveLength(1);
   });
 });

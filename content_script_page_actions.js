@@ -290,7 +290,19 @@
       ['file', 'hidden'].includes(type) ||
       autocomplete.includes('password') ||
       autocomplete.includes('one-time-code') ||
-      pattern.test(`${label} ${text} ${title} ${element.getAttribute('name') || ''}`)
+      pattern.test(
+        [
+          tag,
+          element.getAttribute('name') || '',
+          element.getAttribute('role') || '',
+          label,
+          title || element.getAttribute('title') || '',
+          element.getAttribute('placeholder') || '',
+          text,
+          type,
+          autocomplete,
+        ].join(' ')
+      )
     );
   }
   function redactText(value) {

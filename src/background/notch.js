@@ -133,8 +133,38 @@ const ACTION_HANDLERS = {
       return { success: false, error: extracted?.error || 'No page content was available.' };
     return queueAction(ctx, 'notchPageAction', { pageData: pageDataFor(extracted, tab, false) });
   },
+  listOriginProcedures: async (ctx) => {
+    const origin = originOfUrl(ctx.tab?.url);
+    if (!origin) return { success: true, origin: '', procedures: [] };
+    const procedures = ctx.skillManager?.getProceduresForOrigin?.(origin, 4) || [];
+    return { success: true, origin, procedures };
+  },
+  runOriginProcedure: async (ctx) => {
+    const origin = originOfUrl(ctx.tab?.url);
+    const skillName =
+      typeof ctx.request?.skillName === 'string' ? ctx.request.skillName.trim().slice(0, 64) : '';
+    if (!origin || !skillName)
+      return { success: false, error: 'Saved workflow is not available on this page.' };
+    const procedures = ctx.skillManager?.getProceduresForOrigin?.(origin, 8) || [];
+    if (!procedures.some((entry) => entry.name === skillName))
+      return { success: false, error: 'Saved workflow does not match this site.' };
+    return queueAction(ctx, 'notchProcedureAction', { skillName });
+  },
 };
-export function createNotchService({ executeTabContentExtraction, getRunOrchestrator }) {
+function originOfUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl) return '';
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : '';
+  } catch (_) {
+    return '';
+  }
+}
+export function createNotchService({
+  executeTabContentExtraction,
+  getRunOrchestrator,
+  skillManager,
+}) {
   const runTabs = new Map();
   const dictationLeases = new Map();
   const feedbackInjections = new Map();
@@ -317,7 +347,7 @@ export function createNotchService({ executeTabContentExtraction, getRunOrchestr
     if (requestedDictationToken && !panelAlreadyOpen)
       return { success: false, error: 'The dictation session expired. Start dictation again.' };
     const panelPromise =
-      action === 'openOptions' || panelAlreadyOpen
+      action === 'openOptions' || action === 'listOriginProcedures' || panelAlreadyOpen
         ? null
         : openSidePanelForTab(tabId, sender.tab.windowId);
     const tab = await chrome.tabs.get(tabId);
@@ -334,6 +364,7 @@ export function createNotchService({ executeTabContentExtraction, getRunOrchestr
       panelPromise,
       panelAlreadyOpen,
       executeTabContentExtraction,
+      skillManager,
       createLease: createNotchDictationLease,
     });
   }
@@ -369,7 +400,11 @@ export const notchActionHandlers = {
     dependencies
       .handleNotchAction(request, sender)
       .then(async (result) => {
-        if (result?.success && dependencies.trackFeatureUsed)
+        if (
+          result?.success &&
+          request?.notchAction !== 'listOriginProcedures' &&
+          dependencies.trackFeatureUsed
+        )
           try {
             await dependencies.trackFeatureUsed('notch');
           } catch (_) {
