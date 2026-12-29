@@ -8,7 +8,7 @@ import {
   MAX_SNIPPET_LENGTH,
   MAX_TITLE_LENGTH,
   ProviderSearchError,
-  combineAbortSignals,
+  combineAbortSignalsWithCleanup,
   isValidSourceUrl,
   validateSearchQuery,
 } from './searchProvider.js';
@@ -131,9 +131,10 @@ export async function callMcpTool({ endpoint, tool, args, apiKey, signal, timeou
   };
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs ?? TIMEOUT_MS);
-  const combinedSignal = signal
-    ? combineAbortSignals(signal, controller.signal)
-    : controller.signal;
+  const combined = signal
+    ? combineAbortSignalsWithCleanup(signal, controller.signal)
+    : { signal: controller.signal, cleanup: () => {} };
+  const combinedSignal = combined.signal;
   let response;
   try {
     response = await fetch(endpoint, {
@@ -149,6 +150,7 @@ export async function callMcpTool({ endpoint, tool, args, apiKey, signal, timeou
     });
   } catch (err) {
     clearTimeout(timeoutId);
+    combined.cleanup();
     if (err.name === 'AbortError') {
       if (signal?.aborted) throw cancelledError();
       throw timeoutError(err);
@@ -172,6 +174,7 @@ export async function callMcpTool({ endpoint, tool, args, apiKey, signal, timeou
       throw new SearchFailure('Web search request failed.', { code: 'NETWORK', cause: err });
     } finally {
       clearTimeout(timeoutId);
+      combined.cleanup();
     }
   };
   if (!response.ok) {
@@ -225,14 +228,14 @@ function normalizeSources(parsed) {
 export async function executeKeylessSearch(query, options = {}) {
   const { signal, exaApiKey } = options;
   const trimmed = validateSearchQuery(query, KeylessSearchError);
-  const monotonicNow = () =>
-    typeof performance !== 'undefined' && typeof performance.now === 'function'
-      ? performance.now()
-      : Date.now();
+  const monotonicNow = () => performance.now();
   const deadlineAt = monotonicNow() + TIMEOUT_MS;
   const deadline = new AbortController();
   const deadlineTimer = setTimeout(() => deadline.abort(), TIMEOUT_MS);
-  const searchSignal = combineAbortSignals(signal, deadline.signal);
+  const { signal: searchSignal, cleanup: cleanupSearchSignal } = combineAbortSignalsWithCleanup(
+    signal,
+    deadline.signal
+  );
   const deadlineExpired = () => deadline.signal.aborted || monotonicNow() >= deadlineAt;
   const timeout = () => {
     deadline.abort();
@@ -291,6 +294,7 @@ export async function executeKeylessSearch(query, options = {}) {
     }
   } finally {
     clearTimeout(deadlineTimer);
+    cleanupSearchSignal();
   }
   throw new SearchFailure('Web search returned no usable sources.', { code: 'NO_RESULTS' });
 }

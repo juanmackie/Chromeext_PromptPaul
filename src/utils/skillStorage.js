@@ -1,7 +1,6 @@
 /** @fileoverview Bounded custom-skill storage decisions shared by Options and the background save path.
  * @module skillStorage */
-import { findNormalizedSkillNameConflict, normalizeSkillName } from './skillParser.js';
-const flattenedSkillName = (name) => normalizeSkillName(name).replace(/-/g, '');
+import { findNormalizedSkillNameConflict, flattenedSkillName } from './skillParser.js';
 export function findBuiltInSkillNameConflict(builtInSkills, name) {
   const normalized = flattenedSkillName(name);
   if (!normalized) return null;

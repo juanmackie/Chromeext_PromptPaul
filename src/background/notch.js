@@ -1,4 +1,5 @@
 /** @fileoverview Top Notch runtime: dynamic script sync, dictation leases, panel actions, per-tab Act glow state, and Notch message routing. @module notch */
+import { randomId } from '../utils/ids.js';
 import { requestMatchesSenderTab, isContentScriptSender } from '../utils/runtimeAuthorization.js';
 import { sanitizePageActionUrl } from '../utils/pageDom.js';
 import {
@@ -46,7 +47,7 @@ const pdfDataFor = (extracted, tab, includeSuccess = true) => ({
   title: clip(extracted.title || tab.title, 300),
 });
 async function panelAction(action, tabId, payload = {}, panelPromise = null) {
-  const actionId = `notch-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const actionId = `notch-${randomId()}`;
   if (panelPromise) await panelPromise;
   else await openSidePanelForTab(tabId);
   return sendPanelMessage({ action, ...payload, tabId, actionId });
@@ -118,8 +119,11 @@ const ACTION_HANDLERS = {
       ctx,
       'notchInstructionAction',
       {
-        ...{ textPrompt, selectedText: pageData ? '' : selectedText, pageData },
-        ...{ includePageContext: request?.includePageContext === true, act: request?.act === true },
+        textPrompt,
+        selectedText: pageData ? '' : selectedText,
+        pageData,
+        includePageContext: request?.includePageContext === true,
+        act: request?.act === true,
       },
       panelAlreadyOpen ? Promise.resolve() : ctx.panelPromise
     );
@@ -299,7 +303,7 @@ export function createNotchService({
   const readLeases = () => readStorageMap(chrome.storage.session, LEASE_KEY).catch(() => ({}));
   async function createNotchDictationLease(tabId) {
     const lease = {
-      token: `dictation-${Date.now()}-${Math.random().toString(36).slice(2, 14)}`,
+      token: `dictation-${randomId()}`,
       expiresAt: Date.now() + LEASE_MS,
     };
     dictationLeases.set(tabId, lease);

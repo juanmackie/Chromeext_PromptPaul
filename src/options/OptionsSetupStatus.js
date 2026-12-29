@@ -1,6 +1,10 @@
 /** @fileoverview Chat-led setup status banner controller for the Options page. @module OptionsSetupStatus */
 import { endpointHost, renderSetupStatus } from './OptionsUI.js';
-import { getHermesEndpoint, resolvePreferredProfile } from '../utils/profileRouting.js';
+import {
+  findProfile,
+  getHermesEndpoint,
+  resolvePreferredProfile,
+} from '../utils/profileRouting.js';
 import * as dom from './OptionsDom.js';
 export function setupSetupStatus() {
   const statusText = document.getElementById('setup-status-text');
@@ -34,8 +38,8 @@ export function setupSetupStatus() {
       const selectedId = result.lastSelectedProfileId || 'default';
       const profile =
         resolvePreferredProfile({
-          selectedProfile: profiles.find((p) => p.id === selectedId),
-          defaultProfile: profiles.find((p) => p.id === 'default'),
+          selectedProfile: findProfile(profiles, selectedId),
+          defaultProfile: findProfile(profiles, 'default'),
         }) || {};
       const provider = profile.provider;
       const endpoint = provider === 'hermes' ? getHermesEndpoint(profile) : profile.llmEndpoint;

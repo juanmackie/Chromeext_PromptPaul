@@ -1,6 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { findNormalizedSkillNameConflict } from '../src/options/OptionsSkills.js';
 import { same as assertSame } from './helpers/assertions.js';
+it('exposes skillAllowedTools input in options.html so allowed-tools survives edit/save', () => {
+  const html = readFileSync(new URL('../options.html', import.meta.url), 'utf8');
+  expect(html).toContain('id="skillAllowedTools"');
+});
 describe('findNormalizedSkillNameConflict', () => {
   const skills = [{ name: 'humanizer' }, { name: 'weather-guide' }];
   it('rejects a name that normalizes onto an existing skill', () => {

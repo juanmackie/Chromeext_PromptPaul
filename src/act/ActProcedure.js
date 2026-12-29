@@ -20,6 +20,7 @@ export const ACT_PROCEDURE_VERSION = 1,
   ALLOWED_PROCEDURE_TOOLS = Object.freeze(
     new Set('page_click page_input page_set_value page_select page_open_link'.split(' '))
   ),
+  ACT_PROCEDURE_RISK_CLASSES = Object.freeze(new Set('low medium high'.split(' '))),
   PROCEDURE_VALUE_ARGUMENTS = Object.freeze({
     page_input: 'text',
     page_set_value: 'value',
@@ -28,7 +29,6 @@ export const ACT_PROCEDURE_VERSION = 1,
 const L = ACT_PROCEDURE_LIMITS;
 const setOf = (words) => new Set(words.split(' '));
 const EXPECT_TYPES = setOf('url_change state_change checked value_set'),
-  RISK_CLASSES = setOf('low medium high'),
   VALUE_BEARING_TOOLS = new Set(Object.keys(PROCEDURE_VALUE_ARGUMENTS)),
   SLOT_KEY_PREFIXES = { page_input: 'input', page_set_value: 'value', page_select: 'select' },
   MAX_ORIGIN_CHARS = 2_048,
@@ -215,7 +215,8 @@ function validateStep(value, index) {
   if (slot.error) return slot;
   const expect = validateExpect(value.expect);
   if (expect.error) return expect;
-  if (!RISK_CLASSES.has(value.riskClass)) return err("'riskClass' must be low, medium, or high.");
+  if (!ACT_PROCEDURE_RISK_CLASSES.has(value.riskClass))
+    return err("'riskClass' must be low, medium, or high.");
   const needsSlot = VALUE_BEARING_TOOLS.has(value.tool);
   if (needsSlot && !slot.value) return err('Value-bearing step needs a valueSlot.');
   if (!needsSlot && slot.value) return err('Only value-bearing steps carry a valueSlot.');

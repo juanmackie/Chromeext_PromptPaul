@@ -648,11 +648,11 @@ describe('tool execution and journal boundaries', () => {
     const safe = new RunOrchestrator(createStubSkillManager(), {
       pageActionPolicyProvider: async () => true,
       pageActionAvailabilityProvider: async () => true,
-    })._journalEvent({ type, sequence: 3, timestamp: 1_000, ...event });
+    }).runJournal.sanitizeEvent({ type, sequence: 3, timestamp: 1_000, ...event });
     expect(safe).toMatchObject(expected);
   });
   it('does not leak pending-interaction fields into ordinary events', () => {
-    const safe = testOrch()._journalEvent({
+    const safe = testOrch().runJournal.sanitizeEvent({
       type: 'tool_start',
       toolCall: { function: { name: 'page_get_state', arguments: '{}' } },
       sequence: 2,

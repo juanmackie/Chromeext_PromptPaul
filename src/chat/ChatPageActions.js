@@ -14,10 +14,10 @@ export function buildCardPromptRequest(prompt, content, metadata) {
   return { instruction: prompt, context: { type: 'page_content', text: content, metadata } };
 }
 export function buildSmartPromptRequest(presetKey, content, metadata, presetModes) {
-  const preset = presetModes[presetKey] || presetModes.summary;
+  const preset = presetModes[presetKey];
   return buildCardPromptRequest(preset.prompt, content, metadata);
 }
-export async function buildSiteActions({ url, platform = null, platformInfo = null, onRun }) {
+export function buildSiteActions({ url, platform = null, platformInfo = null, onRun }) {
   const actionCards = inferActionCards({ url, platform, platformInfo });
   return actionCards.map((card) => ({
     id: `site:${card.title}`,
@@ -25,7 +25,7 @@ export async function buildSiteActions({ url, platform = null, platformInfo = nu
     title: card.prompt || card.title,
     type: 'site',
     primary: true,
-    run: () => onRun?.(card.prompt),
+    run: () => onRun(card.prompt),
   }));
 }
 export async function executePresetAnalysis(input) {

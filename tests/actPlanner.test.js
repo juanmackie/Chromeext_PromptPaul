@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
+import { buildPageTaskProgressEvent } from '../src/orchestrator/PageTaskProgress.js';
 import { createStubSkillManager, pageActionReceipt } from './helpers/runOrchestrator.js';
 import {
   buildPlannerPromptBlock as promptBlock,
@@ -156,10 +157,10 @@ it('never invents a checklist or changes consent from the instruction wording', 
     'Open the menu. Select Analytics.',
     'a'.repeat(300),
   ]) {
-    const { run, orchestrator } = await setup(text);
+    const { run } = await setup(text);
     expect(run.pageActions.planner?.subGoals || []).toEqual([]);
     expect(run.pageActions.sessionApproval).toBe(false);
-    expect(orchestrator._buildPageTaskProgressEvent(run).hasPlanner).toBe(false);
+    expect(buildPageTaskProgressEvent(run).hasPlanner).toBe(false);
   }
 });
 it('accepts topic words in notes and steps but rejects literal secret values', async () => {
@@ -201,7 +202,7 @@ it('accepts topic words in notes and steps but rejects literal secret values', a
   ).toBe('PAGE_PLAN_INVALID');
 });
 it('records a model checklist, bounds it, and leaves note taking separate from progress', async () => {
-  const { run, call, orchestrator } = await setup();
+  const { run, call } = await setup();
   await call('page_get_state');
   expect(
     (
@@ -214,7 +215,7 @@ it('records a model checklist, bounds it, and leaves note taking separate from p
   expect(run.pageActions.planner.autoApproval).toBeUndefined();
   await call('page_record_note', { text: 'The inspection is now complete.' });
   expect(run.pageActions.planner.subGoals[0].status).toBe('in_progress');
-  expect(orchestrator._buildPageTaskProgressEvent(run).steps[0]).toMatchObject({
+  expect(buildPageTaskProgressEvent(run).steps[0]).toMatchObject({
     label: 'Inspect',
     status: 'current',
   });

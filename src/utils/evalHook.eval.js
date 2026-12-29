@@ -7,7 +7,6 @@ import {
   recordEvalTrace,
   setEvalTraceActionCallback,
 } from './evalTrace.js';
-const MAX_TASK_ID_CHARS = 128;
 const MAX_TASK_CHARS = 4_000;
 const TASK_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 function fail(sendResponse, error, code = 'EVAL_TASK_INVALID') {
@@ -17,7 +16,7 @@ function fail(sendResponse, error, code = 'EVAL_TASK_INVALID') {
 function normalizeRequest(request, inspection = false) {
   const taskId = String(request?.taskId || '').trim();
   const task = String(request?.task || '').trim();
-  if (!TASK_ID_PATTERN.test(taskId) || taskId.length > MAX_TASK_ID_CHARS) {
+  if (!TASK_ID_PATTERN.test(taskId)) {
     return { error: 'A bounded taskId is required.' };
   }
   if (!task || task.length > MAX_TASK_CHARS) {
@@ -123,7 +122,7 @@ export function registerEvalRunHook(dependencies = {}) {
     }
     if (request.action === 'TEST_GET_TRACE') {
       const runId = String(request?.runId || '').trim();
-      if (!TASK_ID_PATTERN.test(runId) || runId.length > MAX_TASK_ID_CHARS) {
+      if (!TASK_ID_PATTERN.test(runId)) {
         return fail(sendResponse, 'A bounded runId is required.');
       }
       sendResponse({ success: true, trace: getEvalTrace(runId) });

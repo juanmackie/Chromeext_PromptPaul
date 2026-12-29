@@ -26,7 +26,7 @@ export function setupToolHandlers({ setButtonLoading }) {
   const clearBtn = dom.byId('clearToolForm');
   const tableBody = document.querySelector('#toolsTable tbody');
   function loadTools() {
-    chrome.storage.local.get(['promptPaulTools'], (result) => {
+    dom.getLocal(['promptPaulTools']).then((result) => {
       tableBody.innerHTML = (result.promptPaulTools || [])
         .map(
           (tool) =>
@@ -103,7 +103,7 @@ export function setupToolHandlers({ setButtonLoading }) {
       endpointUrl: normalized.value.endpointUrl,
       httpMethod: normalized.value.httpMethod,
     };
-    chrome.storage.local.get(['promptPaulTools'], (result) => {
+    dom.getLocal(['promptPaulTools']).then((result) => {
       const tools = result.promptPaulTools || [];
       const now = new Date().toISOString();
       const nextTools = fields.id

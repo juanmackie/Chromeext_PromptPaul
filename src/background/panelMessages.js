@@ -15,11 +15,20 @@ const normalizeContext = (request) =>
 const contentResponse = (result, responseAction, tabId, includeSourceTabId) => ({
   action: responseAction,
   ...(includeSourceTabId ? { sourceTabId: tabId } : {}),
-  ...{ success: result.success, isPdf: result.isPdf || false, pdfUrl: result.pdfUrl || null },
-  ...{ content: result.content || result.data, title: result.title, siteName: result.siteName },
-  ...{ byline: result.byline, excerpt: result.excerpt, lang: result.lang, url: result.url },
-  ...{ platform: result.platform || null, platformInfo: result.platformInfo || null },
-  ...{ readStrategy: result.readStrategy || 'auto', error: result.error },
+  success: result.success,
+  isPdf: result.isPdf || false,
+  pdfUrl: result.pdfUrl || null,
+  content: result.content,
+  title: result.title,
+  siteName: result.siteName,
+  byline: result.byline,
+  excerpt: result.excerpt,
+  lang: result.lang,
+  url: result.url,
+  platform: result.platform || null,
+  platformInfo: result.platformInfo || null,
+  readStrategy: result.readStrategy || 'auto',
+  error: result.error,
 });
 export const panelActionHandlers = {
   openPromptPaulFromSelection(request, sender, d) {

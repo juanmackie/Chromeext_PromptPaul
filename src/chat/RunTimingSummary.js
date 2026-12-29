@@ -7,7 +7,6 @@ import {
 } from '../utils/usageAmount.js';
 export const MAX_TIMING_SUMMARY_CHARS = 300;
 export function formatDuration(value) {
-  if (value === null || value === undefined || value === '') return '';
   const ms = normalizeUsageAmount(value);
   if (ms === null) return '';
   if (ms < 1000) return `${Math.round(ms)}ms`;
@@ -34,13 +33,13 @@ export function formatRunTiming(timing, completion = null, cost = null) {
   add(formatDuration(timing.totalMs), 'total');
   add(formatDuration(timing.firstTokenMs), 'to first token');
   add(formatDuration(timing.providerMs), 'model');
-  const toolCalls = Number(timing.toolCalls) || 0;
+  const toolCalls = timing.toolCalls;
   if (toolCalls > 0) add(formatDuration(timing.toolMs), 'tools');
-  const providerCalls = Number(timing.providerCalls) || 0;
+  const providerCalls = timing.providerCalls;
   if (providerCalls > 0) parts.push(plural(providerCalls, 'model call'));
-  const retries = Number(timing.retries) || 0;
+  const retries = timing.retries;
   if (retries > 0) parts.push(retries === 1 ? '1 retry' : `${retries} retries`);
-  const failures = Number(timing.failures) || 0;
+  const failures = timing.failures;
   if (failures > 0) parts.push(plural(failures, 'failure'));
   const input = formatCount(completion?.usage?.inputTokens);
   const output = formatCount(completion?.usage?.outputTokens);

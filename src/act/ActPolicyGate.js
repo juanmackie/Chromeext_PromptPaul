@@ -38,14 +38,7 @@ export class ActPolicyGateMethods {
     );
   }
   async _pageActionDocumentGuard(run, tabId, actionName, options = {}) {
-    const { checkLive = false, throwUnavailable = false } = options;
-    let sourceUrl = '';
-    if (checkLive) {
-      sourceUrl = await this._getPageActionSourceUrl(run, tabId);
-      const liveUrl = await this._readPageActionTabUrl(tabId);
-      if (liveUrl && isPrivateDestination(liveUrl, sourceUrl))
-        return this._blockPageActionPrivateDestination(run);
-    }
+    const { throwUnavailable = false } = options;
     if (!run.pageActions.documentUrl) return null;
     const status = await this._checkPageActionDocument(run);
     if (!throwUnavailable) this._assertPageActionRunActive(run);
@@ -56,7 +49,7 @@ export class ActPolicyGateMethods {
       return blocked('PAGE_ACTION_NO_CONTENT_SCRIPT', message);
     }
     if (status.changed) {
-      sourceUrl ||= await this._getPageActionSourceUrl(run, tabId);
+      const sourceUrl = await this._getPageActionSourceUrl(run, tabId);
       if (isPrivateDestination(status.url, sourceUrl))
         return this._blockPageActionPrivateDestination(run);
       this._adoptPageActionDocument(run, status.url);
@@ -118,7 +111,6 @@ export class ActPolicyGateMethods {
       privateDestinationBlocked: privateDestination,
       lastBlockReason: 'site_blocked',
       snapshot: null,
-      navigationPending: false,
     });
     const message = privateDestination ? PRIVATE_DESTINATION_MESSAGE : SITE_BLOCKED_MESSAGE;
     if (newlyBlocked) {
@@ -132,23 +124,21 @@ export class ActPolicyGateMethods {
   }
   async _blockPageActionPrivateDestination(
     run,
-    { actionName = '', toolCall = null, actionHash = '', receipt = null } = {}
+    { actionName = '', toolCall = null, actionHash = '' } = {}
   ) {
     const pa = run.pageActions;
-    const effectiveReceipt = receipt || unverified('private_destination_blocked');
+    const effectiveReceipt = unverified('private_destination_blocked');
     this._stopPageActions(run, true);
     if (actionName && this._isPageActionMutation(actionName)) {
       pa.lastActionReceipt = effectiveReceipt;
       pa.reverifiedAfterUnverified = false;
       pa.freshActionSnapshotAfterUnverified = false;
-      if (effectiveReceipt.disposition === 'delivered_unverified') {
-        pa.recoveryCheckpoint = {
-          actionName: String(actionName).slice(0, 64),
-          toolCallId: String(toolCall?.id || '').slice(0, 128),
-          evidence: effectiveReceipt.evidence?.kind || 'private_destination_blocked',
-          savedAt: Date.now(),
-        };
-      }
+      pa.recoveryCheckpoint = {
+        actionName: String(actionName).slice(0, 64),
+        toolCallId: String(toolCall?.id || '').slice(0, 128),
+        evidence: 'private_destination_blocked',
+        savedAt: Date.now(),
+      };
       await this._settlePageActionCheckpoint(
         run,
         actionName,

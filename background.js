@@ -90,7 +90,8 @@ runOrchestrator = new RunOrchestrator(skillManager, {
   hermesTransport,
   hermesClientToolsProvider: async (config) => {
     const capabilities = await hermesTransport.getCapabilities({
-      ...{ id: config?.profileId, hermesEndpoint: getHermesEndpoint(config) },
+      id: config?.profileId,
+      hermesEndpoint: getHermesEndpoint(config),
       hermesProfile: config?.hermesProfile,
       hermesRemoteConfirmed: config?.hermesRemoteConfirmed === true,
     });
@@ -99,9 +100,13 @@ runOrchestrator = new RunOrchestrator(skillManager, {
   userToolExecutor: (tool, args) =>
     callUserDefinedEndpoint(tool.endpointUrl, args, tool.httpMethod),
   ...searchService,
-  ...{ pageScreenshotCapture: captureRunPageScreenshot, pageActionStrictModeProvider },
-  ...{ pageActionAvailabilityProvider, pageActionDocumentProvider, pageActionExecutor },
-  ...{ memoryStore: getDefaultMemoryStore(), pageActionSitePolicyProvider },
+  pageScreenshotCapture: captureRunPageScreenshot,
+  pageActionStrictModeProvider,
+  pageActionAvailabilityProvider,
+  pageActionDocumentProvider,
+  pageActionExecutor,
+  memoryStore: getDefaultMemoryStore(),
+  pageActionSitePolicyProvider,
   recentWorkLoader: () => loadRecentWork(chrome.storage.local),
   recentWorkEnabledProvider: () => isRecentWorkEnabled(chrome.storage.local),
   pageTabExecutor: (runId, actionName, args, options = {}) =>
@@ -136,7 +141,9 @@ registerEvalRunHook({
   createOwnerToken: randomId,
 });
 const routeRuntimeMessage = createMessageRouter({
-  ...{ runOrchestrator, skillManager, executeTabContentExtraction },
+  runOrchestrator,
+  skillManager,
+  executeTabContentExtraction,
   handleNotchAction: notchService.handleNotchAction,
   isNotchActRunActive: notchService.isNotchActRunActive,
   getRunJournalStorageKey: RunOrchestrator.getRunJournalStorageKey,

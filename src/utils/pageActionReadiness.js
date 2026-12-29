@@ -40,11 +40,5 @@ export function createPageActionReadinessCache({ ttlMs = 60_000, maxEntries = 32
     invalidate(tabId) {
       return entries.delete(Number(tabId));
     },
-    clear() {
-      entries.clear();
-    },
-    get size() {
-      return entries.size;
-    },
   };
 }

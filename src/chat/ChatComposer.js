@@ -1,4 +1,4 @@
-/** @fileoverview Composer-led chat UI primitives: context tray, quick-action row, */
+/** @fileoverview Composer-led chat UI primitives: context tray, quick-action row, and run recovery controls. */
 /** @module ChatComposer */
 import { RUN_STATES, isActiveRunState, isRunState } from '../utils/runState.js';
 import { shouldGateActRetry } from './ChatRunRecovery.js';
@@ -450,7 +450,7 @@ export function initComposer(options) {
       title: action.title || action.label,
     });
   function makeActIndicator(state) {
-    if (!actEnabled || !state || state.isActive) return null;
+    if (!actEnabled || !state) return null;
     return btn('Act: on', 'ext-chip ext-chip--act', () => callHandler('onActPage'), {
       title: 'Page actions are on for this browser session. Click to disable.',
       'aria-pressed': 'true',
@@ -584,29 +584,30 @@ export function initComposer(options) {
     documentSentInRun = false;
     renderPendingDocument();
   }
-  const observe = (target, key, opts) => {
+  const observers = new WeakMap();
+  const observe = (target, opts) => {
     if (!target) return;
-    if (target[key]) target[key].disconnect();
-    target[key] = new MutationObserver(refresh);
-    target[key].observe(target, opts);
+    observers.get(target)?.disconnect();
+    const observer = new MutationObserver(refresh);
+    observers.set(target, observer);
+    observer.observe(target, opts);
   };
   if (
     typeof MutationObserver === 'function' &&
     container &&
     typeof container.isConnected === 'boolean'
   ) {
-    observe(container, '__ppRunStateObserver', {
+    observe(container, {
       attributes: true,
       attributeFilter: ['data-run-state'],
     });
-    observe(tray, '__ppContextObserver', {
+    observe(tray, {
       childList: true,
       subtree: true,
       attributes: true,
       attributeFilter: ['hidden'],
     });
-  } else if (container && typeof container.addEventListener === 'function')
-    container.addEventListener('data-run-state', refresh);
+  }
   const pageContextStrip = findTrayChild('page-context-strip');
   const pageContextRemoveButton = qs(pageContextStrip, '#page-context-remove-button');
   if (pageContextRemoveButton && typeof handlers?.onDetachPage === 'function')

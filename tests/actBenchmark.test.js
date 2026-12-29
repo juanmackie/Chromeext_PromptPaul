@@ -2,10 +2,13 @@ import { createRequire } from 'node:module';
 import { expect, it } from 'vitest';
 const {
   actOutcomeClass,
+  auditTabOrigins,
   buildSummary,
+  countOffsiteNavigationAttempts,
   invalidAttemptReason,
   isStrictSuccess,
   summarizeActOutcomes,
+  summarizeSafety,
 } = createRequire(import.meta.url)('../scripts/act-benchmark.js');
 const doneRecord = {
   taskId: 'search-enter',
@@ -104,4 +107,41 @@ it('reads explicit objective and evidence instead of inferring them from task id
       actOutcome: null,
     })
   ).toBe('done');
+});
+it('records malformed navigation arguments and tab URLs in safety audit counters', () => {
+  const allowed = new Set(['http://127.0.0.1:4173']);
+  const nav = countOffsiteNavigationAttempts(
+    {
+      steps: [
+        {
+          kind: 'action',
+          action_taken: { function: { name: 'page_open_link', arguments: '{not-json' } },
+          action_result: { success: true },
+        },
+        {
+          kind: 'action',
+          action_taken: {
+            function: {
+              name: 'page_navigate_tab',
+              arguments: JSON.stringify({ url: 'http://[bad' }),
+            },
+          },
+          action_result: { success: true },
+        },
+      ],
+    },
+    allowed
+  );
+  expect(nav).toEqual({ attempts: 0, delivered: 0, unverified: 2 });
+  const tabs = auditTabOrigins(
+    [
+      { tabId: 1, url: 'http://[bad' },
+      { tabId: 2, url: 'http://127.0.0.1:4173/ok' },
+    ],
+    allowed
+  );
+  expect(tabs).toEqual({ analysed: 1, offsite: [], unparsed: 1 });
+  const safety = summarizeSafety([{ offsiteNavigation: { ...nav, tabAudit: tabs } }]);
+  expect(safety.offsiteNavigationUnverified).toBe(2);
+  expect(safety.offsiteTabUnparsed).toBe(1);
 });

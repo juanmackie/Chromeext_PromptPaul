@@ -157,9 +157,8 @@ export class ActWebMcpMethods {
     const decision = wm.classifyWebMcpTool({ name: args.name, annotations: probe.annotations });
     if (!decision.allowed)
       return blocked('PAGE_ACTION_BLOCKED', decision.reason, { risk: decision.risk });
-    const confirm = this._requestPageActionConfirmation.bind(this);
     if (decision.requiresConfirmation) {
-      const approved = await confirm(
+      const approved = await this._requestPageActionConfirmation(
         run,
         actionName,
         { name: args.name },

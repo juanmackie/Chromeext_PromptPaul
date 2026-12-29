@@ -1,5 +1,10 @@
 /** @fileoverview Custom instruction editing, search, pinning, and import/export. @module OptionsInstructions */
-import * as limits from './OptionsLimits.js';
+import {
+  MAX_IMPORTED_RECORDS as MAX_RECORDS,
+  MAX_INSTRUCTION_CONTENT_CHARS as MAX_CONTENT,
+  MAX_INSTRUCTION_NAME_CHARS as MAX_NAME,
+  MAX_INSTRUCTION_TAG_CHARS as MAX_TAG,
+} from './OptionsLimits.js';
 import { escapeHtml } from '../utils/domSanitizer.js';
 import { createUniqueId, hashString } from '../utils/ids.js';
 import * as dom from './OptionsDom.js';
@@ -14,10 +19,6 @@ const FIELDS = {
   modalityVideo: { id: 'modalityVideo', checkbox: true },
   modalityAudio: { id: 'modalityAudio', checkbox: true },
 };
-const MAX_RECORDS = limits.MAX_IMPORTED_RECORDS;
-const MAX_NAME = limits.MAX_INSTRUCTION_NAME_CHARS;
-const MAX_CONTENT = limits.MAX_INSTRUCTION_CONTENT_CHARS;
-const MAX_TAG = limits.MAX_INSTRUCTION_TAG_CHARS;
 const MODALITIES = ['text', 'image', 'video', 'audio'];
 const ALLOWED_MODALITIES = new Set(MODALITIES);
 const modalityField = (name) => `modality${name[0].toUpperCase()}${name.slice(1)}`;
@@ -205,19 +206,22 @@ export function setupInstructionHandlers() {
     if (!button) return;
     const id = button.dataset.id;
     if (button.classList.contains('pin-btn')) {
-      chrome.storage.local.get(['pinnedQuickActions'], (result) => {
+      dom.getLocal(['pinnedQuickActions']).then((result) => {
         let list = result.pinnedQuickActions || [];
-        if (list.includes(id)) {
-          list = list.filter((item) => item !== id);
-          dom.showStatus('Instruction unpinned from Quick Actions.');
-        } else {
-          list.push(id);
-          dom.showStatus('Instruction pinned to Quick Actions.');
-        }
-        chrome.storage.local.set({ pinnedQuickActions: list }, () => {
-          pinned = new Set(list);
-          renderInstructions();
-        });
+        const pinning = !list.includes(id);
+        list = pinning ? [...list, id] : list.filter((item) => item !== id);
+        dom
+          .setLocal({ pinnedQuickActions: list })
+          .then(() => {
+            dom.showStatus(
+              pinning
+                ? 'Instruction pinned to Quick Actions.'
+                : 'Instruction unpinned from Quick Actions.'
+            );
+            pinned = new Set(list);
+            renderInstructions();
+          })
+          .catch((error) => dom.showError(`Could not update pin: ${error.message}`));
       });
       return;
     }
@@ -228,11 +232,14 @@ export function setupInstructionHandlers() {
       if (!confirm('Are you sure you want to delete this instruction?')) return;
       void (async () => {
         const next = (await dom.loadRecords('instructions')).filter((item) => item.id !== id);
-        chrome.storage.local.set({ instructions: next }, () => {
-          dom.showStatus('Instruction deleted.');
-          refreshInstructions();
-          if (document.getElementById('instructionId').value === id) clearForm();
-        });
+        dom
+          .setLocal({ instructions: next })
+          .then(() => {
+            dom.showStatus('Instruction deleted.');
+            refreshInstructions();
+            if (dom.byId('instructionId').value === id) clearForm();
+          })
+          .catch((error) => dom.showError(`Instruction could not be deleted: ${error.message}`));
       })();
     } else if (button.classList.contains('improve-btn') && inst) void improveInstruction(inst);
   });

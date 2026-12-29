@@ -1,4 +1,5 @@
 /** @fileoverview Panel, chat-tab, media, and tab-selection helpers for the background worker. @module panelTabs */
+import { randomId } from '../utils/ids.js';
 import { isSafePublicHttpUrl, MEDIA_FETCH_TIMEOUT_MS, readMediaBlob } from '../utils/mediaFetch.js';
 import {
   NOTCH_MAX_INSTRUCTION_CHARS,
@@ -22,9 +23,7 @@ async function queuePendingPanelAction(payload) {
 }
 export async function sendPanelMessage(payload) {
   const MAX_RETRIES = 2;
-  const message = payload.actionId
-    ? payload
-    : { ...payload, actionId: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}` };
+  const message = payload.actionId ? payload : { ...payload, actionId: randomId() };
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     const { response, error } = await sendRuntimeMessage(message);
     if (!error && response && response.ignored !== true) return { queuedFallback: false, response };

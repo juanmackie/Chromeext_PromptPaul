@@ -31,10 +31,7 @@ import {
 } from './src/utils/devDiagnostics.js';
 void initializeDevDiagnostics('chat');
 installDevErrorHandlers('chat');
-const PANEL_OPENED_AT =
-  typeof performance !== 'undefined' && typeof performance.now === 'function'
-    ? performance.now()
-    : Date.now();
+const PANEL_OPENED_AT = performance.now();
 document.addEventListener('DOMContentLoaded', () => {
   recordDevDiagnostic('chat_loaded', {
     href: window.location.href,
@@ -207,10 +204,6 @@ document.addEventListener('DOMContentLoaded', () => {
     chat.restoreTerminalRun
   );
   recordDevDiagnostic('panel_ready', {
-    openMs: Math.round(
-      (typeof performance !== 'undefined' && typeof performance.now === 'function'
-        ? performance.now()
-        : Date.now()) - PANEL_OPENED_AT
-    ),
+    openMs: Math.round(performance.now() - PANEL_OPENED_AT),
   });
 });

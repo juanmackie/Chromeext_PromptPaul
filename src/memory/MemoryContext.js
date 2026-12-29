@@ -1,12 +1,6 @@
 /** @fileoverview Selection and prompt injection for saved memory. Only instruction-relevant entries are included within fixed bounds, and the text is marked as untrusted user memory, never instructions.
  * @module MemoryContext */
-import {
-  MEMORY_CAPS,
-  normalizeMemoryId,
-  normalizeMemoryTimestamp,
-  normalizeStoredMemoryEntries,
-  validateMemoryText,
-} from '../utils/memoryEntries.js';
+import { MEMORY_CAPS, normalizeStoredMemoryEntries } from '../utils/memoryEntries.js';
 import { createMemoryStore, getDefaultMemoryStore } from './MemoryStore.js';
 const STOP_WORDS = new Set(
   (
@@ -17,25 +11,6 @@ const STOP_WORDS = new Set(
 function capValue(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
-}
-function selectableEntry(raw, index) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const validation = validateMemoryText(raw.text);
-  if (!validation.ok) return null;
-  const createdAt =
-    normalizeMemoryTimestamp(raw.createdAt) || normalizeMemoryTimestamp(raw.updatedAt) || '';
-  const updatedAt = normalizeMemoryTimestamp(raw.updatedAt) || createdAt;
-  const time = Date.parse(updatedAt || createdAt);
-  return {
-    entry: {
-      id: normalizeMemoryId(raw.id) || `entry_${index}`,
-      text: validation.text,
-      createdAt,
-      updatedAt,
-    },
-    recency: Number.isFinite(time) ? time : 0,
-    order: index,
-  };
 }
 export function selectMemoryForInstruction(entries, instruction, caps = MEMORY_CAPS) {
   const maxEntries = capValue(caps?.maxSelectedEntries, MEMORY_CAPS.maxSelectedEntries);
@@ -48,10 +23,9 @@ export function selectMemoryForInstruction(entries, instruction, caps = MEMORY_C
     ? [...new Set(instructionWords.filter((word) => !STOP_WORDS.has(word)))].slice(0, 16)
     : [];
   const ranked = normalized
-    .map((entry, index) => {
-      const candidate = selectableEntry(entry, index);
-      if (!candidate) return null;
-      const entryWords = candidate.entry.text.toLowerCase().match(/[a-z0-9][a-z0-9_-]{1,}/gu) || [];
+    .map((entry, order) => {
+      const time = Date.parse(entry.updatedAt || entry.createdAt);
+      const entryWords = entry.text.toLowerCase().match(/[a-z0-9][a-z0-9_-]{1,}/gu) || [];
       let relevance = 0;
       for (const term of terms) {
         const matched = entryWords.some(
@@ -66,9 +40,8 @@ export function selectMemoryForInstruction(entries, instruction, caps = MEMORY_C
           if (relevance >= 10) break;
         }
       }
-      return { ...candidate, relevance };
+      return { entry, recency: Number.isFinite(time) ? time : 0, order, relevance };
     })
-    .filter(Boolean)
     .sort(
       (left, right) =>
         right.relevance - left.relevance || right.recency - left.recency || left.order - right.order

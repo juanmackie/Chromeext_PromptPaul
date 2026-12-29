@@ -3,22 +3,21 @@
  * @module ActWorkingMemory
  */
 import { capPageText, pageStateHash, sanitizePageActionUrl } from '../utils/pageDom.js';
-import { ACT_PLANNER_LIMITS, ACT_WORKING_MEMORY_CAPS } from './ActLimits.js';
+import {
+  ACT_PLANNER_LIMITS,
+  ACT_WORKING_MEMORY_CAPS,
+  PAGE_ACTION_RECEIPT_DISPOSITIONS as RECEIPTS,
+} from './ActLimits.js';
 const LIMITS = ACT_PLANNER_LIMITS;
 const CAPS = ACT_WORKING_MEMORY_CAPS;
-const RECEIPTS = new Set('delivered_verified delivered_unverified not_delivered'.split(' ')),
-  QUOTA_STATUSES = new Set(['done', 'skipped']),
-  RESOLVED_STATUSES = new Set(['completed', 'skipped']),
-  MUTATING_ACTIONS = new Set(
-    'page_click page_select page_input page_keypress page_set_value'.split(' ')
-  );
+export const QUOTA_STATUSES = new Set(['done', 'skipped']);
+const RESOLVED_STATUSES = new Set(['completed', 'skipped']);
+export const MUTATING_ACTIONS = new Set(
+  'page_click page_select page_input page_keypress page_set_value'.split(' ')
+);
 const hintText = (value, max) => capPageText(value, max).toLowerCase().replace(/\s+/gu, ' ').trim();
 const receiptOf = (receipt) =>
-  RECEIPTS.has(receipt?.disposition)
-    ? receipt.disposition
-    : RECEIPTS.has(receipt)
-      ? receipt
-      : 'not_delivered';
+  RECEIPTS.has(receipt?.disposition) ? receipt.disposition : 'not_delivered';
 export const createActWorkingMemory = () => ({
   ledger: [],
   visited: [],
@@ -156,8 +155,6 @@ export function makeActSnapshotStateKey(snapshot) {
   return key;
 }
 export const markActVisited = (memory, kind, identity) => {
-  if (!memory || typeof memory !== 'object') return false;
-  if (!Array.isArray(memory.visited)) memory.visited = [];
   const value = `${kind}:${String(identity || '').slice(0, 32)}`;
   if (value.length <= kind.length + 1 || memory.visited.includes(value)) return false;
   memory.visited.push(value);
@@ -169,10 +166,6 @@ export const shouldBlockActTarget = (memory, targetKey) =>
 const delivered = (entry) =>
   entry.receipt === 'delivered_verified' || entry.receipt === 'delivered_unverified';
 export const recordActAction = (memory, input = {}) => {
-  if (!memory || typeof memory !== 'object')
-    return { entry: null, toggleDetected: false, activationCount: 0 };
-  if (!Array.isArray(memory.ledger)) memory.ledger = [];
-  if (!Array.isArray(memory.visited)) memory.visited = [];
   const target = input.target && typeof input.target === 'object' ? input.target : {};
   const targetKey = String(
     input.targetKey || (target.tag || target.role || target.label ? makeActTargetKey(target) : '')

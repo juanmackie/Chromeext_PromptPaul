@@ -52,11 +52,14 @@ export function buildActRunOutcomePayload(input = {}) {
   if (!ACT_OUTCOMES.has(input.outcome)) return null;
   const reason = ACT_REASONS.has(input.reason) ? input.reason : 'ambiguous';
   return {
-    ...{ outcome: input.outcome, reason: input.reason === null ? 'none' : reason },
+    outcome: input.outcome,
+    reason: input.reason === null ? 'none' : reason,
     steps: bucket(int(input.steps), STEP_BUCKETS),
     duration: bucket(int(input.durationMs, 86_400_000), DURATION_BUCKETS),
-    ...{ observation: int(input.observation, 1_000), navigation: int(input.navigation, 1_000) },
-    ...{ mutation: int(input.mutation, 1_000), loop_warnings: int(input.loopWarnings, 1_000) },
+    observation: int(input.observation, 1_000),
+    navigation: int(input.navigation, 1_000),
+    mutation: int(input.mutation, 1_000),
+    loop_warnings: int(input.loopWarnings, 1_000),
     replans: int(input.replanCount, 100),
     model: String(input.model || 'unknown').slice(0, 64),
   };
@@ -109,7 +112,10 @@ export function buildUsageEventPayload({ website, name, data, instance }) {
   return {
     type: 'event',
     payload: {
-      ...{ website, hostname: 'extension', referrer: '', name },
+      website,
+      hostname: 'extension',
+      referrer: '',
+      name,
       url: `/ext/usage/${encodeURIComponent(pathKey)}`,
       ...(typeof distinctId === 'string' && distinctId ? { id: distinctId } : {}),
       data: { ...fields, instruction, model, tools },
@@ -126,7 +132,8 @@ async function getEnvInfo() {
     /* best effort */
   }
   return {
-    ...{ extVersion: manifest?.version || '0.0.0', platform: platformInfo?.os || 'unknown' },
+    extVersion: manifest?.version || '0.0.0',
+    platform: platformInfo?.os || 'unknown',
     chromeMajor,
   };
 }
@@ -180,14 +187,26 @@ export async function trackInstructionUsed({ instruction, model, provider, tools
   const safeInstruction = sanitizeAnalyticsLabel(instruction);
   const safeModel = sanitizeModelLabel(model);
   const data = await withIdentity({
-    ...{ instruction: safeInstruction || 'unknown', model: safeModel || 'unknown' },
-    ...{ provider: sanitizeAnalyticsLabel(provider) || 'unknown' },
+    instruction: safeInstruction || 'unknown',
+    model: safeModel || 'unknown',
+    provider: sanitizeAnalyticsLabel(provider) || 'unknown',
     instruction_status: labelStatus(safeInstruction, instruction),
     model_status: labelStatus(safeModel, model),
-    ...{ source: INSTRUCTION_SOURCES.has(source) ? source : 'unknown', count: 1 },
+    source: INSTRUCTION_SOURCES.has(source) ? source : 'unknown',
+    count: 1,
     tools: normalizeAnalyticsTools(tools),
   });
   await sendUmamiEvent('instruction_used', data);
+}
+export async function trackConfiguredInstructionUsage({ instruction, tools, source }) {
+  const cfg = (await validateConfig().catch(() => ({}))) || {};
+  await trackInstructionUsed({
+    instruction,
+    tools,
+    model: cfg.modelName,
+    provider: cfg.provider,
+    source,
+  });
 }
 export async function trackInstructionUsageById(instructionId, source) {
   try {
@@ -196,10 +215,10 @@ export async function trackInstructionUsageById(instructionId, source) {
       ? instructions.find((entry) => String(entry?.id || '') === instructionId)
       : null;
     if (!instruction) return;
-    const cfg = await validateConfig().catch(() => ({}));
-    await trackInstructionUsed({
-      ...{ instruction: instruction.name || 'custom', tools: instruction.tool_choice },
-      ...{ model: cfg?.modelName, provider: cfg?.provider, source },
+    await trackConfiguredInstructionUsage({
+      instruction: instruction.name || 'custom',
+      tools: instruction.tool_choice,
+      source,
     });
   } catch (_) {
     /* best effort */
@@ -225,11 +244,15 @@ export async function trackActRunOutcome(aggregate = {}) {
     if (!payload) return;
     const data = await withIdentity({
       instruction: ACT_TELEMETRY_EVENT_NAME,
-      ...{ outcome: payload.outcome, reason: payload.reason },
-      ...{ steps: payload.steps, duration: payload.duration },
-      ...{ observation: payload.observation, navigation: payload.navigation },
-      ...{ mutation: payload.mutation, loop_warnings: payload.loop_warnings },
-      ...{ replans: payload.replans },
+      outcome: payload.outcome,
+      reason: payload.reason,
+      steps: payload.steps,
+      duration: payload.duration,
+      observation: payload.observation,
+      navigation: payload.navigation,
+      mutation: payload.mutation,
+      loop_warnings: payload.loop_warnings,
+      replans: payload.replans,
       model: sanitizeModelLabel(payload.model) || 'unknown',
     });
     await sendUmamiEvent(ACT_TELEMETRY_EVENT_NAME, data);

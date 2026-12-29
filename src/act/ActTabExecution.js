@@ -29,13 +29,15 @@ const NEW_DOC_ACTIONS = new Set(['page_open_tab', 'page_switch_tab', 'page_go_ba
 const TAB_EVIDENCE = {
   page_switch_tab: 'owned_tab_selected',
   page_go_back: 'owned_tab_back_navigation',
+  page_close_tab: 'owned_tab_closed',
+  page_list_tabs: 'owned_tabs_listed',
 };
 const defaultTabEvidence = (actionName, result) =>
   actionName === 'page_open_tab'
     ? result.reused
       ? 'owned_tab_reused'
       : 'owned_tab_ready'
-    : TAB_EVIDENCE[actionName] || 'owned_tab_closed';
+    : TAB_EVIDENCE[actionName] || null;
 export class ActTabExecutionMethods {
   async _executePageTabAction(runId, actionName, toolCall) {
     const run = this.activeRuns.get(runId);
@@ -66,11 +68,6 @@ export class ActTabExecutionMethods {
     if (actionName === 'page_open_tab') {
       const openBlock = await this._checkExternalTabOpen(run, args, sourceUrl);
       if (openBlock) return openBlock;
-      try {
-        new URL(args.url);
-      } catch (_) {
-        return blocked('PAGE_TAB_INVALID', 'A valid destination URL is required.');
-      }
     }
     if (actionName === 'page_open_link')
       return this._executePageOpenLink(run, runId, actionName, toolCall, args, sourceUrl);
@@ -103,7 +100,6 @@ export class ActTabExecutionMethods {
     await this._savePageActionCheckpoint(run, actionName, toolCall, actionHash);
     this._assertPageActionRunActive(run);
     emitState(run, emit, 'running', actionName);
-    const tabSourceUrl = await this._getPageActionSourceUrl(run, this._currentPageActionTabId(run));
     let settledUrl = '';
     try {
       const result = await this.pageTabExecutor(runId, actionName, args, { signal });
@@ -116,7 +112,7 @@ export class ActTabExecutionMethods {
       if (isNewDoc) {
         const settledTabUrl = await this._getSettledPageTabUrl(result, resultTabId);
         if (
-          (settledTabUrl && isPrivateDestination(settledTabUrl, tabSourceUrl)) ||
+          (settledTabUrl && isPrivateDestination(settledTabUrl, sourceUrl)) ||
           (!settledTabUrl && result?.ready !== false)
         )
           return this._blockPageActionPrivateDestination(run, { actionName, toolCall, actionHash });
@@ -125,7 +121,7 @@ export class ActTabExecutionMethods {
       if (actionName === 'page_list_tabs' && Array.isArray(result?.tabs)) {
         result.tabs = result.tabs.filter((tab) => {
           const tabUrl = normalizeHttpUrl(tab?.url || '');
-          return Boolean(tabUrl) && !isPrivateDestination(tabUrl, tabSourceUrl);
+          return Boolean(tabUrl) && !isPrivateDestination(tabUrl, sourceUrl);
         });
       }
       if (isNewDoc) {
@@ -133,10 +129,13 @@ export class ActTabExecutionMethods {
         if (landedBlock) return landedBlock;
       }
       if (result && !result.actionReceipt) {
-        result.actionReceipt = {
-          disposition: result.ready === false ? 'not_delivered' : 'delivered_verified',
-          evidence: { kind: defaultTabEvidence(actionName, result) },
-        };
+        const evidenceKind = defaultTabEvidence(actionName, result);
+        if (evidenceKind) {
+          result.actionReceipt = {
+            disposition: result.ready === false ? 'not_delivered' : 'delivered_verified',
+            evidence: { kind: evidenceKind },
+          };
+        }
       }
       if (isNewDoc && result?.ready === false)
         return this._tabReadyFailure(run, actionName, toolCall, actionHash, result, {
@@ -259,14 +258,13 @@ export class ActTabExecutionMethods {
     } catch (_) {
       /* invalid link origin */
     }
-    const confirm = this._requestPageActionConfirmation.bind(this);
     const requiresConfirmation =
       policy.risk === RISKS.HIGH ||
       isSensitiveOrigin(origin) ||
       isSensitiveOrigin(linkOrigin) ||
       (policy.requiresConfirmation && !pa.sessionApproval);
     if (requiresConfirmation) {
-      if (!(await confirm(run, actionName, args, target, policy)))
+      if (!(await this._requestPageActionConfirmation(run, actionName, args, target, policy)))
         return blocked('PAGE_ACTION_DENIED', 'The user denied this page action.', {
           risk: policy.risk,
         });

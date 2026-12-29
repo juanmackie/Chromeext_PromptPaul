@@ -1,28 +1,27 @@
 /** @fileoverview Shared DOM, storage, form, export/import, confirmation, and status helpers for the Options page modules. Safe to import in Node. @module OptionsDom */
 import { MAX_IMPORT_FILE_BYTES, MAX_IMPORTED_RECORDS } from './OptionsLimits.js';
+import { storageGet, storageSet } from '../utils/chromeStorageAccess.js';
 export const byId = (id) => document.getElementById(id);
+const toast = (message, type) => {
+  if (typeof window !== 'undefined' && typeof window.showToast === 'function')
+    window.showToast(message, type);
+};
 export const showError = (message) => showStatus(message, true);
-export function showStatus(message, isError = false) {
-  if (typeof window !== 'undefined' && typeof window.showToast === 'function')
-    window.showToast(message, isError ? 'error' : 'success');
-}
-export function showInfo(message) {
-  if (typeof window !== 'undefined' && typeof window.showToast === 'function')
-    window.showToast(message, 'info');
-}
+export const showStatus = (message, isError = false) =>
+  toast(message, isError ? 'error' : 'success');
+export const showInfo = (message) => toast(message, 'info');
 export function showConfirmModal(message, title = 'Confirm', confirmText = 'Confirm') {
   return new Promise((resolve) => {
-    const $ = (id) => document.getElementById(id);
-    const modal = $('confirmModal');
-    const okBtn = $('confirm-modal-ok');
-    const cancelBtn = $('confirm-modal-cancel');
+    const modal = byId('confirmModal');
+    const okBtn = byId('confirm-modal-ok');
+    const cancelBtn = byId('confirm-modal-cancel');
     const Modal = window.bootstrap?.Modal;
     if (!modal || !okBtn || !cancelBtn || !Modal) {
       console.error('Options: Confirmation modal is unavailable.');
       return resolve(false);
     }
-    $('confirm-modal-title').textContent = title;
-    $('confirm-modal-message').textContent = message;
+    byId('confirm-modal-title').textContent = title;
+    byId('confirm-modal-message').textContent = message;
     okBtn.textContent = confirmText;
     const controller = new AbortController();
     let instance = null;
@@ -44,26 +43,18 @@ export function showConfirmModal(message, title = 'Confirm', confirmText = 'Conf
     }
   });
 }
-const storageDone = (resolve, reject, fallback) => () => {
-  const error = chrome.runtime?.lastError;
-  if (error) reject(new Error(error.message || fallback));
-  else resolve();
-};
-export function setChromeStorage(storageArea, values) {
-  return new Promise((resolve, reject) =>
-    storageArea.set(values, storageDone(resolve, reject, 'Storage write failed.'))
-  );
-}
-export function getChromeStorage(storageArea, keys) {
-  return new Promise((resolve) =>
-    storageArea.get(keys, (result) => resolve(result && typeof result === 'object' ? result : {}))
-  );
-}
+export const setChromeStorage = (storageArea, values) => storageSet(storageArea, values);
+export const getChromeStorage = (storageArea, keys) =>
+  storageGet(storageArea, keys).catch(() => ({}));
 export const getLocal = (keys) => getChromeStorage(chrome.storage.local, keys);
 export const setLocal = (values) => setChromeStorage(chrome.storage.local, values);
 export const removeLocal = (key) =>
   new Promise((resolve, reject) =>
-    chrome.storage.local.remove(key, storageDone(resolve, reject, 'Storage delete failed.'))
+    chrome.storage.local.remove(key, () => {
+      const error = chrome.runtime?.lastError;
+      if (error) reject(new Error(error.message || 'Storage delete failed.'));
+      else resolve();
+    })
   );
 export function watchLocalStorageChanges(keys, onChange) {
   const onChanged = globalThis.chrome?.storage?.onChanged;
@@ -80,7 +71,6 @@ export async function loadRecords(storageKey, maxRecords, normalize) {
   return maxRecords === undefined ? list : list.slice(0, maxRecords);
 }
 export function importStorageJson(file, config) {
-  const notify = config.notify || showStatus;
   const recordsKey = config.recordsKey;
   const maxRecords = config.maxRecords ?? MAX_IMPORTED_RECORDS;
   const overflowMessage =
@@ -88,17 +78,13 @@ export function importStorageJson(file, config) {
   const successMessage =
     config.successMessage ||
     `${recordsKey[0].toUpperCase()}${recordsKey.slice(1)} imported successfully.`;
-  const logLabel = config.logLabel || `Error importing ${recordsKey}:`;
   readJsonFile(file, {
-    maxBytes: config.maxBytes ?? MAX_IMPORT_FILE_BYTES,
     sizeError: config.sizeError,
     parseError: config.parseError || 'Error reading or parsing import file.',
-    logLabel,
-    notify,
     onData: (data) => {
       if (data.version !== (config.version ?? 1) || !Array.isArray(data[recordsKey]))
-        return notify(config.invalidMessage || 'Invalid import file format.', true);
-      if (data[recordsKey].length > maxRecords) return notify(overflowMessage, true);
+        return showStatus(config.invalidMessage || 'Invalid import file format.', true);
+      if (data[recordsKey].length > maxRecords) return showStatus(overflowMessage, true);
       const prepared = config.prepare(data[recordsKey]);
       config.beforeSave?.(prepared);
       getLocal([config.storageKey]).then((result) => {
@@ -106,19 +92,21 @@ export function importStorageJson(file, config) {
           ? result[config.storageKey].slice(0, maxRecords)
           : [];
         const next = config.merge(existing, prepared).slice(0, maxRecords);
-        chrome.storage.local.set({ [config.storageKey]: next }, () => {
-          notify(
-            typeof successMessage === 'function' ? successMessage(prepared) : successMessage,
-            false
-          );
-          config.afterImport?.(next);
-        });
+        setLocal({ [config.storageKey]: next })
+          .then(() => {
+            showStatus(
+              typeof successMessage === 'function' ? successMessage(prepared) : successMessage,
+              false
+            );
+            config.afterImport?.(next);
+          })
+          .catch((error) => showError(`Import failed: ${error.message}`));
       });
     },
   });
 }
 export function exportStorageJson(storageKey, filename, buildPayload) {
-  chrome.storage.local.get([storageKey], (result) =>
+  getLocal([storageKey]).then((result) =>
     downloadJson(filename, buildPayload(result[storageKey] || []))
   );
 }
@@ -131,25 +119,23 @@ export function downloadJson(filename, payload) {
   anchor.click();
   anchor.remove();
 }
-async function readJsonFile(file, { maxBytes, sizeError, parseError, logLabel, notify, onData }) {
-  if (file.size > maxBytes) {
-    notify(sizeError, true);
+async function readJsonFile(file, { sizeError, parseError, onData }) {
+  if (file.size > MAX_IMPORT_FILE_BYTES) {
+    showStatus(sizeError, true);
     return;
   }
   try {
     onData(JSON.parse(await file.text()));
   } catch (error) {
-    if (logLabel) console.error(logLabel, error);
-    else console.error(error);
-    notify(parseError, true);
+    console.error(parseError, error);
+    showStatus(parseError, true);
   }
 }
-const fieldSpec = (spec) => (typeof spec === 'string' ? { id: spec } : spec);
 export function readFormFields(fields) {
   const values = {};
   for (const [key, spec] of Object.entries(fields)) {
-    const { id, checkbox = false, trim = true, fallback = '' } = fieldSpec(spec);
-    const field = document.getElementById(id);
+    const { id, checkbox = false, trim = true, fallback = '' } = spec;
+    const field = byId(id);
     if (!field) values[key] = fallback;
     else if (checkbox) values[key] = Boolean(field.checked);
     else values[key] = trim ? (field.value ?? '').trim() : (field.value ?? '');
@@ -159,8 +145,8 @@ export function readFormFields(fields) {
 export function writeFormFields(fields, values) {
   for (const [key, spec] of Object.entries(fields)) {
     if (!(key in values)) continue;
-    const { id, checkbox = false } = fieldSpec(spec);
-    const field = document.getElementById(id);
+    const { id, checkbox = false } = spec;
+    const field = byId(id);
     if (!field) continue;
     if (checkbox) field.checked = Boolean(values[key]);
     else field.value = values[key] ?? '';
@@ -168,8 +154,8 @@ export function writeFormFields(fields, values) {
 }
 export function resetFormFields(fields) {
   for (const spec of Object.values(fields)) {
-    const { id, checkbox = false, fallback = '' } = fieldSpec(spec);
-    const field = document.getElementById(id);
+    const { id, checkbox = false, fallback = '' } = spec;
+    const field = byId(id);
     if (!field) continue;
     if (checkbox) field.checked = Boolean(fallback);
     else field.value = fallback;

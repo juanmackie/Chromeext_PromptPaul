@@ -25,7 +25,9 @@ export const SETUP_PATHS = Object.freeze([
     actionLabel: 'Set up Hermes',
   },
 ]);
-const PROVIDER_LABELS = Object.freeze({ api: 'API', codex: 'Codex', hermes: 'Hermes' });
+const PROVIDER_LABELS = Object.freeze(
+  Object.fromEntries(SETUP_PATHS.map((path) => [path.provider, path.label]))
+);
 export function providerLabel(provider) {
   return PROVIDER_LABELS[String(provider || '').toLowerCase()] || 'API';
 }
@@ -84,7 +86,7 @@ export function buildPageSuggestions(tabSummary) {
 }
 export function describeConnection(profile) {
   if (!profile || typeof profile !== 'object') return null;
-  const provider = ['api', 'codex', 'hermes'].includes(profile.provider) ? profile.provider : 'api';
+  const provider = Object.hasOwn(PROVIDER_LABELS, profile.provider) ? profile.provider : 'api';
   const endpoint =
     provider === 'hermes'
       ? String(profile.hermesEndpoint || profile.llmEndpoint || '').trim()
@@ -197,13 +199,7 @@ export function initChatSetupGuide({
   tabs = typeof chrome !== 'undefined' ? chrome.tabs : null,
   sendMessage = runtimeMessage,
 } = {}) {
-  if (!container)
-    return {
-      refresh: async () => {},
-      reveal: () => {},
-      getState: () => ({}),
-      verify: async () => {},
-    };
+  if (!container) return null;
   let guideOpen = false;
   let userRevealed = false;
   let usableProfile = null;
@@ -356,7 +352,7 @@ export function initChatSetupGuide({
     const activeTab = await queryActiveTab(tabs);
     if (sequence !== refreshSequence) return;
     const nextProfileId = String(profile?.id || '');
-    if (usableProfile?.id !== nextProfileId || !usableProfile || !profile) {
+    if (usableProfile?.id !== nextProfileId || !profile) {
       verification = { profileId: '', state: 'idle', message: '' };
       verificationKey = '';
     } else if (verificationKey && verificationKey !== profileConnectionKey(profile)) {

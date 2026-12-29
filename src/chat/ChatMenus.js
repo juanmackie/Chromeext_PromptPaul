@@ -1,4 +1,4 @@
-/** @fileoverview Side-panel preset menu, custom-prompts dropdown, slash-command */
+/** @fileoverview Side-panel preset menu, custom-prompts dropdown, and slash-command autocomplete. */
 /** @module ChatMenus */
 import { loadingManager } from '../../loadingManager.js';
 import { buildExplainPrompt } from '../prompts.js';
@@ -151,15 +151,13 @@ export function createMenusController(chat) {
     slashLoaded = false;
   }
   function acceptSlash(candidate) {
-    if (!candidate) return;
-    const input = userInput || document.getElementById('user-input');
-    if (!input) return;
-    const val = input.value;
+    if (!candidate || !userInput) return;
+    const val = userInput.value;
     const slashIdx = val.indexOf('/');
     const prefix = slashIdx !== -1 ? val.slice(0, slashIdx) : '';
-    input.value = `${prefix}${candidate.label} `;
+    userInput.value = `${prefix}${candidate.label} `;
     hideSlashMenu();
-    input.focus();
+    userInput.focus();
   }
   function moveSlashActive(delta) {
     if (!slashMenuVisible || slashCandidates.length === 0) return;
@@ -172,8 +170,7 @@ export function createMenusController(chat) {
   }
   async function updateSlashMenu(query) {
     const menu = createSlashMenu();
-    const { buildSlashCandidates: build, filterSlashCandidates: filter } =
-      (await getChatSkills()) || {};
+    const { buildSlashCandidates: build, filterSlashCandidates: filter } = await getChatSkills();
     if (!build || !filter) return;
     const filtered = filter(query, build(cachedSkills, cachedSlashCommands));
     menu.innerHTML = '';
@@ -274,7 +271,6 @@ export function createMenusController(chat) {
         hideSlashMenu();
         return;
       }
-      await getChatSkills();
       if (!slashLoaded) {
         await refreshSlashCandidates();
         slashLoaded = true;

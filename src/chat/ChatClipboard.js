@@ -1,7 +1,21 @@
-/** @fileoverview Copy-to-clipboard and rendered-markdown post-processing helpers */
+/** @fileoverview Copy-to-clipboard and rendered-markdown post-processing helpers. */
 /** @module ChatClipboard */
 import { loadingManager } from '../../loadingManager.js';
 import { divEl, el, spanEl } from './ChatDom.js';
+function flashCopyFeedback(
+  target,
+  message,
+  { duration = 1500, stateClass = null, resetClasses = [] } = {}
+) {
+  const originalLabel = (target.dataset.copyLabel ||= target.textContent);
+  if (target._copyResetTimer) clearTimeout(target._copyResetTimer);
+  target.textContent = message;
+  if (stateClass) target.classList.add(stateClass);
+  target._copyResetTimer = setTimeout(() => {
+    target.textContent = originalLabel;
+    if (resetClasses.length) target.classList.remove(...resetClasses);
+  }, duration);
+}
 function replaceWithClone(node) {
   const clone = node.cloneNode(true);
   if (node.parentNode) node.parentNode.replaceChild(clone, node);
@@ -15,16 +29,12 @@ export function attachCopyListeners(
 ) {
   const rawIcon = replaceWithClone(copyIconElement);
   const formattedIcon = replaceWithClone(copyFormattedIconElement);
-  const flash = (button, message, stateClass) => {
-    const originalLabel = (button.dataset.copyLabel ||= button.textContent);
-    if (button._copyResetTimer) clearTimeout(button._copyResetTimer);
-    button.textContent = message;
-    button.classList.add(stateClass);
-    button._copyResetTimer = setTimeout(() => {
-      button.textContent = originalLabel;
-      button.classList.remove('copied', 'copy-error');
-    }, 1500);
-  };
+  const flash = (button, message, stateClass) =>
+    flashCopyFeedback(button, message, {
+      duration: 1500,
+      stateClass,
+      resetClasses: ['copied', 'copy-error'],
+    });
   rawIcon.addEventListener('click', async (event) => {
     event.stopPropagation();
     try {
@@ -84,14 +94,11 @@ export function postProcessRenderedContent(container) {
       e.stopPropagation();
       try {
         await navigator.clipboard.writeText(codeBlock.textContent);
-        label.textContent = 'Copied!';
+        flashCopyFeedback(label, 'Copied!', { duration: 2000 });
       } catch (err) {
         console.error('Failed to copy code block:', err);
-        label.textContent = 'Error';
+        flashCopyFeedback(label, 'Error', { duration: 2000 });
       }
-      setTimeout(() => {
-        label.textContent = 'Copy';
-      }, 2000);
     });
     wrapper.appendChild(copyBtn);
   });

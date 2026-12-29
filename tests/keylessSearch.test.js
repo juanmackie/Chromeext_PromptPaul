@@ -4,6 +4,7 @@ import {
   MAX_NORMALIZED_SOURCES,
   MAX_QUERY_LENGTH,
   MAX_QUERY_WORDS,
+  combineAbortSignalsWithCleanup,
 } from '../src/utils/searchProvider.js';
 import { textResponse } from './helpers/fetch.js';
 const originalFetch = global.fetch;
@@ -367,5 +368,19 @@ describe('result text parsers', () => {
     same(parsed, [
       { title: 'One', url: 'https://a.example/one', snippets: ['excerpts one', 'excerpts two'] },
     ]);
+  });
+});
+describe('combineAbortSignalsWithCleanup', () => {
+  it('removes abort listeners from long-lived parent signals on cleanup', () => {
+    const parent = new AbortController();
+    const child = new AbortController();
+    const removeSpy = vi.spyOn(parent.signal, 'removeEventListener');
+    const { signal, cleanup } = combineAbortSignalsWithCleanup(parent.signal, child.signal);
+    expect(signal.aborted).toBe(false);
+    cleanup();
+    expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function));
+    parent.abort();
+    expect(signal.aborted).toBe(false);
+    removeSpy.mockRestore();
   });
 });

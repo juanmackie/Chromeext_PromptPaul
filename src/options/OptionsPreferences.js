@@ -3,7 +3,7 @@ import { runErrorAwareSave } from './OptionsUI.js';
 import * as dom from './OptionsDom.js';
 import { setupPageActionSitePolicies } from './OptionsPageActions.js';
 const NOTCH_PLACEMENTS = ['top', 'right', 'bottom', 'left'];
-export function setupNotchHandlers({ markNotchTrackerClean } = {}) {
+export function setupNotchHandlers({ markNotchTrackerClean }) {
   const toggle = dom.byId('notchEnabledToggle');
   const placementSelect = dom.byId('notchPlacementSelect');
   const saveButton = dom.byId('saveNotch');
@@ -14,7 +14,7 @@ export function setupNotchHandlers({ markNotchTrackerClean } = {}) {
       ? result.notchPlacement
       : 'top';
     status.textContent = toggle.checked ? 'Notch is on.' : 'Notch is off.';
-    markNotchTrackerClean?.();
+    markNotchTrackerClean();
   });
   const markChanged = () => {
     status.textContent = 'Unsaved changes. Click Save Notch Settings.';
@@ -40,7 +40,7 @@ export function setupNotchHandlers({ markNotchTrackerClean } = {}) {
     })
   );
 }
-export function setupPageActionHandlers({ markPageActionsTrackerClean } = {}) {
+export function setupPageActionHandlers({ markPageActionsTrackerClean }) {
   setupPageActionSitePolicies({
     list: dom.byId('pageActionSitePoliciesList'),
     form: dom.byId('pageActionSitePolicyForm'),
@@ -54,7 +54,7 @@ export function setupPageActionHandlers({ markPageActionsTrackerClean } = {}) {
   dom.getLocal(['pageActionsStrictMode']).then((result) => {
     toggle.checked = result.pageActionsStrictMode === true;
     status.textContent = toggle.checked ? 'Strict mode is on.' : 'Autonomous mode is on.';
-    markPageActionsTrackerClean?.();
+    markPageActionsTrackerClean();
   });
   toggle.addEventListener('change', () => {
     status.textContent = 'Unsaved changes. Click Save Page Action Settings.';

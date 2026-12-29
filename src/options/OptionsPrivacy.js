@@ -19,17 +19,16 @@ export function setupPrivacyHandlers({
   isMicrophonePermissionDenied,
   isMicrophonePermissionDismissed,
   markPrivacyTrackerClean,
-} = {}) {
-  const $ = (id) => document.getElementById(id);
-  const analyticsToggle = $('analyticsConsentToggle');
-  const actToggle = $('actAnalyticsConsentToggle');
-  const voiceToggle = $('voiceInputEnabledToggle');
-  const testMicBtn = $('testMicPermissionBtn');
-  const micStatus = $('micPermissionStatus');
+}) {
+  const analyticsToggle = dom.byId('analyticsConsentToggle');
+  const actToggle = dom.byId('actAnalyticsConsentToggle');
+  const voiceToggle = dom.byId('voiceInputEnabledToggle');
+  const testMicBtn = dom.byId('testMicPermissionBtn');
+  const micStatus = dom.byId('micPermissionStatus');
   let baselinePending = 0;
   const settleBaseline = () => {
     baselinePending -= 1;
-    if (baselinePending <= 0) markPrivacyTrackerClean?.();
+    if (baselinePending <= 0) markPrivacyTrackerClean();
   };
   const wireConsent = (toggle, storageKey) => {
     baselinePending += 1;
@@ -98,7 +97,7 @@ export function setupPrivacyHandlers({
       await refreshControls();
       dom.showStatus('Microphone permission granted.');
     } catch (error) {
-      if (isMicrophonePermissionDismissed?.(error)) {
+      if (isMicrophonePermissionDismissed(error)) {
         await refreshControls();
         return dom.showInfo(
           'Microphone permission prompt dismissed. Click Test Microphone again to allow access.'
@@ -123,7 +122,7 @@ export function setupPrivacyHandlers({
   voiceToggle.addEventListener('change', () => {
     dom.showStatus('Voice input changes are pending. Click Save Privacy Settings.');
   });
-  const savePrivacyButton = $('savePrivacy');
+  const savePrivacyButton = dom.byId('savePrivacy');
   savePrivacyButton.addEventListener(
     'click',
     ui.runErrorAwareSave({
@@ -132,7 +131,7 @@ export function setupPrivacyHandlers({
       errorLabel: 'Failed to save privacy settings',
       notify: dom.showStatus,
       onSuccess: () => {
-        const status = $('privacySaveStatus');
+        const status = dom.byId('privacySaveStatus');
         status.textContent = 'Privacy settings saved.';
       },
       markClean: markPrivacyTrackerClean,

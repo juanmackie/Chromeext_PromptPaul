@@ -7,8 +7,7 @@ import { recordDevDiagnostic } from '../utils/devDiagnostics.js';
 import * as policy from '../utils/pageActionPolicy.js';
 import { formatToolsForLlm, normalizeToolChoice } from '../utils/toolChoiceBuilder.js';
 import { MAX_TOOL_ARGUMENTS_BYTES, normalizeToolDefinition } from '../utils/validation.js';
-import { fnTool } from './RunConstants.js';
-const ok = (result) => ({ success: true, result });
+import { fnTool, isWebSearchPending, ok } from './RunConstants.js';
 const SIMPLE_ROUTES = {
   page_update_plan: '_toolUpdatePlan',
   page_record_note: '_toolRecordNote',
@@ -52,7 +51,6 @@ export class ToolRuntimeMethods {
   async executeTool(runId, toolCall) {
     const executionKey = `${runId}:${toolCall.id}`;
     if (this.toolExecutions.has(executionKey)) {
-      console.log(`[Orchestrator] Tool ${toolCall.id} already executed for run ${runId}`);
       return { cached: true };
     }
     this.toolExecutions.add(executionKey);
@@ -92,7 +90,6 @@ export class ToolRuntimeMethods {
       const implementation = this.toolImplementations.get(name);
       if (!implementation) {
         if (this.skillManager && this.skillManager.hasSkill(name)) {
-          console.log(`[Orchestrator] Auto-loading skill '${name}' on direct tool call`);
           return await this._loadSkillByName(name);
         }
         console.warn(`[Orchestrator] Unknown tool/skill name: '${name}'`);
@@ -270,7 +267,6 @@ export class ToolRuntimeMethods {
     return out;
   }
   _stripInternalContextMarkers(messages) {
-    if (!Array.isArray(messages)) return messages;
     return messages.map((message) => {
       const clean = { ...message };
       delete clean._promptPaulContext;
@@ -369,7 +365,6 @@ export class ToolRuntimeMethods {
     if (name !== 'skill_view') {
       if (this.skillManager && this.skillManager.hasSkill(name)) {
         addSkill(name);
-        console.log(`[Orchestrator] Recorded loaded skill from direct tool call: ${name}`);
       }
       return;
     }
@@ -386,7 +381,6 @@ export class ToolRuntimeMethods {
       }
     if (skillName) {
       addSkill(skillName);
-      console.log(`[Orchestrator] Recorded loaded skill: ${skillName}`);
     }
   }
   _buildActPageTools(run) {
@@ -453,7 +447,7 @@ export class ToolRuntimeMethods {
     if (eligibleSkills.length > 0 && !run.config.requestedSkill && !(run.loadedSkills?.size > 0))
       tools.push(...SKILL_LOADER_TOOLS);
     if (!ws.enabled) return tools;
-    const searchPending = ws.outcome === 'idle' && !(ws.attempts > 0);
+    const searchPending = isWebSearchPending(ws);
     if (state.forcedUserTool && !state.forcedUserToolSatisfied)
       return tools.filter((tool) => tool.function?.name === state.forcedUserTool);
     if (searchPending) {
@@ -488,8 +482,7 @@ export class ToolRuntimeMethods {
       return run.config.provider === 'hermes' ? 'page_get_state' : 'auto';
     if (run.pageActions?.enabled && run.config?.evalTaskMode === 'mind2web') return 'required';
     if (state.forcedUserTool && !state.forcedUserToolSatisfied) return state.forcedUserTool;
-    const searchPending =
-      run.webSearch?.enabled && run.webSearch?.outcome === 'idle' && !(run.webSearch?.attempts > 0);
+    const searchPending = run.webSearch?.enabled && isWebSearchPending(run.webSearch);
     if (searchPending) return 'auto';
     if (run.pageActions?.enabled) return 'auto';
     return !run.webSearch?.enabled ? state.original : 'none';

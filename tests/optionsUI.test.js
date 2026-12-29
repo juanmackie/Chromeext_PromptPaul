@@ -5,6 +5,7 @@ import {
   initUnsavedGuard,
   applyCredentialMask,
   resolveCredentialValue,
+  wirePasswordToggle,
   runErrorAwareSave,
   renderSetupStatus,
   resolveTabForHash,
@@ -37,9 +38,26 @@ it('masks a stored key and requires a typed one only when unconfigured', () => {
   eq(masked.dataset.configured, 'true');
   const unconfigured = makeInput('anything');
   unconfigured.dataset.configured = 'true';
+  unconfigured.dataset.originalPlaceholder = 'Stale placeholder';
   applyCredentialMask(unconfigured, false, 'Paste key');
   matches(unconfigured, { value: '', required: true, placeholder: 'Paste key' });
   eq(unconfigured.dataset.configured, undefined);
+});
+it('toggles password input visibility and icon text', () => {
+  const input = { type: 'password' };
+  const icon = { textContent: 'visibility' };
+  let handler = null;
+  const toggle = {
+    addEventListener: (type, fn) => {
+      if (type === 'click') handler = fn;
+    },
+    querySelector: () => icon,
+  };
+  wirePasswordToggle(toggle, input);
+  handler();
+  expect([input.type, icon.textContent]).toEqual(['text', 'visibility_off']);
+  handler();
+  expect([input.type, icon.textContent]).toEqual(['password', 'visibility']);
 });
 it('preserves a stored credential unless the user types a replacement', () => {
   expect([

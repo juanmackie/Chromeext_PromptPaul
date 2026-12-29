@@ -6,7 +6,7 @@ import {
   MAX_NORMALIZED_SOURCES,
   MAX_RESULT_BYTES,
   ProviderSearchError,
-  combineAbortSignals,
+  combineAbortSignalsWithCleanup,
   isValidSourceUrl,
   validateSearchQuery,
 } from './searchProvider.js';
@@ -116,9 +116,9 @@ export async function executeBraveSearch(query, apiKey, options = {}) {
   const url = `${BRAVE_LLM_CONTEXT_ENDPOINT}?${params.toString()}`;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), BRAVE_TIMEOUT_MS);
-  const combinedSignal = options.signal
-    ? combineAbortSignals(options.signal, controller.signal)
-    : controller.signal;
+  const combined = options.signal
+    ? combineAbortSignalsWithCleanup(options.signal, controller.signal)
+    : { signal: controller.signal, cleanup: () => {} };
   let response;
   try {
     response = await fetch(url, {
@@ -128,7 +128,7 @@ export async function executeBraveSearch(query, apiKey, options = {}) {
         'Accept-Encoding': 'gzip',
         'X-Subscription-Token': apiKey,
       },
-      signal: combinedSignal,
+      signal: combined.signal,
     });
   } catch (err) {
     if (err.name === 'AbortError' && options.signal?.aborted) {
@@ -140,6 +140,7 @@ export async function executeBraveSearch(query, apiKey, options = {}) {
     throw new SearchFailure('Web search request failed.', { code: 'NETWORK', cause: err });
   } finally {
     clearTimeout(timeoutId);
+    combined.cleanup();
   }
   if (!response.ok) {
     let body = '';

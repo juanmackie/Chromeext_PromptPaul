@@ -1,3 +1,4 @@
+/** @fileoverview Profile selector, creation dialog, deletion, and setup deep-link handlers for Options. @module OptionsProfileUI */
 import { MAX_IMPORTED_RECORDS } from './OptionsLimits.js';
 import { normalizeProfileRecord } from '../utils/validation.js';
 import { findProfile, getHermesEndpoint } from '../utils/profileRouting.js';
@@ -31,13 +32,12 @@ function requestNewProfile(defaultName = 'New connection', defaultProvider = 'ap
   });
 }
 function syncDeleteProfileButtonState(selectedProfileId = null) {
-  const select = document.getElementById('profileSelect');
-  const deleteButton = document.getElementById('deleteProfileButton');
-  if (!select || !deleteButton) return;
+  const select = dom.byId('profileSelect');
+  const deleteButton = dom.byId('deleteProfileButton');
   const selectedId = selectedProfileId || select.value;
   deleteButton.disabled = selectedId === 'default' || selectedId === 'add_new_profile';
 }
-export function setupProfileHandlers({ connection, refreshSetupStatus, hasUnsavedChanges } = {}) {
+export function setupProfileHandlers({ connection, refreshSetupStatus, hasUnsavedChanges }) {
   const profileSelect = document.getElementById('profileSelect');
   const addProfileButton = document.getElementById('addProfileButton');
   const deleteProfileButton = document.getElementById('deleteProfileButton');
@@ -115,108 +115,108 @@ export function setupProfileHandlers({ connection, refreshSetupStatus, hasUnsave
     profileSelect.value = 'add_new_profile';
     profileSelect.dispatchEvent(new Event('change'));
   });
-  if (profileSelect) {
-    profileSelect.addEventListener('change', async (event) => {
-      const selectedProfileId = event.target.value;
-      syncDeleteProfileButtonState(selectedProfileId);
-      if (selectedProfileId === 'add_new_profile') {
-        const choice = await requestNewProfile('New connection', requestedSetupProvider || 'api');
-        requestedSetupProvider = '';
-        if (!choice?.name || choice.name.trim() === '') {
-          const res = await dom.getLocal(['lastSelectedProfileId']);
-          profileSelect.value = res.lastSelectedProfileId || 'default';
-          syncDeleteProfileButtonState(profileSelect.value);
-          return;
-        }
-        const result = await dom.getLocal(['profiles', 'lastSelectedProfileId']);
-        let profiles = result.profiles || [];
-        const currentProfileId =
-          profileSelect.dataset.cloneFromProfileId || result.lastSelectedProfileId || 'default';
-        const currentProfile =
-          findProfile(profiles, currentProfileId) || findProfile(profiles) || {};
-        delete profileSelect.dataset.cloneFromProfileId;
-        const newProfileId = 'profile_' + Date.now();
-        const provider = choice.provider || 'api';
-        const same = currentProfile.provider === provider;
-        const endpoint = document.getElementById('llmEndpoint')?.value.trim() || '';
-        const newProfile = {
-          id: newProfileId,
-          name: choice.name.trim(),
-          provider,
-          llmEndpoint: provider === 'api' && same ? endpoint || currentProfile.llmEndpoint : '',
-          apiKey: '',
-          modelName:
-            provider === 'hermes'
-              ? ''
-              : same
-                ? connection.selectedModelValue() || currentProfile.modelName
-                : '',
-          reasoningLevel:
-            provider === 'codex' && same
-              ? document.getElementById('reasoningLevel')?.value ||
-                currentProfile.reasoningLevel ||
-                ''
-              : '',
-          systemPrompt:
-            document.getElementById('systemPrompt').value.trim() || currentProfile.systemPrompt,
-          lastUpdated: new Date().toLocaleString(),
-        };
-        if (provider === 'hermes') {
-          newProfile.hermesEndpoint = same ? endpoint || getHermesEndpoint(currentProfile) : '';
-          newProfile.hermesProfile = same
-            ? document.getElementById('hermesProfile')?.value.trim() ||
-              currentProfile.hermesProfile ||
-              ''
-            : '';
-          newProfile.hermesRemoteConfirmed =
-            same && document.getElementById('hermesRemoteConfirmed')?.checked === true;
-        }
-        const normalized = normalizeProfileRecord(newProfile);
-        if (!normalized.valid) {
-          dom.showError(`Unable to create profile: ${normalized.error}`);
-          return;
-        }
-        profiles.push(normalized.value);
-        profiles = profiles.slice(0, MAX_IMPORTED_RECORDS);
-        try {
-          await dom.setLocal({ profiles, lastSelectedProfileId: newProfileId });
-          loadOptions();
-          profileSelect.value = newProfileId;
-          syncDeleteProfileButtonState(newProfileId);
-          connection.loadProfileSettings(newProfileId);
-          dom.showStatus(
-            `Profile "${newProfile.name}" created. Add its credentials, then save settings.`,
-            false
-          );
-        } catch (error) {
-          dom.showStatus(
-            `Profile could not be created: ${error.message}. Your new-profile inputs were not saved.`,
-            true
-          );
-          loadOptions();
-        }
+  profileSelect.addEventListener('change', async (event) => {
+    const selectedProfileId = event.target.value;
+    syncDeleteProfileButtonState(selectedProfileId);
+    if (selectedProfileId === 'add_new_profile') {
+      const choice = await requestNewProfile('New connection', requestedSetupProvider || 'api');
+      requestedSetupProvider = '';
+      if (!choice?.name || choice.name.trim() === '') {
+        const res = await dom.getLocal(['lastSelectedProfileId']);
+        profileSelect.value = res.lastSelectedProfileId || 'default';
+        syncDeleteProfileButtonState(profileSelect.value);
         return;
       }
-      if (hasUnsavedChanges?.()) {
-        const confirmSwitch = window.confirm(
-          'You have unsaved changes in this Options section. Switch profiles and discard them?'
-        );
-        if (!confirmSwitch) {
-          const res = await dom.getLocal(['lastSelectedProfileId']);
-          profileSelect.value = res.lastSelectedProfileId || 'default';
-          syncDeleteProfileButtonState(profileSelect.value);
-          return;
-        }
+      const result = await dom.getLocal(['profiles', 'lastSelectedProfileId']);
+      let profiles = result.profiles || [];
+      const currentProfileId =
+        profileSelect.dataset.cloneFromProfileId || result.lastSelectedProfileId || 'default';
+      const currentProfile = findProfile(profiles, currentProfileId) || findProfile(profiles) || {};
+      delete profileSelect.dataset.cloneFromProfileId;
+      const newProfileId = 'profile_' + Date.now();
+      const provider = choice.provider || 'api';
+      const same = currentProfile.provider === provider;
+      const endpoint = document.getElementById('llmEndpoint')?.value.trim() || '';
+      const newProfile = {
+        id: newProfileId,
+        name: choice.name.trim(),
+        provider,
+        llmEndpoint: provider === 'api' && same ? endpoint || currentProfile.llmEndpoint : '',
+        apiKey: '',
+        modelName:
+          provider === 'hermes'
+            ? ''
+            : same
+              ? connection.selectedModelValue() || currentProfile.modelName
+              : '',
+        reasoningLevel:
+          provider === 'codex' && same
+            ? document.getElementById('reasoningLevel')?.value ||
+              currentProfile.reasoningLevel ||
+              ''
+            : '',
+        systemPrompt:
+          document.getElementById('systemPrompt').value.trim() || currentProfile.systemPrompt,
+        lastUpdated: new Date().toLocaleString(),
+      };
+      if (provider === 'hermes') {
+        newProfile.hermesEndpoint = same ? endpoint || getHermesEndpoint(currentProfile) : '';
+        newProfile.hermesProfile = same
+          ? document.getElementById('hermesProfile')?.value.trim() ||
+            currentProfile.hermesProfile ||
+            ''
+          : '';
+        newProfile.hermesRemoteConfirmed =
+          same && document.getElementById('hermesRemoteConfirmed')?.checked === true;
       }
-      chrome.storage.local.set({ lastSelectedProfileId: selectedProfileId });
-      connection.loadProfileSettings(selectedProfileId);
-      refreshSetupStatus?.();
-    });
-  }
-  deleteProfileButton?.addEventListener('click', async () => {
-    const select = document.getElementById('profileSelect');
-    if (!select) return dom.showError('Profile select dropdown not found.');
-    const selectedProfileId = select.value;
+      const normalized = normalizeProfileRecord(newProfile);
+      if (!normalized.valid) {
+        dom.showError(`Unable to create profile: ${normalized.error}`);
+        return;
+      }
+      profiles.push(normalized.value);
+      profiles = profiles.slice(0, MAX_IMPORTED_RECORDS);
+      try {
+        await dom.setLocal({ profiles, lastSelectedProfileId: newProfileId });
+        loadOptions();
+        profileSelect.value = newProfileId;
+        syncDeleteProfileButtonState(newProfileId);
+        connection.loadProfileSettings(newProfileId);
+        dom.showStatus(
+          `Profile "${newProfile.name}" created. Add its credentials, then save settings.`,
+          false
+        );
+      } catch (error) {
+        dom.showStatus(
+          `Profile could not be created: ${error.message}. Your new-profile inputs were not saved.`,
+          true
+        );
+        loadOptions();
+      }
+      return;
+    }
+    if (hasUnsavedChanges()) {
+      const confirmSwitch = window.confirm(
+        'You have unsaved changes in this Options section. Switch profiles and discard them?'
+      );
+      if (!confirmSwitch) {
+        const res = await dom.getLocal(['lastSelectedProfileId']);
+        profileSelect.value = res.lastSelectedProfileId || 'default';
+        syncDeleteProfileButtonState(profileSelect.value);
+        return;
+      }
+    }
+    try {
+      await dom.setLocal({ lastSelectedProfileId: selectedProfileId });
+    } catch (error) {
+      dom.showError(`Could not switch profile: ${error.message}`);
+      return;
+    }
+    connection.loadProfileSettings(selectedProfileId);
+    refreshSetupStatus();
+  });
+  deleteProfileButton.addEventListener('click', async () => {
+    const selectedProfileId = profileSelect.value;
     if (selectedProfileId === 'default')
       return dom.showError('The "Default" profile cannot be deleted.');
     if (selectedProfileId === 'add_new_profile')

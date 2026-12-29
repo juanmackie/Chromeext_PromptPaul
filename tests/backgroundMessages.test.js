@@ -13,7 +13,12 @@ import {
 } from '../src/background/panelMessages.js';
 import { handleNotchMessage } from '../src/background/notch.js';
 import { handlePageActionMessage, handleRunMessage } from '../src/background/runMessages.js';
-import { handleProviderMessage } from '../src/background/providerMessages.js';
+import {
+  handleProviderMessage,
+  improveInstructionForProfile,
+} from '../src/background/providerMessages.js';
+import { callUserDefinedEndpoint } from '../src/background/tools.js';
+import { pageActionAvailabilityProvider } from '../src/background/pageAction.js';
 const EXT = 'chrome-extension://prompt-paul';
 const eq = (actual, expected) => expect(actual).toBe(expected);
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -1316,5 +1321,106 @@ describe('runtime message delivery classification', () => {
       false
     );
     eq(isRuntimeMessageUndelivered(new Error('Unrelated failure')), false);
+  });
+});
+describe('background bug fixes and authorization guards', () => {
+  it('preserves HTTP status when a user tool endpoint returns a non-OK response', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        headers: new Headers(),
+      })
+    );
+    try {
+      await expect(
+        callUserDefinedEndpoint('https://tools.example/run', { q: 'hi' }, 'POST')
+      ).rejects.toMatchObject({
+        message: 'User tool request failed with HTTP 503.',
+        httpStatus: 503,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('preserves PAGE_ACTION_UNAVAILABLE when a page cannot host page actions', async () => {
+    const previousChrome = globalThis.chrome;
+    globalThis.chrome = chromeStub({
+      tabsGet: async () => ({ id: 9, url: 'chrome://extensions' }),
+    });
+    try {
+      await expect(pageActionAvailabilityProvider(9)).rejects.toMatchObject({
+        code: 'PAGE_ACTION_UNAVAILABLE',
+        message:
+          'Act is on, but this page cannot host page actions. Open a regular web page and try again.',
+      });
+    } finally {
+      globalThis.chrome = previousChrome;
+    }
+  });
+  it('tags missing message content errors in improveInstructionForProfile', async () => {
+    const previousChrome = globalThis.chrome;
+    globalThis.chrome = {
+      storage: {
+        local: {
+          get: vi.fn(async () => ({
+            lastSelectedProfileId: 'api-1',
+            profiles: [
+              {
+                id: 'api-1',
+                provider: 'api',
+                llmEndpoint: 'https://api.example/v1/chat/completions',
+                apiKey: 'test-key',
+                modelName: 'test-model',
+              },
+            ],
+          })),
+        },
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce({
+        ok: true,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () => JSON.stringify({ choices: [{ message: { content: '   ' } }] }),
+      })
+    );
+    try {
+      await expect(improveInstructionForProfile('Improve this')).rejects.toMatchObject({
+        code: 'MISSING_MESSAGE_CONTENT',
+        message: 'Invalid response format from API: Missing message content.',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      globalThis.chrome = previousChrome;
+    }
+  });
+  it('guards startRun, getRunJournal, and pageActionDecision via extensionOnly', () => {
+    const startDeps = runDependencies({
+      extensionPageSender: false,
+      rejectUnauthorizedMessage: rejectArg,
+    });
+    eq(handleRunMessage({ action: 'startRun', config: {} }, {}, startDeps), false);
+    responded(startDeps, { success: false, error: 'Runs must start from a Prompt Paul page.' });
+    const journalDeps = runDependencies({
+      extensionPageSender: false,
+      rejectUnauthorizedMessage: rejectArg,
+    });
+    eq(handleRunMessage({ action: 'getRunJournal', runId: 'run-1' }, {}, journalDeps), false);
+    responded(journalDeps, {
+      success: false,
+      error: 'Run journals are available only to Prompt Paul pages.',
+    });
+    const decisionDeps = actDependencies({ extensionPageSender: false });
+    eq(
+      handlePageActionMessage({ action: 'pageActionDecision', runId: 'run-1' }, {}, decisionDeps),
+      true
+    );
+    responded(decisionDeps, {
+      success: false,
+      error: 'Approval decisions must come from the Prompt Paul extension.',
+    });
   });
 });

@@ -1,4 +1,4 @@
-/** @fileoverview Chat API configuration, tools, orchestrator run start/execute/ */
+/** @fileoverview Chat API configuration, tools, and orchestrator run lifecycle helpers. */
 /** @module ChatAPI */
 import { loadingManager } from '../../loadingManager.js';
 import {

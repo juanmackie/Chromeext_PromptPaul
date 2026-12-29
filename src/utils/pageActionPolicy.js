@@ -172,7 +172,7 @@ function classifyPageAction(target = {}, actionName = '', args = {}) {
   ) {
     return outcome(RISK_LOW, false, false, REASON_REVERSIBLE);
   }
-  const isLink = tag === 'a' || target.role === 'link';
+  const isLink = tag === 'a' || role === 'link';
   let safeLink = false;
   if (isLink) {
     try {

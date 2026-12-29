@@ -2,9 +2,9 @@
  * @module MemoryStore */
 import { createUniqueId } from '../utils/ids.js';
 import {
-  MEMORY_CAPS,
-  MEMORY_ENABLED_KEY,
-  MEMORY_ENTRIES_KEY,
+  MEMORY_CAPS as CAPS,
+  MEMORY_ENABLED_KEY as ENABLED_KEY,
+  MEMORY_ENTRIES_KEY as ENTRIES_KEY,
   memoryDedupeKey,
   normalizeMemoryId,
   normalizeMemoryTimestamp,
@@ -12,9 +12,6 @@ import {
   validateMemoryText,
 } from '../utils/memoryEntries.js';
 const MEMORY_LOCK_NAME = 'promptPaulMemoryStore';
-const CAPS = MEMORY_CAPS;
-const ENTRIES_KEY = MEMORY_ENTRIES_KEY;
-const ENABLED_KEY = MEMORY_ENABLED_KEY;
 function resolveStorage(storage) {
   if (storage && typeof storage.get === 'function' && typeof storage.set === 'function') {
     return storage;
@@ -132,7 +129,7 @@ export function createMemoryStore({ storage = null, now = () => new Date().toISO
       return withStorage(async () => {
         const id = normalizeMemoryId(rawId);
         if (!id) {
-          return { ok: true, removed: false, entries: await readEntries().catch(() => []) };
+          return { ok: true, removed: false, entries: await readEntries() };
         }
         const entries = await readEntries();
         const next = entries.filter((entry) => entry.id !== id);

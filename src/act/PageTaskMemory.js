@@ -4,9 +4,8 @@
  */
 import { capPageText } from '../utils/pageDom.js';
 import { containsSecretValue } from '../utils/secretValueFilter.js';
-import { addActQuotaItem } from './ActWorkingMemory.js';
+import { addActQuotaItem, QUOTA_STATUSES } from './ActWorkingMemory.js';
 import { PAGE_TASK_MEMORY_CAPS as CAPS } from './ActLimits.js';
-const QUOTA_STATUSES = new Set(['done', 'skipped']);
 export function normalizePageTaskNote(args = {}) {
   const bad = (error) => ({ valid: false, error });
   if (!args || typeof args !== 'object' || Array.isArray(args))
@@ -36,7 +35,7 @@ export function recordPageTaskNote(run, text, tabId = null, item, status = 'done
   const notes = run.pageActions.notes;
   const note = {
     text: capPageText(text, CAPS.maxNoteChars),
-    tabId: Number.isFinite(Number(tabId)) ? Number(tabId) : null,
+    tabId: tabId != null && Number.isFinite(Number(tabId)) ? Number(tabId) : null,
     recordedAt: Date.now(),
   };
   notes.push(note);

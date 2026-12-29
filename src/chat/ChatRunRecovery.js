@@ -19,7 +19,7 @@ const REASON_LABELS = {
   budget_exhausted: 'run budget exhausted',
   site_blocked: 'site policy blocked work',
 };
-export function shouldGateActRetry(state = {}) {
+export function shouldGateActRetry(state) {
   const s = state || {};
   const disposition = s.disposition || s.lastReceipt?.disposition;
   return Boolean(
@@ -30,7 +30,7 @@ export function shouldGateActRetry(state = {}) {
     s.status === 'uncertain_delivery'
   );
 }
-export function selectActRecoveryOutcome(state = {}) {
+export function selectActRecoveryOutcome(state) {
   const s = state || {};
   const waiting = s.waiting || null;
   const live = isLiveRunStatus(s.status);

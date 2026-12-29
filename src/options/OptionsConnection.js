@@ -1,3 +1,4 @@
+/** @fileoverview LLM provider connection, model discovery, and profile credential form handlers for Options. @module OptionsConnection */
 import * as limits from './OptionsLimits.js';
 import * as defaults from './OptionsDefaults.js';
 import * as validation from '../utils/validation.js';
@@ -13,14 +14,9 @@ import {
 } from './OptionsProfiles.js';
 let modelLoadSequence = 0;
 let codexLoginPollTimer = null;
-let pendingDefaultApiKey = null;
+let pendingClearApiKey = false;
 const modelMetadataByProfile = new Map();
-let callbacks = {
-  reloadOptions: () => {},
-  refreshSetupStatus: () => {},
-  markConnectionTrackerClean: () => {},
-};
-const $ = (id) => document.getElementById(id);
+let callbacks;
 const PROMPT_TEMPLATES = Object.freeze({
   general:
     'You are a helpful, knowledgeable, and friendly AI assistant. Provide clear, accurate, and concise responses while being respectful and professional.',
@@ -39,7 +35,7 @@ const setMaterialIcon = (button, icon) => {
   const iconEl = button?.querySelector?.('.material-symbols-outlined');
   if (iconEl) iconEl.textContent = icon;
 };
-const addOption = (value, text, select = $('modelName')) => {
+const addOption = (value, text, select) => {
   const option = document.createElement('option');
   option.value = value;
   option.textContent = text;
@@ -47,13 +43,15 @@ const addOption = (value, text, select = $('modelName')) => {
   return option;
 };
 const selectedModelValue = () => {
-  const select = $('modelName');
-  if (select.value === defaults.CUSTOM_MODEL_VALUE) return $('customModelName').value.trim() || '';
+  const select = dom.byId('modelName');
+  if (select.value === defaults.CUSTOM_MODEL_VALUE)
+    return dom.byId('customModelName').value.trim() || '';
   return select.value.trim();
 };
-const setCustomModelVisibility = (show) => $('customModelName').classList.toggle('d-none', !show);
+const setCustomModelVisibility = (show) =>
+  dom.byId('customModelName').classList.toggle('d-none', !show);
 function setModelSelection(modelName) {
-  const select = $('modelName');
+  const select = dom.byId('modelName');
   const value = String(modelName || '').trim();
   const values = Array.from(select.options || []).map((entry) => entry.value);
   if (value && values.includes(value)) {
@@ -61,7 +59,7 @@ function setModelSelection(modelName) {
     setCustomModelVisibility(false);
   } else if (values.includes(defaults.CUSTOM_MODEL_VALUE)) {
     select.value = defaults.CUSTOM_MODEL_VALUE;
-    $('customModelName').value = value;
+    dom.byId('customModelName').value = value;
     setCustomModelVisibility(true);
   } else if (value) {
     addOption(value, `${value} (saved)`, select);
@@ -70,11 +68,11 @@ function setModelSelection(modelName) {
   }
 }
 function updateReasoningOptions(profileId, modelId, savedLevel = '') {
-  const group = $('reasoningLevelGroup');
-  const select = $('reasoningLevel');
+  const group = dom.byId('reasoningLevelGroup');
+  const select = dom.byId('reasoningLevel');
   const metadata = modelMetadataByProfile.get(profileId)?.get(modelId);
   const levels = metadata?.reasoningLevels || [];
-  if (!levels.length || $('providerSelect').value !== 'codex') {
+  if (!levels.length || dom.byId('providerSelect').value !== 'codex') {
     group.classList.add('d-none');
     return;
   }
@@ -93,8 +91,8 @@ function updateReasoningOptions(profileId, modelId, savedLevel = '') {
   group.classList.remove('d-none');
 }
 function showSavedModelFallback(profile, label = 'Model list unavailable') {
-  $('reasoningLevelGroup').classList.add('d-none');
-  const select = $('modelName');
+  dom.byId('reasoningLevelGroup').classList.add('d-none');
+  const select = dom.byId('modelName');
   select.innerHTML = '';
   addOption('', label, select);
   addOption(defaults.CUSTOM_MODEL_VALUE, 'Enter model ID manually…', select);
@@ -103,7 +101,7 @@ function showSavedModelFallback(profile, label = 'Model list unavailable') {
 }
 async function loadAvailableModels(profile) {
   const sequence = ++modelLoadSequence;
-  const select = $('modelName');
+  const select = dom.byId('modelName');
   if (!profile?.id) return;
   select.disabled = true;
   select.innerHTML = '<option value="">Loading models…</option>';
@@ -178,34 +176,35 @@ async function loadAvailableModels(profile) {
   }
 }
 function updateCurrentConfig(endpoint, key, model, timestamp, systemPrompt, profile) {
-  $('currentEndpoint').textContent = endpoint || 'Not set';
-  $('currentApiKey').textContent = key ? '********' + key.slice(-4) : 'Not set';
-  $('currentModelName').textContent = model || 'Not set';
-  $('lastUpdated').textContent = timestamp || 'Not set';
-  $('currentSystemPrompt').textContent = systemPrompt || 'Not set';
-  $('currentProfile').textContent = profile || 'Default';
+  dom.byId('currentEndpoint').textContent = endpoint || 'Not set';
+  dom.byId('currentApiKey').textContent = key ? '********' + key.slice(-4) : 'Not set';
+  dom.byId('currentModelName').textContent = model || 'Not set';
+  dom.byId('lastUpdated').textContent = timestamp || 'Not set';
+  dom.byId('currentSystemPrompt').textContent = systemPrompt || 'Not set';
+  dom.byId('currentProfile').textContent = profile || 'Default';
 }
 function updateProfileSummary(profile) {
   const provider = profile?.provider || 'api';
-  $('profileProviderBadge').textContent = providerLabel(provider);
-  $('profileProviderBadge').className =
+  dom.byId('profileProviderBadge').textContent = providerLabel(provider);
+  dom.byId('profileProviderBadge').className =
     `ext-badge ${provider === 'hermes' ? 'ext-badge--warning' : 'ext-badge--info'}`;
-  $('profileStateText').textContent = `${providerLabel(provider)} settings are saved per profile.`;
+  dom.byId('profileStateText').textContent =
+    `${providerLabel(provider)} settings are saved per profile.`;
 }
 function setFieldError(fieldId, message) {
-  const field = $(fieldId);
+  const field = dom.byId(fieldId);
   field.classList.add('error');
   field.setAttribute('aria-invalid', 'true');
-  const errorEl = $(`${fieldId}Error`);
+  const errorEl = dom.byId(`${fieldId}Error`);
   errorEl.textContent = message;
   errorEl.style.display = 'block';
 }
 function clearFieldErrors() {
   for (const fieldId of ['llmEndpoint', 'apiKey', 'modelName']) {
-    const field = $(fieldId);
+    const field = dom.byId(fieldId);
     field.classList.remove('error');
     field.removeAttribute('aria-invalid');
-    const errorEl = $(`${fieldId}Error`);
+    const errorEl = dom.byId(`${fieldId}Error`);
     errorEl.textContent = '';
     errorEl.style.display = 'none';
   }
@@ -232,25 +231,25 @@ function validateInputs(endpoint, key, model) {
 function updateCodexConnectionControls(provider, profileId) {
   const isCodex = provider === 'codex';
   const isHermes = provider === 'hermes';
-  const providerSelect = $('providerSelect');
-  $('codexConnectionPanel').classList.toggle('d-none', !isCodex);
-  $('apiConnectionFields').classList.toggle('d-none', isCodex);
-  $('hermesConnectionPanel').classList.toggle('d-none', !isHermes);
-  if (!isHermes) $('hermesRemoteConfirmed').checked = false;
-  const endpoint = $('llmEndpoint');
+  const providerSelect = dom.byId('providerSelect');
+  dom.byId('codexConnectionPanel').classList.toggle('d-none', !isCodex);
+  dom.byId('apiConnectionFields').classList.toggle('d-none', isCodex);
+  dom.byId('hermesConnectionPanel').classList.toggle('d-none', !isHermes);
+  if (!isHermes) dom.byId('hermesRemoteConfirmed').checked = false;
+  const endpoint = dom.byId('llmEndpoint');
   endpoint.required = !isCodex;
   endpoint.placeholder = isHermes
     ? 'http://127.0.0.1:8642'
     : 'https://your-llm-provider.example/v1/chat/completions';
-  const apiKey = $('apiKey');
+  const apiKey = dom.byId('apiKey');
   apiKey.required = provider === 'api' && apiKey.dataset.configured !== 'true';
   apiKey.placeholder = isHermes ? 'Optional Hermes API key' : 'sk-...';
-  $('apiKeyLabelText').textContent = isHermes ? 'API Key (optional)' : 'API Key';
-  $('apiKeyHint').classList.toggle('d-none', !isHermes);
-  $('modelName').required = !isCodex && !isHermes;
-  $('providerModelControls').classList.toggle('d-none', isHermes);
-  $('refreshModelsButton').disabled = isHermes;
-  $('revertDefaultsButton').classList.toggle('d-none', !(!isCodex && !isHermes));
+  dom.byId('apiKeyLabelText').textContent = isHermes ? 'API Key (optional)' : 'API Key';
+  dom.byId('apiKeyHint').classList.toggle('d-none', !isHermes);
+  dom.byId('modelName').required = !isCodex && !isHermes;
+  dom.byId('providerModelControls').classList.toggle('d-none', isHermes);
+  dom.byId('refreshModelsButton').disabled = isHermes;
+  dom.byId('revertDefaultsButton').classList.toggle('d-none', !(!isCodex && !isHermes));
   providerSelect.disabled = Boolean(profileId && profileId !== 'add_new_profile');
   providerSelect.title = providerSelect.disabled
     ? 'Create a new connection profile to use another connection type.'
@@ -263,17 +262,19 @@ function updateCodexConnectionControls(provider, profileId) {
       const text = status.connected
         ? `Connected${status.email ? ` as ${status.email}` : ''}${status.planType ? ` (${status.planType})` : ''}.`
         : 'Not connected.';
-      $('codexConnectionStatus').textContent = text;
-      $('connectCodexButton').textContent = status.connected ? 'Reconnect' : 'Sign in with ChatGPT';
-      $('disconnectCodexButton').classList.toggle('d-none', !status.connected);
+      dom.byId('codexConnectionStatus').textContent = text;
+      dom.byId('connectCodexButton').textContent = status.connected
+        ? 'Reconnect'
+        : 'Sign in with ChatGPT';
+      dom.byId('disconnectCodexButton').classList.toggle('d-none', !status.connected);
     })
-    .catch(() => {});
+    .catch((error) => console.warn('Options: Failed to check Codex auth status:', error));
 }
 async function startCodexLogin() {
   const profileId = await resolveCodexProfileId();
   const response = await chrome.runtime.sendMessage({ action: 'codexLoginStart', profileId });
   if (!response?.success) throw new Error(response?.error || 'Unable to start Codex sign-in.');
-  const code = $('codexDeviceCode');
+  const code = dom.byId('codexDeviceCode');
   code.textContent = `Enter ${response.login.userCode} at ${response.login.verificationUrl}. Waiting for approval...`;
   code.classList.remove('d-none');
   if (codexLoginPollTimer) clearInterval(codexLoginPollTimer);
@@ -302,16 +303,16 @@ async function startCodexLogin() {
 }
 async function saveOptions(e) {
   e.preventDefault();
-  const provider = $('providerSelect').value || 'api';
-  const selectedProfileId = $('profileSelect').value;
-  const llmEndpointValue = $('llmEndpoint').value.trim();
-  const apiKey = $('apiKey');
+  const provider = dom.byId('providerSelect').value || 'api';
+  const selectedProfileId = dom.byId('profileSelect').value;
+  const llmEndpointValue = dom.byId('llmEndpoint').value.trim();
+  const apiKey = dom.byId('apiKey');
   const apiKeyValue = apiKey.value.trim();
   const apiKeyIsMaskedConfigured = apiKey.dataset.configured === 'true';
-  const hasConfiguredCredential = apiKeyIsMaskedConfigured || Boolean(pendingDefaultApiKey);
+  const hasConfiguredCredential = apiKeyIsMaskedConfigured || pendingClearApiKey;
   const modelNameValue = selectedModelValue();
-  const reasoningLevelValue = $('reasoningLevel').value || '';
-  const systemPromptValue = $('systemPrompt').value.trim();
+  const reasoningLevelValue = dom.byId('reasoningLevel').value || '';
+  const systemPromptValue = dom.byId('systemPrompt').value.trim();
   if (
     provider === 'api' &&
     !validateInputs(
@@ -328,7 +329,7 @@ async function saveOptions(e) {
     setFieldError('llmEndpoint', 'Enter the Hermes gateway URL.');
     return dom.showError('Hermes gateway endpoint is required.');
   }
-  const hermesProfileValue = $('hermesProfile').value.trim() || '';
+  const hermesProfileValue = dom.byId('hermesProfile').value.trim() || '';
   if (
     provider === 'hermes' &&
     hermesProfileValue &&
@@ -338,16 +339,16 @@ async function saveOptions(e) {
       'Hermes profile must use letters, numbers, dots, underscores, or hyphens.'
     );
   }
-  const saveButton = $('save');
+  const saveButton = dom.byId('save');
   saveButton.disabled = true;
   try {
     let profiles = await getStoredProfiles();
     let profile = routing.findProfile(profiles, selectedProfileId);
     const effectiveStoredApiKey =
-      provider === 'hermes' ? '' : pendingDefaultApiKey || profile?.apiKey || '';
+      provider === 'hermes' || pendingClearApiKey ? '' : profile?.apiKey || '';
     const resolvedCredential = ui.resolveCredentialValue(
       apiKeyValue,
-      apiKeyIsMaskedConfigured || Boolean(effectiveStoredApiKey),
+      !pendingClearApiKey && apiKeyIsMaskedConfigured,
       effectiveStoredApiKey
     );
     const updatedFields = {
@@ -355,7 +356,8 @@ async function saveOptions(e) {
       llmEndpoint: llmEndpointValue,
       apiKey: resolvedCredential,
       hermesProfile: hermesProfileValue,
-      hermesRemoteConfirmed: provider === 'hermes' && $('hermesRemoteConfirmed').checked === true,
+      hermesRemoteConfirmed:
+        provider === 'hermes' && dom.byId('hermesRemoteConfirmed').checked === true,
       modelName: provider === 'hermes' ? '' : modelNameValue,
       reasoningLevel: reasoningLevelValue,
       systemPrompt: systemPromptValue,
@@ -417,7 +419,7 @@ async function saveOptions(e) {
     hermesKeyAction.catch((error) =>
       console.error('Options: Error syncing Hermes credential:', error)
     );
-    pendingDefaultApiKey = null;
+    pendingClearApiKey = false;
     callbacks.reloadOptions?.();
     callbacks.markConnectionTrackerClean?.();
     callbacks.refreshSetupStatus?.();
@@ -426,33 +428,36 @@ async function saveOptions(e) {
   }
 }
 async function loadProfileSettings(profileId) {
-  pendingDefaultApiKey = null;
+  pendingClearApiKey = false;
   const profiles = await getStoredProfiles();
   const profile = routing.findProfile(profiles, profileId) || routing.findProfile(profiles);
   if (!profile) return;
   const isHermes = profile.provider === 'hermes';
-  $('providerSelect').value = profile.provider || 'api';
+  dom.byId('providerSelect').value = profile.provider || 'api';
   updateProfileSummary(profile);
-  $('llmEndpoint').value = isHermes
+  dom.byId('llmEndpoint').value = isHermes
     ? routing.getHermesEndpoint(profile)
     : profile.llmEndpoint || '';
-  $('hermesProfile').value = profile.hermesProfile || '';
-  $('hermesRemoteConfirmed').checked = profile.hermesRemoteConfirmed === true;
+  dom.byId('hermesProfile').value = profile.hermesProfile || '';
+  dom.byId('hermesRemoteConfirmed').checked = profile.hermesRemoteConfirmed === true;
   const configuredCredential = isHermes ? false : Boolean(profile.apiKey);
-  ui.applyCredentialMask($('apiKey'), configuredCredential);
+  ui.applyCredentialMask(dom.byId('apiKey'), configuredCredential);
   if (isHermes) {
     chrome.runtime
       .sendMessage({ action: 'hermesKeyStatus', profileId: profile.id })
       .then((response) =>
-        ui.applyCredentialMask($('apiKey'), response?.success && response.configured === true)
+        ui.applyCredentialMask(
+          dom.byId('apiKey'),
+          response?.success && response.configured === true
+        )
       )
-      .catch(() => {});
+      .catch((error) => console.warn('Options: Failed to check Hermes key status:', error));
   }
-  $('modelName').innerHTML = '<option value="">Loading models…</option>';
-  $('modelName').value = '';
-  $('customModelName').value = '';
-  $('reasoningLevel').value = profile.reasoningLevel || '';
-  $('systemPrompt').value = profile.systemPrompt || '';
+  dom.byId('modelName').innerHTML = '<option value="">Loading models…</option>';
+  dom.byId('modelName').value = '';
+  dom.byId('customModelName').value = '';
+  dom.byId('reasoningLevel').value = profile.reasoningLevel || '';
+  dom.byId('systemPrompt').value = profile.systemPrompt || '';
   updateCurrentConfig(
     isHermes ? routing.getHermesEndpoint(profile) : profile.llmEndpoint,
     configuredCredential ? 'configured' : profile.apiKey,
@@ -470,75 +475,64 @@ export function setupConnectionHandlers({
   markConnectionTrackerClean,
 } = {}) {
   callbacks = { reloadOptions, refreshSetupStatus, markConnectionTrackerClean };
-  const on = (id, type, handler) => $(id).addEventListener(type, handler);
-  const apiKeyInput = $('apiKey');
-  const apiKeyToggle = $('apiKeyToggle');
-  const apiKeyCopy = $('apiKeyCopy');
-  if (apiKeyToggle && apiKeyInput) {
-    apiKeyToggle.addEventListener('click', () => {
-      const isPassword = apiKeyInput.type === 'password';
-      apiKeyInput.type = isPassword ? 'text' : 'password';
-      setMaterialIcon(apiKeyToggle, isPassword ? 'visibility_off' : 'visibility');
-    });
-  }
-  if (apiKeyCopy && apiKeyInput) {
-    apiKeyCopy.addEventListener('click', async () => {
-      try {
-        let value = apiKeyInput.value;
-        if (!value && apiKeyInput.dataset.configured === 'true') {
-          const result = await dom.getLocal(['profiles', 'lastSelectedProfileId']);
-          const storedProfiles = result.profiles || [];
-          const id = result.lastSelectedProfileId || 'default';
-          const profile =
-            routing.findProfile(storedProfiles, id) || routing.findProfile(storedProfiles);
-          value = profile?.apiKey || '';
-        }
-        if (!value) {
-          console.warn('No API key to copy (not configured).');
-          return;
-        }
-        await navigator.clipboard.writeText(value);
-        setMaterialIcon(apiKeyCopy, 'check');
-        setTimeout(() => setMaterialIcon(apiKeyCopy, 'content_copy'), 2000);
-      } catch (err) {
-        console.error('Failed to copy:', err);
+  const apiKeyInput = dom.byId('apiKey');
+  const apiKeyToggle = dom.byId('apiKeyToggle');
+  const apiKeyCopy = dom.byId('apiKeyCopy');
+  ui.wirePasswordToggle(apiKeyToggle, apiKeyInput);
+  apiKeyCopy.addEventListener('click', async () => {
+    try {
+      let value = apiKeyInput.value;
+      if (!value && apiKeyInput.dataset.configured === 'true') {
+        const result = await dom.getLocal(['profiles', 'lastSelectedProfileId']);
+        const storedProfiles = result.profiles || [];
+        const id = result.lastSelectedProfileId || 'default';
+        const profile =
+          routing.findProfile(storedProfiles, id) || routing.findProfile(storedProfiles);
+        value = profile?.apiKey || '';
       }
-    });
-  }
-  const promptTemplate = $('promptTemplate');
-  const systemPrompt = $('systemPrompt');
-  const charCount = $('charCount');
-  const updateCharacterCount = () => {
-    if (charCount && systemPrompt) charCount.textContent = systemPrompt.value.length;
-  };
-  if (promptTemplate && systemPrompt) {
-    promptTemplate.addEventListener('change', () => {
-      const template = PROMPT_TEMPLATES[promptTemplate.value];
-      if (!template) return;
-      systemPrompt.value = template;
-      systemPrompt.dispatchEvent(new Event('input', { bubbles: true }));
-      updateCharacterCount();
-    });
-  }
-  if (systemPrompt) systemPrompt.addEventListener('input', updateCharacterCount);
-  updateCharacterCount();
-  on('providerSelect', 'change', (event) => {
-    updateCodexConnectionControls(event.target.value, $('profileSelect').value);
-    if (event.target.value !== 'hermes') return;
-    $('modelName').required = false;
-    $('modelName').innerHTML = '<option value="">Hermes gateway default model</option>';
-    $('modelName').value = '';
+      if (!value) {
+        console.warn('No API key to copy (not configured).');
+        return;
+      }
+      await navigator.clipboard.writeText(value);
+      setMaterialIcon(apiKeyCopy, 'check');
+      setTimeout(() => setMaterialIcon(apiKeyCopy, 'content_copy'), 2000);
+    } catch (err) {
+      console.error('Failed to copy:', err);
+    }
   });
-  on('modelName', 'change', (event) => {
+  const promptTemplate = dom.byId('promptTemplate');
+  const systemPrompt = dom.byId('systemPrompt');
+  const charCount = dom.byId('charCount');
+  const updateCharacterCount = () => {
+    charCount.textContent = systemPrompt.value.length;
+  };
+  promptTemplate.addEventListener('change', () => {
+    const template = PROMPT_TEMPLATES[promptTemplate.value];
+    if (!template) return;
+    systemPrompt.value = template;
+    systemPrompt.dispatchEvent(new Event('input', { bubbles: true }));
+    updateCharacterCount();
+  });
+  systemPrompt.addEventListener('input', updateCharacterCount);
+  updateCharacterCount();
+  dom.byId('providerSelect').addEventListener('change', (event) => {
+    updateCodexConnectionControls(event.target.value, dom.byId('profileSelect').value);
+    if (event.target.value !== 'hermes') return;
+    dom.byId('modelName').required = false;
+    dom.byId('modelName').innerHTML = '<option value="">Hermes gateway default model</option>';
+    dom.byId('modelName').value = '';
+  });
+  dom.byId('modelName').addEventListener('change', (event) => {
     setCustomModelVisibility(event.target.value === defaults.CUSTOM_MODEL_VALUE);
     updateReasoningOptions(
-      $('profileSelect').value,
+      dom.byId('profileSelect').value,
       selectedModelValue(),
-      $('reasoningLevel').value
+      dom.byId('reasoningLevel').value
     );
   });
-  on('refreshModelsButton', 'click', () => {
-    const profileId = $('profileSelect').value;
+  dom.byId('refreshModelsButton').addEventListener('click', () => {
+    const profileId = dom.byId('profileSelect').value;
     if (!profileId || profileId === 'add_new_profile')
       return dom.showError('Select a profile before refreshing models.');
     getStoredProfiles().then((profiles) => {
@@ -546,18 +540,20 @@ export function setupConnectionHandlers({
       if (profile) loadAvailableModels(profile);
     });
   });
-  on('connectCodexButton', 'click', () =>
-    startCodexLogin().catch((error) => dom.showError(error.message))
-  );
-  on('disconnectCodexButton', 'click', async () => {
-    const profileId = $('profileSelect').value;
+  dom
+    .byId('connectCodexButton')
+    .addEventListener('click', () =>
+      startCodexLogin().catch((error) => dom.showError(error.message))
+    );
+  dom.byId('disconnectCodexButton').addEventListener('click', async () => {
+    const profileId = dom.byId('profileSelect').value;
     const response = await chrome.runtime.sendMessage({ action: 'codexLogout', profileId });
     if (!response?.success) dom.showError(response?.error || 'Unable to disconnect Codex.');
     else updateCodexConnectionControls('codex', profileId);
   });
-  on('testHermesButton', 'click', async () => {
-    const profileId = $('profileSelect').value;
-    const status = $('hermesConnectionStatus');
+  dom.byId('testHermesButton').addEventListener('click', async () => {
+    const profileId = dom.byId('profileSelect').value;
+    const status = dom.byId('hermesConnectionStatus');
     if (!profileId || profileId === 'add_new_profile') {
       status.textContent = 'Select and save a Hermes profile first.';
       return;
@@ -569,7 +565,7 @@ export function setupConnectionHandlers({
       if (storedProfile?.provider !== 'hermes')
         throw new Error('Save this profile as Hermes before testing the connection.');
       const savedEndpoint = routing.getHermesEndpoint(storedProfile);
-      const currentEndpoint = $('llmEndpoint').value.trim() || '';
+      const currentEndpoint = dom.byId('llmEndpoint').value.trim() || '';
       if (!savedEndpoint || (currentEndpoint && currentEndpoint !== savedEndpoint))
         throw new Error('Save Settings before testing the Hermes connection.');
       const response = await chrome.runtime.sendMessage({
@@ -589,12 +585,11 @@ export function setupConnectionHandlers({
       status.textContent = error.message;
     }
   });
-  $('optionsForm').addEventListener('submit', saveOptions);
-  on('revertDefaultsButton', 'click', () => {
-    pendingDefaultApiKey = defaults.STARTER_OPENROUTER_API_KEY;
-    $('llmEndpoint').value = defaults.STARTER_OPENROUTER_ENDPOINT;
-    $('apiKey').value = '';
-    ui.applyCredentialMask($('apiKey'), true);
+  dom.byId('optionsForm').addEventListener('submit', saveOptions);
+  dom.byId('revertDefaultsButton').addEventListener('click', () => {
+    pendingClearApiKey = true;
+    dom.byId('llmEndpoint').value = defaults.STARTER_OPENROUTER_ENDPOINT;
+    ui.applyCredentialMask(dom.byId('apiKey'), false, 'sk-...');
     setModelSelection(defaults.STARTER_OPENROUTER_MODEL);
     dom.showStatus('Settings reverted to defaults. Click "Save Settings" to apply.');
   });

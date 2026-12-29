@@ -3,6 +3,7 @@ import {
   buildPageActionReceipt,
   isAlreadySatisfiedPageAction,
 } from '../src/act/ActActionSupport.js';
+import { ActTabExecutionMethods } from '../src/act/ActTabExecution.js';
 import { hasObservedPageScrollMovement } from '../src/act/ActScrollState.js';
 import { pageActionReceipt } from './helpers/runOrchestrator.js';
 import { eq } from './helpers/assertions.js';
@@ -133,4 +134,38 @@ it('compares containers by stable key when indices reorder', () => {
       ],
     })
   ).toBe(false);
+});
+it('does not stamp page_list_tabs receipts as owned_tab_closed', async () => {
+  const pa = { enabled: true, budgets: { observation: 0 }, budgetWarnings: new Set(), actions: 0 };
+  const run = {
+    id: 'run-list',
+    pageActions: pa,
+    abortController: new AbortController(),
+  };
+  const ctx = Object.assign(Object.create(ActTabExecutionMethods.prototype), {
+    activeRuns: new Map([['run-list', run]]),
+    pageTabExecutor: async () => ({
+      targetTabId: 7,
+      tabs: [{ tabId: 7, title: 'Source', url: 'https://example.test/' }],
+    }),
+    _emitEvent: () => {},
+    _parseToolArguments: () => ({}),
+    _currentPageActionTabId: () => 7,
+    _guardedPageActionSite: async () => null,
+    _getPageActionSourceUrl: async () => 'https://example.test/',
+    _readPageActionTabUrl: async () => 'https://example.test/',
+    _pageActionBudgetBucket: () => 'observation',
+    _savePageActionCheckpoint: async () => {},
+    _assertPageActionRunActive: () => {},
+    _settlePageActionCheckpoint: async () => {},
+    _clearPageActionInFlight: () => {},
+  });
+  const response = await ctx._executePageTabAction('run-list', 'page_list_tabs', {
+    id: 'tc-1',
+    function: { name: 'page_list_tabs', arguments: '{}' },
+  });
+  expect(response.result.actionReceipt).toEqual(
+    pageActionReceipt('delivered_verified', { kind: 'owned_tabs_listed' })
+  );
+  expect(response.result.actionReceipt.evidence.kind).not.toBe('owned_tab_closed');
 });

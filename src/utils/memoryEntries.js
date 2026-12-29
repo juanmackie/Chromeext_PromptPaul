@@ -43,7 +43,7 @@ const CODE_VALUE_PATTERN = /\d{3,}|[:=]|\b(?:code|pin)\b\s+[A-Za-z0-9-]{4,}/i;
 const URL_PATTERN = /https?:\/\/\S+/gi;
 const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 const failure = (error, message) => ({ ok: false, error, message });
-export function normalizeMemoryText(value) {
+function normalizeMemoryText(value) {
   if (typeof value !== 'string') return '';
   return value.replace(CONTROL_CHARS, ' ').replace(/\s+/gu, ' ').trim();
 }
@@ -53,7 +53,7 @@ function isMostlyUrlOrDump(raw, text) {
   if (urls.length >= 2 || (urls.length === 1 && urls[0].length / Math.max(1, text.length) >= 0.5)) {
     return true;
   }
-  if ((String(raw).match(/\r?\n/gu) || []).length >= 3) return true;
+  if ((raw.match(/\r?\n/gu) || []).length >= 3) return true;
   if (text.length >= 80) {
     return (text.match(/[^\p{L}\p{N}\s]/gu) || []).length / text.length > 0.4;
   }

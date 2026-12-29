@@ -14,14 +14,11 @@ export class HermesExecutionMethods {
       hermesRemoteConfirmed: config?.hermesRemoteConfirmed === true,
     };
   }
-  _getHermesTurn(run) {
+  _getHermesTurn(run, instructions) {
     return buildHermesTurn(run.conversationHistory, {
       modelId: run.config.modelName,
-      instructions: this._buildHermesInstructions(run),
+      instructions,
     });
-  }
-  _getHermesCurrentTurnInput(messages) {
-    return buildHermesTurn(messages).input;
   }
   _buildHermesInstructions(run) {
     return this._buildSystemPrompt(run, []).trim();
@@ -109,8 +106,8 @@ export class HermesExecutionMethods {
       await t.storeSession(profile.id, sessionId, conversationId);
     }
     hermes.sessionId = sessionId;
-    const turn = this._getHermesTurn(run);
     const instructions = this._buildHermesInstructions(run);
+    const turn = this._getHermesTurn(run, instructions);
     const clientTools = this._buildActPageTools(run);
     const payload = (sid) => ({
       input: turn.input,

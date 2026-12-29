@@ -1,15 +1,15 @@
 /** @fileoverview Shared theme preference and system-theme utilities. @module themeUtils */
-export const THEME_PREFERENCES = Object.freeze(['light', 'dark', 'system']);
+const THEME_PREFERENCES = Object.freeze(['light', 'dark', 'system']);
 const SYSTEM_THEME_QUERY = '(prefers-color-scheme: dark)';
-export function normalizeThemePreference(preference, legacyDarkTheme = false) {
+function normalizeThemePreference(preference, legacyDarkTheme = false) {
   if (THEME_PREFERENCES.includes(preference)) return preference;
   return legacyDarkTheme === true ? 'dark' : 'light';
 }
-export function applyThemePreference(preference) {
+function applyThemePreference(preference) {
   const normalizedPreference = normalizeThemePreference(preference);
   const isDark =
     normalizedPreference === 'system'
-      ? typeof window.matchMedia === 'function' && window.matchMedia(SYSTEM_THEME_QUERY).matches
+      ? window.matchMedia(SYSTEM_THEME_QUERY).matches
       : normalizedPreference === 'dark';
   const { documentElement: root, body } = document;
   root.setAttribute('data-theme-preference', normalizedPreference);
@@ -35,8 +35,7 @@ export function setupThemeToggle(toggleElement) {
   if (!toggleElement) return;
   const isSelect = toggleElement.tagName === 'SELECT';
   let currentPreference = 'light';
-  const mediaQuery =
-    typeof window.matchMedia === 'function' ? window.matchMedia(SYSTEM_THEME_QUERY) : null;
+  const mediaQuery = window.matchMedia(SYSTEM_THEME_QUERY);
   function setPreference(preference, legacyDarkTheme = false) {
     currentPreference = normalizeThemePreference(preference, legacyDarkTheme);
     if (!isSelect) toggleElement.checked = applyThemePreference(currentPreference);
@@ -58,7 +57,7 @@ export function setupThemeToggle(toggleElement) {
     chrome.storage.sync.set({ themePreference: preference, darkTheme: preference === 'dark' });
     applyThemePreference(preference);
   });
-  mediaQuery?.addEventListener?.('change', () => {
+  mediaQuery.addEventListener('change', () => {
     if (currentPreference === 'system') applyThemePreference('system');
   });
   chrome.storage.onChanged.addListener((changes, area) => {

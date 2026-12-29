@@ -45,8 +45,7 @@ export function createDirtyTracker(fields, options = {}) {
     attachEvents,
   };
 }
-export function initUnsavedGuard(tracker, options = {}) {
-  const { confirmBeforeUnload = true } = options || {};
+export function initUnsavedGuard(tracker) {
   const isBrowser = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
   const onBeforeUnload = (event) => {
     if (!tracker?.isDirty()) return undefined;
@@ -59,7 +58,6 @@ export function initUnsavedGuard(tracker, options = {}) {
   if (!isBrowser) return () => {};
   const teardownAttach =
     typeof tracker?.attachEvents === 'function' ? tracker.attachEvents(document) : () => {};
-  if (!confirmBeforeUnload) return teardownAttach;
   window.addEventListener('beforeunload', onBeforeUnload);
   return () => {
     if (typeof teardownAttach === 'function') teardownAttach();
@@ -70,13 +68,17 @@ export function applyCredentialMask(input, configured, placeholder = MASKED_KEY_
   if (!input) return;
   input.value = '';
   input.required = !configured;
-  if (configured) {
-    input.placeholder = placeholder;
-    input.dataset.configured = 'true';
-  } else {
-    input.placeholder = input.dataset.originalPlaceholder || placeholder;
-    delete input.dataset.configured;
-  }
+  input.placeholder = placeholder;
+  if (configured) input.dataset.configured = 'true';
+  else delete input.dataset.configured;
+}
+export function wirePasswordToggle(toggle, input) {
+  toggle.addEventListener('click', () => {
+    const isPassword = input.type === 'password';
+    input.type = isPassword ? 'text' : 'password';
+    const icon = toggle.querySelector('.material-symbols-outlined');
+    if (icon) icon.textContent = isPassword ? 'visibility_off' : 'visibility';
+  });
 }
 export function resolveCredentialValue(rawValue, isMaskedConfigured, storedValue) {
   const value = String(rawValue || '').trim();

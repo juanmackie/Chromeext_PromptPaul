@@ -267,7 +267,7 @@ export class PromptAssemblyMethods {
       push(pa?.enabled && pa.lastDeniedAction && declinedPrompt(pa.lastDeniedAction.action));
       push(pa?.enabled && !pa?.planner?.active && !pa?.planner?.completedAt && PROMPTS.PLAN);
       if (pa?.planner) {
-        push(act.buildPlannerPromptBlock(pa.planner, pa.budgets || {}, act.ACT_ACTION_BUDGETS));
+        push(act.buildPlannerPromptBlock(pa.planner, pa.budgets || {}));
         push(pa.planner.completedAt && !pa.finalVerificationCompleted && PROMPTS.FINAL_VERIFY);
       }
       push(pa?.recoveryCheckpoint && recoveryPrompt(pa.recoveryCheckpoint.actionName));
@@ -283,7 +283,6 @@ export class PromptAssemblyMethods {
       const resolved = this.skillManager.resolveSkill(cfg.requestedSkill);
       if (resolved) {
         parts.push(this._formatSkillBlock(resolved));
-        console.log(`[Orchestrator] Injected skill instructions: ${resolved.name}`);
       } else console.warn(`[Orchestrator] Requested skill '${cfg.requestedSkill}' not found`);
     } else if (loadedSkills.length > 0) {
       for (const name of loadedSkills) {
@@ -305,6 +304,6 @@ export class PromptAssemblyMethods {
           'Proceed without a skill if none match.'
       );
     }
-    return parts.filter(Boolean).join('\n\n').trim();
+    return parts.join('\n\n').trim();
   }
 }

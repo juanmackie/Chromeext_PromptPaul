@@ -124,9 +124,6 @@ export class RunMetricsMethods {
     const hasArguments = call.arguments != null || call.input != null || call.parameters != null;
     return typeof name === 'string' && name.trim().length > 0 && hasArguments;
   }
-  _toolMarkupRecoveryPrompt() {
-    return P.MARKUP_RECOVERY_PROMPT;
-  }
   _prepareEmptyResponseRecovery(run, prompt) {
     this._traceCompletionUsage(run);
     run.conversationHistory.push({
@@ -224,7 +221,7 @@ export class RunMetricsMethods {
     const timing = run?.timing || {};
     const startedAt = Number(timing.startedAt) || Date.now();
     const raw = timing.firstTokenMs;
-    const firstToken = raw == null || raw === '' ? NaN : Number(raw);
+    const firstToken = raw == null ? NaN : Number(raw);
     const firstTokenMs = Number.isFinite(firstToken) ? Math.max(0, Math.round(firstToken)) : null;
     return {
       totalMs: Math.max(0, Date.now() - startedAt),
@@ -273,9 +270,6 @@ export class RunMetricsMethods {
       signal: run.abortController.signal,
     });
     return this.activeRuns.has(run.id);
-  }
-  _journalEvent(event) {
-    return this.runJournal.sanitizeEvent(event);
   }
   _persistRunJournal(run, immediate = false) {
     return this.runJournal.persist(run, immediate);
@@ -349,8 +343,6 @@ export class RunMetricsMethods {
         })
         .catch((err) => {
           console.warn(`[RunOrchestrator] Emit failed for run ${runId}:`, err.message);
-          if (run)
-            run.lastEmitError = { event: enrichedEvent, error: err.message, timestamp: Date.now() };
         });
     if (
       run &&
@@ -359,12 +351,9 @@ export class RunMetricsMethods {
     )
       this._emitPageTaskProgress(run);
   }
-  _buildPageTaskProgressEvent(run) {
-    return buildPageTaskProgressEvent(run);
-  }
   _emitPageTaskProgress(run) {
     if (!run?.pageActions?.enabled) return;
-    this._emitEvent(run.id, this._buildPageTaskProgressEvent(run));
+    this._emitEvent(run.id, buildPageTaskProgressEvent(run));
   }
   _capturePageTaskTarget(run, snapshot) {
     capturePageTaskTarget(run, snapshot);

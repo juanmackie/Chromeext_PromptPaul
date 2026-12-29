@@ -1,8 +1,9 @@
 /** @fileoverview Runtime error classification for user-friendly messaging.
  * @module runtimeErrors */
+const RECEIVING_END_PATTERN = /receiving end does not exist/i;
 const TRANSIENT_DISCONNECT_PATTERNS = [
   /message channel closed before a response was received/i,
-  /receiving end does not exist/i,
+  RECEIVING_END_PATTERN,
   /message port closed before a response was received/i,
   /extension context invalidated/i,
   /frame with id \d+ was removed/i,
@@ -29,7 +30,7 @@ const FRIENDLY_MESSAGES = {
     'Your API profile appears invalid or expired. Check endpoint, API key, and model in Options.',
 };
 export const isRuntimeMessageUndelivered = (error) =>
-  /receiving end does not exist/i.test(toErrorMessage(error));
+  RECEIVING_END_PATTERN.test(toErrorMessage(error));
 export function classifyRuntimeMessageError(error) {
   const message = toErrorMessage(error);
   if (TRANSIENT_DISCONNECT_PATTERNS.some((pattern) => pattern.test(message))) {

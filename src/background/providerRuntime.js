@@ -89,10 +89,13 @@ export async function resolveStoredRunConfig(config) {
   const isApi = provider === 'api';
   return {
     ...config,
-    ...{ provider, profileId: stored.id, modelName: stored.modelName },
+    provider,
+    profileId: stored.id,
+    modelName: stored.modelName,
     llmEndpoint: isApi ? stored.llmEndpoint : '',
     apiKey: isApi ? stored.apiKey : '',
-    ...{ reasoningLevel: stored.reasoningLevel || '', systemPrompt: stored.systemPrompt || '' },
+    reasoningLevel: stored.reasoningLevel || '',
+    systemPrompt: stored.systemPrompt || '',
     tools: Array.isArray(result.promptPaulTools) ? result.promptPaulTools : [],
     ...(provider === 'hermes'
       ? {

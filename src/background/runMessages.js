@@ -93,9 +93,15 @@ async function startResumedRun(d, opts) {
   const { checkpoint, instruction, sourceTabId, sourceTabOrigin, actCheckpoint, clearWarning } =
     opts;
   const effectiveConfig = await d.resolveStoredRunConfig({
-    ...{ profileId: checkpoint.profileId, pageActions: true, pageActionsMultiTab: true },
-    ...{ sourceTabId, sourceTabOrigin, tool_choice: 'auto', webSearch: false },
-    ...{ userInstruction: instruction, actCheckpoint },
+    profileId: checkpoint.profileId,
+    pageActions: true,
+    pageActionsMultiTab: true,
+    sourceTabId,
+    sourceTabOrigin,
+    tool_choice: 'auto',
+    webSearch: false,
+    userInstruction: instruction,
+    actCheckpoint,
     messages: [{ role: 'user', content: instruction }],
   });
   const ownerToken = d.randomId();
@@ -266,25 +272,25 @@ async function modelSupport(d) {
   });
   const profile = d.resolvePreferredProfile({ selectedProfile, defaultProfile });
   return {
-    ...{ success: true, supportsTools: d.getProfileToolSupport(profile) },
+    success: true,
+    supportsTools: d.getProfileToolSupport(profile),
     modelName: String(profile?.modelName || '').slice(0, 256),
   };
 }
 const runHandlers = {
-  startRun(request, sender, d) {
-    if (!d.extensionPageSender)
-      return reply(d.sendResponse, { error: 'Runs must start from a Prompt Paul page.' });
+  startRun: extensionOnly((request, sender, d) => {
     const ownerToken = d.randomId();
     prepareStartRun(d, sender, request.config || {}, ownerToken)
       .then((runId) =>
         d.sendResponse({
-          ...{ runId, ownerToken },
+          runId,
+          ownerToken,
           sourceTabId: d.runOrchestrator.getRun(runId)?.sourceTabId ?? null,
         })
       )
       .catch((error) => d.sendResponse({ error: error.message }));
     return true;
-  },
+  }, 'Runs must start from a Prompt Paul page.'),
   resumeActRun: extensionOnly((request, sender, d) => {
     const send = d.sendResponse;
     const checkpointRunId = String(request.checkpointRunId || '').trim();
@@ -359,11 +365,9 @@ const runHandlers = {
       (error) => ({ success: false, error: error.message })
     );
   },
-  getRunJournal(request, sender, d) {
-    const { chrome, extensionPageSender, getRunJournalStorageKey, runOrchestrator } = d;
+  getRunJournal: extensionOnly((request, sender, d) => {
+    const { chrome, getRunJournalStorageKey, runOrchestrator } = d;
     const send = d.sendResponse;
-    if (!extensionPageSender)
-      return replyFailure(send, 'Run journals are available only to Prompt Paul pages.');
     const key = getRunJournalStorageKey();
     chrome.storage.session
       .get([key])
@@ -380,7 +384,7 @@ const runHandlers = {
       })
       .catch((error) => send({ success: false, error: error.message }));
     return true;
-  },
+  }, 'Run journals are available only to Prompt Paul pages.'),
   getTools: extensionOnly((request, sender, d) =>
     reply(d.sendResponse, { tools: d.runOrchestrator.getToolImplementations() })
   ),
@@ -405,11 +409,9 @@ const actHandlers = {
       ),
     'Site policy changes require a Prompt Paul extension page.'
   ),
-  pageActionDecision(request, sender, d) {
+  pageActionDecision: extensionOnly((request, sender, d) => {
     const send = d.sendResponse;
     const decisionRun = d.runOrchestrator.activeRuns.get(request.runId);
-    if (!d.extensionPageSender)
-      return replyFailure(send, 'Approval decisions must come from the Prompt Paul extension.');
     if (!decisionRun)
       return replyFailure(
         send,
@@ -445,13 +447,11 @@ const actHandlers = {
       'This approval is no longer waiting (it was already answered or timed out).',
       { expired: true }
     );
-  },
+  }, 'Approval decisions must come from the Prompt Paul extension.'),
   pageUserInputResponse(request, sender, d) {
     return resolveWait(request, sender, d, {
-      ...{
-        expiredMessage: EXPIRED_INPUT,
-        unauthorizedMessage: 'User input response is not authorized.',
-      },
+      expiredMessage: EXPIRED_INPUT,
+      unauthorizedMessage: 'User input response is not authorized.',
       mismatchMessage: 'User input response does not match the run.',
       resolve: (req) =>
         d.runOrchestrator.resolvePageUserInput(req.runId, req.requestId, req.answer),
@@ -459,8 +459,8 @@ const actHandlers = {
   },
   pageManualInterventionResume(request, sender, d) {
     return resolveWait(request, sender, d, {
-      ...{ expiredMessage: 'This step is no longer waiting (it timed out or the run ended).' },
-      ...{ unauthorizedMessage: 'Manual-intervention response is not authorized.' },
+      expiredMessage: 'This step is no longer waiting (it timed out or the run ended).',
+      unauthorizedMessage: 'Manual-intervention response is not authorized.',
       mismatchMessage: 'Manual-intervention response does not match the run.',
       resolve: (req) =>
         d.runOrchestrator.resolvePageManualIntervention(

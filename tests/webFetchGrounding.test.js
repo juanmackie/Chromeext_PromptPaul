@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { extractGroundingPages } from '../src/utils/webFetchGrounding.js';
 import { same } from './helpers/assertions.js';
 it('reads at most three valid result URLs and preserves bounded page content', async () => {
@@ -169,4 +169,70 @@ it('returns empty arrays for invalid inputs', async () => {
   expect([r1.pages, r1.outcomes]).toEqual([[], []]);
   const r2 = await extractGroundingPages([], null);
   expect([r2.pages, r2.outcomes]).toEqual([[], []]);
+});
+it('passes a combined abort signal to readPage that fires on caller abort and per-page timeout', async () => {
+  vi.useFakeTimers();
+  try {
+    let seenSignal = null;
+    const caller = new AbortController();
+    const promise = extractGroundingPages(
+      [{ id: 'one', url: 'https://one.example/' }],
+      (_url, { signal }) => {
+        seenSignal = signal;
+        return new Promise(() => {});
+      },
+      { signal: caller.signal }
+    );
+    await vi.advanceTimersByTimeAsync(1);
+    expect(seenSignal).toBeInstanceOf(AbortSignal);
+    expect(seenSignal.aborted).toBe(false);
+    caller.abort();
+    expect(seenSignal.aborted).toBe(true);
+    await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+
+    let timedOutSignal = null;
+    const timeoutPromise = extractGroundingPages(
+      [{ id: 'slow', url: 'https://slow.example/' }],
+      (_url, { signal }) => {
+        timedOutSignal = signal;
+        return new Promise(() => {});
+      }
+    );
+    await vi.advanceTimersByTimeAsync(15_001);
+    expect(timedOutSignal.aborted).toBe(true);
+    const result = await timeoutPromise;
+    expect(result.pages).toHaveLength(0);
+    expect(result.outcomes).toEqual([
+      { url: 'https://slow.example/', status: 'failed', error: 'Page read timed out.' },
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it('stops and reports timeout when the 45s overall cap elapses during a page read', async () => {
+  vi.useFakeTimers();
+  try {
+    const promise = extractGroundingPages(
+      Array.from({ length: 5 }, (_, i) => ({ id: `p${i}`, url: `https://p${i}.example/` })),
+      (url, { signal }) =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(() => resolve({ content: '', url }), 14_000);
+          signal.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(new DOMException('aborted', 'AbortError'));
+          });
+        })
+    );
+    await vi.advanceTimersByTimeAsync(45_001);
+    const result = await promise;
+    expect(result.pages).toHaveLength(0);
+    expect(result.outcomes.map((outcome) => outcome.status)).toEqual([
+      'empty',
+      'empty',
+      'empty',
+      'timeout',
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

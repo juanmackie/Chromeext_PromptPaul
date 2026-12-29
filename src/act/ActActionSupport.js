@@ -7,6 +7,7 @@ import {
   getPageActionSiteOrigin,
   isPageActionSensitiveOrigin,
 } from '../utils/pageActionSitePolicies.js';
+import { randomId } from '../utils/ids.js';
 import { sanitizePageActionUrl } from '../utils/pageDom.js';
 import {
   ACT_ACTION_BUDGETS,
@@ -166,7 +167,7 @@ export function requestPageActionConfirmation(deps, run, actionName, args, targe
     throw Object.assign(new Error('Approval pending.'), {
       code: 'PAGE_ACTION_CONFIRMATION_PENDING',
     });
-  const id = `confirm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const id = `confirm-${randomId()}`;
   const label = boundedText(
     target?.label || target?.name || target?.text || target?.tag || 'page control',
     120

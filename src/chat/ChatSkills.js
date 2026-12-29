@@ -16,14 +16,20 @@ function levenshtein(a, b) {
   }
   return matrix[bn][an];
 }
+const flattenSkillName = (name) => name.replace(/-/g, '');
+function findExactSkillMatches(query, availableSkills) {
+  const q = normalizeSkillName(query);
+  const qFlat = flattenSkillName(q);
+  return availableSkills.filter((s) => {
+    const sn = normalizeSkillName(s.name);
+    return sn === q || flattenSkillName(sn) === qFlat;
+  });
+}
 export function resolveSkillName(query, availableSkills) {
   if (!query || !availableSkills || availableSkills.length === 0) return null;
   const q = normalizeSkillName(query);
-  const qFlat = q.replace(/-/g, '');
-  const exactMatches = availableSkills.filter((s) => {
-    const sn = normalizeSkillName(s.name);
-    return sn === q || sn.replace(/-/g, '') === qFlat;
-  });
+  const qFlat = flattenSkillName(q);
+  const exactMatches = findExactSkillMatches(query, availableSkills);
   if (exactMatches.length > 1) return null;
   if (exactMatches.length === 1) return exactMatches[0];
   const threshold = q.length >= 6 ? 2 : 1;
@@ -32,7 +38,7 @@ export function resolveSkillName(query, availableSkills) {
   let tied = false;
   for (const s of availableSkills) {
     const sn = normalizeSkillName(s.name);
-    const snFlat = sn.replace(/-/g, '');
+    const snFlat = flattenSkillName(sn);
     let dist = levenshtein(q, sn);
     if (snFlat !== sn) dist = Math.min(dist, levenshtein(qFlat, snFlat));
     if (dist > threshold) continue;
@@ -94,12 +100,7 @@ export function detectSkillIntent(message, availableSkills) {
     /(?:use|apply|with|invoke)\s+(?:the\s+)?(\w[\w-]*)\s+(?:to|for|on|and|then|in)\s+(.*)$/i
   );
   if (loose) {
-    const q = normalizeSkillName(loose[1].toLowerCase());
-    const qFlat = q.replace(/-/g, '');
-    const matches = availableSkills.filter(
-      (s) =>
-        normalizeSkillName(s.name) === q || normalizeSkillName(s.name).replace(/-/g, '') === qFlat
-    );
+    const matches = findExactSkillMatches(loose[1].toLowerCase(), availableSkills);
     if (matches.length === 1)
       return { skillName: matches[0].name, body: trimSkillBody(loose[2] || '') };
   }
@@ -126,11 +127,11 @@ export function buildSlashCandidates(availableSkills, slashCommands) {
 }
 export function filterSlashCandidates(query, candidates) {
   if (!query) return candidates;
-  const q = query.toLowerCase().replace(/-/g, '');
+  const q = flattenSkillName(query.toLowerCase());
   const prefixMatches = [];
   const substringMatches = [];
   for (const c of candidates) {
-    const name = c.name.toLowerCase().replace(/-/g, '');
+    const name = flattenSkillName(c.name.toLowerCase());
     if (name.startsWith(q)) prefixMatches.push(c);
     else if (name.includes(q)) substringMatches.push(c);
   }

@@ -5,6 +5,7 @@ import { prepareLoadedPageContext } from './PageContext.js';
 import { extractPdfText } from '../utils/pdfExtractor.js';
 import { friendlyRuntimeErrorMessage } from '../utils/runtimeErrors.js';
 import { requestBackground, showChatArea } from './ChatDom.js';
+import { pageMetadata } from './ChatPageActions.js';
 import { isPageActionsEnabled, setPageActionsEnabled } from './ChatPageAutomation.js';
 function removeLoadedContainers() {
   document.querySelectorAll('.loaded-content-container').forEach((container) => container.remove());
@@ -40,13 +41,7 @@ export function createPageController(chat) {
         Number.isInteger(response.sourceTabId) && response.sourceTabId > 0
           ? response.sourceTabId
           : null,
-      metadata: {
-        title: response.title,
-        siteName: response.siteName,
-        byline: response.byline,
-        url: response.url,
-        type: response.type || response.platform,
-      },
+      metadata: pageMetadata({ ...response, type: response.type || response.platform }),
     };
     chat.composer.setPageContext({
       title: prepared.sourceInfo,
@@ -64,8 +59,9 @@ export function createPageController(chat) {
       statusParts.push(
         `Trimmed to fit context budget (${prepared.fitted.includedTokens}/${prepared.fitted.originalTokens} estimated tokens).`
       );
-    if (Number.isFinite(Number(response.loadMs)))
-      statusParts.push(`Page read in ${Math.max(0, Math.round(Number(response.loadMs)))} ms.`);
+    const loadMs = Number(response.loadMs);
+    if (Number.isFinite(loadMs))
+      statusParts.push(`Page read in ${Math.max(0, Math.round(loadMs))} ms.`);
     chatUI.addMessage('System', statusParts.join(' '));
     chat.syncChatAreaHeight();
   }
@@ -129,7 +125,7 @@ export function createPageController(chat) {
   function detachPageContext(silent = false) {
     removePageContextHistory();
     state.lastLoadedPageContext = null;
-    chat.composer?.setSiteActions?.([]);
+    chat.composer.setSiteActions([]);
     removeLoadedContainers();
     chat.composer.setPageContext(null);
     chat.syncChatAreaHeight();
@@ -186,10 +182,8 @@ export function createPageController(chat) {
   }
   refs.addPageButton?.addEventListener('click', handleAddPageClick);
   return {
-    applyLoadedPageContent,
     loadPdfContent,
     detachPageContext,
-    loadCurrentPageContext,
     runStarterPageSummary,
     runStarterAskPage,
     toggleActStarter,

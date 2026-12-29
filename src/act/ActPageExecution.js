@@ -293,9 +293,14 @@ export class ActPageExecutionMethods {
     const requiresConfirmation =
       policy.risk === RISKS.HIGH ||
       (policy.requiresConfirmation && (sensitiveOrigin || !sessionApproval));
-    const confirm = this._requestPageActionConfirmation.bind(this);
     if (requiresConfirmation) {
-      const approved = await confirm(run, actionName, args, target, policy);
+      const approved = await this._requestPageActionConfirmation(
+        run,
+        actionName,
+        args,
+        target,
+        policy
+      );
       if (!approved)
         return blocked('PAGE_ACTION_DENIED', 'The user denied this page action.', {
           risk: policy.risk,
@@ -310,7 +315,6 @@ export class ActPageExecutionMethods {
     }
     emitState(run, emit, 'running', actionName, { target: targetSummary(target, policy.risk) });
     const expectedNavigation = policy.navigation === true;
-    pa.navigationPending = expectedNavigation;
     let result;
     const prevSnapshot = pa.snapshot;
     const prevDocumentUrl = pa.documentUrl;
@@ -455,8 +459,7 @@ export class ActPageExecutionMethods {
       if (memoryResult.toggleDetected) {
         const addedIndices = (result.scopeDiff?.changes || [])
           .filter((change) => change.kind === 'added')
-          .map((change) => Number(change.index))
-          .filter((index) => Number.isInteger(index) && index >= 0)
+          .map((change) => change.index)
           .slice(0, 8);
         const message =
           'This control toggled back to its previous state. Do not activate it again; choose another control or ask for guidance.' +
@@ -479,7 +482,6 @@ export class ActPageExecutionMethods {
         else if (result?.snapshot) result.notice = SNAPSHOT_NOTICE;
       }
       if (result && typeof result === 'object') result.tabId = tabId;
-      pa.navigationPending = false;
       await this._settlePageActionCheckpoint(
         run,
         actionName,
@@ -488,7 +490,6 @@ export class ActPageExecutionMethods {
         result?.actionReceipt
       );
     } catch (error) {
-      pa.navigationPending = false;
       const tabFailure = this._isPageActionTabFailure(error);
       const message = tabFailure
         ? `${this._pageActionConnectionErrorMessage()} This tab is unavailable for now.`

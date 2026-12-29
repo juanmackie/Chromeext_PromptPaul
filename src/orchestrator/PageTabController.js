@@ -22,8 +22,13 @@ function destination(url, withPath) {
     return '';
   }
 }
-const destinationKey = (url) => destination(url, true);
-const destinationOrigin = (url) => destination(url, false);
+async function readSafeTab(tabId) {
+  try {
+    return safeTab(await chrome.tabs.get(tabId));
+  } catch (_) {
+    return null;
+  }
+}
 function assertTabActionActive(signal) {
   if (signal?.aborted) throw new DOMException('The run was aborted.', 'AbortError');
 }
@@ -78,22 +83,7 @@ export class PageTabController {
   }
   async _getOwnedTabs(state) {
     const owned = Array.from(state.ownedTabIds);
-    let map;
-    try {
-      map = new Map((await chrome.tabs.query({})).map((tab) => [tab.id, tab]));
-    } catch (_) {
-      map = new Map(
-        await Promise.all(
-          owned.map(async (id) => {
-            try {
-              return [id, await chrome.tabs.get(id)];
-            } catch (_) {
-              return [id, null];
-            }
-          })
-        )
-      );
-    }
+    const map = new Map((await chrome.tabs.query({})).map((tab) => [tab.id, tab]));
     return owned.flatMap((id) => {
       const tab = map.get(id);
       if (!tab) {
@@ -144,14 +134,8 @@ export class PageTabController {
     if (args.background !== true) state.targetTabId = tabId;
     const { ready, tabError } = await this._ensureOwnedTab(state, tabId, args.signal);
     if (navigated) await this._settleAfterNavigation(tabId, args.signal);
-    let tab;
-    try {
-      tab = await chrome.tabs.get(tabId);
-    } catch (_) {
-      tab = null;
-    }
     return {
-      tab: safeTab(tab),
+      tab: await readSafeTab(tabId),
       openedTabId: tabId,
       targetTabId: state.targetTabId,
       ready,
@@ -228,15 +212,9 @@ export class PageTabController {
     Object.assign(state, { errandTargetTabId: tab.id, targetTabId: tab.id });
     state.tabStates.set(tab.id, { status: 'ready', failures: 0 });
     await this._groupRunTab(state, tab.id);
-    let settled = null;
-    try {
-      settled = await chrome.tabs.get(tab.id);
-    } catch (_) {
-      /* ignore */
-    }
     return {
       errand: true,
-      tab: safeTab(settled),
+      tab: await readSafeTab(tab.id),
       openedTabId: tab.id,
       targetTabId: tab.id,
       ready: true,
@@ -272,19 +250,19 @@ export class PageTabController {
     return this._adoptOwnedTab(state, tabId, args, true);
   }
   async _openTab(state, args) {
-    const requestedKey = destinationKey(args.url);
-    const requestedOrigin = destinationOrigin(args.url);
+    const requestedKey = destination(args.url, true);
+    const requestedOrigin = destination(args.url, false);
     if (requestedKey) {
       let sameOrigin = null;
       for (const { tabId, tab: existing } of await this._getOwnedTabs(state)) {
-        if (destinationKey(existing?.url) === requestedKey)
+        if (destination(existing?.url, true) === requestedKey)
           return this._adoptOwnedTab(state, tabId, args);
         if (
           !sameOrigin &&
           requestedOrigin &&
           tabId !== state.sourceTabId &&
           state.tabStates.get(tabId)?.status !== 'unavailable' &&
-          destinationOrigin(existing?.url) === requestedOrigin
+          destination(existing?.url, false) === requestedOrigin
         )
           sameOrigin = tabId;
       }
@@ -306,14 +284,8 @@ export class PageTabController {
     if (args.background !== true) state.targetTabId = tab.id;
     const { ready, tabError } = await this._ensureOwnedTab(state, tab.id, args.signal);
     await this._settleAfterNavigation(tab.id, args.signal);
-    let settled = null;
-    try {
-      settled = await chrome.tabs.get(tab.id);
-    } catch (_) {
-      /* ignore */
-    }
     return {
-      tab: safeTab(settled),
+      tab: await readSafeTab(tab.id),
       openedTabId: tab.id,
       targetTabId: state.targetTabId,
       ready,
@@ -324,12 +296,7 @@ export class PageTabController {
     assertTabActionActive(args.signal);
     state.targetTabId = Number(args.tabId);
     const { ready, tabError } = await this._ensureOwnedTab(state, state.targetTabId, args.signal);
-    let tab = null;
-    try {
-      tab = safeTab(await chrome.tabs.get(state.targetTabId));
-    } catch (_) {
-      /* ignore */
-    }
+    const tab = await readSafeTab(state.targetTabId);
     return {
       targetTabId: state.targetTabId,
       ready,
@@ -371,9 +338,6 @@ export class PageTabController {
     }
     throw new Error('Unsupported multi-tab action.');
   }
-  getTargetTabId(runId) {
-    return this._get(runId).targetTabId;
-  }
   quarantine(runId, tabId, failure = {}) {
     const state = this._get(runId);
     const id = Number(tabId);
@@ -391,9 +355,5 @@ export class PageTabController {
       ) || null;
     if (next) state.targetTabId = next;
     return { tabId: id, nextTargetTabId: next, available: Boolean(next) };
-  }
-  getTabStatus(runId, tabId) {
-    const state = this._get(runId);
-    return { ...(state.tabStates.get(Number(tabId)) || { status: 'unknown', failures: 0 }) };
   }
 }

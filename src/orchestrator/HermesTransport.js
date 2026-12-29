@@ -168,7 +168,7 @@ export class HermesTransport {
   }
   async _headers(profileId, sessionKey = '') {
     const apiKey = asString(await this.credentialProvider(profileId));
-    const headers = { Accept: 'application/json' };
+    const headers = {};
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
     if (sessionKey) headers['X-Hermes-Session-Key'] = sessionKey.slice(0, 256);
     return headers;
@@ -483,6 +483,6 @@ export class HermesTransport {
       { method: 'POST', body, sessionKey },
       'Hermes client-tool result failed',
       null
-    ).catch(() => ({}));
+    );
   }
 }

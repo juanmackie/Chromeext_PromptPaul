@@ -146,7 +146,7 @@ function createCodexModelHeaders(auth, clientVersion = DEFAULT_CLIENT_VERSION) {
     'OpenAI-Beta': 'codex-1',
     originator: 'prompt_paul',
     version: String(clientVersion || DEFAULT_CLIENT_VERSION),
-    'User-Agent': 'PromptPaul/6.1',
+    'User-Agent': `PromptPaul/${clientVersion || DEFAULT_CLIENT_VERSION}`,
     ...(auth.accountId ? { 'ChatGPT-Account-Id': auth.accountId } : {}),
   };
 }
@@ -189,9 +189,9 @@ export async function fetchAvailableModels({
       String(clientVersion || DEFAULT_CLIENT_VERSION)
     )}`;
   }
-  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const controller = new AbortController();
   const timer =
-    controller && Number(timeoutMs) > 0
+    Number(timeoutMs) > 0
       ? setTimeout(() => controller.abort(), Math.min(60_000, Number(timeoutMs)))
       : null;
   let raw;
@@ -202,10 +202,10 @@ export async function fetchAvailableModels({
         provider === 'codex'
           ? createCodexModelHeaders(auth, clientVersion)
           : { Authorization: `Bearer ${profile.apiKey}` },
-      ...(controller ? { signal: controller.signal } : {}),
+      signal: controller.signal,
     });
     if (!response.ok) throw new Error(`Model discovery failed with HTTP ${response.status}.`);
-    raw = await readBoundedBody(response, 2_000_000, controller?.signal || null);
+    raw = await readBoundedBody(response, 2_000_000, controller.signal);
   } catch (error) {
     if (error?.name === 'AbortError') {
       throw new Error('Model discovery timed out.', { cause: error });

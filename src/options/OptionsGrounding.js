@@ -7,22 +7,21 @@ const maskKey = (key) =>
   key.length > 8
     ? key.substring(0, 4) + '•'.repeat(key.length - 8) + key.substring(key.length - 4)
     : '•'.repeat(key.length);
-export function setupGroundingHandlers({ markGroundingTrackerClean } = {}) {
-  const $ = (id) => document.getElementById(id);
-  const keyInput = $('braveSearchApiKey');
-  const keyToggle = $('braveSearchKeyToggle');
-  const keyRemove = $('braveSearchKeyRemove');
-  const keyStatus = $('braveSearchKeyStatus');
-  const exaKeyInput = $('exaSearchApiKey');
-  const exaKeyToggle = $('exaSearchKeyToggle');
-  const exaKeyRemove = $('exaSearchKeyRemove');
-  const exaKeyStatus = $('exaSearchKeyStatus');
-  const exaKeyError = $('exaSearchApiKeyError');
-  const providerExa = $('searchProviderExa');
-  const providerBrave = $('searchProviderBrave');
-  const braveKeyGroup = $('braveKeyGroup');
-  const exaKeyGroup = $('exaKeyGroup');
-  const saveButton = $('saveGrounding');
+export function setupGroundingHandlers({ markGroundingTrackerClean }) {
+  const keyInput = dom.byId('braveSearchApiKey');
+  const keyToggle = dom.byId('braveSearchKeyToggle');
+  const keyRemove = dom.byId('braveSearchKeyRemove');
+  const keyStatus = dom.byId('braveSearchKeyStatus');
+  const exaKeyInput = dom.byId('exaSearchApiKey');
+  const exaKeyToggle = dom.byId('exaSearchKeyToggle');
+  const exaKeyRemove = dom.byId('exaSearchKeyRemove');
+  const exaKeyStatus = dom.byId('exaSearchKeyStatus');
+  const exaKeyError = dom.byId('exaSearchApiKeyError');
+  const providerExa = dom.byId('searchProviderExa');
+  const providerBrave = dom.byId('searchProviderBrave');
+  const braveKeyGroup = dom.byId('braveKeyGroup');
+  const exaKeyGroup = dom.byId('exaKeyGroup');
+  const saveButton = dom.byId('saveGrounding');
   const renderProviderUI = (provider) => {
     braveKeyGroup.style.display = provider === 'brave' ? '' : 'none';
     exaKeyGroup.style.display = provider === 'exa' ? '' : 'none';
@@ -70,17 +69,8 @@ export function setupGroundingHandlers({ markGroundingTrackerClean } = {}) {
     exaKeyInput.classList.toggle('is-invalid', error);
     exaKeyError.textContent = error ? EXA_KEY_TOO_LONG : '';
   };
-  const wireVisibilityToggle = (toggle, input) => {
-    toggle.addEventListener('click', () => {
-      const isPassword = input.type === 'password';
-      input.type = isPassword ? 'text' : 'password';
-      toggle.querySelector('.material-symbols-outlined').textContent = isPassword
-        ? 'visibility_off'
-        : 'visibility';
-    });
-  };
-  wireVisibilityToggle(keyToggle, keyInput);
-  wireVisibilityToggle(exaKeyToggle, exaKeyInput);
+  ui.wirePasswordToggle(keyToggle, keyInput);
+  ui.wirePasswordToggle(exaKeyToggle, exaKeyInput);
   exaKeyRemove.addEventListener('click', () => {
     dom
       .removeLocal('exaSearchApiKey')
@@ -93,10 +83,7 @@ export function setupGroundingHandlers({ markGroundingTrackerClean } = {}) {
   keyRemove.addEventListener('click', () => {
     dom
       .removeLocal('braveSearchApiKey')
-      .then(
-        () =>
-          new Promise((resolve) => chrome.storage.local.set({ webSearchEnabled: false }, resolve))
-      )
+      .then(() => dom.setLocal({ webSearchEnabled: false }))
       .then(() => {
         updateKeyStatus();
         dom.showStatus('Brave Search API key removed and web grounding disabled.');
@@ -159,5 +146,5 @@ export function setupGroundingHandlers({ markGroundingTrackerClean } = {}) {
   readActiveProvider()
     .then(updateKeyStatus)
     .then(updateExaKeyStatus)
-    .then(() => markGroundingTrackerClean?.());
+    .then(() => markGroundingTrackerClean());
 }

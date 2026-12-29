@@ -21,4 +21,4 @@ function stage() {
 if (require.main === module) {
   for (const file of stage().files) console.log(`Harness staged: ${file}`);
 }
-module.exports = { stage, loadDir };
+module.exports = { stage };

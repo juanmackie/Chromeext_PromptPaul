@@ -1,4 +1,4 @@
-/** @fileoverview Shared DOM construction, scrolling, and extension-messaging helpers for the */
+/** @fileoverview Shared DOM construction, scrolling, and extension-messaging helpers for chat UI modules. */
 /** @module ChatDom */
 import { friendlyRuntimeErrorMessage } from '../utils/runtimeErrors.js';
 import { renderMarkdown } from '../utils/domSanitizer.js';
@@ -7,13 +7,7 @@ const DIRECT_PROPS = new Set(
     ' '
   )
 );
-function runtimeLastError() {
-  try {
-    return (typeof chrome !== 'undefined' && chrome.runtime?.lastError) || null;
-  } catch (_) {
-    return null;
-  }
-}
+const runtimeLastError = () => chrome.runtime?.lastError || null;
 export function appendChild(parent, child) {
   if (child == null || child === false || child === true) return;
   if (Array.isArray(child)) {
@@ -24,23 +18,15 @@ export function appendChild(parent, child) {
     parent.appendChild(child);
     return;
   }
-  const text = String(child);
-  if (typeof document.createTextNode === 'function')
-    parent.appendChild(document.createTextNode(text));
-  else parent.textContent = text;
+  parent.appendChild(document.createTextNode(String(child)));
 }
 export const refId = (key) => key.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`);
 function applyDataset(node, value) {
-  if (node.dataset) Object.assign(node.dataset, value);
-  else
-    for (const [name, entry] of Object.entries(value))
-      node.setAttribute(`data-${refId(name)}`, entry);
+  Object.assign(node.dataset, value);
 }
 function applyStyle(node, value) {
-  if (typeof value === 'string') {
-    if (node.style) node.style.cssText = value;
-    else node.setAttribute('style', value);
-  } else if (node.style) Object.assign(node.style, value);
+  if (typeof value === 'string') node.style.cssText = value;
+  else Object.assign(node.style, value);
 }
 function applyListeners(node, value) {
   for (const [type, listener] of Object.entries(value)) node.addEventListener(type, listener);
@@ -94,12 +80,10 @@ export function showOneOffArea(chatMainArea, oneoffInstructionArea) {
   oneoffInstructionArea?.classList.remove('hidden');
 }
 export const queryBackground = (message, fallback = null) =>
-  new Promise((resolve) => {
-    chrome.runtime.sendMessage(message, (response) => {
-      if (runtimeLastError()) resolve(fallback);
-      else resolve(response ?? fallback);
-    });
-  });
+  requestBackground(message).then(
+    (response) => response ?? fallback,
+    () => fallback
+  );
 export const requestBackground = (message) =>
   new Promise((resolve, reject) => {
     chrome.runtime.sendMessage(message, (response) => {
@@ -218,10 +202,6 @@ export function scrollToBottom(element) {
 export function renderMarkdownInto(element, markdown) {
   if (!element) return;
   const safeHtml = renderMarkdown(markdown);
-  if (typeof DOMParser !== 'function') {
-    element.textContent = String(markdown || '');
-    return;
-  }
   const parsed = new DOMParser().parseFromString(safeHtml, 'text/html');
   const fragment = document.createDocumentFragment();
   for (const node of parsed.body.childNodes) fragment.appendChild(document.importNode(node, true));

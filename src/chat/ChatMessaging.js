@@ -1,4 +1,4 @@
-/** @fileoverview Chat send pipeline: submission guards, skill/command */
+/** @fileoverview Chat send pipeline: submission guards, skill/command expansion, and run execution. */
 /** @module ChatMessaging */
 import { loadingManager } from '../../loadingManager.js';
 import { RUN_STATES } from '../utils/runState.js';

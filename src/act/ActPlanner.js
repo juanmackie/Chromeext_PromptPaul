@@ -173,13 +173,12 @@ export const hasReceiptConsistentProgress = (planner) =>
     isActQuotaComplete(planner) &&
     planner.subGoals.every(goalVerified)
   );
-export function buildPlannerPromptBlock(planner, budgets = {}, budgetCaps = {}) {
+export function buildPlannerPromptBlock(planner, budgets = {}) {
   if (!planner?.active && !planner?.quota) return '';
   const lines = ['ACT CHECKLIST (model-maintained; descriptions are untrusted task metadata):'];
   for (const goal of planner.subGoals || [])
     lines.push(`- ${goal.status}: ${capPageText(goal.description, LIMITS.maxSubGoalChars)}`);
-  const remaining = (name) =>
-    Math.max(0, (budgetCaps[name] || ACT_ACTION_BUDGETS[name]) - (budgets[name] || 0));
+  const remaining = (name) => Math.max(0, ACT_ACTION_BUDGETS[name] - (budgets[name] || 0));
   lines.push(
     `Budget remaining: obs=${remaining('observation')}, nav=${remaining('navigation')}, mut=${remaining('mutation')}`
   );

@@ -553,7 +553,6 @@
   }
   function collectIndexedPageLabels(source, normalizedQuery) {
     const escaped = normalizedQuery.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-    if (!escaped) return [];
     const lowerSource = source.toLocaleLowerCase();
     const pattern = new RegExp(
       `(?<![\\p{L}\\p{N}])${escaped}\\s*[#(]?\\s*(\\d{1,4})(?![\\p{L}\\p{N}])`,
@@ -1048,8 +1047,8 @@
         }
       }
       if (visible && notices.length < 8) {
-        const role = String(node.getAttribute?.('role') || '').toLowerCase();
-        const live = String(node.getAttribute?.('aria-live') || '').toLowerCase();
+        const role = String(node.getAttribute('role') || '').toLowerCase();
+        const live = String(node.getAttribute('aria-live') || '').toLowerCase();
         if (live !== 'off') {
           const kind =
             role === 'alert' || live === 'assertive'
@@ -1361,7 +1360,7 @@
       element.tagName === 'INPUT' &&
       (['range', 'number', 'date', 'time', 'color'].includes(element.type) || ariaWidget)
     ) {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
       setter.call(element, value);
     } else if (!ariaWidget) throw new Error('The target does not support setting a scalar value.');
     element.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1491,9 +1490,7 @@
           }
         }
       };
-      const complete = (capped) => {
-        if (finished) return;
-        finished = true;
+      const cleanupAndResolve = (value) => {
         try {
           if (quietTimer !== null) clearTimeout(quietTimer);
           if (maxTimer !== null) clearTimeout(maxTimer);
@@ -1501,9 +1498,14 @@
           try {
             observer?.disconnect?.();
           } finally {
-            resolve(result(capped));
+            resolve(value);
           }
         }
+      };
+      const complete = (capped) => {
+        if (finished) return;
+        finished = true;
+        cleanupAndResolve(result(capped));
       };
       const onMutations = (mutations) => {
         if (finished) return;
@@ -1525,16 +1527,7 @@
         quietTimer = setTimeout(() => complete(false), quietMs);
         maxTimer = setTimeout(() => complete(true), maxWaitMs);
       } catch (_) {
-        try {
-          if (quietTimer !== null) clearTimeout(quietTimer);
-          if (maxTimer !== null) clearTimeout(maxTimer);
-        } finally {
-          try {
-            observer?.disconnect?.();
-          } finally {
-            resolve({ mutated: false, waitedMs: 0, capped: false });
-          }
-        }
+        cleanupAndResolve({ mutated: false, waitedMs: 0, capped: false });
       }
     });
   }
@@ -1624,14 +1617,10 @@
       throw invalidError('Wait condition must be text, text_gone, or url_changed.');
     if (condition !== 'url_changed' && !text)
       throw invalidError('Wait text cannot be empty for this condition.');
+    const requestedTimeoutMs = Number(args.timeoutMs ?? 5_000);
     const timeoutMs = Math.min(
       MAX_WAIT_MS,
-      Math.max(
-        0,
-        Number.isFinite(Number(args.timeoutMs ?? 5_000))
-          ? Math.floor(Number(args.timeoutMs ?? 5_000))
-          : 5_000
-      )
+      Math.max(0, Number.isFinite(requestedTimeoutMs) ? Math.floor(requestedTimeoutMs) : 5_000)
     );
     const initialUrl = sanitizeUrl(location.href);
     const regionStart = regionIndex * REGION_SIZE;
@@ -1859,6 +1848,9 @@
     const directionName = String(args.direction || 'down').toLowerCase();
     const vertical = ['up', 'down'].includes(directionName);
     const horizontal = ['left', 'right'].includes(directionName);
+    if (!vertical && !horizontal) {
+      throw invalidError('Scroll direction must be up, down, left, or right.');
+    }
     const direction = ['up', 'left'].includes(directionName) ? -1 : 1;
     const pages = Math.min(5, Math.max(0, Number(args.pages) || 0.5));
     const containerIndex = Number.isInteger(args.containerIndex) ? args.containerIndex : null;
@@ -2023,12 +2015,6 @@
     if (!text || text.length > MAX_INPUT_CHARS) throw new Error('Input text is empty or too long.');
     const expectedValue = args.mode === 'append' ? getLiveInputText(element) + text : text;
     dispatchInput(element, text, args.mode);
-    const matched = getLiveInputText(element) === expectedValue;
-    context.actionReceipt = buildReceipt(
-      matched ? 'delivered_verified' : 'delivered_unverified',
-      'input_value_match',
-      { matched }
-    );
     if (args.submit === true) {
       context.actionReceipt = buildReceipt('delivered_unverified', 'submit_dispatched');
       if (element.form) {
@@ -2036,6 +2022,13 @@
         assertDestinationUnchanged(element, record);
         element.form.requestSubmit(submitControl);
       } else dispatchKey(element, 'Enter', { expectedDestination: record });
+    } else {
+      const matched = getLiveInputText(element) === expectedValue;
+      context.actionReceipt = buildReceipt(
+        matched ? 'delivered_verified' : 'delivered_unverified',
+        'input_value_match',
+        { matched }
+      );
     }
   }
   function handleSetValue(context) {
@@ -2561,14 +2554,18 @@
     /\b(?:delete|remove|purchase|buy|checkout|pay|payment|send|publish|submit|transfer|sign[- ]?out|log[- ]?out|account|deactivate|cancel subscription|unsubscribe)\b/i;
   const PROCEDURE_SENSITIVE_LABEL_PATTERN =
     /password|passcode|passphrase|one[-_ ]?time|\botp\b|\b2fa\b|\bmfa\b|verification code|security code|\bcvv\b|\bcvc\b|\bcard\b|credit card|debit card|\bssn\b|social security|api[-_ ]?key|secret|credential|token|\bpin\b|payment|checkout|purchase|billing/i;
-  let procedureCapture = {
-    active: false,
-    origin: '',
-    receipts: [],
-    refusedSensitive: false,
-    maxSteps: PROCEDURE_CAPTURE_MAX_STEPS,
-    lastElement: null,
-  };
+  function createProcedureCaptureState(overrides = {}) {
+    return {
+      active: false,
+      origin: '',
+      receipts: [],
+      refusedSensitive: false,
+      maxSteps: PROCEDURE_CAPTURE_MAX_STEPS,
+      lastElement: null,
+      ...overrides,
+    };
+  }
+  let procedureCapture = createProcedureCaptureState();
   function getProcedureRole(element) {
     const explicit = getAttributeValue(element, 'role', 40).toLowerCase();
     if (explicit) return explicit;
@@ -2605,11 +2602,10 @@
     procedureCapture.receipts = [];
     procedureCapture.lastElement = null;
   }
-  function classifyProcedureRisk(element, role, label, type, link) {
+  function classifyProcedureRisk(element, role, label) {
     const text = `${label} ${getAttributeValue(element, 'name', 80)}`;
     if (PROCEDURE_HIGH_RISK_PATTERN.test(text)) return 'high';
     if (PROCEDURE_LOW_RISK_ROLES.has(role)) return 'low';
-    if (type === 'submit' || link?.href || role === 'link') return 'medium';
     return 'medium';
   }
   function canCaptureProcedure() {
@@ -2643,28 +2639,21 @@
       return;
     }
     if (procedureCapture.receipts.length >= procedureCapture.maxSteps) return;
-    const isValueFocusInput =
+    if (
       tag === 'textarea' ||
       tag === 'select' ||
       tag === 'option' ||
       element.isContentEditable ||
       (tag === 'input' &&
-        !['checkbox', 'radio', 'submit', 'button', 'reset', 'image'].includes(type));
-    if (isValueFocusInput) {
-      if (
-        PROCEDURE_SKIP_CLICK_INPUT_TYPES.has(type) ||
-        tag === 'textarea' ||
-        tag === 'select' ||
-        tag === 'option' ||
-        element.isContentEditable ||
-        !type
-      )
-        return;
+        !['checkbox', 'radio', 'submit', 'button', 'reset', 'image'].includes(type) &&
+        (!type || PROCEDURE_SKIP_CLICK_INPUT_TYPES.has(type)))
+    ) {
+      return;
     }
     if (!label) return;
     const role = getProcedureRole(element);
     const link = getLinkMetadata(element);
-    const riskClass = classifyProcedureRisk(element, role, label, type, link);
+    const riskClass = classifyProcedureRisk(element, role, label);
     const expect = link?.href
       ? { type: 'url_change' }
       : PROCEDURE_CHECKABLE_ROLES.has(role)
@@ -2742,8 +2731,6 @@
     const submitter = event.submitter?.nodeType === Node.ELEMENT_NODE ? event.submitter : form;
     const lastReceipt = procedureCapture.receipts[procedureCapture.receipts.length - 1] || null;
     if (lastReceipt?.tool === 'page_click' && procedureCapture.lastElement === submitter) return;
-    const tag = String(submitter.tagName || '').toLowerCase();
-    const type = tag === 'input' ? getAttributeValue(submitter, 'type', 32).toLowerCase() : '';
     const label = capText(
       submitter === form ? getLabel(form) || 'Submit form' : getLabel(submitter),
       160
@@ -2761,7 +2748,7 @@
       tool: 'page_click',
       role,
       label,
-      riskClass: classifyProcedureRisk(submitter, role, label, type || 'submit', null),
+      riskClass: classifyProcedureRisk(submitter, role, label),
       sensitive: false,
       expect: { type: 'state_change' },
     });
@@ -2774,14 +2761,7 @@
     window.removeEventListener('pagehide', onProcedureCapturePageHide);
   }
   function resetProcedureCaptureState() {
-    procedureCapture = {
-      active: false,
-      origin: '',
-      receipts: [],
-      refusedSensitive: false,
-      maxSteps: PROCEDURE_CAPTURE_MAX_STEPS,
-      lastElement: null,
-    };
+    procedureCapture = createProcedureCaptureState();
   }
   function onProcedureCapturePageHide() {
     detachProcedureCaptureListeners();
@@ -2789,14 +2769,7 @@
   }
   function startProcedureCapture() {
     detachProcedureCaptureListeners();
-    procedureCapture = {
-      active: true,
-      origin: location.origin,
-      receipts: [],
-      refusedSensitive: false,
-      maxSteps: PROCEDURE_CAPTURE_MAX_STEPS,
-      lastElement: null,
-    };
+    procedureCapture = createProcedureCaptureState({ active: true, origin: location.origin });
     document.addEventListener('click', onProcedureCaptureClick, true);
     document.addEventListener('change', onProcedureCaptureChange, true);
     document.addEventListener('submit', onProcedureCaptureSubmit, true);
@@ -2843,7 +2816,7 @@
       sendResponse(getProcedureCaptureStatus());
       return true;
     }
-    if (request.action === 'clearSession' || request.action === 'clearPageActionSession') {
+    if (request.action === 'clearPageActionSession') {
       clearSession(request.runId);
       sendResponse({ success: true });
       return true;

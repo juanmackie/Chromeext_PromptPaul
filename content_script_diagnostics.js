@@ -75,7 +75,7 @@
     trace('page_console', event.detail || {});
   });
   refresh();
-  chrome.storage.onChanged?.addListener((changes, areaName) => {
+  chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName === 'session' && changes[CONFIG_KEY]) refresh();
   });
   window.addEventListener('error', (event) => {

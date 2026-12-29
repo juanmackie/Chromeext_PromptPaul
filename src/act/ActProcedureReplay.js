@@ -4,8 +4,10 @@
  */
 import { parsePageActionUrl } from '../utils/pageDom.js';
 import { detectUnexpectedPageAlert } from './ActPageSignals.js';
-const PROCEDURE_VERSION = 1;
-const RISK_CLASSES = new Set(['low', 'medium', 'high']);
+import {
+  ACT_PROCEDURE_RISK_CLASSES as RISK_CLASSES,
+  ACT_PROCEDURE_VERSION as PROCEDURE_VERSION,
+} from './ActProcedure.js';
 const normalizeName = (value) =>
   String(value ?? '')
     .replace(/\s+/g, ' ')
@@ -183,13 +185,6 @@ export async function replayActProcedure({ procedure, values = {}, deps, signal 
       error: typeof outcome?.error === 'string' ? outcome.error : null,
     });
     if (disposition === 'delivered_verified') completedSteps += 1;
-    deps.onStepProgress?.({
-      index: step.index,
-      tool: step.tool,
-      disposition: disposition ?? 'not_delivered',
-      completedSteps,
-      totalSteps,
-    });
     if (disposition !== 'delivered_verified') {
       if (disposition === 'not_delivered') return bail('not_delivered', position);
       return bail('delivered_unverified', position, true);

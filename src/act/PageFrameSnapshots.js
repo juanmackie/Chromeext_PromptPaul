@@ -2,13 +2,14 @@
  * @fileoverview Merges bounded frame snapshots and routes merged indices back to their source frame.
  * @module PageFrameSnapshots
  */
+import { randomId } from '../utils/ids.js';
 import { ACT_PAGE_DOM_CAPS as CAPS } from './ActLimits.js';
 export const createPageFrameSnapshots = () => {
   const snapshotsByRun = new Map();
   const merge = (runId, frameSnapshots, omittedFrameCount = 0) => {
     const topFrame = frameSnapshots.find((frame) => frame.isTop) || frameSnapshots[0];
     if (!topFrame?.snapshot) return null;
-    const snapshotId = `frames-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const snapshotId = `frames-${randomId()}`;
     const elements = [];
     const routes = Object.create(null);
     const contentParts = [];

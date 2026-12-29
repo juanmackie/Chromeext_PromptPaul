@@ -25,6 +25,12 @@ const PAGE_TASK_PROGRESS_TRIGGER_TYPES = new Set([
   'page_action_warning',
 ]);
 
+export const ok = (result) => ({ success: true, result });
+
+export function isWebSearchPending(webSearch) {
+  return Boolean(webSearch?.outcome === 'idle' && !(webSearch?.attempts > 0));
+}
+
 export function fnTool(name, description, properties = {}, required = []) {
   return {
     type: 'function',

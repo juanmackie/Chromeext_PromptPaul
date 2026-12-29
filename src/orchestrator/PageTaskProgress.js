@@ -52,18 +52,16 @@ export function buildPageTaskProgressEvent(run) {
     };
   const taskComplete = pa?.actOutcome
     ? pa.actOutcome.status === 'done'
-    : plannerActive && planner.completedAt
-      ? true
-      : false;
+    : Boolean(plannerActive && planner.completedAt);
   const disposition = pa?.lastActionReceipt?.disposition
     ? String(pa.lastActionReceipt.disposition).slice(0, 32)
-    : receipt?.disposition || null;
+    : null;
   let completedSteps = 0;
   let blockedSteps = 0;
   let remainingSteps = 0;
   for (const step of steps)
     if (step.status === 'completed') completedSteps += 1;
-    else if (step.status === 'blocked' || step.status === 'skipped') blockedSteps += 1;
+    else if (step.status === 'blocked') blockedSteps += 1;
     else remainingSteps += 1;
   const outcome = {
     status: String(run.status || 'running').slice(0, 24),

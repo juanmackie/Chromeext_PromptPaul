@@ -2,8 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { createRequire } = require('module');
-const { readReport } = createRequire(__filename)('./compare-act-scores.js');
+const { readReport } = require('./compare-act-scores.js');
 const ROOT = path.resolve(__dirname, '..');
 const EVIDENCE_SCHEMA_VERSION = 1;
 const SUITE_FILES = `

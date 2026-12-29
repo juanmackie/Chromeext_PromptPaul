@@ -61,11 +61,14 @@
       return pathSegments[1];
     return null;
   }
+  const YOUTUBE_CHANNEL_SELECTORS = ['#owner #channel-name a', 'ytd-channel-name a'];
+  function getYouTubeChannelName() {
+    return queryText(YOUTUBE_CHANNEL_SELECTORS[0]) || queryText(YOUTUBE_CHANNEL_SELECTORS[1]);
+  }
   // --- 3. STRATEGY: VIDEO (UNIFIED) ---
   async function extractVideo() {
     const url = window.location.href;
-    if (isYouTubePage(url))
-      return (await extractYouTubeTranscript()) || createYouTubeFallback(null);
+    if (isYouTubePage(url)) return extractYouTubeTranscript();
     return extractVideoMetadata();
   }
   // --- 3a. YOUTUBE CONFIG HELPERS ---
@@ -190,7 +193,7 @@
     const domTitle =
       queryText('h1.ytd-watch-metadata yt-formatted-string') ||
       queryText('h1.title yt-formatted-string');
-    const channelDom = queryText('#owner #channel-name a') || queryText('ytd-channel-name a');
+    const channelDom = getYouTubeChannelName();
     const authorMeta = metaContent('meta[name="author"]') || queryText('[itemprop="author"]');
     const cleanedDocumentTitle = (document.title || '').replace(/\s*-\s*YouTube\s*$/i, '').trim();
     return {
@@ -325,12 +328,12 @@
     }
     const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
     const path = parsed.pathname;
-    if (host === 'youtube.com' && /^\/(?:watch|live|shorts|embed)/.test(path)) {
+    if (isYouTubePage(url)) {
       return {
         platform: 'youtube',
         label: 'YouTube video',
         title: document.title.replace(/\s*-\s*YouTube\s*$/i, '').trim(),
-        channel: queryText('#owner #channel-name a') || queryText('ytd-channel-name a'),
+        channel: getYouTubeChannelName(),
         currentTimeSeconds: getCurrentVideoTime(),
         durationSeconds: getCurrentVideoDuration(),
         chapterTitles: getYouTubeChapterTitles(),
@@ -635,10 +638,10 @@
     const seenBodies = new Set();
     for (const commentElement of document.querySelectorAll('shreddit-comment')) {
       if (thread.comments.length >= ADAPTER_CAPS.redditComments) break;
-      const text = clampExtractorText(
+      const text = clampInlineText(
         commentElement.querySelector('[slot="comment"]')?.innerText || '',
         ADAPTER_CAPS.itemText
-      ).replace(/\s*\n+\s*/g, ' ');
+      );
       if (!text || seenBodies.has(text)) continue;
       seenBodies.add(text);
       const depthRaw = parseInt(commentElement.getAttribute('depth'), 10);
@@ -701,7 +704,7 @@
   }
   // --- 5. MAIN ROUTER (TWO-PASS COMPARISON) ---
   const ADAPTER_SCORE_BONUS = 1500;
-  async function extractPlatformAdapter(_url, platformInfo) {
+  function extractPlatformAdapter(platformInfo) {
     try {
       if (isFeedDocument()) {
         const feedMarkdown = formatFeedXml(document.documentElement.outerHTML);
@@ -752,7 +755,7 @@
         };
       }
     }
-    const adapterCandidate = await extractPlatformAdapter(url, platformInfo);
+    const adapterCandidate = extractPlatformAdapter(platformInfo);
     const readabilityResult = extractReadability();
     const fallbackResult = extractFallback();
     const chosen = chooseExtractionResult(
@@ -858,23 +861,23 @@
       getUnifiedContent()
         .then((result) => {
           _pendingTabContentRequest = false;
-          const data = result ? result.data : '';
+          const data = result.data;
           const response = {
             success: !!data,
             content: data,
             data,
-            title: result ? result.title : document.title,
-            siteName: result ? result.siteName : '',
-            byline: result ? result.byline : '',
-            excerpt: result ? result.excerpt : '',
-            lang: result ? result.lang : '',
+            title: result.title,
+            siteName: result.siteName,
+            byline: result.byline,
+            excerpt: result.excerpt,
+            lang: result.lang,
             url: window.location.href,
-            platform: result ? result.platform || null : null,
-            platformInfo: result ? result.platformInfo || null : null,
-            readStrategy: result ? result.readStrategy || 'auto' : 'auto',
-            extractionSource: result ? result.extractionSource || null : null,
-            extractionReason: result ? result.extractionReason || null : null,
-            error: result ? null : 'Extraction failed',
+            platform: result.platform || null,
+            platformInfo: result.platformInfo || null,
+            readStrategy: result.readStrategy || 'auto',
+            extractionSource: result.extractionSource || null,
+            extractionReason: result.extractionReason || null,
+            error: null,
           };
           console.log('PromptPaul Content Script: Sending response:', response.success);
           sendResponse(response);

@@ -5,6 +5,7 @@ import {
   MAX_RECENT_WORK_QUERY_CHARS,
   MAX_RECENT_WORK_QUERY_RESULTS,
   MIN_RECENT_WORK_QUERY_CHARS,
+  collapseText,
   formatRecentWorkForModel,
   queryRecentWork,
 } from './RecentWork.js';
@@ -59,10 +60,7 @@ function parseToolArgs(rawArgs) {
   const rawQuery = parsed.query;
   if (rawQuery === undefined || rawQuery === null) return { valid: true, query: '' };
   if (typeof rawQuery !== 'string') return { valid: false, message: '"query" must be a string.' };
-  const query = rawQuery
-    .replace(/\p{Cc}+/gu, ' ')
-    .replace(/\s+/gu, ' ')
-    .trim();
+  const query = collapseText(rawQuery, rawQuery.length);
   if (query.length > MAX_RECENT_WORK_QUERY_CHARS) {
     return {
       valid: false,
@@ -96,7 +94,7 @@ export async function runRecentWorkQuery(run, rawArgs, deps = {}) {
     if (!run || typeof run !== 'object' || !recentWorkAvailable(run)) {
       return failure('RECENT_WORK_UNAVAILABLE', UNAVAILABLE_MESSAGE);
     }
-    const { loadEntries, isEnabled, now } = deps || {};
+    const { loadEntries, isEnabled, now } = deps;
     if (typeof loadEntries !== 'function') {
       return failure('RECENT_WORK_UNAVAILABLE', UNAVAILABLE_MESSAGE);
     }
@@ -111,11 +109,11 @@ export async function runRecentWorkQuery(run, rawArgs, deps = {}) {
       }
       if (enabled === false) return disabledFailure();
     }
-    if (!run.recentWork || typeof run.recentWork !== 'object') {
-      run.recentWork = { queries: 0 };
-    }
-    if (!Number.isFinite(run.recentWork.queries)) run.recentWork.queries = 0;
-    const state = run.recentWork;
+    const state =
+      run.recentWork && typeof run.recentWork === 'object'
+        ? run.recentWork
+        : (run.recentWork = { queries: 0 });
+    if (!Number.isFinite(state.queries)) state.queries = 0;
     if (state.queries >= MAX_RECENT_WORK_QUERIES_PER_RUN) {
       return failure(
         'RECENT_WORK_LIMIT',

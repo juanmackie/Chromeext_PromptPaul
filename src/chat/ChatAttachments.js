@@ -1,4 +1,4 @@
-/** @fileoverview Composer attachments and draft lifecycle: pasted images, media */
+/** @fileoverview Composer attachments and draft lifecycle for pasted images and dropped files. */
 /** @module ChatAttachments */
 import { loadingManager } from '../../loadingManager.js';
 import {
@@ -7,8 +7,7 @@ import {
   shouldClearSubmittedInput,
 } from './ChatDraftPreservation.js';
 import { chatComposer } from './ChatComposer.js';
-import { MediaType } from './ChatMedia.js';
-import { getChatMedia } from './ChatLazy.js';
+import { MediaType, prepareDroppedFile, readBlobAsBase64 } from './ChatMedia.js';
 import { callSafely } from './ChatDom.js';
 export function createAttachmentsController(chat) {
   const { refs, streamState, chatUI } = chat;
@@ -115,8 +114,7 @@ export function createAttachmentsController(chat) {
     if (!imageFile) return;
     event.preventDefault();
     try {
-      const mediaModule = await getChatMedia();
-      const fileData = await mediaModule.readBlobAsBase64(imageFile, 'pasted-image');
+      const fileData = await readBlobAsBase64(imageFile, 'pasted-image');
       const fileName = imageFile.name?.trim() || 'Pasted image';
       const previewUrl = URL.createObjectURL(imageFile);
       setCurrentMediaData({
@@ -176,11 +174,10 @@ export function createAttachmentsController(chat) {
     if (files.length === 0) return;
     chatUI.addMessage('System', `Processing ${files.length} dropped file(s)...`);
     try {
-      const mediaModule = await getChatMedia();
       const plans = [];
       for (const file of files) {
         try {
-          plans.push(await mediaModule.prepareDroppedFile(file));
+          plans.push(await prepareDroppedFile(file));
         } catch (err) {
           console.error('Drop handler error:', err);
           chatUI.addMessage('System', `❌ Error processing ${file.name}: ${err.message}`);

@@ -126,11 +126,7 @@ export function createCodexAuthManager({
     await storageSet(pendingStorage, { [PENDING_KEY]: value });
   };
   async function getAuthStatus(profileId) {
-    try {
-      return sanitizeCodexAuth(await getValidAuth(profileId));
-    } catch (_) {
-      return sanitizeCodexAuth(null);
-    }
+    return sanitizeCodexAuth(await getValidAuth(profileId));
   }
   async function getValidAuth(profileId) {
     const auth = await getStoredAuth(profileId);

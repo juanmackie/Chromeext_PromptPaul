@@ -295,7 +295,7 @@ describe('optional notch script initialization', () => {
     const pendingStorageReads = [];
     const storageListeners = [];
     const runtimeListeners = [];
-    const window = { matchMedia: () => null };
+    const window = { matchMedia: () => ({ matches: false, addEventListener: () => {} }) };
     window.top = window;
     const chrome = {
       storage: {

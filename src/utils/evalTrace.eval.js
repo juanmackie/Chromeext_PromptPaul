@@ -2,7 +2,6 @@
  * @module evalTraceEvaluation */
 import { serializePageActionResult } from './pageActionResult.js';
 import { normalizeActOutcome } from '../act/index.js';
-export const EVAL_TRACE_STORAGE_KEY = 'promptPaulEvalTraceV1';
 const MAX_OBSERVED_TEXT_CHARS = 24_000;
 const MAX_STEPS = 256;
 const MAX_TRACE_CHARS = 512 * 1024;

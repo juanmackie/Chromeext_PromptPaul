@@ -351,6 +351,7 @@ describe('pageActionPolicy', () => {
     for (const target of [
       { tag: 'a', href: 'javascript:alert(1)', text: 'Run script' },
       { tag: 'a', href: 'javascript:alert(1)', download: true, text: 'Run script' },
+      { tag: 'div', role: 'LINK', href: 'javascript:alert(1)', text: 'Run script' },
     ])
       match(evaluate({ actionName: 'page_click', target }), { allowed: false, prohibited: true });
   });

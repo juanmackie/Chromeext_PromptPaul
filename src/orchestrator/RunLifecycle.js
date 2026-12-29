@@ -281,7 +281,7 @@ export class RunLifecycleMethods {
       if (typeof this.hermesClientToolsProvider !== 'function')
         throw new Error('Hermes Act requires a gateway with the documented client-tool protocol.');
       const capability = await this.hermesClientToolsProvider(config);
-      hermesClientToolsEnabled = capability === true || supportsHermesClientTools(capability);
+      hermesClientToolsEnabled = supportsHermesClientTools(capability);
       if (!hermesClientToolsEnabled)
         throw new Error(
           'Hermes gateway does not advertise the client-tool protocol required for Act.'
@@ -354,7 +354,6 @@ export class RunLifecycleMethods {
         elementIndex: new Map(),
         elementIndexDocumentUrl: null,
         unavailableTabs: new Set(),
-        navigationPending: false,
         documentUrl: null,
         trustedSourceUrl:
           errandTargetUrl || normalizePageActionHttpUrl(config.sourceTabOrigin) || null,
@@ -440,9 +439,6 @@ export class RunLifecycleMethods {
     });
     this._registerConfiguredTools(runState);
     this._persistRunJournal(runState, true);
-    console.log(
-      `[Orchestrator] Started run ${runId}${runState.sourceTabId ? ' from tab ' + runState.sourceTabId : ''}`
-    );
     return runId;
   }
   _terminateRun(runId, event, { abortSignal = false, run: providedRun = null } = {}) {
@@ -503,11 +499,7 @@ export class RunLifecycleMethods {
           }
         }
       }
-      keepMission = Boolean(
-        typeof this._shouldKeepActMission === 'function' &&
-        typeof this._saveActMissionSnapshot === 'function' &&
-        this._shouldKeepActMission(run)
-      );
+      keepMission = Boolean(this._shouldKeepActMission(run));
       if (this.actRunOutcomeTracker)
         try {
           const b = pa.budgets || {};
@@ -637,11 +629,7 @@ export class RunLifecycleMethods {
   }
   _cleanupToolExecutions(runId) {
     const prefix = `${runId}:`;
-    const keysToDelete = Array.from(this.toolExecutions).filter((key) => key.startsWith(prefix));
-    keysToDelete.forEach((key) => this.toolExecutions.delete(key));
-    if (keysToDelete.length > 0)
-      console.log(
-        `[Orchestrator] Cleaned up ${keysToDelete.length} tool executions for run ${runId}`
-      );
+    for (const key of Array.from(this.toolExecutions))
+      if (key.startsWith(prefix)) this.toolExecutions.delete(key);
   }
 }

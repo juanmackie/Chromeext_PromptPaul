@@ -17,9 +17,9 @@ export function createStreamingMarkdownState() {
 }
 export function advanceStreamingMarkdown(state, text) {
   const input = `${state.tail || ''}${String(text ?? '')}`;
-  let inFence = Boolean(state.tailInFence ?? state.inFence);
-  let fenceChar = state.tailFenceChar ?? state.fenceChar ?? '';
-  let fenceLength = Math.max(0, Number(state.tailFenceLength ?? state.fenceLength) || 0);
+  let inFence = Boolean(state.tailInFence);
+  let fenceChar = state.tailFenceChar || '';
+  let fenceLength = Math.max(0, Number(state.tailFenceLength) || 0);
   let committedIndex = 0;
   let committedState = { inFence, fenceChar, fenceLength };
   const trimBoundaryPosition =

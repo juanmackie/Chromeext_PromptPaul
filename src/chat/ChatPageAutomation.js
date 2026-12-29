@@ -100,7 +100,7 @@ export function setPageActionsEnabled(enabled, feedback = null) {
   return chromeStorageSet(AREA, { [KEY]: armed })
     .then(() => {
       try {
-        chrome.storage?.[LEGACY_AREA]?.remove?.([KEY]);
+        chrome.storage[LEGACY_AREA].remove([KEY]);
       } catch (_) {
         /* ignore */
       }
@@ -440,21 +440,101 @@ function renderPageUserInputRequest(area, event, onSubmit) {
   card._clearExpiryTimer = () => clearTimeout(timer);
   return card;
 }
+export async function resolveRunAuthPayload(resolveAuth, event, sourceTabId) {
+  const auth = (await resolveAuth?.()) || { ownerToken: '', sourceTabId };
+  return {
+    ownerToken: auth.ownerToken || event?.ownerToken || '',
+    sourceTabId: auth.sourceTabId ?? sourceTabId,
+  };
+}
+export function dispatchPageUserInput(
+  area,
+  event,
+  runId,
+  resolveSourceTabId,
+  { getRunAuth, refreshRunOwnerToken }
+) {
+  const sourceTabId =
+    typeof resolveSourceTabId === 'function' ? resolveSourceTabId() : resolveSourceTabId;
+  event.ownerToken = getRunAuth(runId).ownerToken;
+  return handlePageUserInputRequest(area, event, runId, sourceTabId, async () => {
+    await refreshRunOwnerToken(runId);
+    const liveSourceTabId =
+      typeof resolveSourceTabId === 'function' ? resolveSourceTabId() : resolveSourceTabId;
+    return getRunAuth(runId, liveSourceTabId);
+  });
+}
+export function createPageActionEventHandlers({
+  area,
+  onStop,
+  onChangeTask,
+  onResumeMission,
+  onOutcome = null,
+  onPageActionDecision,
+  onHermesApproval,
+  onAbort,
+  onUserInput,
+  normalizeStateEvent = (event, runId) => ({ ...event, runId }),
+  decisionRunId = (_event, runId) => runId,
+  warningEvent = (event, runId) => ({ ...event, runId, state: 'warning' }),
+  noticeEvent = (event, runId) => ({ ...event, runId, state: 'notice' }),
+}) {
+  return {
+    page_task_progress: (event, runId) => {
+      updatePageTaskProgress(area, { ...event, runId }, runId, {
+        onStop,
+        onChangeTask,
+        onResumeMission,
+      });
+      if (onOutcome && event.outcome && typeof event.outcome === 'object')
+        onOutcome(runId, event.outcome);
+    },
+    page_action_state: (event, runId) =>
+      updatePageActionActivity(area, normalizeStateEvent(event, runId)),
+    page_action_warning: (event, runId) =>
+      updatePageActionActivity(area, warningEvent(event, runId)),
+    page_action_notice: (event, runId) => updatePageActionActivity(area, noticeEvent(event, runId)),
+    page_action_decision: (event, runId) => {
+      resolvePageActionConfirmation(area, event);
+      updatePageActionActivity(area, {
+        ...event,
+        runId: decisionRunId(event, runId),
+        action: event.action || 'page action',
+        state: event.timedOut ? 'no answer' : event.approved ? 'approved' : 'declined',
+      });
+    },
+    page_action_confirmation: (event, runId, sourceTabId) =>
+      renderPageActionConfirmation(
+        area,
+        event,
+        (confirmationId, approved, approveAll, allowSite = false) =>
+          onPageActionDecision(
+            runId,
+            { confirmationId, approved, approveAll, allowSite },
+            sourceTabId
+          ),
+        () => onAbort(runId)
+      ),
+    hermes_approval_required: (event, runId, sourceTabId) =>
+      onHermesApproval(event, runId, sourceTabId),
+    page_user_input_request: (event, runId, sourceTabId) => onUserInput(event, runId, sourceTabId),
+    page_manual_intervention_request: (event, runId, sourceTabId) =>
+      onUserInput(event, runId, sourceTabId),
+  };
+}
 export function handlePageUserInputRequest(area, event, runId, sourceTabId, resolveAuth) {
   if (event?.type === 'page_manual_intervention_request') {
     return handlePageManualInterventionRequest(area, event, runId, sourceTabId, resolveAuth);
   }
-  return renderPageUserInputRequest(area, event, async (requestId, answer) => {
-    const auth = (await resolveAuth?.()) || { ownerToken: event.ownerToken || '', sourceTabId };
-    return chrome.runtime.sendMessage({
+  return renderPageUserInputRequest(area, event, async (requestId, answer) =>
+    chrome.runtime.sendMessage({
       action: 'pageUserInputResponse',
       runId,
       requestId,
       answer,
-      ownerToken: auth.ownerToken || event.ownerToken || '',
-      sourceTabId: auth.sourceTabId ?? sourceTabId,
-    });
-  });
+      ...(await resolveRunAuthPayload(resolveAuth, event, sourceTabId)),
+    })
+  );
 }
 function handlePageManualInterventionRequest(area, event, runId, sourceTabId, resolveAuth) {
   if (!area || !event?.requestId) return null;
@@ -488,13 +568,7 @@ function handlePageManualInterventionRequest(area, event, runId, sourceTabId, re
     card.dataset.decision = state;
     restoreFocus();
   };
-  const authPayload = async () => {
-    const auth = (await resolveAuth?.()) || { ownerToken: '', sourceTabId };
-    return {
-      ownerToken: auth.ownerToken || event.ownerToken || '',
-      sourceTabId: auth.sourceTabId ?? sourceTabId,
-    };
-  };
+  const authPayload = () => resolveRunAuthPayload(resolveAuth, event, sourceTabId);
   const resume = actionBtn('Resume', 'bs-primary', async () => {
     setDisabled(resume, true);
     setDisabled(stop, true);
@@ -666,7 +740,7 @@ export function renderPageActionConfirmation(area, event, onDecision, onStop) {
     }
   );
   allowSite.hidden = !event.siteOrigin || event.siteTrustAllowed === false;
-  approveAll.hidden = approveAll.hidden || event.siteTrustAllowed === false;
+  approveAll.hidden = event.siteTrustAllowed === false;
   if (event.siteTrustAllowed === false)
     card.appendChild(
       pEl(

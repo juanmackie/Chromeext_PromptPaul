@@ -1,6 +1,7 @@
 /** @fileoverview Built-in Chrome text-to-speech wrapper: voice availability and */
 /** @module ChatSpeech */
 import { callSafely } from './ChatDom.js';
+import { codedError } from '../utils/runtimeErrors.js';
 const DEFAULT_MAX_CHARS = 1000;
 const DEFAULT_LANGUAGE = 'en-US';
 const SPEECH_RATE = 1.05;
@@ -83,11 +84,11 @@ function normalizeSpeechNumbers(value) {
 let speechGeneration = 0;
 let pendingSpeechCancel = null;
 function getTtsApi() {
-  if (typeof chrome === 'undefined' || !chrome || !chrome.tts) return null;
+  if (typeof chrome === 'undefined' || !chrome.tts) return null;
   return chrome.tts;
 }
 function getWebSpeechApi() {
-  if (typeof window === 'undefined' || !window) return null;
+  if (typeof window === 'undefined') return null;
   const synth = window.speechSynthesis;
   const Utterance = window.SpeechSynthesisUtterance;
   if (!synth || typeof synth.speak !== 'function' || typeof Utterance !== 'function') return null;
@@ -323,9 +324,13 @@ export function prepareTextForSpeech(text, maxChars = DEFAULT_MAX_CHARS) {
   value = value.replace(/\s+/g, ' ').trim();
   return value ? truncateToLimit(value, limit) : '';
 }
+function toTtsError(error) {
+  const failure = error instanceof Error ? error : new Error(String(error));
+  failure.code = failure.code || 'tts-error';
+  return failure;
+}
 function speakWithWebSpeech(webSpeech, cleaned, voices, generation, handlers) {
   const { onStart, onEnd, onError } = handlers || {};
-  const speechError = (message, code) => Object.assign(new Error(message), { code });
   const voice = pickPreferredVoice(voices, DEFAULT_LANGUAGE);
   let utterance;
   try {
@@ -336,9 +341,7 @@ function speakWithWebSpeech(webSpeech, cleaned, voices, generation, handlers) {
     utterance.pitch = SPEECH_PITCH;
     utterance.volume = 1;
   } catch (error) {
-    const failure = error instanceof Error ? error : new Error(String(error));
-    failure.code = failure.code || 'tts-error';
-    callSafely(onError, failure);
+    callSafely(onError, toTtsError(error));
     return Promise.resolve(false);
   }
   return new Promise((resolve) => {
@@ -355,17 +358,15 @@ function speakWithWebSpeech(webSpeech, cleaned, voices, generation, handlers) {
       if (generation !== speechGeneration) return;
       const code = typeof event?.error === 'string' ? event.error : '';
       if (code === 'canceled' || code === 'interrupted') {
-        finish(false, speechError('Text-to-speech was interrupted', 'tts-cancelled'));
+        finish(false, codedError('Text-to-speech was interrupted', 'tts-cancelled'));
         return;
       }
-      finish(false, speechError(code || 'Text-to-speech failed', 'tts-error'));
+      finish(false, codedError(code || 'Text-to-speech failed', 'tts-error'));
     };
     try {
       webSpeech.synth.speak(utterance);
     } catch (error) {
-      const failure = error instanceof Error ? error : new Error(String(error));
-      failure.code = failure.code || 'tts-error';
-      finish(false, failure);
+      finish(false, toTtsError(error));
     }
   });
 }
@@ -379,22 +380,19 @@ export async function speakText(text, handlers = {}) {
     callSafely(onEnd);
     return false;
   }
-  const speechError = (message, code) => Object.assign(new Error(message), { code });
   const failUnavailable = () => {
-    callSafely(onError, speechError('Text-to-speech is not available', 'unavailable'));
+    callSafely(onError, codedError('Text-to-speech is not available', 'unavailable'));
     return false;
   };
   if (!isSpeechAvailable()) return failUnavailable();
   const voices = await getSpeechVoices();
   if (generation !== speechGeneration) return false;
   const webSpeech = getWebSpeechApi();
-  if (webSpeech && voices.length > 0)
-    return speakWithWebSpeech(webSpeech, cleaned, voices, generation, handlers);
   const tts = getTtsApi();
-  if (!tts || typeof tts.speak !== 'function') {
-    if (webSpeech) return speakWithWebSpeech(webSpeech, cleaned, voices, generation, handlers);
-    return failUnavailable();
-  }
+  const hasChromeTts = Boolean(tts && typeof tts.speak === 'function');
+  if (webSpeech && (voices.length > 0 || !hasChromeTts))
+    return speakWithWebSpeech(webSpeech, cleaned, voices, generation, handlers);
+  if (!hasChromeTts) return failUnavailable();
   let chromeVoices = voices;
   if (webSpeech && chromeVoices.length === 0) {
     chromeVoices = await getChromeTtsVoices();
@@ -414,10 +412,10 @@ export async function speakText(text, handlers = {}) {
       else if (type === 'error') {
         finish(
           false,
-          speechError(event?.errorMessage || event?.error || 'Text-to-speech failed', 'tts-error')
+          codedError(event?.errorMessage || event?.error || 'Text-to-speech failed', 'tts-error')
         );
       } else if (type === 'cancelled' || type === 'interrupted') {
-        finish(false, speechError('Text-to-speech was interrupted', 'tts-cancelled'));
+        finish(false, codedError('Text-to-speech was interrupted', 'tts-cancelled'));
       }
     };
     try {
@@ -426,15 +424,13 @@ export async function speakText(text, handlers = {}) {
         try {
           const lastError = chrome.runtime?.lastError;
           if (lastError)
-            finish(false, speechError(lastError.message || 'Text-to-speech failed', 'tts-error'));
+            finish(false, codedError(lastError.message || 'Text-to-speech failed', 'tts-error'));
         } catch (_) {
           /* ignore */
         }
       });
     } catch (error) {
-      const failure = error instanceof Error ? error : new Error(String(error));
-      failure.code = failure.code || 'tts-error';
-      finish(false, failure);
+      finish(false, toTtsError(error));
     }
   });
 }

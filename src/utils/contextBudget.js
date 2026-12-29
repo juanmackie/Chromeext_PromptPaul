@@ -77,11 +77,12 @@ export function fitTextToTokenBudget(text, maxTokens) {
     true
   );
 }
-function scanPrefixTokens(text, budget) {
+function scanPrefixTokens(text, budget = Infinity) {
   let compactAsciiChars = 0;
   let denseScriptChars = 0;
   let whitespaceChars = 0;
   let maxLength = 0;
+  const trackPrefix = Number.isFinite(budget);
   const tokensFor = () =>
     Math.ceil(compactAsciiChars / 3.2 + denseScriptChars / 1.15 + whitespaceChars / 8);
   for (let index = 0; index < text.length; index += 1) {
@@ -89,7 +90,7 @@ function scanPrefixTokens(text, budget) {
     if (code < 0x80) {
       if ((code >= 0x09 && code <= 0x0d) || code === 0x20) whitespaceChars += 1;
       else compactAsciiChars += 1;
-      if (tokensFor() <= budget) maxLength = index + 1;
+      if (trackPrefix && tokensFor() <= budget) maxLength = index + 1;
       continue;
     }
     if (
@@ -102,20 +103,22 @@ function scanPrefixTokens(text, budget) {
       const next = text.charCodeAt(index + 1);
       const codePoint = (code - 0xd800) * 0x400 + (next - 0xdc00) + 0x10000;
       const character = text.slice(index, index + 2);
-      compactAsciiChars += 1;
-      if (tokensFor() <= budget) maxLength = index + 1;
-      compactAsciiChars -= 1;
+      if (trackPrefix) {
+        compactAsciiChars += 1;
+        if (tokensFor() <= budget) maxLength = index + 1;
+        compactAsciiChars -= 1;
+      }
       if (isWhitespaceCodePoint(codePoint)) whitespaceChars += 1;
       else if (DENSE_TOKEN_SCRIPT_PATTERN.test(character)) denseScriptChars += 1;
       else compactAsciiChars += 1;
-      if (tokensFor() <= budget) maxLength = index + 2;
+      if (trackPrefix && tokensFor() <= budget) maxLength = index + 2;
       index += 1;
       continue;
     }
     if (isWhitespaceCodePoint(code)) whitespaceChars += 1;
     else if (DENSE_TOKEN_SCRIPT_PATTERN.test(text[index])) denseScriptChars += 1;
     else compactAsciiChars += 1;
-    if (tokensFor() <= budget) maxLength = index + 1;
+    if (trackPrefix && tokensFor() <= budget) maxLength = index + 1;
   }
   return { maxLength, totalTokens: tokensFor() };
 }
@@ -126,40 +129,7 @@ function isWhitespaceCodePoint(codePoint) {
     (codePoint >= 0x2000 && codePoint <= 0x200a)
   );
 }
-export function estimateTextTokens(text) {
-  let compactAsciiChars = 0;
-  let denseScriptChars = 0;
-  let whitespaceChars = 0;
-  const value = String(text || '');
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code < 0x80) {
-      if ((code >= 0x09 && code <= 0x0d) || code === 0x20) whitespaceChars += 1;
-      else compactAsciiChars += 1;
-      continue;
-    }
-    if (
-      code >= 0xd800 &&
-      code <= 0xdbff &&
-      index + 1 < value.length &&
-      value.charCodeAt(index + 1) >= 0xdc00 &&
-      value.charCodeAt(index + 1) <= 0xdfff
-    ) {
-      const next = value.charCodeAt(index + 1);
-      const codePoint = (code - 0xd800) * 0x400 + (next - 0xdc00) + 0x10000;
-      if (isWhitespaceCodePoint(codePoint)) whitespaceChars += 1;
-      else if (DENSE_TOKEN_SCRIPT_PATTERN.test(value.slice(index, index + 2)))
-        denseScriptChars += 1;
-      else compactAsciiChars += 1;
-      index += 1;
-      continue;
-    }
-    if (isWhitespaceCodePoint(code)) whitespaceChars += 1;
-    else if (DENSE_TOKEN_SCRIPT_PATTERN.test(value[index])) denseScriptChars += 1;
-    else compactAsciiChars += 1;
-  }
-  return Math.ceil(compactAsciiChars / 3.2 + denseScriptChars / 1.15 + whitespaceChars / 8);
-}
+export const estimateTextTokens = (text) => scanPrefixTokens(String(text || '')).totalTokens;
 export function inferModelContextTokens(modelId) {
   const model = String(modelId || '')
     .trim()

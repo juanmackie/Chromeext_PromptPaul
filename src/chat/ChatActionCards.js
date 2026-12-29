@@ -1,6 +1,5 @@
 /** @fileoverview Platform-aware quick action cards for chat context workflows. */
 /** @module ChatActionCards */
-const MAX_ACTION_CARDS = 6;
 const CARD_PROMPTS = {
   'youtube-summary': 'Summarize this YouTube video with key takeaways.',
   'youtube-moment': 'Explain what is happening at the current timestamp.',
@@ -46,7 +45,7 @@ export function inferActionCards(input) {
     .trim()
     .toLowerCase();
   const base = BASE_PROMPTS[platform] || BASE_PROMPTS.generic;
-  return base.slice(0, MAX_ACTION_CARDS).map(([id, title]) => ({
+  return base.map(([id, title]) => ({
     id,
     title,
     prompt:

@@ -39,6 +39,11 @@ export function createVoiceUiController(chat) {
       if (next) refs.userInput.focus();
     });
   }
+  const enableIfPreferred = (button) =>
+    getHandsFreeEnabled().then((enabled) => {
+      if (enabled && !button?.disabled && !chat.voiceLoopManager.getSnapshot().enabled)
+        void chat.voiceLoopManager.toggleHandsFree(true);
+    });
   function setupHandsFreeVoice(voice) {
     const handsFreeButton = document.getElementById('hands-free-toggle-button');
     const updateUi = (snapshot) => {
@@ -49,11 +54,6 @@ export function createVoiceUiController(chat) {
       if (!handsFreeButton.disabled) handsFreeButton.title = view.statusText || view.label;
       handsFreeButton.classList.toggle('active', snapshot.enabled === true);
     };
-    const enableIfPreferred = () =>
-      getHandsFreeEnabled().then((enabled) => {
-        if (enabled && !handsFreeButton?.disabled && !chat.voiceLoopManager.getSnapshot().enabled)
-          void chat.voiceLoopManager.toggleHandsFree(true);
-      });
     refreshHandsFreeAvailability = () => {
       if (!handsFreeButton) return;
       let reason = null;
@@ -100,7 +100,7 @@ export function createVoiceUiController(chat) {
     handsFreeButton?.addEventListener('click', () => {
       void chat.voiceLoopManager?.toggleHandsFree();
     });
-    if (!handsFreeButton?.disabled) void enableIfPreferred();
+    if (!handsFreeButton?.disabled) void enableIfPreferred(handsFreeButton);
   }
   const voiceToggleButton = document.getElementById('voice-toggle-button');
   if (voiceToggleButton) {
@@ -149,10 +149,7 @@ export function createVoiceUiController(chat) {
         chat.voiceLoopManager &&
         !chat.voiceLoopManager.getSnapshot().enabled
       )
-        getHandsFreeEnabled().then((enabled) => {
-          if (enabled && !button.disabled && !chat.voiceLoopManager.getSnapshot().enabled)
-            void chat.voiceLoopManager.toggleHandsFree(true);
-        });
+        void enableIfPreferred(button);
     });
   });
   setupErrandToggle();

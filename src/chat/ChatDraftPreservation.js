@@ -1,4 +1,4 @@
-/** @fileoverview Pure decision helpers for preserving composer drafts and */
+/** @fileoverview Pure decision helpers for preserving and restoring composer drafts across runs. */
 /** @module ChatDraftPreservation */
 export function shouldClearSubmittedInput(currentValue, submittedValue) {
   const submitted = typeof submittedValue === 'string' ? submittedValue : '';

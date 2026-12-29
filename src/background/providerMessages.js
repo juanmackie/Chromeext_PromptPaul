@@ -246,8 +246,11 @@ export async function improveInstructionForProfile(prompt) {
       throw new Error('Invalid response format from API: not valid JSON.', { cause: parseError });
     }
     const content = responseData?.choices?.[0]?.message?.content;
-    if (typeof content !== 'string' || !content.trim())
-      throw new Error('Invalid response format from API: Missing message content.');
+    if (typeof content !== 'string' || !content.trim()) {
+      const error = new Error('Invalid response format from API: Missing message content.');
+      error.code = 'MISSING_MESSAGE_CONTENT';
+      throw error;
+    }
     return content.trim();
   } catch (error) {
     clearTimeout(timeoutId);
@@ -256,7 +259,7 @@ export async function improveInstructionForProfile(prompt) {
         cause: error,
       });
     if (error.capability === 'unsupported') throw error;
-    if (error.message === 'Invalid response format from API: Missing message content.') throw error;
+    if (error.code === 'MISSING_MESSAGE_CONTENT') throw error;
     throw new Error('The improve request failed. Your instruction was left unchanged.', {
       cause: error,
     });

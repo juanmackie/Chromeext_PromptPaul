@@ -278,7 +278,7 @@ it('moves the completed response after tool activity', () => {
     globalThis.document = previousDocument;
   }
 });
-it('preserves the reader scroll position and focus when a card response moves', () => {
+it('preserves focus when a card response moves', () => {
   const focusedFilter = { focus: vi.fn() };
   const doc = { body: {}, activeElement: focusedFilter };
   focusedFilter.focus.mockImplementation(() => {
@@ -300,8 +300,11 @@ it('preserves the reader scroll position and focus when a card response moves', 
   const ui = new ChatUI();
   ui.chatArea = chatArea;
   try {
-    eq(ui.moveMessageToEnd(response, { preserveViewport: true }), true);
-    expect([chatArea.children, chatArea.scrollTop]).toEqual([[toolTrace, response], 220]);
+    eq(ui.moveMessageToEnd(response), true);
+    expect([chatArea.children, chatArea.scrollTop]).toEqual([
+      [toolTrace, response],
+      chatArea.scrollHeight,
+    ]);
     eq(doc.activeElement, focusedFilter);
     expect(focusedFilter.focus).toHaveBeenCalledWith({ preventScroll: true });
   } finally {

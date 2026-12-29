@@ -1,6 +1,6 @@
 /** @fileoverview Hermes approval card rendering for the side panel. */
 /** @module ChatHermes */
-import { actionBtn, btn, el, pEl, panelEl, spanEl, strongEl } from './ChatDom.js';
+import { actionBtn, el, pEl, panelEl, spanEl, strongEl } from './ChatDom.js';
 const DECISION_LABELS = {
   once: 'Allowed once',
   session: 'Allowed for this session',
@@ -12,10 +12,10 @@ const DECISION_LABELS = {
   aborted: 'Closed because the run stopped',
 };
 const CHOICE_BUTTONS = [
-  ['once', 'Allow once', 'btn btn-primary btn-sm'],
-  ['session', 'Allow this session', 'btn btn-outline-primary btn-sm'],
-  ['always', 'Always allow', 'btn btn-outline-warning btn-sm'],
-  ['deny', 'Deny', 'btn btn-outline-secondary btn-sm'],
+  ['once', 'Allow once', 'bs-primary'],
+  ['session', 'Allow this session', 'bs-outline-primary'],
+  ['always', 'Always allow', 'bs-outline-warning'],
+  ['deny', 'Deny', 'bs-outline-secondary'],
 ];
 function findHermesApproval(chatArea, approvalId) {
   if (!chatArea || !approvalId) return null;
@@ -62,8 +62,8 @@ export function renderHermesApproval(chatArea, event, onDecision, onStop) {
     ([choice]) =>
       !Array.isArray(event.choices) || event.choices.length === 0 || event.choices.includes(choice)
   );
-  for (const [choice, label, className] of choices) {
-    const button = btn(label, className, () => {
+  for (const [choice, label, variant] of choices) {
+    const button = actionBtn(label, variant, () => {
       disableChoices();
       card.dataset.decision = choice;
       onDecision?.(choice);

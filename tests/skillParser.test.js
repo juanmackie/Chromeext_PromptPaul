@@ -3,7 +3,6 @@ import {
   parseSkillMarkdown,
   validateMetadata,
   generateSkillMarkdown,
-  convertInstructionsToSkills,
   MAX_SKILL_MARKDOWN_CHARS,
 } from '../src/utils/skillParser.js';
 import { parseFrontmatter } from '../src/utils/skillFrontmatter.js';
@@ -101,74 +100,4 @@ it('generates frontmatter with optional license and metadata', () => {
   });
   expect(full).toContain('license: "MIT"');
   for (const expected3 of ['metadata:', 'tags:']) expect(full).toContain(expected3);
-});
-it('converts instructions to round-trippable SKILL.md entries with deduplication and pin metadata', () => {
-  const instructions = [
-    {
-      id: 'i1',
-      name: 'Code Review',
-      content: 'Review diffs carefully.\nCheck edge cases.',
-      tags: ['dev', 'review'],
-      modalities: ['text'],
-      tool_choice: 'auto',
-    },
-    {
-      id: 'i2',
-      name: 'Code Review',
-      content: 'Alternate review prompt.',
-      tags: ['qa'],
-      tool_choice: ['web_search'],
-    },
-    {
-      id: 'i3',
-      name: 'My Skill',
-      content: 'Avoid hyphen-collapsed collision.',
-    },
-    {
-      id: 'i4',
-      name: '!!!',
-      content: 'Punctuation name falls back safely.',
-    },
-    { id: 'bad-empty-content', name: 'Empty', content: '   ' },
-    { id: 'bad-empty-name', name: '', content: 'Orphan content' },
-    { id: 'bad-oversized', name: 'Huge', content: 'x'.repeat(MAX_SKILL_MARKDOWN_CHARS + 1) },
-    null,
-  ];
-  const existingSkills = [{ name: 'myskill' }, { name: 'code-review-2' }];
-  const result = convertInstructionsToSkills(instructions, ['i2', 'i1'], existingSkills);
-  expect(result.converted.map((entry) => entry.name)).toEqual([
-    'code-review',
-    'code-review-3',
-    'my-skill-2',
-    'instruction-i4',
-  ]);
-  expect(result.skipped.map((entry) => entry.id)).toEqual([
-    'bad-empty-content',
-    'bad-empty-name',
-    'bad-oversized',
-    null,
-  ]);
-  for (const entry of result.converted) {
-    const reparsed = parseSkillMarkdown(entry.skillMd);
-    expect(reparsed.valid).toBe(true);
-    expect(reparsed.metadata.name).toBe(entry.name);
-    expect(reparsed.metadata.metadata.source).toBe('instruction');
-  }
-  expect(result.converted[0].pinned).toBe(true);
-  expect(result.converted[0].metadata.metadata).toMatchObject({
-    source: 'instruction',
-    instructionId: 'i1',
-    pinned: 'true',
-    pinnedOrder: '1',
-    tags: ['dev', 'review'],
-    modalities: ['text'],
-    toolChoice: 'auto',
-  });
-  expect(result.converted[1].metadata.metadata).toMatchObject({
-    pinned: 'true',
-    pinnedOrder: '0',
-    toolChoice: ['web_search'],
-  });
-  expect(result.converted[2].pinned).toBe(false);
-  expect(result.converted[2].metadata.metadata.pinned).toBeUndefined();
 });

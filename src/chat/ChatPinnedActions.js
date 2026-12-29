@@ -38,5 +38,4 @@ export function createPinnedActionsController(chat) {
     if (area === 'local' && (changes.pinnedQuickActions || changes.instructions))
       renderPinnedActions();
   });
-  return { renderPinnedActions };
 }

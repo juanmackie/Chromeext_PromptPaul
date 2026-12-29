@@ -1,7 +1,7 @@
 /** @fileoverview Durable, metadata-only Act mission records and uncertain page-action delivery checkpoints. Only compact execution metadata is stored; page snapshots, page text, credentials, and note text never enter a record.
  * @module pageActionCheckpoint */
 import { storageGet, storageSet } from './chromeStorageAccess.js';
-import { capPageText, parsePageActionUrl } from './pageDom.js';
+import { capPageText, nonNegativeInt, parsePageActionUrl } from './pageDom.js';
 import { containsSecretValue } from './secretValueFilter.js';
 export const PAGE_ACTION_CHECKPOINT_STORAGE_KEY = 'promptPaulActCheckpointsV1';
 export const PAGE_ACTION_CHECKPOINT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -72,8 +72,6 @@ function ensureStorageChangeListener() {
   };
   event.addListener(storageChangeListener);
 }
-const nonNegativeInt = (value) => Math.max(0, Math.floor(Number(value) || 0));
-const boundedText = (value, maxLength) => capPageText(value, maxLength);
 export function normalizeCheckpointQuotaEntries(entries) {
   const done = [];
   let doneCount = 0;
@@ -85,7 +83,7 @@ export function normalizeCheckpointQuotaEntries(entries) {
         ? doneCount >= CAPS.maxQuotaItems
         : skippedCount >= CAPS.maxQuotaSkippedItems;
     if (full) continue;
-    const key = boundedText(entry?.key, CAPS.maxQuotaKeyChars);
+    const key = capPageText(entry?.key, CAPS.maxQuotaKeyChars);
     if (!key) continue;
     if (status === 'done') doneCount += 1;
     else skippedCount += 1;
@@ -102,7 +100,7 @@ function normalizeGoal(goal) {
   const evidence = goal?.completionEvidence;
   return {
     description: safeCheckpointText(goal?.description, CAPS.maxGoalChars),
-    status: boundedText(goal?.status, 24),
+    status: capPageText(goal?.status, 24),
     blockReason: safeCheckpointText(goal?.blockReason, CAPS.maxGoalChars),
     attempts: Math.max(
       0,
@@ -113,18 +111,18 @@ function normalizeGoal(goal) {
       evidence && typeof evidence === 'object'
         ? {
             subGoalIndex: Number.isInteger(evidence.subGoalIndex) ? evidence.subGoalIndex : null,
-            disposition: boundedText(evidence.disposition, 32),
-            actionName: boundedText(evidence.actionName, 64),
-            evidenceKind: boundedText(evidence.evidenceKind, 64),
+            disposition: capPageText(evidence.disposition, 32),
+            actionName: capPageText(evidence.actionName, 64),
+            evidenceKind: capPageText(evidence.evidenceKind, 64),
             receiptId: Number(evidence.receiptId) || null,
           }
         : null,
   };
 }
 function normalizeRecord(record = {}) {
-  const runId = boundedText(record.runId, 128);
+  const runId = capPageText(record.runId, 128);
   if (!runId) return null;
-  if (!PAGE_ACTION_CHECKPOINT_STATUSES.includes(boundedText(record.status, 32))) return null;
+  if (!PAGE_ACTION_CHECKPOINT_STATUSES.includes(capPageText(record.status, 32))) return null;
   const planner = record.planner && typeof record.planner === 'object' ? record.planner : null;
   const subGoals = Array.isArray(planner?.subGoals)
     ? planner.subGoals.slice(0, CAPS.maxGoals).map(normalizeGoal)
@@ -134,16 +132,16 @@ function normalizeRecord(record = {}) {
     sourceTabId: Number.isInteger(record.sourceTabId) ? record.sourceTabId : null,
     targetTabId: Number.isInteger(record.targetTabId) ? record.targetTabId : null,
     sourceTabOrigin: safeTabOrigin(record.sourceTabOrigin),
-    profileId: boundedText(record.profileId, 128),
-    provider: boundedText(record.provider, 32),
+    profileId: capPageText(record.profileId, 128),
+    provider: capPageText(record.provider, 32),
     instruction: resolveResumeInstruction(
       safeCheckpointText(record.instruction, CAPS.maxInstructionChars)
     ),
-    actionName: boundedText(record.actionName, 64),
-    toolCallId: boundedText(record.toolCallId, 128),
-    actionHash: boundedText(record.actionHash, 128),
-    snapshotId: boundedText(record.snapshotId, 128),
-    status: boundedText(record.status, 32),
+    actionName: capPageText(record.actionName, 64),
+    toolCallId: capPageText(record.toolCallId, 128),
+    actionHash: capPageText(record.actionHash, 128),
+    snapshotId: capPageText(record.snapshotId, 128),
+    status: capPageText(record.status, 32),
     savedAt: Number.isFinite(Number(record.savedAt)) ? Number(record.savedAt) : Date.now(),
     planner: planner
       ? {
@@ -162,15 +160,15 @@ function normalizeRecord(record = {}) {
     },
     receipt: record.receipt
       ? {
-          disposition: boundedText(record.receipt.disposition, 32),
-          evidenceKind: boundedText(record.receipt.evidence?.kind, 64),
+          disposition: capPageText(record.receipt.disposition, 32),
+          evidenceKind: capPageText(record.receipt.evidence?.kind, 64),
         }
       : null,
     outcome:
       record.outcome && ['done', 'blocked', 'failed'].includes(record.outcome.status)
         ? {
-            status: boundedText(record.outcome.status, 16),
-            reason: record.outcome.reason ? boundedText(record.outcome.reason, 32) : null,
+            status: capPageText(record.outcome.status, 16),
+            reason: record.outcome.reason ? capPageText(record.outcome.reason, 32) : null,
           }
         : null,
   };
@@ -242,7 +240,7 @@ export function savePageActionCheckpoint(record) {
   });
 }
 export function clearPageActionCheckpoint(runId) {
-  const id = boundedText(runId, 128);
+  const id = capPageText(runId, 128);
   if (!id) return Promise.resolve();
   return queueStorage(async () => {
     const records = await readRecords({ fresh: true });
@@ -251,7 +249,7 @@ export function clearPageActionCheckpoint(runId) {
 }
 export const listPageActionCheckpoints = () => queueStorage(readRecords);
 export async function getPageActionCheckpoint(runId) {
-  const id = boundedText(runId, 128);
+  const id = capPageText(runId, 128);
   if (!id) return null;
   const records = await listPageActionCheckpoints();
   return records.find((record) => record.runId === id) || null;

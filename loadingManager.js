@@ -13,7 +13,6 @@ class LoadingManager {
     document.body.appendChild(this.toastContainer);
   }
   setButtonLoading(button, isLoading = true) {
-    if (typeof button === 'string') button = document.querySelector(button);
     if (!button) return;
     button.classList.toggle('button-loading', isLoading);
     button.disabled = isLoading;
@@ -24,7 +23,7 @@ class LoadingManager {
       delete button.dataset.originalText;
     }
   }
-  showToast(message, type = 'info', duration = 5000, options = {}) {
+  showToast(message, type = 'info', duration = 5000) {
     const toast = document.createElement('div');
     toast.className = `ext-toast ${type}`;
     const icon = document.createElement('span');
@@ -33,13 +32,11 @@ class LoadingManager {
     const content = document.createElement('span');
     content.textContent = message;
     toast.append(icon, content);
-    if (options.closable !== false) {
-      const closeBtn = document.createElement('button');
-      closeBtn.className = 'toast-close';
-      closeBtn.innerHTML = '×';
-      closeBtn.onclick = () => this.hideToast(toast);
-      toast.appendChild(closeBtn);
-    }
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'toast-close';
+    closeBtn.innerHTML = '×';
+    closeBtn.onclick = () => this.hideToast(toast);
+    toast.appendChild(closeBtn);
     this.toastContainer.appendChild(toast);
     if (duration > 0) setTimeout(() => this.hideToast(toast), duration);
     return toast;
@@ -51,5 +48,4 @@ class LoadingManager {
   }
 }
 export const loadingManager = new LoadingManager();
-window.showToast = (message, type, duration, options) =>
-  loadingManager.showToast(message, type, duration, options);
+window.showToast = (message, type, duration) => loadingManager.showToast(message, type, duration);

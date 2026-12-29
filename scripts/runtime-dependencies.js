@@ -4,14 +4,12 @@ const repoRoot = path.resolve(__dirname, '..');
 const manifest = JSON.parse(
   fs.readFileSync(path.join(repoRoot, 'libs', 'vendor-manifest.json'), 'utf8')
 );
-const getNpmRuntimeAssets = () =>
-  Object.entries(manifest.libraries || {}).flatMap(([library, entry]) =>
-    (entry.assets || []).map((asset) => ({ library, packageName: entry.npmPackage, ...asset }))
-  );
-const isGeneratedRuntimeAsset = (file) =>
-  getNpmRuntimeAssets().some((asset) => asset.file === file);
+const NPM_RUNTIME_ASSETS = Object.entries(manifest.libraries || {}).flatMap(([library, entry]) =>
+  (entry.assets || []).map((asset) => ({ library, packageName: entry.npmPackage, ...asset }))
+);
+const isGeneratedRuntimeAsset = (file) => NPM_RUNTIME_ASSETS.some((asset) => asset.file === file);
 function copyNpmRuntimeAssets(destinationRoot) {
-  for (const asset of getNpmRuntimeAssets()) {
+  for (const asset of NPM_RUNTIME_ASSETS) {
     const sourcePath = path.join(repoRoot, asset.source);
     const destinationPath = path.join(destinationRoot, asset.file);
     if (!fs.existsSync(sourcePath)) {

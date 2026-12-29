@@ -22,19 +22,17 @@ function isPdfName(value) {
   }
 }
 export function isLikelyPdfUrl(url, title = '') {
-  const sourceUrl = getPdfSourceUrl(url);
-  try {
-    if (new URL(String(url || '')).protocol === 'chrome-extension:' && !sourceUrl) return false;
-    // eslint-disable-next-line no-empty
-  } catch (_) {}
+  const rawUrl = String(url || '');
+  const sourceUrl = getPdfSourceUrl(rawUrl);
   const candidates = [String(title || '')];
   try {
-    const parsed = new URL(String(url || ''));
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'chrome-extension:' && !sourceUrl) return false;
     candidates.push(parsed.pathname, ...parsed.searchParams.values(), parsed.hash);
   } catch (_) {
-    candidates.push(String(url || ''));
+    candidates.push(rawUrl);
   }
-  if (sourceUrl && sourceUrl !== String(url || '')) candidates.push(sourceUrl);
+  if (sourceUrl && sourceUrl !== rawUrl) candidates.push(sourceUrl);
   return candidates.some(isPdfName);
 }
 function isPdfContentType(contentType) {
@@ -81,12 +79,9 @@ export async function probePdfUrl(url, { fetchImpl = globalThis.fetch, timeoutMs
     return false;
   }
   if (!/^https?:$/.test(parsed.protocol)) return false;
-  const controller = typeof AbortController === 'function' ? new AbortController() : null;
-  const timeoutId = setTimeout(() => controller?.abort(), timeoutMs);
-  const requestOptions = {
-    redirect: 'follow',
-    ...(controller ? { signal: controller.signal } : {}),
-  };
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const requestOptions = { redirect: 'follow', signal: controller.signal };
   try {
     const headResponse = await fetchImpl(parsed.href, { ...requestOptions, method: 'HEAD' });
     if (hasPdfResponseHeaders(headResponse?.headers)) return true;

@@ -4,14 +4,7 @@
  */
 import { buildIndexedPageRegions, diffPageActionSnapshots } from '../utils/pageActionScopeDiff.js';
 import { hasObservedPageScrollMovement } from './ActScrollState.js';
-import { makeActSnapshotStateKey } from './ActWorkingMemory.js';
-const TARGETED_MUTATION_ACTIONS = new Set([
-  'page_click',
-  'page_input',
-  'page_select',
-  'page_keypress',
-  'page_set_value',
-]);
+import { MUTATING_ACTIONS, makeActSnapshotStateKey } from './ActWorkingMemory.js';
 const normalizeElementKey = (rawKey) => {
   const key = String(rawKey || '');
   const separator = key.lastIndexOf(':');
@@ -89,7 +82,7 @@ export const pageChangeSignals = (
       (Number.isInteger(nextFocus.focusedIndex) &&
         Number.isInteger(target.index) &&
         nextFocus.focusedIndex === target.index));
-  const targetedMutation = TARGETED_MUTATION_ACTIONS.has(actionName);
+  const targetedMutation = MUTATING_ACTIONS.has(actionName);
   const stateSnapshot = (snapshot) =>
     targetedMutation
       ? { ...snapshot, focusedElement: null, scroll: null, scrollContainers: [] }
@@ -134,7 +127,7 @@ const normalizeAlertWhitespace = (value) =>
     .trim();
 const normalizeAlertKey = (value) => normalizeAlertWhitespace(value).toLowerCase();
 const strippedAlertText = (value) =>
-  normalizeAlertWhitespace(normalizeAlertWhitespace(value).replace(BENIGN_ALERT_PATTERN, ' '));
+  normalizeAlertWhitespace(String(value ?? '').replace(BENIGN_ALERT_PATTERN, ' '));
 const matchAlertText = (value) => {
   const text = strippedAlertText(value);
   if (!text || !ALERT_SIGNAL_PATTERN.test(text)) return '';

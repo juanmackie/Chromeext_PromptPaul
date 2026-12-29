@@ -28,12 +28,9 @@ import {
 } from './ChatRunRecovery.js';
 import {
   cancelPageActionConfirmations,
-  handlePageUserInputRequest,
-  renderPageActionConfirmation,
-  resolvePageActionConfirmation,
+  createPageActionEventHandlers,
+  dispatchPageUserInput,
   setPageActionsRunActive,
-  updatePageActionActivity,
-  updatePageTaskProgress,
 } from './ChatPageAutomation.js';
 import * as hermesChat from './ChatHermes.js';
 import { buildRecoveredBody, resolveAssistantHistoryContent } from './ChatGrounding.js';
@@ -255,71 +252,43 @@ export function createRunController(chat) {
     );
     beginRunUi();
     const sourceTabId = streamState.getSourceTabId();
-    const handleInput = (event) => {
-      event.ownerToken = getRunAuth(runId).ownerToken;
-      handlePageUserInputRequest(refs.chatArea, event, runId, sourceTabId, async () => {
-        await refreshRunOwnerToken(runId);
-        return getRunAuth(runId, sourceTabId);
-      });
-    };
-    const activity =
-      (fallbackState = null) =>
-      (event) =>
-        updatePageActionActivity(refs.chatArea, {
-          ...event,
-          runId,
-          ...(fallbackState ? { state: event.state || fallbackState } : {}),
-        });
-    const handlers = {
-      page_task_progress: (event) =>
-        updatePageTaskProgress(refs.chatArea, { ...event, runId }, runId, {
-          onStop: handlePageTaskStop,
-          onChangeTask: handlePageTaskChange,
-          onResumeMission: (missionRunId) => resumeActCheckpoint({ runId: missionRunId }),
-        }),
-      page_action_state: activity(),
-      page_action_warning: activity('notice'),
-      page_action_notice: activity('notice'),
-      page_action_decision: (event) => {
-        resolvePageActionConfirmation(refs.chatArea, event);
-        updatePageActionActivity(refs.chatArea, {
-          ...event,
-          runId: event.runId || '',
-          action: event.action || 'page action',
-          state: event.timedOut ? 'no answer' : event.approved ? 'approved' : 'declined',
-        });
-      },
-      page_action_confirmation: (event) =>
-        renderPageActionConfirmation(
-          refs.chatArea,
-          event,
-          (confirmationId, approved, approveAll, allowSite = false) =>
-            requestRunAction(
-              runId,
-              'pageActionDecision',
-              { confirmationId, approved, approveAll, allowSite },
-              sourceTabId,
-              'Approval was not accepted.'
-            ),
-          () => abortRun(runId)
+    const handlers = createPageActionEventHandlers({
+      area: refs.chatArea,
+      onStop: handlePageTaskStop,
+      onChangeTask: handlePageTaskChange,
+      onResumeMission: (missionRunId) => resumeActCheckpoint({ runId: missionRunId }),
+      decisionRunId: (event) => event.runId || '',
+      warningEvent: (event, id) => ({ ...event, runId: id, state: event.state || 'notice' }),
+      noticeEvent: (event, id) => ({ ...event, runId: id, state: event.state || 'notice' }),
+      onPageActionDecision: (id, payload) =>
+        requestRunAction(
+          id,
+          'pageActionDecision',
+          payload,
+          sourceTabId,
+          'Approval was not accepted.'
         ),
-      hermes_approval_required: (event) =>
+      onHermesApproval: (event, id) =>
         hermesChat.renderHermesApproval(
           refs.chatArea,
           event,
           (choice) =>
             requestRunAction(
-              runId,
+              id,
               'hermesApprovalDecision',
               { approvalId: event.approvalId, choice },
               sourceTabId,
               'This Hermes approval is no longer active.'
             ),
-          () => abortRun(runId)
+          () => abortRun(id)
         ),
-      page_user_input_request: handleInput,
-      page_manual_intervention_request: handleInput,
-    };
+      onAbort: abortRun,
+      onUserInput: (event, id) =>
+        dispatchPageUserInput(refs.chatArea, event, id, sourceTabId, {
+          getRunAuth,
+          refreshRunOwnerToken,
+        }),
+    });
     let replaySawTerminal = false;
     const terminalGated = [
       'page_action_confirmation',
@@ -360,7 +329,7 @@ export function createRunController(chat) {
       }
       if (replaySawTerminal && terminalGated.includes(event.type)) continue;
       if (isResolvedRequest(event)) continue;
-      handlers[event.type]?.(event);
+      handlers[event.type]?.(event, runId, sourceTabId);
     }
     return { status: 'watching' };
   }
@@ -388,6 +357,18 @@ export function createRunController(chat) {
     const runId = String(recovery?.pointer?.runId || recovery?.journal?.runId || '').trim();
     if (runId) void clearActiveRun(runId);
   }
+  function appendUserMessage(text) {
+    chatUI.addMessage(
+      'User',
+      formatUserMessageForDisplay(text),
+      chatComposer.buildUserRequestIdentity(text)
+    );
+    streamState.addMessageToHistory({ role: 'user', content: text });
+  }
+  async function attachAndExecuteResumedRun(messageDiv, resumed) {
+    attachResumedRun(messageDiv, resumed.runId, resumed.sourceTabId);
+    await executeRun(resumed.runId, []);
+  }
   async function resumeActCheckpoint(checkpoint, recoveryCard, options = {}) {
     if (!checkpoint) return;
     await runWithResponseGuard(async () => {
@@ -395,22 +376,13 @@ export function createRunController(chat) {
       try {
         if (chat.composer.getActCorrection()) chat.composer.clearActCorrection();
         const instruction = String(checkpoint.instruction || '').trim();
-        if (instruction) {
-          const resumeInstruction = resolveResumeInstruction(instruction);
-          chatUI.addMessage(
-            'User',
-            formatUserMessageForDisplay(resumeInstruction),
-            chatComposer.buildUserRequestIdentity(resumeInstruction)
-          );
-          streamState.addMessageToHistory({ role: 'user', content: resumeInstruction });
-        }
+        if (instruction) appendUserMessage(resolveResumeInstruction(instruction));
         const messageDiv = beginLlmBubble();
         pendingBubble = messageDiv;
         beginRunUi();
         const resumed = await resumeActRun(checkpoint, options);
-        attachResumedRun(messageDiv, resumed.runId, resumed.sourceTabId);
         recoveryCard?.remove();
-        await executeRun(resumed.runId, []);
+        await attachAndExecuteResumedRun(messageDiv, resumed);
         try {
           await refreshActMissionCards(refs.chatArea, resumeActCheckpoint);
         } catch (_) {
@@ -444,15 +416,8 @@ export function createRunController(chat) {
           checkpointRunId: correction.runId,
           instruction,
         });
-        chatUI.addMessage(
-          'User',
-          formatUserMessageForDisplay(instruction),
-          chatComposer.buildUserRequestIdentity(instruction)
-        );
-        streamState.addMessageToHistory({ role: 'user', content: instruction });
-        const messageDiv = beginLlmBubble();
-        attachResumedRun(messageDiv, resumed.runId, resumed.sourceTabId);
-        await executeRun(resumed.runId, []);
+        appendUserMessage(instruction);
+        await attachAndExecuteResumedRun(beginLlmBubble(), resumed);
         return true;
       } catch (error) {
         handleRunFailure(error, 'makeActCorrectionCall');
@@ -542,7 +507,6 @@ export function createRunController(chat) {
   return {
     hasLiveStreamingRun,
     isResponseBusy,
-    beginResponseRun,
     endResponseRun,
     rejectResponseRun,
     settleStrandedRun,

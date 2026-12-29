@@ -6,19 +6,12 @@ export function normalizeToolChoice(tc) {
   return String(tc);
 }
 export function formatToolsForLlm(tools) {
-  return tools
-    .map((tool) => {
-      try {
-        const parameters =
-          typeof tool.parameters === 'string' ? JSON.parse(tool.parameters) : tool.parameters || {};
-        return {
-          type: 'function',
-          function: { name: tool.name, description: tool.description, parameters },
-        };
-      } catch (error) {
-        console.error(`toolChoiceBuilder: Error parsing parameters for tool ${tool.name}:`, error);
-        return null;
-      }
-    })
-    .filter((tool) => tool !== null);
+  return tools.map((tool) => ({
+    type: 'function',
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters ? JSON.parse(tool.parameters) : {},
+    },
+  }));
 }

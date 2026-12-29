@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
+import { buildPageTaskProgressEvent } from '../src/orchestrator/PageTaskProgress.js';
 import {
   actRunConfig,
   createStubSkillManager,
@@ -380,7 +381,7 @@ describe('RunOrchestrator page actions', () => {
     eq(confirmation.inputPreview.length, 280);
     expect(confirmation.inputPreview).toMatch(/^Draft /);
     eq(confirmation.args.text, undefined);
-    eq(orch._journalEvent(confirmation).inputPreview, undefined);
+    eq(orch.runJournal.sanitizeEvent(confirmation).inputPreview, undefined);
     orch.resolvePageActionDecision(runId, confirmation.confirmationId, false);
     await pending;
   });
@@ -920,7 +921,7 @@ describe('RunOrchestrator page actions', () => {
       approved: false,
       action: 'page_click',
     });
-    eq(orch._buildPageTaskProgressEvent(run).outcome.declined, true);
+    eq(buildPageTaskProgressEvent(run).outcome.declined, true);
     const prompt = orch._buildSystemPrompt(run, []);
     for (const expected of ['DECLINED ACTION', 'page_click', 'Do NOT repeat it'])
       expect(prompt).toContain(expected);
@@ -2154,7 +2155,7 @@ describe('RunOrchestrator Act autonomy and errands', () => {
     match(run.pageActions, { trustedSourceUrl: 'https://errand.example/queue' });
     eq((await state(call, 'errand')).result.snapshot.url, 'https://errand.example/queue');
     deep(pageCalls, [{ tabId: 9, actionName: GS }]);
-    match(orch._buildPageTaskProgressEvent(run), { errand: true });
+    match(buildPageTaskProgressEvent(run), { errand: true });
     const record = orch._buildActMissionRecord(run, { status: 'paused' });
     match(record, { sourceTabId: 9, targetTabId: 9, sourceTabOrigin: 'https://errand.example' });
     expect(JSON.stringify(record)).not.toContain('supersecret');

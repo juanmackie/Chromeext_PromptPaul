@@ -112,7 +112,6 @@ class RunOrchestrator {
       return true;
     }
     this._terminateRun(runId, { type: 'aborted' }, { abortSignal: true });
-    this._cleanupToolExecutions(runId);
     return true;
   }
   getRun(runId) {

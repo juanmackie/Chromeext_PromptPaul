@@ -3,7 +3,7 @@
 import { formatProcedureStep } from './ChatWorkflowSkills.js';
 import { actionBtn, divEl, el, pEl, spanEl } from './ChatDom.js';
 export function openProcedurePreview({ host, preview, onRun, onRunWithModel } = {}) {
-  if (!host || typeof document === 'undefined' || !preview) return null;
+  if (!host || !preview) return null;
   host.querySelector?.('[data-procedure-preview]')?.remove();
   const section = el(
     'section',
@@ -61,7 +61,6 @@ export function openProcedurePreview({ host, preview, onRun, onRunWithModel } = 
     )
   );
   const runButton = actionBtn('Run fast path', 'primary', null, { 'data-procedure-run': 'true' });
-  runButton.disabled = hasSensitiveSlot;
   const modelButton = actionBtn('Run with Paul', 'ghost', null, {
     'data-procedure-run-model': 'true',
   });
@@ -81,7 +80,7 @@ export function openProcedurePreview({ host, preview, onRun, onRunWithModel } = 
     refreshRunState();
   };
   const close = () => {
-    if (typeof section.remove === 'function') section.remove();
+    section.remove();
   };
   const getValues = () => {
     const values = {};
@@ -107,8 +106,7 @@ export function openProcedurePreview({ host, preview, onRun, onRunWithModel } = 
   return { close, getValues };
 }
 export function openProcedureRepairCard({ host, repair, onUpdate, onDismiss } = {}) {
-  if (!host || typeof document === 'undefined' || !repair?.skillName || !repair?.procedure)
-    return null;
+  if (!host || !repair?.skillName || !repair?.procedure) return null;
   host.querySelector?.('[data-procedure-repair]')?.remove();
   const removed = Array.isArray(repair.removedLabels) ? repair.removedLabels : [];
   const added = Array.isArray(repair.addedLabels) ? repair.addedLabels : [];
@@ -152,7 +150,7 @@ export function openProcedureRepairCard({ host, repair, onUpdate, onDismiss } = 
   });
   section.appendChild(divEl('procedure-preview-actions', updateButton, dismissButton));
   const close = () => {
-    if (typeof section.remove === 'function') section.remove();
+    section.remove();
   };
   let busy = false;
   updateButton.addEventListener('click', () => {

@@ -1,4 +1,4 @@
-/** @fileoverview Web search toggle state/provider status, source-safe formatting */
+/** @fileoverview Web search toggle state, provider status, and source-safe citation formatting. */
 /** @module ChatGrounding */
 import { chromeStorageGet, chromeStorageSet, queryBackground } from './ChatDom.js';
 const WEB_SEARCH_ENABLED_KEY = 'webSearchEnabled';
@@ -12,13 +12,10 @@ const setWebSearchEnabled = (enabled) =>
   chromeStorageSet('local', { [WEB_SEARCH_ENABLED_KEY]: enabled });
 const getSearchStatus = async () => {
   const response = await queryBackground({ action: 'getWebSearchStatus' }, null);
-  if (!response) return { configured: false };
-  return { configured: Boolean(response.configured), provider: response.provider };
+  return { configured: Boolean(response?.configured) };
 };
 function openWebSearchOptions() {
-  chrome.runtime.openOptionsPage
-    ? chrome.runtime.openOptionsPage()
-    : chrome.tabs.create({ url: chrome.runtime.getURL('options.html') });
+  chrome.runtime.openOptionsPage();
 }
 function applyToggleState(toggle, enabled) {
   if (!toggle) return;

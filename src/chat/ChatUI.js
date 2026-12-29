@@ -143,10 +143,9 @@ class ChatUI {
   scrollToBottom() {
     scrollToBottom(this.chatArea);
   }
-  moveMessageToEnd(messageDiv, { preserveViewport = false, wasNearBottom = null } = {}) {
+  moveMessageToEnd(messageDiv, { wasNearBottom = null } = {}) {
     if (!this.chatArea || !messageDiv) return false;
     if (messageDiv.parentNode && messageDiv.parentNode !== this.chatArea) return false;
-    const previousScrollTop = this.chatArea.scrollTop;
     const nearBottom = typeof wasNearBottom === 'boolean' ? wasNearBottom : this.isNearBottom();
     if (this.chatArea.lastElementChild === messageDiv) {
       if (nearBottom) this.scrollToBottom();
@@ -155,8 +154,7 @@ class ChatUI {
     const activeElement = document.activeElement;
     const hadFocusedDescendant = messageDiv.contains(activeElement);
     this.chatArea.appendChild(messageDiv);
-    if (!preserveViewport || nearBottom) this.scrollToBottom();
-    else this.chatArea.scrollTop = previousScrollTop;
+    this.scrollToBottom();
     if (hadFocusedDescendant && document.activeElement !== activeElement)
       activeElement.focus?.({ preventScroll: true });
     return true;

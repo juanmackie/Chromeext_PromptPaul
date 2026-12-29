@@ -76,7 +76,7 @@ function normalizeAriaValue(value, allowed, trueValue) {
 export function isSensitivePageElement(element = {}) {
   const type = String(element.type || '').toLowerCase();
   const autocomplete = String(element.autocomplete || '').toLowerCase();
-  const tag = String(element.tag || element.tagName || '').toLowerCase();
+  const tag = String(element.tag || '').toLowerCase();
   const valueBearing =
     element.editable === true || ['input', 'textarea', 'select', 'option'].includes(tag);
   const descriptor = [
@@ -102,7 +102,7 @@ export function isSensitivePageElement(element = {}) {
 }
 export function normalizePageElement(raw = {}, index = 0) {
   const sensitive = Boolean(raw.sensitive) || isSensitivePageElement(raw);
-  const tag = capPageText(raw.tag || raw.tagName || 'element', 32).toLowerCase();
+  const tag = capPageText(raw.tag || 'element', 32).toLowerCase();
   const frameOrigin = parsePageActionUrl(raw.frameOrigin)?.origin || '';
   const normalized = {
     index: Math.max(0, Math.floor(Number(index) || 0)),
@@ -173,8 +173,9 @@ function capPageValue(value, maxLength = CAPS.maxValueChars) {
     .slice(0, Math.max(0, maxLength));
 }
 function isSupportedPageControl(value) {
-  const tag = typeof value === 'string' ? value : value?.tag || value?.tagName;
-  return CONTROL_TAGS.has(String(tag || '').toLowerCase()) || Boolean(value?.contenteditable);
+  return (
+    CONTROL_TAGS.has(String(value?.tag || '').toLowerCase()) || Boolean(value?.contenteditable)
+  );
 }
 export function formatPageElement(element = {}) {
   const attrs = [];
@@ -193,7 +194,7 @@ export function formatPageElement(element = {}) {
     if (element[key]) attrs.push(label);
   }
   if (element.error && !element.sensitive) {
-    attrs.push(`error=${JSON.stringify(capPageText(element.error, 160))}`);
+    attrs.push(`error=${JSON.stringify(capPageText(element.error, CAPS.maxErrorChars))}`);
   }
   if (element.sensitive) attrs.push('sensitive=true');
   if (typeof element.value === 'string' && !element.sensitive) {
@@ -243,7 +244,7 @@ function capSnapshotText(value, maxLength) {
     .trim()
     .slice(0, Math.max(0, maxLength));
 }
-const nonNegativeInt = (value) => Math.max(0, Math.floor(Number(value) || 0));
+export const nonNegativeInt = (value) => Math.max(0, Math.floor(Number(value) || 0));
 export function normalizePageSnapshot(input = {}) {
   const rawElements = Array.isArray(input.elements) ? input.elements : [];
   const maxChars = Math.min(CAPS.maxSnapshotChars, Number(input.maxChars) || CAPS.maxSnapshotChars);

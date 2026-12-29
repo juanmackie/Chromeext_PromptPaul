@@ -16,11 +16,14 @@ const parseEntry = (markdown, name, label, options) => {
   return parsed.valid ? parsed : null;
 };
 const addParsedSkill = (map, parsed, raw, fields) =>
-  map.set(parsed.metadata.name, { ...{ metadata: parsed.metadata, parsed, raw }, ...fields });
+  map.set(parsed.metadata.name, { metadata: parsed.metadata, parsed, raw, ...fields });
 const viewBase = (skill) => ({
-  ...{ name: skill.metadata.name, description: skill.metadata.description },
-  ...{ compatibility: skill.metadata.compatibility, license: skill.metadata.license },
-  ...{ allowedTools: skill.metadata['allowed-tools'], metadata: skill.metadata.metadata },
+  name: skill.metadata.name,
+  description: skill.metadata.description,
+  compatibility: skill.metadata.compatibility,
+  license: skill.metadata.license,
+  allowedTools: skill.metadata['allowed-tools'],
+  metadata: skill.metadata.metadata,
   type: skill.type,
 });
 class SkillManager {
@@ -175,17 +178,20 @@ class SkillManager {
     const skill = this.skills.get(name);
     if (!skill?.parsed?.valid) return null;
     return {
-      ...{ name: skill.parsed.metadata.name, description: skill.parsed.metadata.description },
+      name: skill.parsed.metadata.name,
+      description: skill.parsed.metadata.description,
       instructions: skill.parsed.instructions,
       metadata: skill.parsed.metadata,
-      ...{ rawMarkdown: skill.raw, type: skill.type },
+      rawMarkdown: skill.raw,
+      type: skill.type,
     };
   }
   getSlashCommands() {
     return Array.from(this.skills.values())
       .filter((skill) => skill.parsed?.valid && skill.parsed.metadata['user-invocable'] !== false)
       .map((skill) => ({
-        ...{ name: skill.parsed.metadata.name, description: skill.parsed.metadata.description },
+        name: skill.parsed.metadata.name,
+        description: skill.parsed.metadata.description,
         commandDispatch: skill.parsed.metadata['command-dispatch'] || null,
         commandTool: skill.parsed.metadata['command-tool'] || null,
       }));

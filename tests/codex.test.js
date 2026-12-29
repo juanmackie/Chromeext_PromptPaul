@@ -5,6 +5,7 @@ import {
   sanitizeCodexAuth,
 } from '../src/utils/codexAuth.js';
 import {
+  CodexExecutionMethods,
   buildCodexRequest,
   buildCodexTools,
   streamCodexResponse,
@@ -105,4 +106,75 @@ it('warns on a malformed complete SSE frame and still yields valid frames', asyn
   } finally {
     warn.mockRestore();
   }
+});
+it('uses clientVersion for User-Agent header instead of stale hardcoded version', async () => {
+  let capturedHeaders;
+  const fetchImpl = async (_url, options) => {
+    capturedHeaders = options.headers;
+    return {
+      ok: true,
+      body: {
+        getReader: () => ({ read: async () => ({ done: true, value: undefined }) }),
+      },
+    };
+  };
+  for await (const chunk of streamCodexResponse({
+    accessToken: 'test-token',
+    sessionId: 'test-session',
+    body: {},
+    fetchImpl,
+  })) {
+    void chunk;
+  }
+  expect(capturedHeaders['User-Agent']).toBe(`PromptPaul/${capturedHeaders.version}`);
+  expect(capturedHeaders['User-Agent']).not.toBe('PromptPaul/6.1');
+});
+it('routes eval dry-run tool-markup recovery through _executeCodex', async () => {
+  const host = new CodexExecutionMethods();
+  const codexCalls = [];
+  const openaiCalls = [];
+  host.codexAuthProvider = async () => ({ accessToken: 'tok', accountId: 'acc' });
+  host.skillManager = { getEligibleSnapshot: () => [] };
+  host.runResilience = { requestTimeoutMs: 5000 };
+  host._buildSystemPrompt = () => 'sys';
+  host._compactProviderHistory = () => false;
+  host._getEffectiveToolChoice = () => 'auto';
+  host._markProviderError = (e) => e;
+  host._shouldRecoverEvalDryRunToolMarkup = () => true;
+  host._executeEmptyResponseRecovery = async (_run, recover) => recover();
+  host._executeOpenAI = async () => {
+    openaiCalls.push(1);
+  };
+  const origExecute = host._executeCodex.bind(host);
+  let calls = 0;
+  host._executeCodex = async (...args) => {
+    calls += 1;
+    if (calls === 1) return origExecute(...args);
+    codexCalls.push(args);
+  };
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    body: {
+      getReader: () => ({ read: async () => ({ done: true, value: undefined }) }),
+    },
+  });
+  try {
+    await host._executeCodex(
+      {
+        id: 'run-codex-dryrun',
+        config: { profileId: 'p1', modelName: 'gpt-5.4' },
+        conversationHistory: [],
+        accumulatedText: '<tool_call>{"name":"page_click","arguments":{}}</tool_call>',
+        abortController: new AbortController(),
+      },
+      [{ type: 'function', function: { name: 'page_click' } }]
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+  expect(codexCalls).toHaveLength(1);
+  expect(codexCalls[0][1]).toEqual([]);
+  expect(codexCalls[0][2]).toEqual({ allowRecovery: false, recovery: true });
+  expect(openaiCalls).toHaveLength(0);
 });

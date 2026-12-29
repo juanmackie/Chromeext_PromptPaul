@@ -1,6 +1,7 @@
 /** @fileoverview Bounded page-content grounding for web-search results. The caller supplies the browser-specific page reader.
  * @module webFetchGrounding */
 import { isSafePublicHttpUrl } from './mediaFetch.js';
+import { combineAbortSignalsWithCleanup } from './searchProvider.js';
 const MAX_EXTRACTED_BYTES = 24_000;
 const TRUNCATION_MARKER = '\n\n[page content truncated]';
 const textEncoder = new TextEncoder();
@@ -29,14 +30,24 @@ const abortError = () => new DOMException('The run was aborted.', 'AbortError');
 function readPageWithTimeout(readPage, url, signal) {
   const pageController = new AbortController();
   const pageTimeout = setTimeout(() => pageController.abort(), 15_000);
-  return Promise.race([
-    readPage(url, { signal }),
-    new Promise((_, reject) => {
-      pageController.signal.addEventListener('abort', () => {
-        reject(new DOMException('Page read timed out.', 'TimeoutError'));
-      });
-    }),
-  ]).finally(() => clearTimeout(pageTimeout));
+  const { signal: combinedSignal, cleanup } = combineAbortSignalsWithCleanup(
+    signal,
+    pageController.signal
+  );
+  let onAbort;
+  const aborted = new Promise((_, reject) => {
+    onAbort = () =>
+      reject(
+        signal?.aborted ? abortError() : new DOMException('Page read timed out.', 'TimeoutError')
+      );
+    if (combinedSignal.aborted) onAbort();
+    else combinedSignal.addEventListener('abort', onAbort, { once: true });
+  });
+  return Promise.race([readPage(url, { signal: combinedSignal }), aborted]).finally(() => {
+    clearTimeout(pageTimeout);
+    combinedSignal.removeEventListener('abort', onAbort);
+    cleanup();
+  });
 }
 export async function extractGroundingPages(sources, readPage, options = {}) {
   if (!Array.isArray(sources) || typeof readPage !== 'function') {
@@ -76,8 +87,13 @@ export async function extractGroundingPages(sources, readPage, options = {}) {
       }
       let page;
       try {
-        page = await readPageWithTimeout(readPage, url, options.signal);
+        page = await readPageWithTimeout(readPage, url, overallController.signal);
       } catch (err) {
+        if (options.signal?.aborted) throw abortError();
+        if (overallController.signal.aborted) {
+          outcomes.push({ url, status: 'timeout' });
+          break;
+        }
         if (err?.name === 'AbortError') throw err;
         outcomes.push({ url, status: 'failed', error: err?.message });
         continue;

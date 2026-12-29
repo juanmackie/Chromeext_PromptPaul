@@ -45,9 +45,14 @@ export function validateSearchQuery(query, ErrorType) {
   }
   return trimmed;
 }
-export function combineAbortSignals(first, second) {
+export function combineAbortSignalsWithCleanup(first, second) {
   const controller = new AbortController();
+  const cleanup = () => {
+    first?.removeEventListener('abort', onAbort);
+    second?.removeEventListener('abort', onAbort);
+  };
   const onAbort = () => {
+    cleanup();
     if (!controller.signal.aborted) controller.abort(first?.reason || second?.reason);
   };
   if (first?.aborted || second?.aborted) onAbort();
@@ -55,5 +60,7 @@ export function combineAbortSignals(first, second) {
     first?.addEventListener('abort', onAbort, { once: true });
     second?.addEventListener('abort', onAbort, { once: true });
   }
-  return controller.signal;
+  return { signal: controller.signal, cleanup };
 }
+export const combineAbortSignals = (first, second) =>
+  combineAbortSignalsWithCleanup(first, second).signal;

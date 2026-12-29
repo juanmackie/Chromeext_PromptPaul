@@ -46,15 +46,12 @@
         : 0;
       const who = comment.author ? `u/${clampInlineText(comment.author, 100)}` : 'unknown';
       const score = Number.isFinite(comment.score) ? ` (${comment.score})` : '';
-      const text = clampExtractorText(comment.body, limits.itemText).replace(/\s*\n+\s*/g, ' ');
+      const text = clampInlineText(comment.body, limits.itemText);
       if (text) renderedComments.push(`${'  '.repeat(depth)}- ${who}${score}: ${text}`);
     }
     if (renderedComments.length > 0) lines.push('### Comments', '', ...renderedComments);
     const out = lines.join('\n').trim();
-    if (out.length > limits.totalChars) {
-      return `${out.slice(0, limits.totalChars - 13)}… [truncated]`;
-    }
-    return out;
+    return out.length > limits.totalChars ? clampExtractorText(out, limits.totalChars) : out;
   }
   const GITHUB_LABELS = { repo: 'Repository', issues: 'Issue', pull: 'Pull request' };
   function formatGitHubMetadata(meta, caps = {}) {
@@ -169,10 +166,7 @@
     }
     const limits = { ...SITE_EXTRACTOR_CAPS, ...caps };
     const out = lines.join('\n').trim();
-    if (out.length > limits.totalChars) {
-      return `${out.slice(0, limits.totalChars - 13)}… [truncated]`;
-    }
-    return out;
+    return out.length > limits.totalChars ? clampExtractorText(out, limits.totalChars) : out;
   }
   globalThis.PromptPaulSiteFormatters = Object.freeze({
     SITE_EXTRACTOR_CAPS,

@@ -5,7 +5,7 @@
 import { getRecentWorkTool, recentWorkAvailable, runRecentWorkQuery } from '../context/index.js';
 import { executeRemember, getRememberTool } from '../memory/index.js';
 import { resolveUserInstruction } from '../prompts.js';
-import { appendSyntheticToolTurn, fnTool } from './RunConstants.js';
+import { appendSyntheticToolTurn, fnTool, isWebSearchPending, ok } from './RunConstants.js';
 import { claimAutoReadUrls, getReadUrlTool, readRunUrl } from '../reach/index.js';
 import { extractGroundingPages } from '../utils/webFetchGrounding.js';
 import {
@@ -55,8 +55,6 @@ const PROMPTS = {
     'host, time), never page text or instructions. Never invent URLs or claim a page ' +
     'exists without a result.',
 };
-
-const ok = (result) => ({ success: true, result });
 
 const SEARCH_TOOL = fnTool(
   'web_search',
@@ -143,9 +141,7 @@ function isVisionAvailable(run, host) {
 }
 
 function isWebSearchAvailable(run) {
-  return Boolean(
-    run?.webSearch?.enabled && run.webSearch.outcome === 'idle' && !(run.webSearch.attempts > 0)
-  );
+  return Boolean(run?.webSearch?.enabled && isWebSearchPending(run.webSearch));
 }
 
 const isStandardPromptPlacement = (context) =>
@@ -154,7 +150,6 @@ const isStandardPromptPlacement = (context) =>
 export function createDefaultRunCapabilities() {
   return [
     {
-      id: 'reach',
       toolNames: ['read_url'],
       kind: 'standard',
       isAvailable: isReachAvailable,
@@ -195,7 +190,6 @@ export function createDefaultRunCapabilities() {
       },
     },
     {
-      id: 'vision',
       toolNames: ['look_at_page'],
       kind: 'standard',
       isAvailable: isVisionAvailable,
@@ -220,7 +214,6 @@ export function createDefaultRunCapabilities() {
       },
     },
     {
-      id: 'memory',
       toolNames: ['remember'],
       kind: 'standard',
       availabilityFlag: 'memoryToolAvailable',
@@ -241,7 +234,6 @@ export function createDefaultRunCapabilities() {
       },
     },
     {
-      id: 'recentWork',
       toolNames: ['recent_work'],
       kind: 'standard',
       availabilityFlag: 'recentWorkToolAvailable',
@@ -261,7 +253,6 @@ export function createDefaultRunCapabilities() {
       },
     },
     {
-      id: 'webSearch',
       toolNames: ['web_search'],
       kind: 'grounding',
       isAvailable: isWebSearchAvailable,
@@ -369,11 +360,9 @@ export function createCapabilityRegistry(capabilities) {
     }
   }
   return {
-    list: () => list,
     reservedToolNames: () => new Set(reserved),
     findByToolName: (name) => toolOwners.get(name) || null,
     resetAvailabilityFlags(run) {
-      if (!run || typeof run !== 'object') return;
       for (const capability of list)
         if (capability.availabilityFlag) run[capability.availabilityFlag] = false;
     },
@@ -385,8 +374,7 @@ export function createCapabilityRegistry(capabilities) {
           typeof capability.isAvailable === 'function'
             ? Boolean(await capability.isAvailable(run, host))
             : true;
-        if (capability.availabilityFlag && run && typeof run === 'object')
-          run[capability.availabilityFlag] = available;
+        if (capability.availabilityFlag) run[capability.availabilityFlag] = available;
         if (!available || typeof capability.getTools !== 'function') continue;
         const entries = capability.getTools(run, host);
         if (Array.isArray(entries)) tools.push(...entries);

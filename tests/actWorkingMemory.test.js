@@ -5,6 +5,7 @@ import {
   makeActTargetKey,
   recordActAction,
 } from '../src/act/ActWorkingMemory.js';
+import { recordPageTaskNote } from '../src/act/PageTaskMemory.js';
 it('separates same-label controls by their stable hint', () => {
   const rowA = makeActTargetKey({ tag: 'button', role: 'button', label: 'Toggle', domId: 'row-a' });
   const rowB = makeActTargetKey({ tag: 'button', role: 'button', label: 'Toggle', domId: 'row-b' });
@@ -162,5 +163,16 @@ describe('recordActAction toggle detection', () => {
     click(memory, { beforeFingerprint: 'aaaa', afterFingerprint: 'bbbb' });
     const third = click(memory, { beforeFingerprint: 'aaaa', afterFingerprint: 'bbbb' });
     expect(third.toggleDetected).toBe(true);
+  });
+});
+
+describe('recordPageTaskNote tabId normalization', () => {
+  it('preserves null and undefined tabId instead of coercing to 0', () => {
+    const run = { pageActions: { notes: [] } };
+    expect(recordPageTaskNote(run, 'first note', null).note.tabId).toBeNull();
+    expect(recordPageTaskNote(run, 'second note', undefined).note.tabId).toBeNull();
+    expect(recordPageTaskNote(run, 'third note', 7).note.tabId).toBe(7);
+    expect(recordPageTaskNote(run, 'fourth note', 0).note.tabId).toBe(0);
+    expect(recordPageTaskNote(run, 'fifth note', 'invalid').note.tabId).toBeNull();
   });
 });

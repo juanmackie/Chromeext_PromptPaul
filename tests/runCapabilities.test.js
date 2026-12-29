@@ -12,7 +12,13 @@ const API_CONFIG = { provider: 'api', modelName: 'gpt-4o' };
 const GROUNDING_CONTEXT = { mind2web: false, placement: 'grounding' };
 const STANDARD_CONTEXT = { mind2web: false, placement: 'standard' };
 const CAPABILITIES = createDefaultRunCapabilities();
-const CAP = Object.fromEntries(CAPABILITIES.map((capability) => [capability.id, capability]));
+const CAP = {
+  reach: CAPABILITIES.find((c) => c.toolNames.includes('read_url')),
+  vision: CAPABILITIES.find((c) => c.toolNames.includes('look_at_page')),
+  memory: CAPABILITIES.find((c) => c.toolNames.includes('remember')),
+  recentWork: CAPABILITIES.find((c) => c.toolNames.includes('recent_work')),
+  webSearch: CAPABILITIES.find((c) => c.toolNames.includes('web_search')),
+};
 
 function makeRun(overrides = {}) {
   return {
@@ -61,13 +67,6 @@ function withWebSearchRun(runOverrides = {}, hostOverrides = {}) {
 describe('registry discovery', () => {
   it('registers the default capabilities, reserved tool names, and tool owners', () => {
     const registry = createCapabilityRegistry();
-    expect(registry.list().map((capability) => capability.id)).toEqual([
-      'reach',
-      'vision',
-      'memory',
-      'recentWork',
-      'webSearch',
-    ]);
     expect(registry.reservedToolNames()).toEqual(
       new Set(['read_url', 'look_at_page', 'remember', 'recent_work', 'web_search'])
     );
@@ -77,14 +76,14 @@ describe('registry discovery', () => {
     expect(CAP.recentWork.kind).toBe('standard');
     expect(CAP.webSearch.kind).toBe('grounding');
     const owners = {
-      read_url: 'reach',
-      look_at_page: 'vision',
-      remember: 'memory',
-      recent_work: 'recentWork',
-      web_search: 'webSearch',
+      read_url: 'standard',
+      look_at_page: 'standard',
+      remember: 'standard',
+      recent_work: 'standard',
+      web_search: 'grounding',
     };
-    for (const [toolName, capabilityId] of Object.entries(owners))
-      expect(registry.findByToolName(toolName)?.id).toBe(capabilityId);
+    for (const [toolName, kind] of Object.entries(owners))
+      expect(registry.findByToolName(toolName)?.kind).toBe(kind);
     expect(registry.findByToolName('page_click')).toBeNull();
   });
 

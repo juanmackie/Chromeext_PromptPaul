@@ -185,11 +185,18 @@ describe('PageTabController', () => {
     });
     const recovery = controller.quarantine('run-1', 1, { code: 'PAGE_ACTION_TIMEOUT' });
     expect(recovery).toMatchObject({ tabId: 1, nextTargetTabId: 2, available: true });
-    expect(controller.getTargetTabId('run-1')).toBe(2);
-    expect(controller.getTabStatus('run-1', 1)).toMatchObject({
+    expect(controller.runs.get('run-1').targetTabId).toBe(2);
+    expect(controller.runs.get('run-1').tabStates.get(1)).toMatchObject({
       status: 'unavailable',
       code: 'PAGE_ACTION_TIMEOUT',
     });
+  });
+  it('propagates chrome.tabs.query failures without deleting owned tabs', async () => {
+    chrome.tabs.query.mockRejectedValueOnce(new Error('tabs API unavailable'));
+    await expect(controller.execute('run-1', 'page_list_tabs')).rejects.toThrow(
+      'tabs API unavailable'
+    );
+    expect(controller.getOwnedTabIds('run-1')).toEqual([1]);
   });
   it('starts an errand in a dedicated background tab without touching the source tab', async () => {
     controller.ensureTabReady = vi.fn(async () => {});
@@ -203,7 +210,7 @@ describe('PageTabController', () => {
     });
     expect(opened).toMatchObject({ errand: true, openedTabId: 2, targetTabId: 2, ready: true });
     expect(controller.getOwnedTabIds('errand-1')).toEqual([2]);
-    expect(controller.getTargetTabId('errand-1')).toBe(2);
+    expect(controller.runs.get('errand-1').targetTabId).toBe(2);
     expect(chrome.tabs.update).not.toHaveBeenCalled();
     expect((await chrome.tabs.get(1)).url).toBe('https://example.com/start?secret=1');
     expect((await chrome.tabs.get(1)).active).toBe(true);
@@ -232,7 +239,7 @@ describe('PageTabController', () => {
     });
     expect(chrome.tabs.remove).toHaveBeenCalledWith(2);
     expect(controller.getOwnedTabIds('errand-fail')).toEqual([]);
-    expect(controller.getTargetTabId('errand-fail')).toBeNull();
+    expect(controller.runs.get('errand-fail').targetTabId).toBeNull();
     expect((await chrome.tabs.get(1)).url).toBe('https://example.com/start?secret=1');
   });
 });

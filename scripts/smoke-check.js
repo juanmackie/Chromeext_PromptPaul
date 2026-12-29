@@ -31,13 +31,14 @@ const EVAL_ONLY_MARKERS = [
 const EVAL_NOOP_MODULES = ['src/utils/evalHook.js', 'src/utils/evalTrace.js'];
 const EVAL_VARIANT_MODULES = ['src/utils/evalHook.eval.js', 'src/utils/evalTrace.eval.js'];
 function assertNoEvaluationMarkers(baseDir, relativePath) {
+  const prefix = baseDir === repoRoot ? '' : 'dist/';
   let source;
   try {
     source = fs.readFileSync(path.join(baseDir, relativePath), 'utf8');
-  } catch (_) {
+  } catch (error) {
+    errors.push(`Failed to read ${prefix}${relativePath}: ${error.message}`);
     return;
   }
-  const prefix = baseDir === repoRoot ? '' : 'dist/';
   for (const marker of EVAL_ONLY_MARKERS) {
     if (source.includes(marker)) {
       errors.push(`${prefix}${relativePath} contains evaluation-only marker "${marker}"`);

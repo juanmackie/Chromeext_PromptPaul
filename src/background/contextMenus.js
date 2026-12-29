@@ -2,8 +2,7 @@
 import { CONTEXT_MENU_PROMPTS } from '../prompts.js';
 import { NOTCH_MAX_PAGE_CHARS, NOTCH_MAX_SELECTION_CHARS } from './messageUtils.js';
 import { buildMediaData, openSidePanelForTab, sendPanelMessage } from './panelTabs.js';
-import { trackErrorEvent, trackInstructionUsed } from './analytics.js';
-import { validateConfig } from './providerRuntime.js';
+import { trackConfiguredInstructionUsage, trackErrorEvent } from './analytics.js';
 const MODALITIES = ['selection', 'image', 'video', 'audio'];
 const PROMPT_IDS = 'summarize analyze explain polish shorten formal casual proofread'.split(' ');
 const menuTitle = (id) => (id === 'proofread' ? 'Proof Read' : id[0].toUpperCase() + id.slice(1));
@@ -44,14 +43,8 @@ async function createAllMenus(instructions = []) {
   ];
   for (const item of menus) await createMenu(item);
 }
-const trackMenuInstruction = async (instruction, tools, source) => {
-  const cfg = (await validateConfig().catch(() => ({}))) || {};
-  await trackInstructionUsed({
-    ...{ instruction, source, tools },
-    model: cfg.modelName,
-    provider: cfg.provider,
-  }).catch(() => {});
-};
+const trackMenuInstruction = (instruction, tools, source) =>
+  trackConfiguredInstructionUsage({ instruction, tools, source }).catch(() => {});
 export function createMenuController({ executeTabContentExtraction }) {
   let menuRebuildQueue = Promise.resolve();
   const rebuildUnifiedMenus = async () => {
@@ -89,7 +82,7 @@ export function createMenuController({ executeTabContentExtraction }) {
         try {
           const tabDataResponse = await executeTabContentExtraction(tab.id);
           if (tabDataResponse && tabDataResponse.success)
-            promptContent = String(tabDataResponse.content || tabDataResponse.data || '')
+            promptContent = String(tabDataResponse.content || '')
               .trim()
               .slice(0, NOTCH_MAX_PAGE_CHARS);
         } catch (error) {

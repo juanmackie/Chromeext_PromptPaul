@@ -4,9 +4,9 @@
  */
 import * as policy from '../utils/pageActionPolicy.js';
 import { ACT_OUTCOME_REASONS, getActManualBlockReason } from './ActOutcome.js';
+import { randomId } from '../utils/ids.js';
 import { actBlocked as blocked, actOk as ok } from './ActActionSupport.js';
-const makeRequestId = (prefix) =>
-  `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const makeRequestId = (prefix) => `${prefix}-${randomId()}`;
 function pendingRequest(run, { key, requestId, timeoutMs, timeoutResult, emit, resolve }) {
   return new Promise((resolvePromise, reject) => {
     const pa = run.pageActions;

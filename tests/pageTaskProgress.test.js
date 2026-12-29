@@ -100,7 +100,7 @@ it('distinguishes verified, unverified, and not-delivered receipts', () => {
   }
 });
 it('persists only bounded safe fields and never raw URL, DOM, screenshots, or arguments', () => {
-  const safe = new RunOrchestrator(createStubSkillManager())._journalEvent({
+  const safe = new RunOrchestrator(createStubSkillManager()).runJournal.sanitizeEvent({
     type: 'page_task_progress',
     status: 'running',
     hasPlanner: true,
@@ -151,7 +151,7 @@ it('persists only bounded safe fields and never raw URL, DOM, screenshots, or ar
 });
 it('caps step count and drops an unrelated outcome block from another event type', () => {
   const orch = new RunOrchestrator(createStubSkillManager());
-  const safe = orch._journalEvent({
+  const safe = orch.runJournal.sanitizeEvent({
     type: 'page_task_progress',
     status: 'running',
     hasPlanner: true,
@@ -163,7 +163,10 @@ it('caps step count and drops an unrelated outcome block from another event type
   });
   expect(safe.steps.length).toBe(12);
   expect(
-    orch._journalEvent({ type: 'tool_execution', outcome: { bad: true, data: 'secret' } }).outcome
+    orch.runJournal.sanitizeEvent({
+      type: 'tool_execution',
+      outcome: { bad: true, data: 'secret' },
+    }).outcome
   ).toBeUndefined();
 });
 it('stores a bounded tab title and origin without retaining the page URL', () => {

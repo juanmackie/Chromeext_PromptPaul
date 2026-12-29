@@ -16,11 +16,8 @@ import { postProcessRenderedContent, attachCopyListeners } from './ChatClipboard
 import * as hermesChat from './ChatHermes.js';
 import {
   cancelPageActionConfirmations,
-  handlePageUserInputRequest,
-  renderPageActionConfirmation,
-  resolvePageActionConfirmation,
-  updatePageActionActivity,
-  updatePageTaskProgress,
+  createPageActionEventHandlers,
+  dispatchPageUserInput,
 } from './ChatPageAutomation.js';
 import { renderMarkdownInto } from './ChatDom.js';
 const PAGE_ACTIVITY_TOOL_NAMES = new Set([...PAGE_ACTION_NAMES, ...PAGE_TAB_ACTION_NAMES]);
@@ -113,6 +110,53 @@ export function createStreamEventsController(chat) {
     if (focusInput) refs.userInput.focus();
     resetRunState(streamState, runId);
   }
+  const pageActionHandlers = createPageActionEventHandlers({
+    area: refs.chatArea,
+    onStop: chat.handlePageTaskStop,
+    onChangeTask: chat.handlePageTaskChange,
+    onResumeMission: (missionRunId) => chat.resumeActCheckpoint({ runId: missionRunId }),
+    onOutcome: (runId, outcome) => chat.recordActOutcome(runId, outcome),
+    normalizeStateEvent: (event, runId) => ({
+      ...event,
+      runId,
+      message: event.error || event.message,
+    }),
+    onPageActionDecision: (runId, payload, sourceTabId) =>
+      runApprovalAction(
+        runId,
+        'pageActionDecision',
+        payload,
+        sourceTabId ?? streamState.getSourceTabId(),
+        'This page-action approval is no longer active.',
+        'Chat: page-action decision failed:',
+        'Could not send the page-action decision.'
+      ),
+    onHermesApproval: (event, runId) =>
+      hermesChat.renderHermesApproval(
+        refs.chatArea,
+        event,
+        (choice) =>
+          runApprovalAction(
+            runId,
+            'hermesApprovalDecision',
+            { approvalId: event.approvalId, choice },
+            streamState.getSourceTabId(),
+            'This Hermes approval is no longer active.',
+            'Chat: Hermes approval failed:',
+            'Could not send the Hermes approval.'
+          ),
+        () => abortRun(runId)
+      ),
+    onAbort: abortRun,
+    onUserInput: (event, runId, sourceTabId) =>
+      dispatchPageUserInput(
+        refs.chatArea,
+        event,
+        runId,
+        () => sourceTabId ?? streamState.getSourceTabId(),
+        { getRunAuth, refreshRunOwnerToken }
+      ),
+  });
   const eventHandlers = {
     reasoning: (event) => {
       if (streamState.getCurrentStreamingMessageDiv() && event.data) {
@@ -132,78 +176,10 @@ export function createStreamEventsController(chat) {
         streamState.queueRenderChunk(event.data);
       }
     },
-    page_action_confirmation: (event, runId, sourceTabId) => {
-      renderPageActionConfirmation(
-        refs.chatArea,
-        event,
-        (confirmationId, approved, approveAll, allowSite = false) =>
-          runApprovalAction(
-            runId,
-            'pageActionDecision',
-            { confirmationId, approved, approveAll, allowSite },
-            sourceTabId ?? streamState.getSourceTabId(),
-            'This page-action approval is no longer active.',
-            'Chat: page-action decision failed:',
-            'Could not send the page-action decision.'
-          ),
-        () => abortRun(runId)
-      );
-    },
-    hermes_approval_required: (event, runId) => {
-      hermesChat.renderHermesApproval(
-        refs.chatArea,
-        event,
-        (choice) =>
-          runApprovalAction(
-            runId,
-            'hermesApprovalDecision',
-            { approvalId: event.approvalId, choice },
-            streamState.getSourceTabId(),
-            'This Hermes approval is no longer active.',
-            'Chat: Hermes approval failed:',
-            'Could not send the Hermes approval.'
-          ),
-        () => abortRun(runId)
-      );
-    },
+    ...pageActionHandlers,
     hermes_approval_updated: (event) => {
       hermesChat.settleHermesApproval(refs.chatArea, event);
     },
-    page_action_decision: (event, runId) => {
-      resolvePageActionConfirmation(refs.chatArea, event);
-      updatePageActionActivity(refs.chatArea, {
-        ...event,
-        runId,
-        action: event.action || 'page action',
-        state: event.timedOut ? 'no answer' : event.approved ? 'approved' : 'declined',
-      });
-    },
-    page_task_progress: (event, runId) => {
-      updatePageTaskProgress(refs.chatArea, { ...event, runId }, runId, {
-        onResumeMission: (missionRunId) => chat.resumeActCheckpoint({ runId: missionRunId }),
-        onStop: chat.handlePageTaskStop,
-        onChangeTask: chat.handlePageTaskChange,
-      });
-      if (event.outcome && typeof event.outcome === 'object')
-        chat.recordActOutcome(runId, event.outcome);
-    },
-    page_action_state: (event, runId) => {
-      updatePageActionActivity(refs.chatArea, {
-        ...event,
-        runId,
-        message: event.error || event.message,
-      });
-    },
-    page_action_warning: (event, runId) => {
-      updatePageActionActivity(refs.chatArea, { ...event, runId, state: 'warning' });
-    },
-    page_action_notice: (event, runId) => {
-      updatePageActionActivity(refs.chatArea, { ...event, runId, state: 'notice' });
-    },
-    page_user_input_request: (event, runId, sourceTabId) =>
-      handleUserInput(event, runId, sourceTabId),
-    page_manual_intervention_request: (event, runId, sourceTabId) =>
-      handleUserInput(event, runId, sourceTabId),
     continuation_start: () => {
       streamState.startNewTurn();
       if (streamState.getCurrentStreamingContentElement())
@@ -341,19 +317,6 @@ export function createStreamEventsController(chat) {
       );
     },
   };
-  function handleUserInput(event, runId, sourceTabId) {
-    event.ownerToken = getRunAuth(runId).ownerToken;
-    handlePageUserInputRequest(
-      refs.chatArea,
-      event,
-      runId,
-      sourceTabId ?? streamState.getSourceTabId(),
-      async () => {
-        await refreshRunOwnerToken(runId);
-        return getRunAuth(runId, sourceTabId ?? streamState.getSourceTabId());
-      }
-    );
-  }
   const panelActionHandlers = {
     setSelectedText: (request) => chat.applySetSelectedTextAction(request),
     setMediaForAnalysis: (request) => chat.applySetMediaForAnalysisAction(request),

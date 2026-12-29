@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import { settleHermesApproval, settleHermesApprovals } from '../src/chat/ChatHermes.js';
+import { HermesTransport } from '../src/orchestrator/HermesTransport.js';
+import { buildHermesTurn } from '../src/utils/hermesContext.js';
 import { createStubSkillManager } from './helpers/runOrchestrator.js';
 import { eq } from './helpers/assertions.js';
 const makeOrch = (options = {}) => new RunOrchestrator(createStubSkillManager(), options);
@@ -55,19 +57,18 @@ const clientToolsHermes = () => ({
   clientToolResults: new Map(),
 });
 it('sends loaded page context and the question while excluding older transcript turns', () => {
-  const orch = makeOrch();
-  const input = orch._getHermesCurrentTurnInput([
+  const input = buildHermesTurn([
     { role: 'user', content: 'Old conversation question' },
     { role: 'assistant', content: 'Old conversation answer' },
     { role: 'user', content: '--- Page content ---\nFresh page evidence' },
     { role: 'user', content: 'Was this hardware replaced?' },
-  ]);
+  ]).input;
   expect(input).toEqual([
     { role: 'user', content: '--- Page content ---\nFresh page evidence' },
     { role: 'user', content: 'Was this hardware replaced?' },
   ]);
   expect(JSON.stringify(input)).not.toContain('Old conversation');
-  const multimodal = orch._getHermesCurrentTurnInput([
+  const multimodal = buildHermesTurn([
     {
       role: 'user',
       content: [
@@ -75,8 +76,26 @@ it('sends loaded page context and the question while excluding older transcript 
         { type: 'image_url', image_url: { url: 'data:image/png;base64,abc' } },
       ],
     },
-  ]);
+  ]).input;
   expect(multimodal[0].content[1].type).toBe('image_url');
+});
+it('propagates HTTP errors from HermesTransport.submitToolResult', async () => {
+  const transport = new HermesTransport({
+    credentialProvider: async () => 'test-key',
+    fetchImpl: async () => ({
+      ok: false,
+      status: 500,
+      text: async () => JSON.stringify({ error: { message: 'boom' } }),
+    }),
+  });
+  await expect(
+    transport.submitToolResult(
+      { id: 'p1', hermesEndpoint: 'http://127.0.0.1:8642' },
+      'run-1',
+      'tool-1',
+      { success: true }
+    )
+  ).rejects.toThrow(/Hermes client-tool result failed \(HTTP 500\)/);
 });
 it('forwards saved and explicitly requested skill instructions to Hermes', () => {
   const orch = new RunOrchestrator(

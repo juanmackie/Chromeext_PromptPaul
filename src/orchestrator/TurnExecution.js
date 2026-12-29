@@ -10,7 +10,7 @@ import { recordDevDiagnostic } from '../utils/devDiagnostics.js';
 import { recordEvalTrace } from '../utils/evalTrace.js';
 import * as act from '../act/index.js';
 import { isPageActionName, isPageActionReadOnly } from '../utils/pageActionPolicy.js';
-import { P, appendSyntheticToolTurn } from './RunConstants.js';
+import { P, appendSyntheticToolTurn, isWebSearchPending } from './RunConstants.js';
 import { withServiceWorkerKeepAlive } from './ServiceWorkerKeepAlive.js';
 const REFRESH_REQUIRED_MESSAGE =
   'Only one state-changing page action can run from a provider turn. The previous action may ' +
@@ -85,16 +85,12 @@ export class TurnExecutionMethods {
         );
       requestConfig.messages = [];
     }
-    this._initializeActPlanner(run, { notify: true });
+    this._initializeActPlanner(run);
     run.conversationHistory = this._sanitizeMessages(run.conversationHistory);
     const activeTabId =
       run.pageActions?.targetTabId || (run.pageActions?.errand ? null : run.sourceTabId) || null;
     run.conversationHistory = act.compactPageTaskHistory(run.conversationHistory, { activeTabId });
-    if (
-      this.capabilities &&
-      !(await this.capabilities.runBeforeTurn(run, this, { phase: 'preflight' }))
-    )
-      return;
+    if (!(await this.capabilities.runBeforeTurn(run, this, { phase: 'preflight' }))) return;
     const providerTurnStartedAt = Date.now();
     recordDevDiagnostic('provider_turn_started', {
       runId,
@@ -140,11 +136,7 @@ export class TurnExecutionMethods {
         });
         this._emitEvent(run.id, { type: 'tool_complete', toolCall, result });
       }
-      if (
-        this.capabilities &&
-        !(await this.capabilities.runBeforeTurn(run, this, { phase: 'pre_provider' }))
-      )
-        return;
+      if (!(await this.capabilities.runBeforeTurn(run, this, { phase: 'pre_provider' }))) return;
       const tools = run.resilience.wrapUp ? [] : await this._buildTools(run);
       await this._withProviderTiming(run, () => {
         if (run.config.provider === 'codex') return this._executeCodex(run, tools);
@@ -159,7 +151,6 @@ export class TurnExecutionMethods {
         durationMs: Date.now() - providerTurnStartedAt,
         apiCallCount: run.resilience.apiCallCount,
       });
-      run._webSearchMetadata = this._getWebSearchMetadata(run);
     } catch (error) {
       let finalError = error;
       try {
@@ -169,7 +160,6 @@ export class TurnExecutionMethods {
         finalError = recoveryError;
       }
       if (finalError instanceof DOMException && finalError.name === 'AbortError') {
-        console.log(`[Orchestrator] Run ${runId} aborted by user`);
         this._terminateRun(runId, { type: 'aborted' });
         return;
       }
@@ -233,9 +223,7 @@ export class TurnExecutionMethods {
       assistantMessage._anthropicThinking = run.thinkingBlock;
     run.conversationHistory.push(assistantMessage);
     const traceableToolCall = toolCalls.find(
-      (t) =>
-        t.function?.name !== 'web_search' ||
-        (run.webSearch.outcome === 'idle' && !(run.webSearch.attempts > 0))
+      (t) => t.function?.name !== 'web_search' || isWebSearchPending(run.webSearch)
     );
     if (traceableToolCall)
       this._emitEvent(run.id, { type: 'tool_ready', toolCall: traceableToolCall });
@@ -290,7 +278,7 @@ export class TurnExecutionMethods {
               ? result
               : JSON.stringify(result),
         });
-        this.capabilities?.runAfterTool(run, this);
+        this.capabilities.runAfterTool(run, this);
       } catch (error) {
         if (
           !this.activeRuns.has(run.id) ||
@@ -468,7 +456,7 @@ export class TurnExecutionMethods {
   async _replaySavedProcedure(run) {
     run.pageActions.procedureAttempted = true;
     const skill = run.config?.requestedSkill
-      ? this.skillManager?.resolveSkill?.(run.config.requestedSkill)
+      ? this.skillManager.resolveSkill(run.config.requestedSkill)
       : null;
     const parsed = skill ? act.parseActProcedureFromMarkdown(skill.instructions) : null;
     if (!parsed) return false;

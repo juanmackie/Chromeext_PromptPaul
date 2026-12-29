@@ -36,8 +36,7 @@ export function setRunState(element, state, options = {}) {
   if (options.transientComplete && resolved === RUN_STATES.COMPLETE) {
     element.classList.add('is-complete');
     const revert = () => element.classList.remove('is-complete');
-    if (typeof setTimeout === 'function') setTimeout(revert, 1500);
-    else revert();
+    setTimeout(revert, 1500);
   }
   return resolved;
 }

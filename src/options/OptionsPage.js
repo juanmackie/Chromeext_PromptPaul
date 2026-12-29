@@ -21,7 +21,7 @@ export function initializeOptionsPage({
   setVoiceInputSettings,
   isMicrophonePermissionDenied,
   isMicrophonePermissionDismissed,
-} = {}) {
+}) {
   initOptionsTabs();
   const setupStatus = setupSetupStatus();
   const dirty = setupDirtyTracking({
@@ -63,9 +63,7 @@ export function initializeOptionsPage({
     markPrivacyTrackerClean: dirty.markPrivacyTrackerClean,
   });
   setupInstructionHandlers();
-  setupToolHandlers({
-    setButtonLoading: (button, loading) => loadingManager.setButtonLoading(button, loading),
-  });
+  setupToolHandlers({ setButtonLoading: loadingManager.setButtonLoading });
   setupSkillHandlers();
   setupBackupHandlers();
   setupGroundingHandlers({ markGroundingTrackerClean: dirty.markGroundingTrackerClean });
@@ -75,7 +73,6 @@ export function initializeOptionsPage({
   setupRecentWorkHandlers({
     container: document.getElementById('recentWorkManager'),
     loadingManager,
-    document,
   });
   setupThemeToggle(document.getElementById('themePreference'));
 }

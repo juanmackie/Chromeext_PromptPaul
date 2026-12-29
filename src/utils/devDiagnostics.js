@@ -146,7 +146,6 @@ function boundEntry(entry) {
 }
 async function appendEntry(entry) {
   const storage = sessionStorage();
-  const boundedEntry = boundEntry(entry);
   if (!storage) return;
   writeQueue = writeQueue
     .catch(() => {})
@@ -155,7 +154,7 @@ async function appendEntry(entry) {
       const entries = Array.isArray(result?.[STORAGE_KEY]?.entries)
         ? result[STORAGE_KEY].entries
         : [];
-      entries.push(boundedEntry);
+      entries.push(entry);
       while (entries.length > 2_000) entries.shift();
       while (JSON.stringify(entries).length > MAX_TOTAL_CHARS && entries.length > 1)
         entries.shift();

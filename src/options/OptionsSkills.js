@@ -1,3 +1,4 @@
+/** @fileoverview Custom skill editing, GitHub/skills.sh import, and skill storage handlers for Options. @module OptionsSkills */
 import * as parser from '../utils/skillParser.js';
 export const findNormalizedSkillNameConflict = parser.findNormalizedSkillNameConflict;
 import { escapeHtml } from '../utils/domSanitizer.js';
@@ -9,7 +10,7 @@ const FIELDS = {
   name: { id: 'skillName' },
   description: { id: 'skillDescription' },
   content: { id: 'skillContent' },
-  license: { id: 'skillLicense', fallback: '' },
+  license: { id: 'skillLicense' },
   compatibility: { id: 'skillCompatibility' },
   allowedTools: { id: 'skillAllowedTools' },
   metadata: { id: 'skillMetadata', trim: false },
@@ -54,7 +55,6 @@ async function findSkillInTree(owner, repo, tree, skillName, branch) {
       if (!match) continue;
       const found = match[1].trim().replace(/^["']|["']$/g, '');
       if (found === skillName || found.toLowerCase() === skillName.toLowerCase()) {
-        console.log(`[Skills Import] Found skill via API: ${file.path} (name: ${found})`);
         return { skillMd: content, url };
       }
     } catch {
@@ -90,7 +90,6 @@ async function fetchSkillFromGitHub(owner, repo, skillName) {
         if (!response.ok) continue;
         const skillMd = await readSkillMarkdown(response);
         if (skillMd?.trim()) {
-          console.log(`[Skills Import] Found skill at: ${url}`);
           return { skillMd, url };
         }
       } catch {
@@ -98,7 +97,6 @@ async function fetchSkillFromGitHub(owner, repo, skillName) {
       }
     }
   }
-  console.log('[Skills Import] Falling back to GitHub API search...');
   return searchSkillViaGitHubAPI(owner, repo, skillName);
 }
 function setupSkillsShImport(onImported) {
@@ -253,11 +251,14 @@ export function setupSkillHandlers() {
       if (!confirm(`Delete skill '${skillName}'?`)) return;
       void (async () => {
         const rest = (await dom.loadRecords('customSkills')).filter((s) => s.name !== skillName);
-        chrome.storage.local.set({ customSkills: rest }, () => {
-          dom.showStatus('Skill deleted.');
-          loadSkills();
-          clearSkillForm();
-        });
+        dom
+          .setLocal({ customSkills: rest })
+          .then(() => {
+            dom.showStatus('Skill deleted.');
+            loadSkills();
+            clearSkillForm();
+          })
+          .catch((error) => dom.showError(`Skill could not be deleted: ${error.message}`));
       })();
     }
   });

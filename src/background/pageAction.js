@@ -157,6 +157,7 @@ export const pageActionAvailabilityProvider = async (tabId) => {
     await markPageActionReadiness(tabId, tab?.url);
     return true;
   } catch (error) {
+    if (error?.code === 'PAGE_ACTION_UNAVAILABLE') throw error;
     if (['PAGE_ACTION_NO_CONTENT_SCRIPT', 'PAGE_ACTION_INJECTION_FAILED'].includes(error?.code))
       throw noScript(
         'Page actions are on, but the Prompt Paul content script is not ready in this tab. Reload the tab and try again.'
@@ -297,24 +298,31 @@ const buildActionMessage = (actionName, runId, frameArgs, options, blockedOrigin
   actionName === 'clearPageActionSession'
     ? { action: 'clearPageActionSession', runId }
     : {
-        ...{ action: 'pageAction', runId, pageAction: actionName, args: frameArgs },
+        action: 'pageAction',
+        runId,
+        pageAction: actionName,
+        args: frameArgs,
         ...(options.skipIfSatisfied === true ? { skipIfSatisfied: true } : {}),
         blockedOrigins,
       };
 const summarizeSnapshot = (s) =>
   s
     ? {
-        ...{ snapshotId: s.snapshotId, fingerprint: s.fingerprint },
+        snapshotId: s.snapshotId,
+        fingerprint: s.fingerprint,
         url: sanitizePageActionUrl(s.url || ''),
         elementCount: Array.isArray(s.elements) ? s.elements.length : 0,
       }
     : null;
 const summarizeResponse = (r) => ({
-  ...{ success: r?.success, error: r?.error, code: r?.code },
+  success: r?.success,
+  error: r?.error,
+  code: r?.code,
   navigated: Boolean(r?.navigated),
   navigationUrl: sanitizePageActionUrl(r?.navigationUrl || ''),
   snapshot: summarizeSnapshot(r?.snapshot),
-  ...{ actionReceipt: r?.actionReceipt || null, scopeDiff: r?.scopeDiff || null },
+  actionReceipt: r?.actionReceipt || null,
+  scopeDiff: r?.scopeDiff || null,
 });
 function diagnosticResponseFor(actionName, response) {
   const diagnostic = { ...(response || {}) };

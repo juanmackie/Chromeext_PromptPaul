@@ -1,7 +1,11 @@
 /** @fileoverview Local storage adapter and background tab tracker for recent work.
  * @module RecentWorkStore */
-import { pruneRecentWork, recordRecentWorkVisit, sanitizeRecentWorkVisit } from './RecentWork.js';
-import { toEpochMs } from '../utils/timestamps.js';
+import {
+  pruneRecentWork,
+  recordRecentWorkVisit,
+  resolveNow,
+  sanitizeRecentWorkVisit,
+} from './RecentWork.js';
 export const RECENT_WORK_ENTRIES_KEY = 'recentWorkEntries';
 export const RECENT_WORK_ENABLED_KEY = 'recentWorkEnabled';
 function resolveStorage(storage) {
@@ -37,19 +41,9 @@ export async function setRecentWorkEnabled(enabled, storage) {
   await resolveStorage(storage).set({ [RECENT_WORK_ENABLED_KEY]: value });
   return value;
 }
-function resolveClock(now) {
-  return () => {
-    try {
-      const parsed = toEpochMs(typeof now === 'function' ? now() : now);
-      return parsed === null ? Date.now() : parsed;
-    } catch (_) {
-      return Date.now();
-    }
-  };
-}
 export function createRecentWorkTracker(deps = {}) {
-  const { storage, now, isIncognito } = deps || {};
-  const readNow = resolveClock(now);
+  const { storage, now, isIncognito } = deps;
+  const readNow = () => resolveNow(now);
   let lastRecordedKey = '';
   let queue = Promise.resolve();
   const checkIncognito = (tab) => {

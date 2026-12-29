@@ -7,7 +7,13 @@ const { isGeneratedRuntimeAsset, copyNpmRuntimeAssets } = require('./runtime-dep
 const { collectManifestFiles } = require('./manifest-files');
 const repoRoot = process.cwd();
 const args = process.argv.slice(2);
-const flags = ['--dev', '--eval', '--prod'].filter((flag) => args.includes(flag));
+const ALLOWED_FLAGS = new Set(['--dev', '--eval', '--prod']);
+const unknownFlags = args.filter((arg) => !ALLOWED_FLAGS.has(arg));
+if (unknownFlags.length > 0) {
+  console.error(`Unknown flag(s): ${unknownFlags.join(', ')}. Use --dev, --eval, or --prod.`);
+  process.exit(1);
+}
+const flags = [...ALLOWED_FLAGS].filter((flag) => args.includes(flag));
 if (flags.length > 1) {
   console.error('Choose exactly one of --dev, --eval, or --prod.');
   process.exit(1);

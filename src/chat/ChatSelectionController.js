@@ -22,28 +22,13 @@ import {
 import { openWorkflowSkillDialog } from './ChatWorkflowSkillDialog.js';
 import { openProcedurePreview, openProcedureRepairCard } from './ChatProcedurePreview.js';
 import { queryBackground, requestBackground, showChatArea } from './ChatDom.js';
-const preset = (key, label, icon, prompt) => ({ key, label, icon, prompt });
+const preset = (key, label, prompt) => ({ key, label, prompt });
 export const PRESET_MODES = {
-  summary: preset('summary', 'Summary', 'auto_awesome', buildSummarizePrompt('content')),
-  tldr: preset(
-    'tldr',
-    'TL;DR',
-    'short_text',
-    'Provide a very brief TL;DR (3-4 sentences) of this content.'
-  ),
-  technical: preset(
-    'technical',
-    'Technical',
-    'code',
-    'Provide a technical deep dive of this content.'
-  ),
-  proofread: preset('proofread', 'Proofread', 'spellcheck', PROOFREAD_PROMPT),
-  executive: preset(
-    'executive',
-    'Executive',
-    'assignment',
-    'Provide an executive summary of this content.'
-  ),
+  summary: preset('summary', 'Summary', buildSummarizePrompt('content')),
+  tldr: preset('tldr', 'TL;DR', 'Provide a very brief TL;DR (3-4 sentences) of this content.'),
+  technical: preset('technical', 'Technical', 'Provide a technical deep dive of this content.'),
+  proofread: preset('proofread', 'Proofread', PROOFREAD_PROMPT),
+  executive: preset('executive', 'Executive', 'Provide an executive summary of this content.'),
 };
 async function saveSkillMessage(skillMd) {
   try {
@@ -277,16 +262,20 @@ export function createSelectionController(chat) {
     const response = await queryBackground({ action: 'getSkillContent', name }, null);
     return readWorkflowProcedure(response?.content?.instructions || '');
   }
-  function openSaveWorkflowSkillDialog({ instruction, runId }) {
-    const toolsUsed = Array.from(chat.toolsUsedByRun.get(runId) || []);
-    const procedure = (runId && chat.proceduresByRunId.get(runId)) || null;
-    const procedurePreview = procedure ? summarizeWorkflowProcedure(procedure) : null;
-    const draft = buildWorkflowSkillDraft({ instruction, toolsUsed });
+  function openWorkflowDialog({
+    draft,
+    procedure,
+    procedurePreview,
+    permissionPreview,
+    savedToastLabel,
+    savedToastSuffix = '',
+    defaultRunInstruction,
+  }) {
     openWorkflowSkillDialog({
       host: refs.inputArea,
       draft,
       procedurePreview,
-      permissionPreview: formatPermissionPreview({ toolsUsed, procedure }),
+      permissionPreview,
       onSave: async (current) => {
         const built = buildWorkflowSkillMarkdown(current, {
           procedure: current.includeProcedure ? procedure : null,
@@ -295,14 +284,13 @@ export function createSelectionController(chat) {
         const response = await saveSkillMessage(built.skillMd);
         if (response?.success)
           loadingManager.showToast(
-            `Saved skill "${response.name}"${response.updated ? ' (updated)' : ''}. Edit it in Options.`,
+            `Saved ${savedToastLabel} "${response.name}"${response.updated ? ' (updated)' : ''}.${savedToastSuffix}`,
             'success'
           );
         return response;
       },
       onRun: async (current, saved, runInput) => {
-        const effectiveInstruction =
-          String(runInput || '').trim() || 'Apply the saved skill to this conversation.';
+        const effectiveInstruction = String(runInput || '').trim() || defaultRunInstruction;
         const runSaved = (values) =>
           chat.makeApiCall(
             { instruction: effectiveInstruction },
@@ -324,6 +312,21 @@ export function createSelectionController(chat) {
         }
         await runSaved();
       },
+    });
+  }
+  function openSaveWorkflowSkillDialog({ instruction, runId }) {
+    const toolsUsed = Array.from(chat.toolsUsedByRun.get(runId) || []);
+    const procedure = (runId && chat.proceduresByRunId.get(runId)) || null;
+    const procedurePreview = procedure ? summarizeWorkflowProcedure(procedure) : null;
+    const draft = buildWorkflowSkillDraft({ instruction, toolsUsed });
+    openWorkflowDialog({
+      draft,
+      procedure,
+      procedurePreview,
+      permissionPreview: formatPermissionPreview({ toolsUsed, procedure }),
+      savedToastLabel: 'skill',
+      savedToastSuffix: ' Edit it in Options.',
+      defaultRunInstruction: 'Apply the saved skill to this conversation.',
     });
   }
   let procedureCaptureActive = false;
@@ -429,51 +432,16 @@ export function createSelectionController(chat) {
       description: `Recorded fast path (${procedure.steps.length} steps) on ${hostLabel}.`,
       toolsUsed: procedure.steps.map((step) => step.tool),
     });
-    openWorkflowSkillDialog({
-      host: refs.inputArea,
+    openWorkflowDialog({
       draft,
+      procedure,
       procedurePreview,
       permissionPreview: formatPermissionPreview({
         toolsUsed: draft.tools,
         procedure,
       }),
-      onSave: async (current) => {
-        const built = buildWorkflowSkillMarkdown(current, {
-          procedure: current.includeProcedure ? procedure : null,
-        });
-        if (!built.valid) return { success: false, error: built.error };
-        const response = await saveSkillMessage(built.skillMd);
-        if (response?.success)
-          loadingManager.showToast(
-            `Saved workflow "${response.name}"${response.updated ? ' (updated)' : ''}.`,
-            'success'
-          );
-        return response;
-      },
-      onRun: async (current, saved, runInput) => {
-        const effectiveInstruction =
-          String(runInput || '').trim() || draft.instructions || 'Run the saved workflow.';
-        const runSaved = (values) =>
-          chat.makeApiCall(
-            { instruction: effectiveInstruction },
-            'auto',
-            saved.name,
-            undefined,
-            null,
-            values
-          );
-        if (current.includeProcedure && procedurePreview) {
-          if (procedurePreview.slots.length === 0) return void (await runSaved({}));
-          openProcedurePreview({
-            host: refs.inputArea,
-            preview: procedurePreview,
-            onRun: runSaved,
-            onRunWithModel: () => runSaved(),
-          });
-          return;
-        }
-        await runSaved();
-      },
+      savedToastLabel: 'workflow',
+      defaultRunInstruction: draft.instructions || 'Run the saved workflow.',
     });
   }
   async function sendComposerPrompt(instruction, actionLabel) {

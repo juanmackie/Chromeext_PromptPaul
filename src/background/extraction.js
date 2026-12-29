@@ -36,7 +36,8 @@ export function createExtractionService({ injectScripts }) {
   };
   const isPdfTab = (tab) => isLikelyPdfUrl(tab?.url, tab?.title) || probePdfUrl(tab?.url);
   const createPdfExtractionResult = (tab) => ({
-    ...{ success: false, isPdf: true },
+    success: false,
+    isPdf: true,
     pdfUrl: getPdfSourceUrl(tab.url) || tab.url,
     title: tab.title || '',
   });

@@ -5,7 +5,7 @@ const checkbox = (id) => ({
   getValue: (el) => String(Boolean(el && el.checked)),
 });
 const value = (id) => ({ element: document.getElementById(id) });
-export function setupDirtyTracking({ onConnectionChange } = {}) {
+export function setupDirtyTracking({ onConnectionChange }) {
   const unsavedBanner = document.getElementById('unsaved-banner');
   const trackers = {};
   const allTrackers = [];
@@ -34,7 +34,7 @@ export function setupDirtyTracking({ onConnectionChange } = {}) {
       value('themePreference'),
     ],
     () => {
-      onConnectionChange?.(connectionTracker.isDirty());
+      onConnectionChange(connectionTracker.isDirty());
       syncDirtyBanner();
     }
   );
@@ -80,7 +80,7 @@ export function setupDirtyTracking({ onConnectionChange } = {}) {
   ]);
   const hasUnsavedChanges = () => allTrackers.some((tracker) => tracker.isDirty());
   allTrackers.forEach((tracker) => tracker.attachEvents(document));
-  initUnsavedGuard({ isDirty: hasUnsavedChanges }, { confirmBeforeUnload: true });
+  initUnsavedGuard({ isDirty: hasUnsavedChanges });
   return {
     hasUnsavedChanges,
     markConnectionTrackerClean: () => connectionTracker.markClean(),

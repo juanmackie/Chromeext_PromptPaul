@@ -69,5 +69,7 @@ export async function persistProfileModelSettings(profileId, modelName, reasonin
   profile.modelName = modelName;
   if (reasoningLevel) profile.reasoningLevel = reasoningLevel;
   profile.lastUpdated = new Date().toLocaleString();
-  await dom.setLocal({ profiles }).catch(() => {});
+  await dom
+    .setLocal({ profiles })
+    .catch((error) => console.warn('Options: Failed to persist model settings:', error));
 }

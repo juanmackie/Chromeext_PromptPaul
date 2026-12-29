@@ -90,15 +90,4 @@ export function initQuickActionsMenu(sidebar) {
     subtree: true,
   });
   syncIndicator();
-  return {
-    open,
-    close,
-    destroy() {
-      observer.disconnect();
-      trigger.removeEventListener('keydown', handleTriggerKeydown);
-      menu.removeEventListener('keydown', handleMenuKeydown);
-      menu.removeEventListener('click', handleMenuAction);
-      document.removeEventListener('click', handleDocumentClick);
-    },
-  };
 }

@@ -6,19 +6,10 @@ const truncateLabel = (text, maxLength = 80) => {
   const value = String(text || '');
   return value.length > maxLength ? `${value.slice(0, maxLength - 1)}…` : value;
 };
-export function setupMemoryHandlers({
-  container,
-  loadingManager = null,
-  storage = null,
-  store = null,
-} = {}) {
-  const doc =
-    typeof container === 'string'
-      ? globalThis.document
-      : container?.ownerDocument || globalThis.document;
-  const root = typeof container === 'string' ? doc?.getElementById(container) : container || null;
-  if (!doc || !root) return null;
-  const memoryStore = store || memory.createMemoryStore({ storage });
+export function setupMemoryHandlers({ container, loadingManager = null }) {
+  const doc = container?.ownerDocument || globalThis.document;
+  if (!doc || !container) return;
+  const memoryStore = memory.getDefaultMemoryStore();
   let entries = [];
   let loading = true;
   let loadError = false;
@@ -36,8 +27,8 @@ export function setupMemoryHandlers({
     loadingManager?.showToast?.(message, isError ? 'error' : 'success');
   const wrapper = el('div', 'memory-manager');
   wrapper.innerHTML = `<div class="form-check form-switch mb-2"><input class="form-check-input" id="memoryEnabledToggle" type="checkbox" role="switch" aria-describedby="memoryEnabledHelp" /><label class="form-check-label" for="memoryEnabledToggle">Use saved memory in chats</label></div><div class="form-text mb-3" id="memoryEnabledHelp">When on, relevant saved entries are sent to your configured LLM endpoint with a chat request. Saved memory may be outdated and is treated as untrusted reference material.</div><form class="mb-3" novalidate><label class="form-label" for="memoryInput">Add a saved memory</label><div class="d-flex gap-2 flex-wrap align-items-start"><input class="form-control flex-grow-1" id="memoryInput" type="text" maxlength="${memory.MEMORY_CAPS.maxTextChars}" placeholder="One fact or preference, e.g. Prefers concise bullet answers" autocomplete="off" aria-describedby="memoryInputHelp memoryInputFeedback" /><button class="btn btn-primary" type="submit">Add</button></div><div class="form-text" id="memoryInputHelp">One concise fact or preference (max ${memory.MEMORY_CAPS.maxTextChars} characters). Never store passwords, codes, payment data, or sensitive personal information.</div><div class="form-text text-secondary-emphasis" id="memoryInputFeedback" aria-live="polite" role="status"></div></form><div class="d-flex gap-2 flex-wrap align-items-center justify-content-between mb-2"><span class="small text-secondary-emphasis" id="memoryCountText" aria-live="polite"></span><div class="d-flex gap-2 flex-wrap align-items-center" id="memoryClearControls"></div></div><div class="memory-list" id="memoryList" role="list" aria-label="Saved memory entries"></div>`;
-  root.replaceChildren();
-  root.append(wrapper);
+  container.replaceChildren();
+  container.append(wrapper);
   const byId = (id) => wrapper.querySelector(`#${id}`);
   const toggle = byId('memoryEnabledToggle');
   const addForm = wrapper.querySelector('form');
@@ -171,9 +162,7 @@ export function setupMemoryHandlers({
         'text-secondary-emphasis small mb-0',
         'No saved memory yet. Add a fact or preference to use in chats.'
       );
-    const ordered = [...entries].sort((a, b) =>
-      String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
-    );
+    const ordered = [...entries].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     const rowClass = 'd-flex gap-2 flex-wrap align-items-start border rounded p-2 mb-2';
     list.innerHTML = ordered
       .map((entry) => {
@@ -318,11 +307,9 @@ export function setupMemoryHandlers({
   addInput.addEventListener('input', () => {
     if (feedback.getAttribute('role') === 'alert') setFeedback('');
   });
-  if (!storage && !store)
-    watchLocalStorageChanges(
-      [memory.MEMORY_ENTRIES_KEY, memory.MEMORY_ENABLED_KEY],
-      () => void refresh()
-    );
+  watchLocalStorageChanges(
+    [memory.MEMORY_ENTRIES_KEY, memory.MEMORY_ENABLED_KEY],
+    () => void refresh()
+  );
   void refresh();
-  return { refresh };
 }

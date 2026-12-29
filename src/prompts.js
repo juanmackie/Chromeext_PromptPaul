@@ -15,8 +15,6 @@ export const buildAnalyzePrompt = (contextLabel) =>
   `Please analyze the following ${contextLabel}. Describe what you see and provide any relevant insights.`;
 export const MAX_PROMPT_INSTRUCTION_CHARS = 20_000;
 export const MAX_PROMPT_CONTEXT_CHARS = 200_000;
-const INSTRUCTION_MAX = MAX_PROMPT_INSTRUCTION_CHARS;
-const CONTEXT_MAX = MAX_PROMPT_CONTEXT_CHARS;
 const CONTEXT_LABELS = {
   none: 'Context',
   selected_text: 'Selected text',
@@ -80,29 +78,31 @@ export function getPromptInstruction(promptRequest) {
         : '';
   return String(text || '')
     .trim()
-    .slice(0, INSTRUCTION_MAX);
+    .slice(0, MAX_PROMPT_INSTRUCTION_CHARS);
 }
 export function resolveUserInstruction(config, messages) {
   const explicit = typeof config?.userInstruction === 'string' ? config.userInstruction.trim() : '';
-  if (explicit) return explicit.slice(0, INSTRUCTION_MAX);
+  if (explicit) return explicit.slice(0, MAX_PROMPT_INSTRUCTION_CHARS);
   const latestUser = [...(Array.isArray(messages) ? messages : [])]
     .reverse()
     .find((message) => message?.role === 'user');
   const text = getMessageText(latestUser?.content);
   const separator = text.indexOf('\n\n--- ');
-  return (separator >= 0 ? text.slice(0, separator) : text).trim().slice(0, INSTRUCTION_MAX);
+  return (separator >= 0 ? text.slice(0, separator) : text)
+    .trim()
+    .slice(0, MAX_PROMPT_INSTRUCTION_CHARS);
 }
 export function composeUserPrompt(promptRequest) {
   const request =
     typeof promptRequest === 'string' ? { instruction: promptRequest } : promptRequest;
   const instruction = String(request?.instruction || '')
     .trim()
-    .slice(0, INSTRUCTION_MAX);
+    .slice(0, MAX_PROMPT_INSTRUCTION_CHARS);
   const contexts = Array.isArray(request?.contexts)
     ? request.contexts.filter((item) => item && typeof item === 'object').slice(0, 8)
     : [];
   const context = request?.context || (contexts.length === 1 ? contexts[0] : null);
-  const contextType = context?.type || 'none';
+  const items = contexts.length > 1 ? contexts : context ? [context] : [];
   const statusText = String(request?.contextStatus || '')
     .replace(/\s+/gu, ' ')
     .trim()
@@ -110,47 +110,25 @@ export function composeUserPrompt(promptRequest) {
   const statusNote = statusText
     ? `--- Context note ---\n${statusText}\n--- End context note ---`
     : '';
-  if (contexts.length > 1) {
-    const parts = [instruction];
-    let rendered = 0;
-    let hasUntrusted = false;
-    for (const item of contexts) {
-      const type = item?.type || 'none';
-      if (type === 'previous_response') {
-        parts.push('', PREVIOUS_RESPONSE_CONTEXT);
-        continue;
-      }
-      if (type === 'media') continue;
-      const itemText = String(item.text || '')
-        .trim()
-        .slice(0, CONTEXT_MAX);
-      if (!itemText) continue;
-      const label = getContextLabel(type);
-      parts.push('', `--- ${label} ---`, itemText, `--- End ${label} ---`);
-      parts.push(...metadataBlockLines(item.metadata));
-      rendered += 1;
-      hasUntrusted = true;
+  const parts = [instruction];
+  let hasUntrusted = false;
+  for (const item of items) {
+    const type = item?.type || 'none';
+    if (type === 'none' || type === 'media') continue;
+    if (type === 'previous_response') {
+      parts.push('', PREVIOUS_RESPONSE_CONTEXT);
+      continue;
     }
-    if (rendered === 0 && !statusNote) return instruction;
-    if (hasUntrusted) parts.push('', UNTRUSTED_CONTEXT_NOTE);
-    if (statusNote) parts.push('', statusNote);
-    return parts.join('\n');
+    const itemText = String(item.text || '')
+      .trim()
+      .slice(0, MAX_PROMPT_CONTEXT_CHARS);
+    if (!itemText) continue;
+    const label = getContextLabel(type);
+    parts.push('', `--- ${label} ---`, itemText, `--- End ${label} ---`);
+    parts.push(...metadataBlockLines(item.metadata));
+    hasUntrusted = true;
   }
-  if (contextType === 'none' || !context) {
-    return statusNote ? [instruction, '', statusNote].join('\n') : instruction;
-  }
-  if (contextType === 'previous_response') {
-    const result = [instruction, '', PREVIOUS_RESPONSE_CONTEXT];
-    if (statusNote) result.push('', statusNote);
-    return result.join('\n');
-  }
-  const text = String(context.text || '')
-    .trim()
-    .slice(0, CONTEXT_MAX);
-  if (!text) return statusNote ? [instruction, '', statusNote].join('\n') : instruction;
-  const label = getContextLabel(contextType);
-  const parts = [instruction, '', `--- ${label} ---`, text, `--- End ${label} ---`];
-  parts.push(...metadataBlockLines(context.metadata), '', UNTRUSTED_CONTEXT_NOTE);
+  if (hasUntrusted) parts.push('', UNTRUSTED_CONTEXT_NOTE);
   if (statusNote) parts.push('', statusNote);
   return parts.join('\n');
 }

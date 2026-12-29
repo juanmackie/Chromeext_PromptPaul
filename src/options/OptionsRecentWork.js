@@ -17,10 +17,7 @@ const formatAbsoluteTime = (visitedAt) => new Date(visitedAt).toLocaleString();
 export function setupRecentWorkHandlers(options = {}) {
   const doc = options.document || globalThis.document;
   if (!doc || typeof doc.createElement !== 'function') return null;
-  const container =
-    typeof options.container === 'string'
-      ? doc.getElementById(options.container)
-      : options.container;
+  const container = options.container;
   if (!container) return null;
   const storage = options.storage || globalThis.chrome?.storage?.local;
   const loadingManager = options.loadingManager;

@@ -19,14 +19,14 @@ const BLOCKED_STORE_PATHS = Object.freeze([
   { host: 'chrome.google.com', prefix: '/webstore' },
   { host: 'microsoftedge.microsoft.com', prefix: '/addons' },
 ]);
-function collapseText(value, maxLength) {
+export function collapseText(value, maxLength) {
   return String(value ?? '')
     .replace(/\p{Cc}+/gu, ' ')
     .replace(/\s+/gu, ' ')
     .trim()
     .slice(0, maxLength);
 }
-function resolveNow(now) {
+export function resolveNow(now) {
   let value = now;
   if (typeof now === 'function') {
     try {
@@ -68,7 +68,7 @@ export function sanitizeRecentWorkVisit(rawVisit, now) {
   const nowMs = resolveNow(now);
   const rawVisitedAt = rawVisit.visitedAt === undefined ? nowMs : toEpochMs(rawVisit.visitedAt);
   const visitedAt = rawVisitedAt === null ? nowMs : Math.min(rawVisitedAt, nowMs);
-  const host = rawHost || parsed.hostname.toLowerCase();
+  const host = rawHost;
   const title =
     typeof rawVisit.title === 'string'
       ? collapseText(rawVisit.title, MAX_RECENT_WORK_TITLE_CHARS) || host
@@ -137,9 +137,9 @@ function scoreEntry(entry, tokens) {
   return score;
 }
 export function queryRecentWork(entries, rawQuery, options = {}) {
-  const nowMs = resolveNow(options?.now);
+  const nowMs = resolveNow(options.now);
   const pruned = pruneRecentWork(entries, nowMs);
-  const limit = Number.isFinite(options?.limit)
+  const limit = Number.isFinite(options.limit)
     ? Math.min(MAX_RECENT_WORK_QUERY_RESULTS, Math.max(0, Math.floor(options.limit)))
     : MAX_RECENT_WORK_QUERY_RESULTS;
   if (limit === 0 || pruned.length === 0) return [];
@@ -170,7 +170,7 @@ function fitEntryForBudget(entry, maxChars) {
   return JSON.stringify([fitted]).length <= maxChars ? fitted : null;
 }
 export function formatRecentWorkForModel(entries, options = {}) {
-  const maxChars = Number.isFinite(options?.maxChars)
+  const maxChars = Number.isFinite(options.maxChars)
     ? Math.max(120, Math.floor(options.maxChars))
     : MAX_RECENT_WORK_RESULT_CHARS;
   const source = Array.isArray(entries) ? entries : [];

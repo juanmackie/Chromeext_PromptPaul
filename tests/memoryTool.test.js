@@ -99,4 +99,8 @@ it('never throws on storage failure or malformed arguments', async () => {
     success: true,
     result: { error: 'MEMORY_STORAGE_ERROR' },
   });
+  expect(await store.remove('')).toMatchObject({
+    ok: false,
+    error: 'MEMORY_STORAGE_ERROR',
+  });
 });

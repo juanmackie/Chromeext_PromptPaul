@@ -3,6 +3,7 @@
 import { normalizePageActionSitePolicies } from './pageActionSitePolicies.js';
 import { normalizeMemoryEntriesForBackup } from './memoryEntries.js';
 export const MAX_TOOL_ARGUMENTS_BYTES = 16_384;
+const textEncoder = new TextEncoder();
 const MAX_API_KEY_LENGTH = 4_096;
 const MAX_BACKUP_ARRAY_ITEMS = 500;
 const ALLOWED_REASONING_LEVELS = new Set('none minimal low medium high xhigh max'.split(' '));
@@ -79,7 +80,7 @@ export function normalizeToolDefinition(tool) {
   const httpMethod = normalizeToolHttpMethod(tool.httpMethod);
   const problems = [
     [
-      !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name) || name.length > 64,
+      !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name),
       'Tool name must be 1–64 letters, numbers, underscores, or hyphens.',
     ],
     [
@@ -105,7 +106,7 @@ export function normalizeToolDefinition(tool) {
     }
   }
   if (parameters) {
-    if (new TextEncoder().encode(parameters).byteLength > 16_384) {
+    if (textEncoder.encode(parameters).byteLength > MAX_TOOL_ARGUMENTS_BYTES) {
       return invalid('Tool parameters are too large.');
     }
     try {
@@ -209,7 +210,7 @@ function normalizeRecordArray(value, label) {
     } catch (_) {
       return invalid(`${label} contains non-serializable data.`);
     }
-    if (new TextEncoder().encode(serialized).byteLength > 100_000) {
+    if (textEncoder.encode(serialized).byteLength > 100_000) {
       return invalid(`${label} contains an oversized record.`);
     }
     records.push(JSON.parse(serialized));
@@ -309,6 +310,6 @@ export function normalizeBackupPayload(backup) {
   return {
     valid: true,
     value: { timestamp: String(backup.timestamp || ''), local: local.value, sync: sync.value },
-    warnings: [...(local.warnings || []), ...(sync.warnings || [])],
+    warnings: [...local.warnings, ...sync.warnings],
   };
 }

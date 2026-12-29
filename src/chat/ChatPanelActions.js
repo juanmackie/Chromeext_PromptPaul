@@ -4,7 +4,11 @@ import { loadingManager } from '../../loadingManager.js';
 import { normalizeToolChoice } from '../utils/toolChoiceBuilder.js';
 import { buildExplainPrompt } from '../prompts.js';
 import { getMediaAnalysisPrompt } from './ChatMedia.js';
-import { buildSmartPromptRequest, pageMetadata } from './ChatPageActions.js';
+import {
+  buildCardPromptRequest,
+  buildSmartPromptRequest,
+  pageMetadata,
+} from './ChatPageActions.js';
 import { setPageActionsEnabled } from './ChatPageAutomation.js';
 import { openProcedurePreview } from './ChatProcedurePreview.js';
 import { summarizeWorkflowProcedure } from './ChatWorkflowSkills.js';
@@ -15,14 +19,12 @@ const PENDING_PANEL_ACTION_KEY = 'pendingPanelAction';
 export function createPanelActionsController(chat) {
   const { refs, state, streamState, chatUI } = chat;
   const showChat = () => showChatArea(refs.chatMainArea, refs.oneoffInstructionArea);
-  const pageContextRequest = (instruction, pageData) => ({
-    instruction,
-    context: {
-      type: 'page_content',
-      text: String(pageData.content).slice(0, 200_000),
-      metadata: pageMetadata(pageData),
-    },
-  });
+  const pageContextRequest = (instruction, pageData) =>
+    buildCardPromptRequest(
+      instruction,
+      String(pageData.content).slice(0, 200_000),
+      pageMetadata(pageData)
+    );
   const enableActIfRequested = async (request) => {
     if (request.act === true) await setPageActionsEnabled(true, loadingManager);
   };
@@ -289,24 +291,20 @@ export function createPanelActionsController(chat) {
         return;
       }
       const preview = summarizeWorkflowProcedure(savedProcedure);
+      const runSaved = (values) =>
+        chat.makeApiCall(
+          { instruction: `Run saved workflow "${skillName}".` },
+          'auto',
+          skillName,
+          undefined,
+          null,
+          values
+        );
       openProcedurePreview({
         host: refs.inputArea,
         preview,
-        onRun: (values) =>
-          chat.makeApiCall(
-            { instruction: `Run saved workflow "${skillName}".` },
-            'auto',
-            skillName,
-            undefined,
-            null,
-            values
-          ),
-        onRunWithModel: () =>
-          chat.makeApiCall(
-            { instruction: `Run saved workflow "${skillName}".` },
-            'auto',
-            skillName
-          ),
+        onRun: (values) => runSaved(values),
+        onRunWithModel: () => runSaved(),
       });
     })().catch((error) => {
       loadingManager.showToast(`Could not open workflow: ${error.message}`, 'error');

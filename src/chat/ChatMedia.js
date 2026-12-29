@@ -1,4 +1,4 @@
-/** @fileoverview Media type detection, analysis prompt selection, and dropped */
+/** @fileoverview Media type detection, analysis prompt selection, and dropped-file preparation. */
 /** @module ChatMedia */
 import { buildExplainPrompt, buildSummarizePrompt, buildAnalyzePrompt } from '../prompts.js';
 export const MediaType = { IMAGE: 'image', VIDEO: 'video', AUDIO: 'audio', TEXT: 'text' };

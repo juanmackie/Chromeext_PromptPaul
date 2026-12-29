@@ -222,9 +222,6 @@ export class StreamStateManager {
   getCurrentStreamingMessageDiv = () => this.currentStreamingMessageDiv;
   getCurrentStreamingContentElement = () => this.currentStreamingContentElement;
   getCurrentStreamingUniqueId = () => this.currentStreamingUniqueId;
-  appendStreamedText = (text) => {
-    this.accumulatedStreamedText += text;
-  };
   getStreamedText = () => this.accumulatedStreamedText + this._renderBuffer;
   clearStreamedText() {
     this.accumulatedStreamedText = '';

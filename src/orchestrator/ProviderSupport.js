@@ -6,6 +6,7 @@
  */
 import { appendBoundedSseBuffer as appendSse } from '../utils/streamSafety.js';
 import { recordEvalTrace } from '../utils/evalTrace.js';
+import { P } from './RunConstants.js';
 export function installMethods(target, source) {
   const descs = Object.getOwnPropertyDescriptors(source.prototype);
   for (const name of Object.keys(descs))
@@ -105,7 +106,7 @@ export async function finalizeProviderTurn(
   if (allowRecovery && host._shouldRecoverToolMarkup(run))
     return recover(
       () => rerun(tools, { allowRecovery: false, recovery: true }),
-      host._toolMarkupRecoveryPrompt()
+      P.MARKUP_RECOVERY_PROMPT
     );
   if (allowRecovery && host._shouldRecoverEmptyResponse(run))
     return recover(() => rerun([], { allowRecovery: false, recovery: true }));

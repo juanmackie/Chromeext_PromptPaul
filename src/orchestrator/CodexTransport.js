@@ -70,7 +70,7 @@ export function buildCodexRequest(options) {
   return body;
 }
 function createCodexHeaders({ accessToken, accountId, sessionId }) {
-  let clientVersion = '0.0.0';
+  let clientVersion = '6.4.0';
   try {
     clientVersion = chrome.runtime.getManifest()?.version || clientVersion;
   } catch (_) {
@@ -82,7 +82,7 @@ function createCodexHeaders({ accessToken, accountId, sessionId }) {
     'OpenAI-Beta': 'codex-1',
     originator: 'prompt_paul',
     version: clientVersion,
-    'User-Agent': 'PromptPaul/6.1',
+    'User-Agent': `PromptPaul/${clientVersion}`,
     'session-id': sessionId,
   };
   if (accountId) headers['ChatGPT-Account-ID'] = accountId;
@@ -185,7 +185,7 @@ export class CodexExecutionMethods {
       rerun: (nextTools, options) => this._executeCodex(run, nextTools, options),
       extraRecovery: {
         matches: (target) => this._shouldRecoverEvalDryRunToolMarkup(target),
-        recover: () => this._executeOpenAI(run, [], { allowRecovery: false, recovery: true }),
+        recover: () => this._executeCodex(run, [], { allowRecovery: false, recovery: true }),
         prompt: DRY_RUN_RECOVERY_PROMPT,
       },
     });

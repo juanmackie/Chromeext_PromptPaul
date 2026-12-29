@@ -36,7 +36,7 @@
   let dragClickSuppressed = false;
   let dragClickResetTimer = null;
   let notchResizeObserver = null;
-  const systemThemeMediaQuery = window.matchMedia?.(SYSTEM_THEME_QUERY) || null;
+  const systemThemeMediaQuery = window.matchMedia(SYSTEM_THEME_QUERY);
   const styleText = `
     :host { all: initial; position: fixed; top: max(0px, env(safe-area-inset-top)); left: 50%;
       z-index: 2147483640; display: block;
@@ -391,7 +391,7 @@
     themePreference = normalizeThemePreference(preference, legacyDarkTheme);
     const isDark =
       themePreference === 'dark' ||
-      (themePreference === 'system' && Boolean(systemThemeMediaQuery?.matches));
+      (themePreference === 'system' && Boolean(systemThemeMediaQuery.matches));
     const shell = shadow?.querySelector('.notch-shell');
     if (!shell) return;
     shell.dataset.themePreference = themePreference;
@@ -400,9 +400,7 @@
   function handleSystemThemeChange() {
     if (themePreference === 'system') applyThemePreference('system');
   }
-  if (systemThemeMediaQuery?.addEventListener)
-    systemThemeMediaQuery.addEventListener('change', handleSystemThemeChange);
-  else systemThemeMediaQuery?.addListener?.(handleSystemThemeChange);
+  systemThemeMediaQuery.addEventListener('change', handleSystemThemeChange);
   const icons = {
     chat: `<svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M5 5.5h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H11l-4.5 3v-3H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z"/>
@@ -803,7 +801,7 @@
       panel.hidden = false;
     } else if (!panel.hidden) {
       shell.dataset.expanded = 'false';
-      if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) panel.hidden = true;
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) panel.hidden = true;
       else {
         panel.classList.add('notch-collapsing');
         collapseTimer = setTimeout(() => {
@@ -815,7 +813,7 @@
     }
     toggle.setAttribute('aria-expanded', String(expanded));
     toggle.title = expanded ? 'Collapse Prompt Paul notch' : 'Open Prompt Paul notch';
-    if (shell) shell.dataset.pinned = String(pinned);
+    shell.dataset.pinned = String(pinned);
     if (expanded) {
       updateSelectionState();
       void renderPinnedActions();
@@ -1028,7 +1026,7 @@
         return;
       }
       pinned = !pinned;
-      if (shell) shell.dataset.pinned = String(pinned);
+      shell.dataset.pinned = String(pinned);
       setExpanded(pinned);
     });
     addShadowListener('.notch-close', 'click', () => setExpanded(false));

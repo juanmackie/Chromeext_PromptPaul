@@ -35,11 +35,10 @@ function runComponent(name) {
     child.on('close', (code) => finish(typeof code === 'number' ? code : 1));
   });
 }
-const results = Promise.all(components.map(runComponent)).then((runs) => {
+Promise.all(components.map(runComponent)).then((runs) => {
   const failures = runs.filter((run) => run.code !== 0);
   if (failures.length > 0) {
     console.error(`\nValidation failed: ${failures.map((run) => run.name).join(', ')}`);
     process.exitCode = 1;
   }
 });
-void results;

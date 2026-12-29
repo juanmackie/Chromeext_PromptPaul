@@ -1,4 +1,4 @@
-/** @fileoverview Structured context assembly for chat requests. Collects base */
+/** @fileoverview Structured context assembly for chat requests within the prompt token budget. */
 /** @module ChatContextAssembly */
 import { MAX_PROMPT_CONTEXT_CHARS } from '../prompts.js';
 import {

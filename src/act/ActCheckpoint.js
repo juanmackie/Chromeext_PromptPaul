@@ -14,9 +14,9 @@ import { deriveActOutcome } from './ActOutcome.js';
 import { resolveUserInstruction } from '../prompts.js';
 import {
   ACT_PROCEDURE_LIMITS as LIMITS,
+  ACT_PROCEDURE_RISK_CLASSES as RISK_CLASSES,
   PROCEDURE_VALUE_ARGUMENTS as VALUE_ARGS,
 } from './ActProcedure.js';
-const RISK_CLASSES = ['low', 'medium', 'high'];
 const quotaRecord = (quota) =>
   quota
     ? {
@@ -151,7 +151,7 @@ export class ActCheckpointMethods {
       label,
       sensitive: target?.sensitive === true,
       inputType: String(target?.type || ''),
-      riskClass: RISK_CLASSES.includes(riskClass) ? riskClass : 'low',
+      riskClass: RISK_CLASSES.has(riskClass) ? riskClass : 'low',
       ...(stepOrigin ? { origin: stepOrigin } : {}),
       ...(expect ? { expect } : {}),
     });

@@ -40,7 +40,9 @@ export async function callUserDefinedEndpoint(endpointUrl, args, userDefinedMeth
     clearTimeout(timeoutId);
     if (!response.ok) {
       console.warn('Background: User tool request failed', { status: response.status });
-      throw new Error(formatToolRequestError(response.status));
+      const httpError = new Error(formatToolRequestError(response.status));
+      httpError.httpStatus = response.status;
+      throw httpError;
     }
     const contentType = response.headers.get('content-type');
     const boundedBody = await readBoundedResponseText(response);
@@ -56,6 +58,7 @@ export async function callUserDefinedEndpoint(endpointUrl, args, userDefinedMeth
       console.warn('Background: User tool request timed out');
       throw new Error('User tool request timed out after 60 seconds.', { cause: error });
     }
+    if (error.httpStatus) throw error;
     console.warn('Background: User tool request failed', { errorName: error.name || 'Error' });
     throw new Error(formatToolRequestError(), { cause: error });
   }

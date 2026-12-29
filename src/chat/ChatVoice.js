@@ -27,10 +27,6 @@ function getSpeechRecognitionConstructor() {
   return window.SpeechRecognition || window.webkitSpeechRecognition || null;
 }
 const isSpeechRecognitionSupported = () => Boolean(getSpeechRecognitionConstructor());
-function scheduleMicrotask(callback) {
-  if (typeof queueMicrotask === 'function') queueMicrotask(callback);
-  else Promise.resolve().then(callback);
-}
 function showBlocked(reason) {
   const [message, kind] = BLOCK_TOASTS[reason] || [];
   if (message) loadingManager.showToast(message, kind);
@@ -401,7 +397,7 @@ function stopActiveRecognitionForNewStart() {
 }
 export const getIsListening = () => isListening;
 function rejectListen(code, message, onError, onEnd) {
-  scheduleMicrotask(() => {
+  queueMicrotask(() => {
     const error = new Error(message);
     error.code = code;
     callSafely(onError, error);
@@ -523,7 +519,7 @@ export function listenOnce({
   try {
     recognition.start();
   } catch (error) {
-    scheduleMicrotask(() => {
+    queueMicrotask(() => {
       if (settled) return;
       settled = true;
       release(false);
