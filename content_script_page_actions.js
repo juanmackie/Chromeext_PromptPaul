@@ -990,11 +990,12 @@
   function isScrollContainerElement(element) {
     if (!isElementNode(element) || isIgnored(element) || !isVisible(element)) return false;
     if (element === document.documentElement || element === document.body) return false;
-    if (hasAncestor(element, 'nav, [role="navigation"], [aria-hidden="true"]')) return false;
-    return (
-      element.scrollHeight > element.clientHeight + 80 ||
-      element.scrollWidth > element.clientWidth + 80
-    );
+    if (
+      element.scrollHeight <= element.clientHeight + 80 &&
+      element.scrollWidth <= element.clientWidth + 80
+    )
+      return false;
+    return !hasAncestor(element, 'nav, [role="navigation"], [aria-hidden="true"]');
   }
   function formatScrollContainers(elements, session = null) {
     return elements
