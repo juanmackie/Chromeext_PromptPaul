@@ -328,10 +328,20 @@
         continue;
       }
       yield node;
-      const children = [...(node.childNodes || [])];
-      if (node.shadowRoot) children.unshift(...node.shadowRoot.childNodes);
-      if (node.tagName === 'SLOT') children.unshift(...node.assignedNodes({ flatten: true }));
-      for (let index = children.length - 1; index >= 0; index -= 1) pending.push(children[index]);
+      const childNodes = node.childNodes;
+      if (childNodes) {
+        for (let index = childNodes.length - 1; index >= 0; index -= 1)
+          pending.push(childNodes[index]);
+      }
+      if (node.shadowRoot?.childNodes) {
+        const shadowChildren = node.shadowRoot.childNodes;
+        for (let index = shadowChildren.length - 1; index >= 0; index -= 1)
+          pending.push(shadowChildren[index]);
+      }
+      if (node.tagName === 'SLOT') {
+        const assigned = node.assignedNodes({ flatten: true });
+        for (let index = assigned.length - 1; index >= 0; index -= 1) pending.push(assigned[index]);
+      }
     }
   }
   const BUSY_SELECTOR = '[aria-busy="true"], [role="progressbar"]';
@@ -1861,13 +1871,18 @@
       if (!container) throw new Error('The scroll container is no longer available.');
     } else {
       const modal = findModal();
-      const modalScroll = modal
-        ? findScrollable(modal) ||
-          [...walkPageActionNodes(modal)].find(
-            (node) => isElementNode(node) && findScrollable(node) === node
-          ) ||
-          null
-        : null;
+      let modalScroll = null;
+      if (modal) {
+        modalScroll = findScrollable(modal);
+        if (!modalScroll) {
+          for (const node of walkPageActionNodes(modal)) {
+            if (isElementNode(node) && findScrollable(node) === node) {
+              modalScroll = node;
+              break;
+            }
+          }
+        }
+      }
       container = findScrollable(getFocusedElement()) || modalScroll;
     }
     const beforeScroll = {
@@ -2058,17 +2073,20 @@
         .filter(Boolean)
         .map((controlId) => element.getRootNode().getElementById?.(controlId))
         .filter(Boolean);
-      const lists = [...walkPageActionNodes()].filter(
-        (node) => isElementNode(node) && node.getAttribute('role') === 'listbox' && isVisible(node)
-      );
+      const lists = [];
+      for (const node of walkPageActionNodes()) {
+        if (isElementNode(node) && node.getAttribute('role') === 'listbox' && isVisible(node))
+          lists.push(node);
+      }
       const scopes = controlled.length
         ? controlled
         : element.getAttribute('role') === 'listbox'
           ? [element]
           : lists;
       if (scopes.length !== 1) throw new Error('The custom dropdown option scope is ambiguous.');
-      const matches = [...walkPageActionNodes(scopes[0])].filter(
-        (node) =>
+      const matches = [];
+      for (const node of walkPageActionNodes(scopes[0])) {
+        if (
           isElementNode(node) &&
           node.getAttribute('role') === 'option' &&
           isVisible(node) &&
@@ -2076,7 +2094,9 @@
           node.getAttribute('aria-disabled') !== 'true' &&
           capText(node.textContent).toLowerCase() === option &&
           !isSensitive(node, getLabel(node), node.textContent)
-      );
+        )
+          matches.push(node);
+      }
       if (matches.length !== 1) throw new Error('The requested option was not found uniquely.');
       const chosen = matches[0];
       const clickTarget = resolvePageActionClickTarget(chosen);
@@ -2168,9 +2188,13 @@
       const ariaChanged = ARIA_STATE_ATTRS.some(
         (name, index) => element.getAttribute(name) !== beforeAria[index]
       );
-      const popupAppeared = [...walkPageActionNodes()].some(
-        (node) => isPopup(node) && !beforePopups.has(node)
-      );
+      let popupAppeared = false;
+      for (const node of walkPageActionNodes()) {
+        if (isPopup(node) && !beforePopups.has(node)) {
+          popupAppeared = true;
+          break;
+        }
+      }
       const kind =
         (ariaChanged && 'aria_state_changed') ||
         (popupAppeared && 'popup_appeared') ||
@@ -2230,7 +2254,10 @@
       typeof record.checked === 'boolean' || record.checked === 'mixed' ? record.checked : null;
     const beforeFocus = getFocusedElement();
     const beforeAria = ARIA_STATE_ATTRS.map((name) => record.ref.getAttribute(name));
-    const beforePopups = new Set([...walkPageActionNodes()].filter(isPopup));
+    const beforePopups = new Set();
+    for (const node of walkPageActionNodes()) {
+      if (isPopup(node)) beforePopups.add(node);
+    }
     const owningDialog =
       action === 'page_click'
         ? findAncestor(
