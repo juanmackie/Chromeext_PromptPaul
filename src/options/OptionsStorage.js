@@ -30,7 +30,20 @@ const normalizeKeys = (keys) => {
   if (keys === null || keys === undefined) return null;
   if (typeof keys === 'string') return [keys];
   if (Array.isArray(keys)) return keys.map((key) => String(key));
+  if (typeof keys === 'object') return Object.keys(keys);
   return [];
+};
+const keyDefaults = (keys) =>
+  keys && typeof keys === 'object' && !Array.isArray(keys) ? keys : null;
+const cloneValue = (value) => {
+  if (value === undefined) return undefined;
+  try {
+    return typeof structuredClone === 'function'
+      ? structuredClone(value)
+      : JSON.parse(JSON.stringify(value));
+  } catch (_) {
+    return value;
+  }
 };
 const hasOwn = (value, key) => Boolean(value && Object.prototype.hasOwnProperty.call(value, key));
 const runtimeStorageError = () =>
@@ -52,7 +65,7 @@ export function createOptionsStorage({
     for (const key of keys) {
       cache.set(key, {
         present: hasOwn(result, key),
-        value: hasOwn(result, key) ? result[key] : undefined,
+        value: hasOwn(result, key) ? cloneValue(result[key]) : undefined,
       });
     }
   };
@@ -61,7 +74,7 @@ export function createOptionsStorage({
     for (const key of keys) {
       const entry = cache.get(key);
       if (!entry || !entry.present) continue;
-      result[key] = entry.value;
+      result[key] = cloneValue(entry.value);
     }
     return result;
   };
@@ -77,7 +90,7 @@ export function createOptionsStorage({
         const next = change?.newValue;
         cache.set(key, {
           present: next !== undefined,
-          value: next,
+          value: next === undefined ? undefined : cloneValue(next),
         });
       }
     };
@@ -85,25 +98,34 @@ export function createOptionsStorage({
   };
   const resolveStorage = () => getStorage();
 
+  const preloadedKeys = new Set();
   function preloadLocal(keys = OPTIONS_STARTUP_LOCAL_KEYS) {
     installChangeListener();
-    if (preloadPromise) return preloadPromise;
     const list = normalizeKeys(keys) || [];
-    preloadPromise = (async () => {
-      const area = resolveStorage();
-      if (!area) return {};
-      try {
-        const result = await storageGet(area, list);
-        recordSnapshot(list, result);
-        return result;
-      } catch (_) {
-        return {};
-      }
-    })();
+    if (preloadPromise) {
+      const missing = list.filter((key) => !preloadedKeys.has(key));
+      if (!missing.length) return preloadPromise;
+      return preloadPromise.then(() => loadIntoCache(missing));
+    }
+    const first = list;
+    for (const key of first) preloadedKeys.add(key);
+    preloadPromise = loadIntoCache(first);
     return preloadPromise;
   }
+  async function loadIntoCache(list) {
+    const area = resolveStorage();
+    if (!area) return {};
+    try {
+      const result = await storageGet(area, list);
+      recordSnapshot(list, result);
+      for (const key of list) preloadedKeys.add(key);
+      return result;
+    } catch (_) {
+      return {};
+    }
+  }
 
-  async function getLocal(keys) {
+  async function getLocalInternal(keys, strict = false) {
     if (keys === null || keys === undefined) {
       const area = resolveStorage();
       if (!area) return {};
@@ -111,6 +133,7 @@ export function createOptionsStorage({
     }
     installChangeListener();
     const list = normalizeKeys(keys);
+    const defaults = keyDefaults(keys);
     if (preloadPromise) await preloadPromise.catch(() => {});
     const missing = list.filter((key) => !cache.has(key));
     if (missing.length) {
@@ -119,15 +142,24 @@ export function createOptionsStorage({
         try {
           const result = await storageGet(area, missing);
           recordSnapshot(missing, result);
-        } catch (_) {
+        } catch (error) {
+          if (strict && missing.length > 0) throw error;
           return cachedResult(list);
         }
       }
     }
-    return cachedResult(list);
+    const result = cachedResult(list);
+    if (defaults) {
+      for (const key of list) {
+        if (!hasOwn(result, key) && hasOwn(defaults, key)) result[key] = cloneValue(defaults[key]);
+      }
+    }
+    return result;
   }
+  const getLocal = (keys) => getLocalInternal(keys, false);
 
   async function setLocal(values) {
+    installChangeListener();
     const area = resolveStorage();
     if (!area) throw new Error('Local storage is unavailable.');
     const keys = values && typeof values === 'object' ? Object.keys(values) : [];
@@ -138,7 +170,7 @@ export function createOptionsStorage({
       throw error;
     }
     for (const key of keys) {
-      cache.set(key, { present: true, value: values[key] });
+      cache.set(key, { present: true, value: cloneValue(values[key]) });
     }
   }
 
@@ -180,7 +212,7 @@ export function createOptionsStorage({
   };
 
   const readBase = async (key, config) => {
-    const result = await getLocal([key]);
+    const result = await getLocalInternal([key], true);
     let value = result[key];
     if (config?.normalize) {
       const raw = Array.isArray(value) ? value : [];
@@ -207,7 +239,7 @@ export function createOptionsStorage({
     for (const item of batch) {
       const config = item.config || {};
       try {
-        let input = working;
+        let input = cloneValue(working);
         if (config.normalize) {
           if (
             !normalizedAs ||
@@ -232,7 +264,7 @@ export function createOptionsStorage({
         normalizedAs = config.normalize
           ? { normalize: config.normalize, maxRecords: config.maxRecords }
           : null;
-        applied.push({ item, result: working });
+        applied.push({ item, result: cloneValue(working) });
       } catch (error) {
         item.reject(error);
       }
@@ -248,7 +280,6 @@ export function createOptionsStorage({
 
   const runFlush = async (key, entry) => {
     while (entry.pending.length) {
-      await Promise.resolve();
       if (!entry.pending.length) break;
       const batch = entry.pending.splice(0);
       await flushBatch(key, batch);
@@ -303,6 +334,7 @@ export function createOptionsStorage({
     }
   }
 
+  let flushListenerTeardown = null;
   const installFlushListeners = (target = typeof window !== 'undefined' ? window : null) => {
     if (!target || typeof target.addEventListener !== 'function') return () => {};
     const flush = () => {
@@ -310,10 +342,12 @@ export function createOptionsStorage({
     };
     const events = ['blur', 'pagehide', 'beforeunload'];
     for (const type of events) target.addEventListener(type, flush);
-    return () => {
+    const teardown = () => {
       if (typeof target.removeEventListener !== 'function') return;
       for (const type of events) target.removeEventListener(type, flush);
     };
+    flushListenerTeardown = teardown;
+    return teardown;
   };
 
   const localStorageAdapter = () => ({
@@ -326,6 +360,9 @@ export function createOptionsStorage({
     cache.clear();
     entries.clear();
     preloadPromise = null;
+    preloadedKeys.clear();
+    flushListenerTeardown?.();
+    flushListenerTeardown = null;
     if (changeListener && typeof changeListenerTarget?.removeListener === 'function') {
       changeListenerTarget.removeListener(changeListener);
     }

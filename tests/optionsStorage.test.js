@@ -300,4 +300,43 @@ describe('options local storage bootstrap cache', () => {
       braveSearchApiKey: 'brave-secret-key',
     });
   });
+  it('isolates cached values from caller mutation and supports object-key defaults', async () => {
+    const fake = createFakeLocal({ items: ['seed'] });
+    const storage = createOptionsStorage({ storage: fake.area });
+    const first = await storage.getLocal(['items']);
+    first.items.push('poison');
+    expect(await storage.getLocal(['items'])).toEqual({ items: ['seed'] });
+    const withDefault = await storage.getLocal({ items: ['fallback'], missing: 'default' });
+    expect(withDefault).toEqual({ items: ['seed'], missing: 'default' });
+  });
+  it('rejects a queued mutation when a required storage read fails', async () => {
+    const fake = createFakeLocal({ instructions });
+    const originalGet = fake.area.get;
+    fake.area.get = (keys, callback) => {
+      if (Array.isArray(keys) && keys.includes('instructions')) {
+        throw new Error('storage read failed');
+      }
+      originalGet(keys, callback);
+    };
+    const storage = createOptionsStorage({ storage: fake.area });
+    const error = await storage
+      .mutateRecords(
+        'instructions',
+        { normalize: normalizeInstructionRecord, maxRecords: MAX_IMPORTED_RECORDS },
+        (existing) => [...existing, instructions[0]]
+      )
+      .then(
+        () => null,
+        (failure) => failure
+      );
+    expect(error).toBeInstanceOf(Error);
+    expect(fake.data.get('instructions')).toHaveLength(2);
+  });
+  it('merges later preloadLocal key batches instead of returning a stale first result', async () => {
+    const fake = createFakeLocal({ a: 1, b: 2 });
+    const storage = createOptionsStorage({ storage: fake.area });
+    expect(await storage.preloadLocal(['a'])).toEqual({ a: 1 });
+    expect(await storage.preloadLocal(['b'])).toEqual({ b: 2 });
+    expect(fake.calls.get).toHaveLength(2);
+  });
 });
