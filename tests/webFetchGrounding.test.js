@@ -212,26 +212,199 @@ it('passes a combined abort signal to readPage that fires on caller abort and pe
 it('stops and reports timeout when the 45s overall cap elapses during a page read', async () => {
   vi.useFakeTimers();
   try {
+    // Two fast successes leave one page needed; the remaining candidates time out
+    // one at a time, so the fifth read starts at 30s and the 45s overall cap expires.
+    const signals = new Map();
     const promise = extractGroundingPages(
       Array.from({ length: 5 }, (_, i) => ({ id: `p${i}`, url: `https://p${i}.example/` })),
-      (url, { signal }) =>
-        new Promise((resolve, reject) => {
-          const timer = setTimeout(() => resolve({ content: '', url }), 14_000);
-          signal.addEventListener('abort', () => {
-            clearTimeout(timer);
-            reject(new DOMException('aborted', 'AbortError'));
-          });
-        })
+      (url, { signal }) => {
+        signals.set(url, signal);
+        if (url.endsWith('/p0.example/') || url.endsWith('/p1.example/'))
+          return Promise.resolve({ content: `Content from ${url}`, url });
+        return new Promise(() => {});
+      }
     );
     await vi.advanceTimersByTimeAsync(45_001);
     const result = await promise;
-    expect(result.pages).toHaveLength(0);
-    expect(result.outcomes.map((outcome) => outcome.status)).toEqual([
-      'empty',
-      'empty',
-      'empty',
-      'timeout',
+    expect(result.pages.map((page) => page.id)).toEqual(['p0', 'p1']);
+    expect(result.outcomes).toEqual([
+      { url: 'https://p0.example/', status: 'success' },
+      { url: 'https://p1.example/', status: 'success' },
+      { url: 'https://p2.example/', status: 'failed', error: 'Page read timed out.' },
+      { url: 'https://p3.example/', status: 'failed', error: 'Page read timed out.' },
+      { url: 'https://p4.example/', status: 'timeout' },
     ]);
+    expect(signals.get('https://p4.example/').aborted).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it('reads up to three candidates concurrently in source order without reading a fourth', async () => {
+  const pending = new Map();
+  const requested = [];
+  let active = 0;
+  let peak = 0;
+  const readPage = (url, { signal }) => {
+    requested.push(url);
+    active += 1;
+    peak = Math.max(peak, active);
+    return new Promise((resolve, reject) => {
+      const onAbort = () => reject(new DOMException('aborted', 'AbortError'));
+      signal?.addEventListener('abort', onAbort, { once: true });
+      pending.set(url, (content) => {
+        signal?.removeEventListener('abort', onAbort);
+        active -= 1;
+        resolve({ content, title: `Title ${url}`, url });
+      });
+    });
+  };
+  const promise = extractGroundingPages(
+    Array.from({ length: 5 }, (_, i) => ({ id: `p${i}`, url: `https://p${i}.example/` })),
+    readPage
+  );
+  expect(requested).toEqual(['https://p0.example/', 'https://p1.example/', 'https://p2.example/']);
+  expect(peak).toBe(3);
+  pending.get('https://p2.example/')('Content two');
+  pending.get('https://p1.example/')('Content one');
+  pending.get('https://p0.example/')('Content zero');
+  const result = await promise;
+  expect(requested).toHaveLength(3);
+  expect(peak).toBe(3);
+  expect(result.pages.map((page) => page.id)).toEqual(['p0', 'p1', 'p2']);
+  expect(result.outcomes.map((outcome) => outcome.status)).toEqual([
+    'success',
+    'success',
+    'success',
+  ]);
+});
+it('starts a replacement candidate only after an earlier read fails', async () => {
+  const pending = new Map();
+  const requested = [];
+  let active = 0;
+  let peak = 0;
+  const readPage = (url, { signal }) => {
+    requested.push(url);
+    active += 1;
+    peak = Math.max(peak, active);
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const finish = (settle, value) => {
+        if (done) return;
+        done = true;
+        signal?.removeEventListener('abort', onAbort);
+        active -= 1;
+        settle(value);
+      };
+      const onAbort = () => finish(reject, new DOMException('aborted', 'AbortError'));
+      signal?.addEventListener('abort', onAbort, { once: true });
+      pending.set(url, {
+        resolve: (content) => finish(resolve, { content, url }),
+        reject: (error) => finish(reject, error),
+      });
+    });
+  };
+  const promise = extractGroundingPages(
+    Array.from({ length: 4 }, (_, i) => ({ id: `p${i}`, url: `https://p${i}.example/` })),
+    readPage
+  );
+  expect(requested).toHaveLength(3);
+  pending.get('https://p0.example/').reject(new Error('unavailable'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(requested).toEqual([
+    'https://p0.example/',
+    'https://p1.example/',
+    'https://p2.example/',
+    'https://p3.example/',
+  ]);
+  expect(peak).toBe(3);
+  pending.get('https://p1.example/').resolve('Content one');
+  pending.get('https://p2.example/').resolve('Content two');
+  pending.get('https://p3.example/').resolve('Content three');
+  const result = await promise;
+  expect(result.pages.map((page) => page.id)).toEqual(['p1', 'p2', 'p3']);
+  expect(result.outcomes.map((outcome) => outcome.status)).toEqual([
+    'failed',
+    'success',
+    'success',
+    'success',
+  ]);
+});
+it('allocates the extraction byte budget in source order despite out-of-order reads', async () => {
+  const pending = new Map();
+  const promise = extractGroundingPages(
+    Array.from({ length: 3 }, (_, i) => ({ id: `p${i}`, url: `https://p${i}.example/` })),
+    (url) =>
+      new Promise((resolve) => {
+        pending.set(url, (content) => resolve({ content, url }));
+      }),
+    { maxBytes: 100 }
+  );
+  pending.get('https://p2.example/')('C'.repeat(120));
+  pending.get('https://p1.example/')('B'.repeat(120));
+  pending.get('https://p0.example/')('A'.repeat(120));
+  const result = await promise;
+  expect(result.pages.map((page) => page.id)).toEqual(['p0']);
+  expect(result.pages[0].truncated).toBe(true);
+  expect(result.outcomes.map((outcome) => outcome.status)).toEqual([
+    'success',
+    'budget_exhausted',
+    'budget_exhausted',
+  ]);
+});
+it('aborts active reads, never starts queued candidates, and rejects on caller abort', async () => {
+  const controller = new AbortController();
+  const requested = [];
+  const signals = new Map();
+  let aborted = 0;
+  const promise = extractGroundingPages(
+    Array.from({ length: 5 }, (_, i) => ({ id: `p${i}`, url: `https://p${i}.example/` })),
+    (url, { signal }) => {
+      requested.push(url);
+      signals.set(url, signal);
+      return new Promise((_, reject) => {
+        signal.addEventListener(
+          'abort',
+          () => {
+            aborted += 1;
+            reject(new DOMException('The run was aborted.', 'AbortError'));
+          },
+          { once: true }
+        );
+      });
+    },
+    { signal: controller.signal }
+  );
+  expect(requested).toHaveLength(3);
+  controller.abort();
+  await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+  expect(aborted).toBe(3);
+  expect(requested).toHaveLength(3);
+  expect(signals.size).toBe(3);
+  for (const signal of signals.values()) expect(signal.aborted).toBe(true);
+});
+it('times out one stalled page without cancelling healthy sibling reads', async () => {
+  vi.useFakeTimers();
+  try {
+    const signals = new Map();
+    const promise = extractGroundingPages(
+      [0, 1, 2].map((i) => ({ id: `p${i}`, url: `https://p${i}.example/` })),
+      (url, { signal }) => {
+        signals.set(url, signal);
+        if (url.includes('p1')) return new Promise(() => {});
+        return Promise.resolve({ content: `Content ${url}`, url });
+      }
+    );
+    await vi.advanceTimersByTimeAsync(15_001);
+    const result = await promise;
+    expect(result.pages.map((page) => page.id)).toEqual(['p0', 'p2']);
+    expect(result.outcomes).toEqual([
+      { url: 'https://p0.example/', status: 'success' },
+      { url: 'https://p1.example/', status: 'failed', error: 'Page read timed out.' },
+      { url: 'https://p2.example/', status: 'success' },
+    ]);
+    expect(signals.get('https://p1.example/').aborted).toBe(true);
+    expect(signals.get('https://p0.example/').aborted).toBe(false);
+    expect(signals.get('https://p2.example/').aborted).toBe(false);
   } finally {
     vi.useRealTimers();
   }
