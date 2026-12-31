@@ -109,7 +109,7 @@ export function diffPageActionSnapshots(before = {}, after = {}, limits = {}) {
       changes.push({
         index,
         kind: 'changed',
-        sensitive: Boolean(previous?.sensitive || current?.sensitive),
+        sensitive: previous?.sensitive === true || current?.sensitive === true,
       });
       continue;
     }
@@ -118,7 +118,7 @@ export function diffPageActionSnapshots(before = {}, after = {}, limits = {}) {
     changes.push({
       index,
       kind: hasPrevious ? 'removed' : 'added',
-      sensitive: Boolean(previous?.sensitive || current?.sensitive),
+      sensitive: previous?.sensitive === true || current?.sensitive === true,
     });
   }
   return {

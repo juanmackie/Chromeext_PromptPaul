@@ -98,7 +98,8 @@ export function parsePageActionUrl(
  */
 function parsePageActionOrigin(value) {
   if (typeof value !== 'string') return parsePageActionUrl(value)?.origin || '';
-  if (value === '' || value.length > 512) return parsePageActionUrl(value)?.origin || '';
+  if (value === '' || value.length > 512 || /[?#@]/.test(value))
+    return parsePageActionUrl(value)?.origin || '';
   const cached = pageActionOriginCache.get(value);
   if (cached !== undefined) return cached;
   const origin = parsePageActionUrl(value)?.origin || '';
@@ -292,7 +293,7 @@ export function sanitizePageActionUrl(rawUrl) {
   } catch (_) {
     sanitized = value.split(/[?#]/, 1)[0].slice(0, CAPS.maxUrlChars);
   }
-  if (value.length <= 512) {
+  if (value.length <= 512 && !/[?#@]/.test(value)) {
     if (sanitizedUrlCache.size >= SANITIZED_URL_CACHE_MAX) sanitizedUrlCache.clear();
     sanitizedUrlCache.set(value, sanitized);
   }

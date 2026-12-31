@@ -80,7 +80,7 @@ it('keeps the full and targeted-mutation snapshot state keys byte-for-byte', () 
     );
   }
 });
-it('reuses cached snapshot state keys for repeated snapshots and mutation views', () => {
+it('reuses the cached full state key and recomputes the mutation key', () => {
   let elementReads = 0;
   const element = { index: 0, tag: 'button', label: 'Details' };
   Object.defineProperty(element, 'value', {
@@ -99,14 +99,47 @@ it('reuses cached snapshot state keys for repeated snapshots and mutation views'
     formNotices: [],
   };
   const full = makeActSnapshotStateKey(snapshot);
+  const readsAfterFull = elementReads;
+  expect(readsAfterFull).toBeGreaterThan(0);
   const mutation = makeActSnapshotMutationStateKey(snapshot);
-  const readsAfterFirst = elementReads;
-  expect(readsAfterFirst).toBeGreaterThan(0);
+  const readsAfterMutation = elementReads;
+  expect(readsAfterMutation).toBeGreaterThan(readsAfterFull);
   for (let call = 0; call < 4; call += 1) {
     expect(makeActSnapshotStateKey(snapshot)).toBe(full);
-    expect(makeActSnapshotMutationStateKey(snapshot)).toBe(mutation);
   }
-  expect(elementReads).toBe(readsAfterFirst);
+  // The full key reuses its cached serialization; the mutation key must not.
+  expect(elementReads).toBe(readsAfterMutation);
+  expect(makeActSnapshotMutationStateKey(snapshot)).toBe(mutation);
+  expect(elementReads).toBeGreaterThan(readsAfterMutation);
+});
+it('reflects in-place snapshot content changes in the mutation key', () => {
+  const snapshot = {
+    url: 'https://example.test/list',
+    fingerprint: 'fp-1',
+    scroll: { x: 0, y: 0 },
+    scrollContainers: [],
+    elements: [{ index: 0, tag: 'button', label: 'A' }],
+    formNotices: [{ index: 0, text: 'note' }],
+  };
+  const before = makeActSnapshotMutationStateKey(snapshot);
+  snapshot.elements[0].label = 'B';
+  const afterElement = makeActSnapshotMutationStateKey(snapshot);
+  expect(afterElement).not.toBe(before);
+  snapshot.formNotices[0].text = 'changed note';
+  expect(makeActSnapshotMutationStateKey(snapshot)).not.toBe(afterElement);
+});
+it('normalizes non-boolean sensitive flags in scope diffs', () => {
+  const before = {
+    snapshotId: 's1',
+    elements: [{ index: 0, tag: 'input', label: 'A', sensitive: 'false' }],
+  };
+  const after = {
+    snapshotId: 's1',
+    elements: [{ index: 0, tag: 'input', label: 'B', sensitive: 'false' }],
+  };
+  const diff = diffPageActionSnapshots(before, after);
+  expect(diff.changes).toHaveLength(1);
+  expect(diff.changes[0].sensitive).toBe(false);
 });
 it('invalidates the mutation key on fingerprint and element collection changes only', () => {
   const snapshot = {

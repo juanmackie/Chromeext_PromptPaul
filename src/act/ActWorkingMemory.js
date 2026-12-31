@@ -145,7 +145,6 @@ function ensureSnapshotStateSerialization(entry, snapshot) {
   const elements = Array.isArray(snapshot.elements) ? snapshot.elements : [];
   const target = entry || {};
   target.key = undefined;
-  target.mutationKey = undefined;
   target.scrollContainers = undefined;
   target.focusedElement = undefined;
   target.scrollX = undefined;
@@ -208,26 +207,23 @@ export function makeActSnapshotStateKey(snapshot) {
 }
 /**
  * State key with focusedElement, scroll, and scrollContainers ignored, matching the
- * targeted-mutation page view. Reuses the elements serialization cached by
- * makeActSnapshotStateKey on the same snapshot.
+ * targeted-mutation page view. Recomputed from current element content on every call so
+ * in-place snapshot mutation is reflected.
  * @param {object|null} snapshot
  * @returns {string}
  */
 export function makeActSnapshotMutationStateKey(snapshot) {
   if (!snapshot || typeof snapshot !== 'object') return '';
-  const cached = snapshotStateKeyCache.get(snapshot);
-  if (
-    cached &&
-    cached.mutationKey !== undefined &&
-    matchesSnapshotMutationStateSignature(cached, snapshot)
-  )
-    return cached.mutationKey;
-  const serialized = ensureSnapshotStateSerialization(cached, snapshot);
-  if (serialized.mutationKey !== undefined) return serialized.mutationKey;
-  serialized.mutationKey = pageStateHash(
-    buildSnapshotStateJson(snapshot, EMPTY_SCROLL_STATE_SIGNATURE, '', serialized)
-  );
-  return serialized.mutationKey;
+  // Recompute from current element content every call so in-place mutation of a stored
+  // snapshot stays observable, matching the previous ActPageSignals behavior that built a
+  // fresh targeted view on each step. Caching here would return a stale key because the
+  // shared serialization is keyed by element-array identity and length only.
+  const elements = Array.isArray(snapshot.elements) ? snapshot.elements : [];
+  const entry = {
+    elementsJson: serializeSnapshotStateElements(elements),
+    formNoticesJson: JSON.stringify(snapshot.formNotices || []),
+  };
+  return pageStateHash(buildSnapshotStateJson(snapshot, EMPTY_SCROLL_STATE_SIGNATURE, '', entry));
 }
 export const markActVisited = (memory, kind, identity) => {
   const value = `${kind}:${String(identity || '').slice(0, 32)}`;
