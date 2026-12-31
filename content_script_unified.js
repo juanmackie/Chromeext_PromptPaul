@@ -87,8 +87,11 @@
       if (scannedScripts >= YOUTUBE_SCRIPT_SCAN_LIMITS.maxScripts) break;
       const text = script.textContent;
       if (!text) continue;
-      if (scannedChars + text.length > YOUTUBE_SCRIPT_SCAN_LIMITS.maxChars) continue;
       scannedScripts += 1;
+      if (scannedChars + text.length > YOUTUBE_SCRIPT_SCAN_LIMITS.maxChars) {
+        if (scannedChars >= YOUTUBE_SCRIPT_SCAN_LIMITS.maxChars) break;
+        continue;
+      }
       scannedChars += text.length;
       if (callback(text) === true) break;
     }
