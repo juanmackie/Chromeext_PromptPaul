@@ -27,8 +27,9 @@ export const RUN_JOURNAL_CAPS = Object.freeze({
   maxEvents: 128,
   maxBytes: 512 * 1024,
   maxRuns: 24,
-  // Leaves about 2 MB of headroom under chrome.storage.session QUOTA_BYTES (10 MB).
-  maxTotalBytes: 8 * 1024 * 1024,
+  // Leaves ~4 MB of headroom under chrome.storage.session QUOTA_BYTES (10 MB)
+  // for dev diagnostics (max ~2 MB), the index/tombstone, and other session keys.
+  maxTotalBytes: 6 * 1024 * 1024,
   coalesceMs: 25,
 });
 const EVENT_KEYS = [
@@ -507,8 +508,7 @@ export class RunJournal {
           const verifyRunIds = new Set();
           for (const runId of legacySnapshots.keys()) {
             if (pendingPrepared.has(runId)) continue;
-            if (Object.hasOwn(storedIndex.runs, runId) || shallowRunIds.has(runId))
-              verifyRunIds.add(runId);
+            verifyRunIds.add(runId);
           }
           for (const runId of shallowRunIds)
             if (!pendingPrepared.has(runId)) verifyRunIds.add(runId);
@@ -535,7 +535,6 @@ export class RunJournal {
             if (!item?.key) continue;
             prepared.set(runId, item);
             legacyPreparedRunIds.add(runId);
-            snapshots.set(runId, legacySnapshot);
           }
           const legacyRunIds = [...legacySnapshots.keys()];
           const nextRuns = { ...storedIndex.runs };
