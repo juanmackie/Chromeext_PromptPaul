@@ -4,7 +4,11 @@
  */
 import { buildIndexedPageRegions, diffPageActionSnapshots } from '../utils/pageActionScopeDiff.js';
 import { hasObservedPageScrollMovement } from './ActScrollState.js';
-import { MUTATING_ACTIONS, makeActSnapshotStateKey } from './ActWorkingMemory.js';
+import {
+  MUTATING_ACTIONS,
+  makeActSnapshotMutationStateKey,
+  makeActSnapshotStateKey,
+} from './ActWorkingMemory.js';
 const normalizeElementKey = (rawKey) => {
   const key = String(rawKey || '');
   const separator = key.lastIndexOf(':');
@@ -83,10 +87,10 @@ export const pageChangeSignals = (
         Number.isInteger(target.index) &&
         nextFocus.focusedIndex === target.index));
   const targetedMutation = MUTATING_ACTIONS.has(actionName);
-  const stateSnapshot = (snapshot) =>
+  const stateKeyOf = (snapshot) =>
     targetedMutation
-      ? { ...snapshot, focusedElement: null, scroll: null, scrollContainers: [] }
-      : snapshot;
+      ? makeActSnapshotMutationStateKey(snapshot)
+      : makeActSnapshotStateKey(snapshot);
   return {
     fingerprintChanged: changedValue(previousSnapshot.fingerprint, nextSnapshot.fingerprint),
     urlChanged: changedValue(previousSnapshot.url, nextSnapshot.url),
@@ -97,10 +101,7 @@ export const pageChangeSignals = (
     scrollChanged: targetedMutation
       ? false
       : hasObservedPageScrollMovement(previousSnapshot, nextSnapshot),
-    stateChanged: changedValue(
-      makeActSnapshotStateKey(stateSnapshot(previousSnapshot)),
-      makeActSnapshotStateKey(stateSnapshot(nextSnapshot))
-    ),
+    stateChanged: changedValue(stateKeyOf(previousSnapshot), stateKeyOf(nextSnapshot)),
   };
 };
 export const hasObservedPageChange = (signals) =>
