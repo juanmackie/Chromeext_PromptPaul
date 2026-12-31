@@ -200,8 +200,16 @@ function normalizeStoredIndex(value) {
   return runs.slice(-CAPS.maxRecords);
 }
 function normalizeCleanupKeys(value) {
+  if (value?.version !== 1) return [];
   const keys = Array.isArray(value?.keys) ? value.keys : [];
-  return keys.filter((key) => typeof key === 'string' && key.length <= 200).slice(0, 64);
+  return keys
+    .filter(
+      (key) =>
+        typeof key === 'string' &&
+        (key === STORAGE_KEY ||
+          (key.startsWith(RECORD_KEY_PREFIX) && key.length <= RECORD_KEY_PREFIX.length + 128))
+    )
+    .slice(0, 64);
 }
 async function loadStoredRecords() {
   const stored = await storageGet(chrome.storage.local, [STORAGE_KEY, INDEX_KEY]);
@@ -267,6 +275,7 @@ async function commitStoredCheckpoint({ upsert = null, removeId = '' } = {}) {
   const stored = await storageGet(chrome.storage.local, [STORAGE_KEY, INDEX_KEY, CLEANUP_KEY]);
   const oldest = Date.now() - TTL_MS;
   const storedCleanupKeys = normalizeCleanupKeys(stored?.[CLEANUP_KEY]);
+  const hadStoredCleanupKey = Object.hasOwn(stored || {}, CLEANUP_KEY);
   const legacyPresent = Object.hasOwn(stored || {}, STORAGE_KEY);
   const legacyRecords = normalizeStoredRecords(stored?.[STORAGE_KEY], oldest);
   const rawIndexRuns = normalizeStoredIndex(stored?.[INDEX_KEY]);
@@ -328,6 +337,12 @@ async function commitStoredCheckpoint({ upsert = null, removeId = '' } = {}) {
       for (const key of cleanupKeys) pendingCleanupKeys.delete(key);
     } catch (_) {
       for (const key of cleanupKeys) pendingCleanupKeys.add(key);
+    }
+  } else if (hadStoredCleanupKey) {
+    try {
+      await storageRemove(chrome.storage.local, [CLEANUP_KEY]);
+    } catch (_) {
+      /* retried on a later write */
     }
   }
   const cachedById = new Map((cachedRecords || []).map((record) => [record.runId, record]));

@@ -828,6 +828,22 @@ describe('pageActionCheckpoint', () => {
     expect(storageData[recordKey('restart-clean')]).toBeUndefined();
     expect(storageData.promptPaulActCheckpointsV2Cleanup).toBeUndefined();
   });
+  it('ignores malformed cleanup tombstones and removes stale or empty tombstones', async () => {
+    const storageData = { apiKey: 'keep-me' };
+    const local = installStorage(storageData);
+    reset();
+    storageData.promptPaulActCheckpointsV2Cleanup = {
+      version: 1,
+      keys: ['apiKey', 'promptPaulActCheckpointsV2:run-clean'],
+    };
+    await saveP('run-clean', { savedAt: Date.now() });
+    eq(storageData.apiKey, 'keep-me');
+    expect(storageData.promptPaulActCheckpointsV2Cleanup).toBeUndefined();
+    storageData.promptPaulActCheckpointsV2Cleanup = { version: 1, keys: [] };
+    await saveP('run-clean-two', { savedAt: Date.now() });
+    expect(storageData.promptPaulActCheckpointsV2Cleanup).toBeUndefined();
+    expect(local.remove).toHaveBeenCalled();
+  });
   it('does not cache a failed read and propagates storage errors', async () => {
     const storageData = {};
     const local = installStorage(storageData);
