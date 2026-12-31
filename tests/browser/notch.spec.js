@@ -99,11 +99,12 @@ test('shows an isolated quick-action notch, persists its position and dictates',
   expect(panelPaint.railBackdropFilter).toBe('none');
   expect(panelPaint.panelBackdropFilter).toBe('none');
   expect(panelPaint.panelBoxShadow).not.toBe('none');
-  const finalClipFrame = await notchHost.evaluate((element) => {
-    const style = element.shadowRoot.querySelector('style')?.textContent || '';
-    return style.includes('clip-path: inset(-72px');
+  const settledClipPath = await notchHost.evaluate((element) => {
+    const panel = element.shadowRoot.querySelector('.notch-panel');
+    for (const animation of panel.getAnimations()) animation.finish();
+    return getComputedStyle(panel).clipPath;
   });
-  expect(finalClipFrame).toBe(true);
+  expect(settledClipPath).toContain('-72px');
   await expect(notchHost.locator('.notch-pinned-action')).toHaveCount(4);
   await expect(notchHost.locator('.notch-pinned-action').first()).toContainText(
     'Summarize cleanly'
