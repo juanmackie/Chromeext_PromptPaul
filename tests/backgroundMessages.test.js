@@ -14,6 +14,11 @@ import {
 import { handleNotchMessage } from '../src/background/notch.js';
 import { handlePageActionMessage, handleRunMessage } from '../src/background/runMessages.js';
 import {
+  getRunJournalKey,
+  LEGACY_RUN_JOURNAL_STORAGE_KEY,
+  RUN_JOURNAL_STORAGE_KEY,
+} from '../src/orchestrator/RunJournal.js';
+import {
   handleProviderMessage,
   improveInstructionForProfile,
 } from '../src/background/providerMessages.js';
@@ -336,25 +341,26 @@ describe('background capability message handlers', () => {
   });
   it('reads only the requested run journal key for an inactive run', async () => {
     const journal = { runId: 'run-1', status: 'complete', events: [] };
-    const sessionGet = vi.fn(async ([key]) =>
-      key === 'run-journals:run-1' ? { [key]: journal } : {}
-    );
+    const runKey = getRunJournalKey('run-1');
+    const sessionGet = vi.fn(async ([key]) => (key === runKey ? { [key]: journal } : {}));
     const deps = runDependencies({
       chrome: { storage: { session: { get: sessionGet } } },
       runOrchestrator: { getRun: vi.fn(() => null), getRunJournal: vi.fn() },
     });
     eq(await accepted(handleRunMessage, { action: 'getRunJournal', runId: 'run-1' }, deps), true);
     responded(deps, { success: true, journal, active: false });
-    expect(sessionGet.mock.calls).toEqual([[['run-journals:run-1']]]);
+    expect(sessionGet.mock.calls).toEqual([[[runKey]]]);
   });
-  it('falls back to the legacy journal map when the per-run key is absent', async () => {
+  it('reads a V1-only run journal before any drain without migrating it', async () => {
     const legacyJournal = { runId: 'older-run', status: 'complete', events: [] };
     const sessionGet = vi.fn(async ([key]) => {
-      if (key === 'promptPaulRunJournalsV1') return { [key]: { 'older-run': legacyJournal } };
+      if (key === LEGACY_RUN_JOURNAL_STORAGE_KEY) return { [key]: { 'older-run': legacyJournal } };
       return {};
     });
+    const sessionSet = vi.fn(async () => {});
+    const sessionRemove = vi.fn(async () => {});
     const deps = runDependencies({
-      chrome: { storage: { session: { get: sessionGet } } },
+      chrome: { storage: { session: { get: sessionGet, set: sessionSet, remove: sessionRemove } } },
       runOrchestrator: { getRun: vi.fn(() => null), getRunJournal: vi.fn() },
     });
     eq(
@@ -363,9 +369,11 @@ describe('background capability message handlers', () => {
     );
     responded(deps, { success: true, journal: legacyJournal, active: false });
     expect(sessionGet.mock.calls).toEqual([
-      [['run-journals:older-run']],
-      [['promptPaulRunJournalsV1']],
+      [[getRunJournalKey('older-run')]],
+      [[LEGACY_RUN_JOURNAL_STORAGE_KEY]],
     ]);
+    expect(sessionSet).not.toHaveBeenCalled();
+    expect(sessionRemove).not.toHaveBeenCalled();
   });
   it('returns the live snapshot for an active run without reading session storage', async () => {
     const activeRun = { id: 'run-live', ownerToken: 'owner-1' };
@@ -521,7 +529,7 @@ function runDependencies(overrides = {}) {
     clearPageActionCheckpoint: vi.fn(async () => {}),
     extensionPageSender: true,
     getPageActionCheckpoint: vi.fn(async () => null),
-    getRunJournalStorageKey: vi.fn(() => 'run-journals'),
+    getRunJournalStorageKey: vi.fn(() => RUN_JOURNAL_STORAGE_KEY),
     hermesSessionResetLock: { isLocked: vi.fn(() => false) },
     isAuthorizedRunRequest: vi.fn(() => true),
     randomId: vi.fn(() => 'owner-1'),
