@@ -111,12 +111,16 @@ describe('background capability message handlers', () => {
     });
   });
   it('returns built-in skill listings only to extension pages', () => {
-    const skillManager = { getSkillsList: vi.fn(), getSlashCommands: vi.fn() };
+    const skillManager = {
+      getSkillsList: vi.fn(),
+      getSlashCommands: vi.fn(),
+      getSkillsRevision: vi.fn(() => 3),
+    };
     const deps = pageDeps({ rejectUnauthorizedMessage: vi.fn(), skillManager });
     eq(handleSkillMessage({ action: 'getSkills' }, {}, deps), true);
     expect(skillManager.getSkillsList).toHaveBeenCalledOnce();
     expect(skillManager.getSlashCommands).toHaveBeenCalledOnce();
-    responded(deps, { skills: undefined, slashCommands: undefined });
+    responded(deps, { skills: undefined, slashCommands: undefined, revision: 3 });
   });
   it('saves a workflow skill for extension pages and refuses other senders', async () => {
     const skillManager = {

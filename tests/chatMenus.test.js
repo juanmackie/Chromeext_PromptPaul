@@ -83,10 +83,9 @@ class FakeMenuElement {
       child.children.length = 0;
       return child;
     }
-    if (child.nodeType === 3) {
-      child.parent = this;
-      this.children.push(child);
-      return child;
+    if (child.parent && Array.isArray(child.parent.children)) {
+      const index = child.parent.children.indexOf(child);
+      if (index !== -1) child.parent.children.splice(index, 1);
     }
     child.parent = this;
     this.children.push(child);
@@ -96,6 +95,7 @@ class FakeMenuElement {
     for (const node of nodes) this.appendChild(node);
   }
   replaceChildren(...nodes) {
+    for (const child of this.children) if (child?.parent === this) child.parent = null;
     this.children = [];
     for (const node of nodes) this.appendChild(node);
   }
@@ -116,14 +116,23 @@ class FakeMenuElement {
     return false;
   }
   querySelectorAll(selector) {
-    const match = /^\.([\w-]+)$/.exec(String(selector).trim());
-    if (!match) return [];
-    const wanted = match[1];
+    const parts = String(selector)
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    const matches = (element) =>
+      parts.some((part) => {
+        const classMatch = /^\.([\w-]+)$/.exec(part);
+        if (classMatch) return element.classList.contains(classMatch[1]);
+        const idMatch = /^#([\w-]+)$/.exec(part);
+        if (idMatch) return element.id === idMatch[1];
+        return element.tagName === part.toUpperCase();
+      });
     const found = [];
     const walk = (element) => {
       for (const child of element.children) {
         if (child.nodeType === 3) continue;
-        if (child.classList.contains(wanted)) found.push(child);
+        if (matches(child)) found.push(child);
         walk(child);
       }
     };
@@ -211,6 +220,7 @@ let sendMessageMock;
 let storageChangedListener;
 let nextResponse;
 let deferredResponse = null;
+let catalogRevision = 0;
 
 beforeAll(async () => {
   globalThis.document = new FakeDocument();
@@ -227,6 +237,7 @@ beforeEach(() => {
   nextResponse = { skills: [], slashCommands: [] };
   deferredResponse = null;
   storageChangedListener = null;
+  catalogRevision = 0;
   sendMessageMock = vi.fn((message, callback) => {
     if (deferredResponse) {
       deferredResponse.then((response) => callback(response));
@@ -282,7 +293,9 @@ function buildController() {
   return { userInput, chat, controller };
 }
 
-const seedSkills = (names) => ({
+const nextRevision = () => (catalogRevision += 1);
+const seedSkills = (names, revision = nextRevision()) => ({
+  revision,
   skills: names.map((name) => ({ name, description: `${name} description`, userInvocable: true })),
   slashCommands: names.map((name) => ({ name, description: `${name} description` })),
 });
@@ -290,6 +303,14 @@ const seedSkills = (names) => ({
 const slashMenu = () => fakeDocument.getElementById('slash-command-menu');
 const menuLabels = () =>
   (slashMenu()?.querySelectorAll('.slash-menu-name') || []).map((span) => span.textContent);
+const menuItemLabels = () =>
+  (slashMenu()?.querySelectorAll('.slash-menu-item') || []).map(
+    (item) => item.querySelector('.slash-menu-name')?.textContent
+  );
+const menuItemFor = (label) =>
+  (slashMenu()?.querySelectorAll('.slash-menu-item') || []).find(
+    (item) => item.querySelector('.slash-menu-name')?.textContent === label
+  );
 const menuVisible = () => {
   const menu = slashMenu();
   return Boolean(
@@ -388,6 +409,122 @@ describe('slash menu skill cache', () => {
     await typeInput(userInput, '/');
     expect(menuLabels()).toEqual(['/skills', '/fresh-skill']);
     expect(sendMessageMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not cache a slow pre-reload response and refetches the new revision', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000_000);
+      nextResponse = seedSkills(['existing-skill'], 1);
+      const { userInput } = buildController();
+      await typeInput(userInput, '/');
+      expect(menuLabels()).toContain('/existing-skill');
+
+      let resolveStale;
+      deferredResponse = new Promise((resolve) => {
+        resolveStale = resolve;
+      });
+      storageChangedListener({ customSkills: { newValue: [] } }, 'local');
+      const pending = typeInput(userInput, '/existing');
+      expect(sendMessageMock).toHaveBeenCalledTimes(2);
+      // The background reload runs longer than the hold, so this reply still carries revision 1.
+      vi.setSystemTime(1_000_000 + 1_000);
+      resolveStale(seedSkills(['existing-skill'], 1));
+      await pending;
+      expect(menuLabels()).toContain('/existing-skill');
+
+      // The reload completed (revision 2); the next open must refetch rather than reuse rev 1.
+      deferredResponse = null;
+      nextResponse = seedSkills(['existing-skill', 'new-skill'], 2);
+      await typeInput(userInput, '');
+      await typeInput(userInput, '/');
+      expect(sendMessageMock).toHaveBeenCalledTimes(3);
+      expect(menuLabels()).toEqual(['/skills', '/existing-skill', '/new-skill']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('issues at most one getSkills fetch per keystroke burst inside the post-change hold', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000_000);
+      nextResponse = seedSkills(['humanizer'], 1);
+      const { userInput } = buildController();
+      await typeInput(userInput, '/');
+      expect(sendMessageMock).toHaveBeenCalledTimes(1);
+
+      // customSkills changed but the background reload has not finished; the reply keeps revision 1.
+      nextResponse = seedSkills(['humanizer'], 1);
+      storageChangedListener({ customSkills: { newValue: [] } }, 'local');
+      for (const value of ['/', '/h', '/hu', '/hum']) await typeInput(userInput, value);
+      expect(sendMessageMock).toHaveBeenCalledTimes(2);
+      expect(menuLabels()).toEqual(['/humanizer']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('hides an open menu when the catalog is invalidated', async () => {
+    nextResponse = seedSkills(['humanizer']);
+    const { userInput } = buildController();
+    await typeInput(userInput, '/');
+    expect(menuVisible()).toBe(true);
+
+    storageChangedListener({ customSkills: { newValue: [] } }, 'local');
+    expect(menuVisible()).toBe(false);
+    expect(slashMenu().style.visibility).toBe('hidden');
+    expect(slashMenu().style.pointerEvents).toBe('none');
+  });
+});
+
+describe('slash menu retained layout', () => {
+  it('hides the retained menu from hit-testing and the tab order, and restores it on show', async () => {
+    nextResponse = seedSkills(['humanizer']);
+    const { userInput } = buildController();
+    await typeInput(userInput, '/');
+    const menu = slashMenu();
+    expect(menu.style.display).toBe('block');
+    expect(menu.style.visibility).toBe('visible');
+    expect(menu.style.pointerEvents).toBe('auto');
+    expect(menu.getAttribute('aria-hidden')).toBeNull();
+    const items = menu.querySelectorAll('.slash-menu-item');
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.every((item) => item.tabIndex === -1)).toBe(true);
+
+    await typeInput(userInput, '');
+    expect(menu.style.display).toBe('block');
+    expect(menu.style.visibility).toBe('hidden');
+    expect(menu.style.pointerEvents).toBe('none');
+    expect(menu.getAttribute('aria-hidden')).toBe('true');
+    // Layout is retained: the candidate nodes are still attached while hidden.
+    expect(menu.querySelectorAll('.slash-menu-item').length).toBe(items.length);
+
+    // Escape closes it and re-applies the same hidden contract.
+    await typeInput(userInput, '/');
+    expect(menuVisible()).toBe(true);
+    await userInput.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
+    expect(menuVisible()).toBe(false);
+    expect(menu.style.visibility).toBe('hidden');
+    expect(menu.style.pointerEvents).toBe('none');
+  });
+
+  it('reuses the same candidate nodes across filter changes and reopen', async () => {
+    nextResponse = seedSkills(['humanizer', 'weather-guide']);
+    const { userInput } = buildController();
+    await typeInput(userInput, '/');
+    const humanizerNode = menuItemFor('/humanizer');
+    expect(menuItemLabels()).toEqual(['/skills', '/humanizer', '/weather-guide']);
+
+    await typeInput(userInput, '/we');
+    expect(menuItemLabels()).toEqual(['/weather-guide']);
+    expect(slashMenu().contains(humanizerNode)).toBe(false);
+
+    await typeInput(userInput, '/');
+    expect(menuItemFor('/humanizer')).toBe(humanizerNode);
+
+    await typeInput(userInput, '');
+    await typeInput(userInput, '/');
+    expect(menuItemFor('/humanizer')).toBe(humanizerNode);
   });
 });
 

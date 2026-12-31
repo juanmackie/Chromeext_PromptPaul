@@ -196,7 +196,11 @@ const skillAction = (handler) =>
   );
 export const skillActionHandlers = {
   getSkills: skillAction((request, skills, send) => {
-    send({ skills: skills.getSkillsList(), slashCommands: skills.getSlashCommands() });
+    send({
+      skills: skills.getSkillsList(),
+      slashCommands: skills.getSlashCommands(),
+      revision: skills.getSkillsRevision(),
+    });
     return true;
   }),
   getSkillContent: skillAction((request, skills, send) =>

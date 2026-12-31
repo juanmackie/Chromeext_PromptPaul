@@ -54,6 +54,9 @@ export function createMenusController(chat) {
   let slashCatalogPromise = null;
   let slashCatalogVersion = 0;
   let slashCatalogHoldUntil = 0;
+  let slashCatalogRevision = -1;
+  let slashStaleUpToRevision = -1;
+  let slashHeldCatalog = null;
   let slashLoaded = false;
   let builtSlashCandidates = null;
   let builtSlashCatalog = null;
@@ -131,21 +134,28 @@ export function createMenusController(chat) {
   // customSkills is the only storage key that changes installed skills; built-ins ship with the
   // extension, so one listener covers every invalidation source for the slash catalog.
   function invalidateSlashCatalog() {
+    // Remember the newest revision seen so a pre-reload response replayed after this point cannot be
+    // mistaken for fresh; the background bumps its revision when the skill reload completes.
+    slashStaleUpToRevision = Math.max(slashStaleUpToRevision, slashCatalogRevision);
     slashCatalog = null;
     slashCatalogPromise = null;
     slashCatalogVersion += 1;
     slashCatalogHoldUntil = Date.now() + SLASH_CACHE_CHANGE_HOLD_MS;
+    slashCatalogRevision = -1;
+    slashHeldCatalog = null;
     slashLoaded = false;
     builtSlashCandidates = null;
     builtSlashCatalog = null;
     renderedSlashCandidates = null;
     slashItemNodes = new Map();
+    if (slashMenuVisible) hideSlashMenu();
   }
   const slashCatalogHasEntries = (catalog) =>
     Boolean(catalog && (catalog.skills.length > 0 || catalog.slashCommands.length > 0));
   const normalizeSlashCatalog = (response) => ({
     skills: Array.isArray(response?.skills) ? response.skills : [],
     slashCommands: Array.isArray(response?.slashCommands) ? response.slashCommands : [],
+    revision: Number.isFinite(response?.revision) ? response.revision : null,
   });
   function loadSlashCatalog() {
     if (slashCatalog) return Promise.resolve(slashCatalog);
@@ -155,16 +165,22 @@ export function createMenusController(chat) {
       .catch(() => ({}))
       .then((response) => {
         const catalog = normalizeSlashCatalog(response);
-        // A failed or empty startup response is not cached so a later open can retry once the
-        // background skill manager has finished loading. A response in the post-change hold window
-        // may predate the background reload, so it is shown but left uncached to avoid stale data.
+        if (version !== slashCatalogVersion) return catalog;
+        // The background increments a monotonic revision on every skill reload, so a response whose
+        // revision is unchanged from the last invalidation predates that reload and must not be
+        // cached as fresh. A failed or empty startup response is likewise left uncached so a later
+        // open can retry. Within the post-change hold the stale response is still retained so a
+        // keystroke burst reuses it instead of issuing one fetch per keystroke.
         if (
-          version === slashCatalogVersion &&
-          slashCatalogHasEntries(catalog) &&
-          Date.now() >= slashCatalogHoldUntil
+          catalog.revision !== null &&
+          catalog.revision > slashStaleUpToRevision &&
+          slashCatalogHasEntries(catalog)
         ) {
           slashCatalog = catalog;
+          slashCatalogRevision = catalog.revision;
           slashLoaded = true;
+        } else if (slashCatalogHasEntries(catalog) && Date.now() < slashCatalogHoldUntil) {
+          slashHeldCatalog = catalog;
         }
         return catalog;
       })
@@ -176,6 +192,7 @@ export function createMenusController(chat) {
   }
   function ensureSlashCatalog() {
     if (slashLoaded && slashCatalog) return slashCatalog;
+    if (slashHeldCatalog && Date.now() < slashCatalogHoldUntil) return slashHeldCatalog;
     return loadSlashCatalog();
   }
   function createSlashMenu() {
@@ -184,6 +201,8 @@ export function createMenusController(chat) {
       slashMenu.style.display = 'none';
       slashMenu.style.opacity = '0';
       slashMenu.style.transform = 'translateY(100vh)';
+      slashMenu.style.pointerEvents = 'none';
+      slashMenu.style.visibility = 'hidden';
       slashMenu.setAttribute('aria-hidden', 'true');
       document.body.appendChild(slashMenu);
     }
@@ -202,12 +221,15 @@ export function createMenusController(chat) {
   }
   function hideSlashMenu() {
     // Keep the menu laid out while closed so reopening the same candidate list does not relayout
-    // hundreds of suggestions. It is moved offscreen and aria-hidden so it stays invisible, out of
-    // the a11y tree, and clear of pointer hit-testing while closed.
+    // hundreds of suggestions. It is moved offscreen, hidden with visibility and pointer-events
+    // (which do not affect layout, so a short panel cannot hit-test the invisible buttons), and
+    // aria-hidden so it also leaves the a11y tree and the tab order.
     if (slashMenu && slashMenu.style.opacity !== '0') {
       if (slashMenu.contains(document.activeElement)) document.activeElement.blur();
       slashMenu.style.opacity = '0';
       slashMenu.style.transform = 'translateY(100vh)';
+      slashMenu.style.pointerEvents = 'none';
+      slashMenu.style.visibility = 'hidden';
       slashMenu.setAttribute('aria-hidden', 'true');
     }
     slashMenuVisible = false;
@@ -302,6 +324,8 @@ export function createMenusController(chat) {
     menu.style.display = 'block';
     menu.style.opacity = '1';
     menu.style.transform = '';
+    menu.style.pointerEvents = 'auto';
+    menu.style.visibility = 'visible';
     menu.removeAttribute('aria-hidden');
     if (menu.scrollTop !== 0) menu.scrollTop = 0;
     slashMenuVisible = true;
