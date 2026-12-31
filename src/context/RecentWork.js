@@ -75,8 +75,7 @@ export function sanitizeRecentWorkVisit(rawVisit, now) {
       : host;
   return { url: sanitizedUrl, title, host, visitedAt };
 }
-export function pruneRecentWork(entries, now) {
-  const nowMs = resolveNow(now);
+function collectRecentWorkByUrl(entries, nowMs) {
   const source = Array.isArray(entries) ? entries.slice(0, MAX_ENTRIES_CONSIDERED) : [];
   const byUrl = new Map();
   for (const rawEntry of source) {
@@ -85,21 +84,25 @@ export function pruneRecentWork(entries, now) {
     const existing = byUrl.get(entry.url);
     if (!existing || entry.visitedAt >= existing.visitedAt) byUrl.set(entry.url, entry);
   }
+  return byUrl;
+}
+function finalizeRecentWork(byUrl) {
   return Array.from(byUrl.values())
     .sort((left, right) => right.visitedAt - left.visitedAt || left.url.localeCompare(right.url))
     .slice(0, MAX_RECENT_WORK_ENTRIES);
 }
+export function pruneRecentWork(entries, now) {
+  return finalizeRecentWork(collectRecentWorkByUrl(entries, resolveNow(now)));
+}
 export function recordRecentWorkVisit(entries, rawVisit, now) {
   const nowMs = resolveNow(now);
-  const base = pruneRecentWork(entries, nowMs);
+  const byUrl = collectRecentWorkByUrl(entries, nowMs);
   const entry = sanitizeRecentWorkVisit(rawVisit, nowMs);
-  if (!entry || nowMs - entry.visitedAt > RECENT_WORK_TTL_MS) return base;
-  const existing = base.find((candidate) => candidate.url === entry.url);
-  if (existing && existing.visitedAt > entry.visitedAt) return base;
-  return pruneRecentWork(
-    [entry, ...base.filter((candidate) => candidate.url !== entry.url)],
-    nowMs
-  );
+  if (entry && nowMs - entry.visitedAt <= RECENT_WORK_TTL_MS) {
+    const existing = byUrl.get(entry.url);
+    if (!existing || existing.visitedAt <= entry.visitedAt) byUrl.set(entry.url, entry);
+  }
+  return finalizeRecentWork(byUrl);
 }
 function tokenizeQuery(query) {
   const tokens = [];
