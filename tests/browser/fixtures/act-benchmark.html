@@ -598,6 +598,21 @@
         );
         shadow.append(dialog);
         document.body.append(host);
+      } else if (kind === 'outline-body-shadow-modal') {
+        const shadow = document.body.attachShadow({ mode: 'open' });
+        const dialog = el('div', {
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': 'Body shadow modal',
+        });
+        dialog.style.cssText =
+          'position:fixed;left:20px;top:20px;width:320px;background:white;padding:8px;z-index:10';
+        dialog.append(
+          el('h3', {}, 'Body shadow heading'),
+          el('p', {}, 'Body shadow body text'),
+          button('Body shadow confirm')
+        );
+        shadow.append(dialog);
       } else {
         root.textContent = 'Unknown local benchmark task.';
       }

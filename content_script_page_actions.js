@@ -223,7 +223,11 @@
   const OUTLINE_SKIPPED_INPUT_SELECTOR =
     'input, textarea, select, option, [contenteditable="true"]';
   function matchesControlSelector(element) {
-    if (element.namespaceURI !== HTML_NAMESPACE) return element.matches(CONTROL_SELECTOR);
+    if (
+      element.namespaceURI !== HTML_NAMESPACE ||
+      (element.ownerDocument?.contentType && element.ownerDocument.contentType !== 'text/html')
+    )
+      return element.matches(CONTROL_SELECTOR);
     if (CONTROL_TAG_NAMES.has(element.tagName)) return true;
     if (element.getAttribute('contenteditable') === 'true') return true;
     const role = element.getAttribute('role');
@@ -265,6 +269,7 @@
   }
   function hasDialogCandidate(root) {
     const pending = [root];
+    if (root?.shadowRoot) pending.push(root.shadowRoot);
     while (pending.length) {
       const current = pending.pop();
       if (!current) continue;

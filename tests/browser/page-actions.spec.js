@@ -716,6 +716,18 @@ test('builds a bounded dense outline with matching omission count and DOM order'
   expect(recordIndices.length).toBeGreaterThan(0);
   for (const index of recordIndices) expect(index).toBeLessThan(snapshot.elements.length);
 });
+test('detects a modal attached to a body shadow root', async () => {
+  const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=outline-body-shadow-modal');
+  const target = await openTarget(url);
+  await target.bringToFront();
+  const state = await actFor(url, 'outline-body-shadow-modal').state();
+  expect(state.success, JSON.stringify(state)).toBe(true);
+  const snapshot = state.snapshot;
+  expect(snapshot.content.startsWith('dialog "Body shadow modal"\n')).toBe(true);
+  expect(snapshot.content).toContain('  heading 3: Body shadow heading');
+  expect(snapshot.content).toContain('  Body shadow body text');
+  expect(snapshot.elements.some((element) => element.label === 'Body shadow confirm')).toBe(true);
+});
 test('detects a custom modal inside a shadow root and keeps outline edge predicates', async () => {
   const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=outline-shadow-modal');
   const target = await openTarget(url);
