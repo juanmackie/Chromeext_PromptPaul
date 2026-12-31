@@ -12,6 +12,9 @@ export function getMediaAnalysisPrompt(actionType, mediaData, customInstruction 
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
 const ALLOWED_MIME_PREFIXES = ['image/', 'video/', 'audio/'];
 export const MAX_DOCUMENT_CHARS = 200_000;
+// A UTF-8 prefix of this size decodes to more than MAX_DOCUMENT_CHARS UTF-16 units:
+// even astral characters or decoding errors consume at most 4 bytes per UTF-16 unit.
+export const MAX_DOCUMENT_READ_BYTES = MAX_DOCUMENT_CHARS * 4 + 16;
 const DOCUMENT_EXTENSIONS = ['.txt', '.md', '.markdown', '.csv', '.json'];
 export function getDocumentExtension(name) {
   const match = String(name || '')
@@ -64,19 +67,28 @@ async function readFileAsText(file) {
 }
 export async function readFileAsDocumentText(file) {
   let raw;
+  let truncatedByRead = false;
   try {
-    raw = await readFileAsText(file);
+    const size = Number.isFinite(file?.size) ? file.size : 0;
+    if (typeof file?.slice === 'function' && size > MAX_DOCUMENT_READ_BYTES) {
+      truncatedByRead = true;
+      raw = await readFileAsText(file.slice(0, MAX_DOCUMENT_READ_BYTES));
+    } else {
+      raw = await readFileAsText(file);
+    }
   } catch (error) {
     throw new Error(`Failed to read file: ${file?.name || 'document'}`, { cause: error });
   }
   let text = String(raw || '')
     .replace(/\u0000/g, '') // eslint-disable-line no-control-regex
     .replace(/\r\n/g, '\n');
-  let truncated = false;
+  let truncated = truncatedByRead;
   if (text.length > MAX_DOCUMENT_CHARS) {
     text = `${text.slice(0, MAX_DOCUMENT_CHARS - 13)}… [truncated]`;
     truncated = true;
   }
+  // Mostly-NUL files larger than the read prefix can sanitize below the cap; they stay
+  // marked truncated because unread bytes may contain document content.
   return {
     name: file.name || 'document',
     mimeType: file.type || 'text/plain',

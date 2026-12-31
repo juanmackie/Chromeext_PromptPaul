@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   MAX_DOCUMENT_CHARS,
+  MAX_DOCUMENT_READ_BYTES,
   getDocumentExtension,
   isDocumentFile,
   prepareDroppedFile,
@@ -83,6 +84,113 @@ describe('chat document attachments', () => {
       await expect(readFileAsDocumentText(makeFile({ name: 'bad.csv' }))).rejects.toThrow(
         'bad.csv'
       );
+    });
+  });
+  describe('bounded document reads', () => {
+    const referenceDocument = async (file) => {
+      const raw = await file.text();
+      let text = String(raw || '')
+        .replace(/\u0000/g, '') // eslint-disable-line no-control-regex
+        .replace(/\r\n/g, '\n');
+      let truncated = false;
+      if (text.length > MAX_DOCUMENT_CHARS) {
+        text = `${text.slice(0, MAX_DOCUMENT_CHARS - 13)}… [truncated]`;
+        truncated = true;
+      }
+      const trimmed = text.trim();
+      return { text: trimmed, truncated, lineCount: trimmed.split('\n').length };
+    };
+    const compareWithWholeFile = async (file) => {
+      const doc = await readFileAsDocumentText(file);
+      const actual = {
+        text: doc.text,
+        truncated: doc.truncated,
+        lineCount: doc.text.split('\n').length,
+      };
+      expect(actual).toEqual(await referenceDocument(file));
+    };
+    const makeTextFile = (content, name = 'fixture.txt') =>
+      new File([content], name, { type: 'text/plain' });
+    const makeBytesFile = (bytes, name = 'fixture.txt') =>
+      new File([bytes], name, { type: 'text/plain' });
+    const encodeRepeated = (token, targetBytes) => {
+      const text = token.repeat(Math.floor(targetBytes / new TextEncoder().encode(token).length));
+      return new TextEncoder().encode(text);
+    };
+    const MAX_FILE_BYTES = 20 * 1024 * 1024;
+
+    it('matches whole-file sanitization for tiny, boundary, CRLF, NUL, and malformed UTF-8 files', async () => {
+      const files = [
+        makeTextFile(''),
+        makeTextFile('line1\r\nline2\u0000\n'),
+        makeTextFile('x'.repeat(MAX_DOCUMENT_CHARS)),
+        makeTextFile(`${'x'.repeat(MAX_DOCUMENT_CHARS)}\r\n`),
+        makeTextFile('x'.repeat(MAX_DOCUMENT_CHARS + 1)),
+        makeTextFile('a\rb\rc'),
+        makeTextFile('\u0000a\u0000b\u0000'),
+        makeBytesFile(new Uint8Array(MAX_DOCUMENT_READ_BYTES), 'nul-boundary.txt'),
+        makeBytesFile(new Uint8Array([0x61, 0xff, 0xe2, 0x82, 0x61, 0x0d, 0x0a, 0xc3])),
+        makeBytesFile(new Uint8Array(MAX_DOCUMENT_READ_BYTES + 1).fill(0x80), 'malformed.txt'),
+      ];
+      for (const file of files) await compareWithWholeFile(file);
+    });
+
+    it('matches whole-file output for a 20MB ASCII document', async () => {
+      const bytes = new Uint8Array(MAX_FILE_BYTES).fill(0x61);
+      await compareWithWholeFile(makeBytesFile(bytes, 'ascii.txt'));
+    });
+
+    it('matches whole-file output for a 20MB CJK document', async () => {
+      const bytes = encodeRepeated('中', MAX_FILE_BYTES);
+      await compareWithWholeFile(makeBytesFile(bytes, 'cjk.txt'));
+    });
+
+    it('matches whole-file output for a 20MB emoji document', async () => {
+      const bytes = encodeRepeated('😀', MAX_FILE_BYTES);
+      await compareWithWholeFile(makeBytesFile(bytes, 'emoji.txt'));
+    });
+
+    it('matches whole-file output for a 20MB NUL-heavy document', async () => {
+      const bytes = new Uint8Array(MAX_FILE_BYTES);
+      for (let index = 0; index < bytes.length; index += 2) bytes[index] = 0x61;
+      await compareWithWholeFile(makeBytesFile(bytes, 'nul-heavy.txt'));
+    }, 30_000);
+
+    it('marks oversized mostly-NUL files truncated when the prefix sanitizes empty', async () => {
+      const bytes = new Uint8Array(MAX_DOCUMENT_READ_BYTES + 1);
+      const doc = await readFileAsDocumentText(makeBytesFile(bytes, 'mostly-nul.txt'));
+      expect([doc.text, doc.truncated]).toEqual(['', true]);
+    });
+
+    it('reads at most MAX_DOCUMENT_READ_BYTES from a large file', async () => {
+      const backing = makeBytesFile(new Uint8Array(MAX_FILE_BYTES).fill(0x61), 'work-bound.txt');
+      const sliceCalls = [];
+      let bytesRead = 0;
+      const instrumented = {
+        name: backing.name,
+        type: backing.type,
+        size: backing.size,
+        slice(start, end) {
+          sliceCalls.push([start, end]);
+          const part = backing.slice(start, end);
+          return {
+            size: part.size,
+            async text() {
+              bytesRead += part.size;
+              return part.text();
+            },
+          };
+        },
+        async text() {
+          bytesRead += backing.size;
+          return backing.text();
+        },
+      };
+      const doc = await readFileAsDocumentText(instrumented);
+      expect(sliceCalls).toEqual([[0, MAX_DOCUMENT_READ_BYTES]]);
+      expect(bytesRead).toBeLessThanOrEqual(MAX_DOCUMENT_READ_BYTES);
+      expect(doc.truncated).toBe(true);
+      expect(doc.text.length).toBe(MAX_DOCUMENT_CHARS);
     });
   });
   describe('prepareDroppedFile', () => {
