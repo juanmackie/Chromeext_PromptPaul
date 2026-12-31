@@ -191,7 +191,7 @@ describe('postProcessRenderedContent highlighting budget', () => {
     assertWorkWithinBudget(highlightElement);
   });
 
-  it('stops highlighting remaining blocks once the message budget is spent', () => {
+  it('skips blocks that exceed the remaining budget but still highlights smaller later blocks', () => {
     const highlightElement = highlightElementSpy();
     globalThis.hljs = { highlightElement };
     const blockChars = 60_000;
@@ -203,15 +203,38 @@ describe('postProcessRenderedContent highlighting budget', () => {
       { className: 'language-js', text: 'tail();' },
     ]);
     postProcessRenderedContent(container);
-    expect(highlightElement).toHaveBeenCalledTimes(3);
-    expect(
-      highlightElement.mock.calls.reduce((sum, [block]) => sum + block.textContent.length, 0)
-    ).toBe(3 * blockChars);
+    expect(highlightElement).toHaveBeenCalledTimes(4);
+    expect(highlightElement.mock.calls.map(([block]) => block.textContent.slice(0, 6))).toEqual([
+      'aaaaaa',
+      'bbbbbb',
+      'cccccc',
+      'tail()',
+    ]);
     const blocks = highlightedCodeBlocks(container);
     expect(blocks.slice(0, 3).every((block) => block.dataset.highlighted === 'yes')).toBe(true);
-    expect(blocks.slice(3).every((block) => block.dataset.highlighted === undefined)).toBe(true);
+    expect(blocks[3].dataset.highlighted).toBeUndefined();
+    expect(blocks[3].dataset.highlightSkipped).toBe('yes');
+    expect(blocks[4].dataset.highlighted).toBe('yes');
     expect(blocks[4].textContent).toBe('tail();');
     expect(wrappersOf(container)).toHaveLength(5);
+    assertWorkWithinBudget(highlightElement);
+  });
+  it('keeps skipped blocks skipped when the same container is post-processed again', () => {
+    const highlightElement = highlightElementSpy();
+    globalThis.hljs = { highlightElement };
+    const container = makeContainer(
+      Array.from({ length: 10 }, (_, index) => ({
+        className: 'language-js',
+        text: `${index}`.padEnd(30_000, 'x'),
+      }))
+    );
+    postProcessRenderedContent(container);
+    expect(highlightElement).toHaveBeenCalledTimes(6);
+    postProcessRenderedContent(container);
+    expect(highlightElement).toHaveBeenCalledTimes(6);
+    expect(
+      highlightElement.mock.calls.reduce((sum, [block]) => sum + block.textContent.length, 0)
+    ).toBe(180_000);
     assertWorkWithinBudget(highlightElement);
   });
 
