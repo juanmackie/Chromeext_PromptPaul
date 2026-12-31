@@ -156,11 +156,19 @@ describe('chat document attachments', () => {
       await compareWithWholeFile(makeBytesFile(bytes, 'nul-heavy.txt'));
     }, 30_000);
 
-    it('marks oversized mostly-NUL files truncated when the prefix sanitizes empty', async () => {
-      const bytes = new Uint8Array(MAX_DOCUMENT_READ_BYTES + 1);
-      const doc = await readFileAsDocumentText(makeBytesFile(bytes, 'mostly-nul.txt'));
-      expect([doc.text, doc.truncated]).toEqual(['', true]);
-    });
+    it('matches whole-file output when a mostly-NUL prefix hides later document text', async () => {
+      const withTrailing = (count, name) => {
+        const bytes = new Uint8Array(MAX_DOCUMENT_READ_BYTES + count);
+        bytes.fill(0x61, MAX_DOCUMENT_READ_BYTES);
+        return makeBytesFile(bytes, name);
+      };
+      await compareWithWholeFile(withTrailing(1, 'nul-tail-1.txt'));
+      await compareWithWholeFile(withTrailing(300_000, 'nul-tail-300k.txt'));
+      const partial = new Uint8Array(MAX_DOCUMENT_READ_BYTES + 300_000);
+      partial.fill(0x61, 799_000, MAX_DOCUMENT_READ_BYTES);
+      partial.fill(0x61, MAX_DOCUMENT_READ_BYTES);
+      await compareWithWholeFile(makeBytesFile(partial, 'nul-tail-partial.txt'));
+    }, 30_000);
 
     it('reads at most MAX_DOCUMENT_READ_BYTES from a large file', async () => {
       const backing = makeBytesFile(new Uint8Array(MAX_FILE_BYTES).fill(0x61), 'work-bound.txt');

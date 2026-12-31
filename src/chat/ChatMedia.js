@@ -79,16 +79,28 @@ export async function readFileAsDocumentText(file) {
   } catch (error) {
     throw new Error(`Failed to read file: ${file?.name || 'document'}`, { cause: error });
   }
-  let text = String(raw || '')
-    .replace(/\u0000/g, '') // eslint-disable-line no-control-regex
-    .replace(/\r\n/g, '\n');
+  const sanitize = (value) =>
+    String(value || '')
+      .replace(/\u0000/g, '') // eslint-disable-line no-control-regex
+      .replace(/\r\n/g, '\n');
+  let text = sanitize(raw);
+  if (truncatedByRead && text.length < MAX_DOCUMENT_CHARS) {
+    // A mostly-NUL prefix can sanitize below the cap while later bytes contain real text.
+    // Fall back to the full file (already bounded at 20 MB by validation) to match exact
+    // whole-file sanitization; normal large documents never take this path.
+    try {
+      raw = await readFileAsText(file);
+    } catch (error) {
+      throw new Error(`Failed to read file: ${file?.name || 'document'}`, { cause: error });
+    }
+    text = sanitize(raw);
+    truncatedByRead = false;
+  }
   let truncated = truncatedByRead;
   if (text.length > MAX_DOCUMENT_CHARS) {
     text = `${text.slice(0, MAX_DOCUMENT_CHARS - 13)}… [truncated]`;
     truncated = true;
   }
-  // Mostly-NUL files larger than the read prefix can sanitize below the cap; they stay
-  // marked truncated because unread bytes may contain document content.
   return {
     name: file.name || 'document',
     mimeType: file.type || 'text/plain',
