@@ -8,6 +8,7 @@ import {
   abortRun,
   executeRun,
   getApiConfigCached,
+  getSkillsCached,
   getTools,
   prepareRunMessages,
   selectOptimalProfile,
@@ -23,12 +24,7 @@ import { chatComposer } from './ChatComposer.js';
 import { summarizeWorkflowProcedure } from './ChatWorkflowSkills.js';
 import { openProcedurePreview } from './ChatProcedurePreview.js';
 import { getChatSkills } from './ChatLazy.js';
-import {
-  chromeStorageGet,
-  formatUserMessageForDisplay,
-  queryBackground,
-  showChatArea,
-} from './ChatDom.js';
+import { chromeStorageGet, formatUserMessageForDisplay, showChatArea } from './ChatDom.js';
 async function sourceTabWarning(tabId) {
   if (!Number.isInteger(tabId) || tabId <= 0)
     return 'The original answer source is unavailable. Attach its context again.';
@@ -40,7 +36,7 @@ async function sourceTabWarning(tabId) {
   }
 }
 async function resolveSkillInput(message) {
-  const skillsResp = await queryBackground({ action: 'getSkills' }, { skills: [] });
+  const skillsResp = await getSkillsCached();
   const availableSkills = skillsResp?.skills || [];
   const skillsModule = await getChatSkills();
   const cmd = skillsModule.parseCommand(message, availableSkills);
@@ -49,7 +45,7 @@ async function resolveSkillInput(message) {
       type: 'skills',
       skillsModule,
       availableSkills,
-      slashCommands: skillsResp.slashCommands || [],
+      slashCommands: skillsResp?.slashCommands || [],
       skillName: null,
       body: message,
     };

@@ -1,4 +1,4 @@
-/** @fileoverview Chat API configuration, tools, and orchestrator run lifecycle helpers. */
+/** @fileoverview Chat API configuration, tools, skills, and orchestrator run lifecycle helpers. */
 /** @module ChatAPI */
 import { loadingManager } from '../../loadingManager.js';
 import {
@@ -10,7 +10,7 @@ import {
 import { normalizeToolDefinition } from '../utils/validation.js';
 import { buildHermesTurn } from '../utils/hermesContext.js';
 import { setActiveRun } from './ChatRunRecovery.js';
-import { chromeStorageGet } from './ChatDom.js';
+import { localStoreGet } from './ChatDom.js';
 const sendRuntime = (message) => chrome.runtime.sendMessage(message);
 export async function selectOptimalProfile(profiles, selectedProfileId, mediaData) {
   const needsVision = mediaData && (mediaData.type === 'image' || mediaData.type === 'video');
@@ -28,26 +28,45 @@ export async function selectOptimalProfile(profiles, selectedProfileId, mediaDat
   if (visionProfile) return { config: visionProfile, rerouted: true };
   return { config: currentProfile, rerouted: false };
 }
+const CACHE_TTL_MS = 30000;
 let configCache = null;
 let configCacheTimestamp = 0;
-const CONFIG_CACHE_TTL = 30000;
+let toolsCache = null;
+let toolsCacheTimestamp = 0;
+let toolsCacheVersion = 0;
+let skillsCache = null;
+let skillsCacheTimestamp = 0;
+let skillsCacheVersion = 0;
 const runOwnerTokens = new Map();
 function invalidateConfigCache() {
   configCache = null;
   configCacheTimestamp = 0;
 }
+function invalidateToolsCache() {
+  toolsCache = null;
+  toolsCacheTimestamp = 0;
+  toolsCacheVersion += 1;
+}
+function invalidateSkillsCache() {
+  skillsCache = null;
+  skillsCacheTimestamp = 0;
+  skillsCacheVersion += 1;
+}
 if (typeof chrome !== 'undefined' && chrome.storage)
   chrome.storage.onChanged?.addListener((changes, area) => {
-    if (area === 'local' && (changes.profiles || changes.lastSelectedProfileId))
-      invalidateConfigCache();
+    if (area !== 'local') return;
+    if (changes.profiles || changes.lastSelectedProfileId) invalidateConfigCache();
+    if (changes.promptPaulTools) invalidateToolsCache();
+    if (changes.customSkills) invalidateSkillsCache();
   });
+const cloneApiConfig = (config) => ({ ...config });
 export async function getApiConfigCached() {
   const now = Date.now();
-  if (configCache && now - configCacheTimestamp < CONFIG_CACHE_TTL) return configCache;
+  if (configCache && now - configCacheTimestamp < CACHE_TTL_MS) return cloneApiConfig(configCache);
   const config = await getApiConfig();
-  configCache = config;
+  configCache = cloneApiConfig(config);
   configCacheTimestamp = now;
-  return config;
+  return cloneApiConfig(configCache);
 }
 export async function getApiConfig() {
   return new Promise((resolve, reject) => {
@@ -77,16 +96,66 @@ export async function getApiConfig() {
     });
   });
 }
+const cloneToolList = (tools) =>
+  tools.map((tool) =>
+    tool && typeof tool === 'object' && !Array.isArray(tool) ? { ...tool } : tool
+  );
 export async function getTools() {
-  const { promptPaulTools: definedTools = [] } = await chromeStorageGet('local', [
-    'promptPaulTools',
-  ]);
-  return definedTools.flatMap((tool) => {
+  const now = Date.now();
+  if (toolsCache && now - toolsCacheTimestamp < CACHE_TTL_MS) return cloneToolList(toolsCache);
+  const version = toolsCacheVersion;
+  let result;
+  try {
+    result = await localStoreGet(['promptPaulTools']);
+  } catch (_) {
+    return [];
+  }
+  const definedTools = Array.isArray(result?.promptPaulTools) ? result.promptPaulTools : [];
+  const tools = definedTools.flatMap((tool) => {
     const entry = normalizeToolDefinition(tool);
     if (entry.valid) return [entry.value];
     console.warn(`Chat: Skipping invalid user-defined tool: ${entry.error}`);
     return [];
   });
+  if (version === toolsCacheVersion) {
+    toolsCache = tools;
+    toolsCacheTimestamp = Date.now();
+  }
+  return cloneToolList(tools);
+}
+const cloneSkillEntries = (entries) =>
+  entries.map((entry) =>
+    entry && typeof entry === 'object' && !Array.isArray(entry) ? { ...entry } : entry
+  );
+const cloneSkillsResponse = (response) => ({
+  skills: cloneSkillEntries(response.skills),
+  slashCommands: cloneSkillEntries(response.slashCommands),
+});
+const unavailableSkillsResponse = () => ({ skills: [], slashCommands: [] });
+export async function getSkillsCached() {
+  const now = Date.now();
+  if (skillsCache && now - skillsCacheTimestamp < CACHE_TTL_MS)
+    return cloneSkillsResponse(skillsCache);
+  const version = skillsCacheVersion;
+  let response;
+  try {
+    response = await sendRuntime({ action: 'getSkills' });
+  } catch (_) {
+    return unavailableSkillsResponse();
+  }
+  if (!response || typeof response !== 'object' || Array.isArray(response))
+    return unavailableSkillsResponse();
+  const skills = Array.isArray(response.skills) ? response.skills : null;
+  const slashCommands = Array.isArray(response.slashCommands) ? response.slashCommands : null;
+  if (!skills && !slashCommands) return unavailableSkillsResponse();
+  const snapshot = { skills: skills || [], slashCommands: slashCommands || [] };
+  if (snapshot.skills.length === 0 && snapshot.slashCommands.length === 0)
+    return unavailableSkillsResponse();
+  if (version === skillsCacheVersion) {
+    skillsCache = snapshot;
+    skillsCacheTimestamp = Date.now();
+  }
+  return cloneSkillsResponse(snapshot);
 }
 export async function startRun(runConfig) {
   const safeRunConfig = { ...runConfig };

@@ -73,13 +73,39 @@ export async function validateConfig() {
       : 'Configuration is incomplete. Please set API endpoint, API key, and model name in the options page.'
   );
 }
+const RUN_STORAGE_KEYS = ['profiles', 'promptPaulTools'];
+let runStorageCache = null;
+let runStorageVersion = 0;
+function invalidateRunStorageCache() {
+  runStorageCache = null;
+  runStorageVersion += 1;
+}
+if (typeof chrome !== 'undefined' && chrome.storage?.onChanged?.addListener)
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (
+      area === 'local' &&
+      (changes.profiles || changes.lastSelectedProfileId || changes.promptPaulTools)
+    )
+      invalidateRunStorageCache();
+  });
+async function loadRunStorageSnapshot() {
+  if (runStorageCache) return runStorageCache;
+  const version = runStorageVersion;
+  const snapshot = (await chrome.storage.local.get(RUN_STORAGE_KEYS)) || {};
+  if (version === runStorageVersion) runStorageCache = snapshot;
+  return snapshot;
+}
+const cloneTools = (tools) =>
+  tools.map((tool) =>
+    tool && typeof tool === 'object' && !Array.isArray(tool) ? { ...tool } : tool
+  );
 export async function resolveStoredRunConfig(config) {
   const profileId = typeof config?.profileId === 'string' ? config.profileId.trim() : '';
   if (!profileId) {
     if (config?.pageActions && !config.provider) return config;
     throw new Error('A saved connection profile is required.');
   }
-  const result = await chrome.storage.local.get(['profiles', 'promptPaulTools']);
+  const result = await loadRunStorageSnapshot();
   const profile = (result.profiles || []).find((entry) => entry.id === profileId);
   if (!profile) throw new Error('The selected connection profile was not found.');
   const normalized = normalizeProfileRecord(profile);
@@ -96,7 +122,7 @@ export async function resolveStoredRunConfig(config) {
     apiKey: isApi ? stored.apiKey : '',
     reasoningLevel: stored.reasoningLevel || '',
     systemPrompt: stored.systemPrompt || '',
-    tools: Array.isArray(result.promptPaulTools) ? result.promptPaulTools : [],
+    tools: Array.isArray(result.promptPaulTools) ? cloneTools(result.promptPaulTools) : [],
     ...(provider === 'hermes'
       ? {
           hermesEndpoint: getHermesEndpoint(stored),
