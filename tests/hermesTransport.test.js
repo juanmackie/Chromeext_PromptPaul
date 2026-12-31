@@ -225,6 +225,37 @@ describe('HermesTransport request contracts', () => {
     eq(calls[0].init.headers.Authorization, 'Bearer secret-key');
     eq(calls[0].init.headers['X-Hermes-Session-Key'], undefined);
   });
+  it('streams CRLF Hermes events split across chunks and flushes a trailing data line', async () => {
+    const encoder = new TextEncoder();
+    const streamResponse = {
+      ok: true,
+      status: 200,
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('data: {"type":"message.delta","delta":"Hi"}\r'));
+          controller.enqueue(encoder.encode('\n\n'));
+          controller.enqueue(encoder.encode('data: {"type":"message.delta","delta":" "}\n'));
+          controller.enqueue(encoder.encode('\n'));
+          controller.enqueue(encoder.encode('data: {"type":"run.completed"}'));
+          controller.close();
+        },
+      }),
+      text: async () => '',
+    };
+    const transport = makeTransport({
+      fetchImpl: async (url) => {
+        if (url.endsWith('/events')) return streamResponse;
+        return jsonResponse({});
+      },
+    });
+    const events = [];
+    await transport.streamRun(localProfile, 'run-1', { onEvent: (event) => events.push(event) });
+    same(events, [
+      { type: 'message.delta', delta: 'Hi' },
+      { type: 'message.delta', delta: ' ' },
+      { type: 'run.completed' },
+    ]);
+  });
   it('submits a bounded client-tool result scoped by the memory session key', async () => {
     const { transport, requests } = captureTransport(async () => jsonResponse({ accepted: true }));
     await resolvesSame(

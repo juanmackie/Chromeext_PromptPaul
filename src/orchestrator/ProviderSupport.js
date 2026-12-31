@@ -4,7 +4,7 @@
  * finalize/recovery tail.
  * @module ProviderSupport
  */
-import { appendBoundedSseBuffer as appendSse } from '../utils/streamSafety.js';
+import { createBoundedSseBuffer } from '../utils/streamSafety.js';
 import { recordEvalTrace } from '../utils/evalTrace.js';
 import { P } from './RunConstants.js';
 export function installMethods(target, source) {
@@ -40,7 +40,7 @@ export async function* streamSseData(response, opts = {}) {
   if (!response.body?.getReader) throw new Error(missingStreamMessage);
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
-  let buffer = '';
+  const buffer = createBoundedSseBuffer(maxBufferBytes);
   let first = true;
   const dataPayload = (raw) => {
     const line = trimLine ? raw.trim() : raw;
@@ -49,15 +49,14 @@ export async function* streamSseData(response, opts = {}) {
   for (;;) {
     const { done, value } = await reader.read();
     if (done) {
-      buffer = appendSse(buffer, decoder.decode(), maxBufferBytes);
-      let idx;
-      while ((idx = buffer.indexOf('\n')) >= 0) {
-        const payload = dataPayload(buffer.slice(0, idx));
-        buffer = buffer.slice(idx + 1);
+      buffer.append(decoder.decode());
+      for (let line; (line = buffer.nextLine()) !== null;) {
+        const payload = dataPayload(line);
         if (payload !== null) yield payload;
       }
-      if (buffer.length > 0) {
-        const payload = dataPayload(buffer);
+      const rest = buffer.remaining();
+      if (rest.length > 0) {
+        const payload = dataPayload(rest);
         if (payload !== null) yield payload;
       }
       break;
@@ -66,11 +65,9 @@ export async function* streamSseData(response, opts = {}) {
       first = false;
       onFirstChunk?.();
     }
-    buffer = appendSse(buffer, decoder.decode(value, { stream: true }), maxBufferBytes);
-    let idx;
-    while ((idx = buffer.indexOf('\n')) >= 0) {
-      const payload = dataPayload(buffer.slice(0, idx));
-      buffer = buffer.slice(idx + 1);
+    buffer.append(decoder.decode(value, { stream: true }));
+    for (let line; (line = buffer.nextLine()) !== null;) {
+      const payload = dataPayload(line);
       if (payload !== null) yield payload;
     }
   }
