@@ -1,22 +1,24 @@
 /** @fileoverview Track safe block boundaries while streaming Markdown.
  * @module streamMarkdown */
 export const STREAM_MARKDOWN_MAX_TAIL_CHARS = 2_000;
-const LIST_ITEM_LINE_PATTERN = /^[ \t]{0,3}(?:[-*+]|\d+[.)])[ \t]/u;
-const INDENTED_LINE_PATTERN = /^(?: {2,}|\t)\S/u;
+const LIST_ITEM_LINE_PATTERN = /^[ \t]{0,3}(?:[-*+]|\d+[.)])(?:[ \t]|$)/u;
+const INDENTED_LINE_PATTERN = /^[ \t]+\S/u;
 const FENCE_LINE_PATTERN = /^( {0,3})(`{3,}|~{3,})(.*)$/u;
+const HTML_TAG_START_PATTERN = /<[A-Za-z/!?]/u;
+const REFERENCE_DEF_MARKER_PATTERN = /\]:/u;
+const BLANK_BLOCK_LINE_PATTERN = /^ *$/u;
+const LONE_CR_PATTERN = /\r(?!\n)/u;
+function isValidOpeningFence(fence) {
+  return !(fence[2][0] === '`' && fence[3].includes('`'));
+}
 function stripContainerPrefixes(line) {
   let text = line;
-  for (let pass = 0; pass < 32; pass += 1) {
-    const next = text.replace(/^[ \t]{0,3}(?:>[ \t]?|(?:[-*+]|\d+[.)])[ \t]+)/u, '');
+  for (;;) {
+    const next = text.replace(/^[ \t]{0,3}(?:>[ \t]?|(?:[-*+]|\d+[.)])(?:[ \t]+|$))/u, '');
     if (next === text) break;
     text = next;
   }
   return text.replace(/^[ \t]{0,3}/u, '');
-}
-function isHtmlBlockOrReferenceHazard(line) {
-  const candidate = stripContainerPrefixes(line);
-  if (/^\[.*\]:/u.test(candidate)) return true;
-  return /^<[A-Za-z/!?]/u.test(candidate);
 }
 export function createStreamingMarkdownState() {
   return {
@@ -49,28 +51,28 @@ export function advanceStreamingMarkdown(state, text) {
     const line = input.slice(lineStart, newline).replace(/\r$/u, '');
     let closedFenceThisLine = false;
     const fence = FENCE_LINE_PATTERN.exec(line);
-    if (fence) {
-      const marker = fence[2];
-      if (!inFence) {
+    if (!inFence) {
+      if (fence && isValidOpeningFence(fence)) {
         if (fence[1]) state.unsafeBlockSplit = true;
         inFence = true;
-        fenceChar = marker[0];
-        fenceLength = marker.length;
-      } else if (
-        marker[0] === fenceChar &&
-        marker.length >= fenceLength &&
-        /^\s*$/u.test(fence[3])
-      ) {
-        inFence = false;
-        fenceChar = '';
-        fenceLength = 0;
-        fenceClosed = true;
-        closedFenceThisLine = true;
+        fenceChar = fence[2][0];
+        fenceLength = fence[2].length;
       }
+    } else if (
+      fence &&
+      fence[2][0] === fenceChar &&
+      fence[2].length >= fenceLength &&
+      /^\s*$/u.test(fence[3])
+    ) {
+      inFence = false;
+      fenceChar = '';
+      fenceLength = 0;
+      fenceClosed = true;
+      closedFenceThisLine = true;
     }
     const boundaryState = { inFence, fenceChar, fenceLength };
     if (newline + 1 === trimBoundaryPosition) trimBoundaryState = boundaryState;
-    const blankLine = !line.trim() && lineStart > 0;
+    const blankLine = BLANK_BLOCK_LINE_PATTERN.test(line) && lineStart > 0;
     if ((!inFence && blankLine) || closedFenceThisLine) {
       committedIndex = newline + 1;
       committedState = boundaryState;
@@ -121,23 +123,32 @@ function parseMarkdownFragment({ markdown, renderMarkdown, documentRef, DOMParse
   }
   return fragment;
 }
+// Reuse is only safe when every commit boundary (a pure-space blank line or a closed top-level
+// fence) is a real block boundary in marked's whole-document parse. Reject documents whose
+// blocks can interact across those boundaries:
+// - reference/footnote definitions (`]:`) and raw HTML (`<tag`, `</`, `<!--`, `<?`, `<![`)
+//   anywhere outside a tracked fenced code block, including multi-line labels and inline tags
+// - fences hidden behind container prefixes (streaming only tracks top-level fences)
+// - list or indented-code continuation across blank lines (list looseness and block grouping)
+// - whitespace-only lines that are not pure spaces (tab-delimited table rows) and lone CRs
+// Backtick fences with a backtick in the info string are not fences in CommonMark, so both
+// streaming boundaries and this scan track them as ordinary lines.
 function hasCrossBlockMarkdownHazard(markdown) {
-  const lines = String(markdown || '').split('\n');
+  const source = String(markdown || '');
+  if (LONE_CR_PATTERN.test(source)) return true;
+  const lines = source.split('\n').map((line) => line.replace(/\r$/u, ''));
   let fenceChar = '';
   let fenceLength = 0;
   let blockHasList = false;
   let blockEndsIndented = false;
   for (let index = 0; index < lines.length; index++) {
-    const line = lines[index].replace(/\r$/u, '');
+    const line = lines[index];
     const fence = FENCE_LINE_PATTERN.exec(line);
-    if (fence) {
-      const marker = fence[2];
-      if (!fenceChar) {
-        fenceChar = marker[0];
-        fenceLength = marker.length;
-      } else if (
-        marker[0] === fenceChar &&
-        marker.length >= fenceLength &&
+    if (fenceChar) {
+      if (
+        fence &&
+        fence[2][0] === fenceChar &&
+        fence[2].length >= fenceLength &&
         /^\s*$/u.test(fence[3])
       ) {
         fenceChar = '';
@@ -147,17 +158,26 @@ function hasCrossBlockMarkdownHazard(markdown) {
       blockEndsIndented = false;
       continue;
     }
-    if (fenceChar) continue;
+    if (fence && isValidOpeningFence(fence)) {
+      fenceChar = fence[2][0];
+      fenceLength = fence[2].length;
+      blockHasList = false;
+      blockEndsIndented = false;
+      continue;
+    }
     const candidate = stripContainerPrefixes(line);
-    if (/^(?:`{3,}|~{3,})/u.test(candidate)) return true;
-    if (isHtmlBlockOrReferenceHazard(line)) return true;
-    if (line.trim()) {
+    if (REFERENCE_DEF_MARKER_PATTERN.test(line) || HTML_TAG_START_PATTERN.test(line)) {
+      return true;
+    }
+    if (line.trim() === '' && !BLANK_BLOCK_LINE_PATTERN.test(line)) return true;
+    if (!fence && /^(?:`{3,}|~{3,})/u.test(candidate)) return true;
+    if (!BLANK_BLOCK_LINE_PATTERN.test(line)) {
       if (LIST_ITEM_LINE_PATTERN.test(line)) blockHasList = true;
       blockEndsIndented = INDENTED_LINE_PATTERN.test(line);
       continue;
     }
     let nextIndex = index + 1;
-    while (nextIndex < lines.length && !lines[nextIndex].trim()) nextIndex++;
+    while (nextIndex < lines.length && BLANK_BLOCK_LINE_PATTERN.test(lines[nextIndex])) nextIndex++;
     if (nextIndex < lines.length) {
       const nextLine = lines[nextIndex];
       const nextContinues =

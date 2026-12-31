@@ -200,6 +200,23 @@ describe('stream completion rendering', () => {
     });
   });
 
+  it('reuses the streamed DOM for closed code blocks without re-parsing at completion', () => {
+    const { contentElement, streamState, chatUI } = makeHarness();
+    const content =
+      'Intro paragraph.\n\n```js\nconst markup = "<div>";\nconst marker = "]: /url";\n```\n\nOutro paragraph.';
+    streamContent(streamState, content);
+    const committedNode = contentElement.children[0];
+    const parseCallsAfterStreaming = completionParseCount();
+    dispatchOrchestratorEvent({ type: 'complete', content });
+    expect(completionParseCount()).toBe(parseCallsAfterStreaming);
+    expect(contentElement.children[0]).toBe(committedNode);
+    expect(contentElement.innerHTML).toContain('const markup');
+    expect(contentElement.children.some((child) => child.className === 'stream-md-tail')).toBe(
+      false
+    );
+    expect(chatUI.moveMessageToEnd).toHaveBeenCalledTimes(1);
+  });
+
   it('parses only the unclosed fence tail when reusing the streamed DOM', () => {
     const { contentElement, streamState } = makeHarness();
     const content = 'Intro paragraph.\n\n```js\nconst a = 1;';
