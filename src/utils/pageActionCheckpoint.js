@@ -188,8 +188,7 @@ const normalizeStoredRecords = (records, oldest) =>
 function normalizeStoredIndex(value) {
   const runs = [];
   const seen = new Set();
-  const entries = (Array.isArray(value?.runs) ? value.runs : []).slice(-CAPS.maxRecords);
-  for (const entry of entries) {
+  for (const entry of Array.isArray(value?.runs) ? value.runs : []) {
     const runId = capPageText(entry?.runId, 128);
     if (!runId || seen.has(runId)) continue;
     const savedAt = Number(entry?.savedAt);
@@ -197,7 +196,7 @@ function normalizeStoredIndex(value) {
     seen.add(runId);
     runs.push({ runId, savedAt });
   }
-  return runs;
+  return runs.slice(-CAPS.maxRecords);
 }
 async function loadStoredRecords() {
   const stored = await storageGet(chrome.storage.local, [STORAGE_KEY, INDEX_KEY]);
@@ -266,7 +265,17 @@ async function commitStoredCheckpoint({ upsert = null, removeId = '' } = {}) {
   const legacyRecords = normalizeStoredRecords(stored?.[STORAGE_KEY], oldest);
   const rawIndexRuns = normalizeStoredIndex(stored?.[INDEX_KEY]);
   const liveIndexRuns = rawIndexRuns.filter((entry) => entry.savedAt >= oldest);
-  const liveV2Ids = new Set(liveIndexRuns.map((entry) => entry.runId));
+  let liveV2Ids = new Set(liveIndexRuns.map((entry) => entry.runId));
+  if (legacyPresent && liveIndexRuns.length > 0) {
+    const recordKeys = liveIndexRuns.map((entry) => recordStorageKey(entry.runId));
+    const storedRecords = await storageGet(chrome.storage.local, recordKeys);
+    liveV2Ids = new Set();
+    for (const entry of liveIndexRuns) {
+      const record = normalizeRecord(storedRecords?.[recordStorageKey(entry.runId)]);
+      if (record && record.runId === entry.runId && record.savedAt >= oldest)
+        liveV2Ids.add(entry.runId);
+    }
+  }
   const excludedIds = new Set();
   if (removeId) excludedIds.add(removeId);
   if (upsert) excludedIds.add(upsert.runId);
@@ -278,7 +287,9 @@ async function commitStoredCheckpoint({ upsert = null, removeId = '' } = {}) {
     migratedById.set(record.runId, record);
     migratedEntries.push({ runId: record.runId, savedAt: record.savedAt });
   }
-  const retainedV2Entries = liveIndexRuns.filter((entry) => !excludedIds.has(entry.runId));
+  const retainedV2Entries = liveIndexRuns.filter(
+    (entry) => !excludedIds.has(entry.runId) && (!legacyPresent || liveV2Ids.has(entry.runId))
+  );
   const orderedEntries = [...migratedEntries, ...retainedV2Entries];
   const upsertLive = Boolean(upsert && upsert.savedAt >= oldest);
   if (upsertLive) orderedEntries.push({ runId: upsert.runId, savedAt: upsert.savedAt });
@@ -293,6 +304,8 @@ async function commitStoredCheckpoint({ upsert = null, removeId = '' } = {}) {
     writePayload[recordStorageKey(upsert.runId)] = upsert;
   }
   if (legacyPresent) writePayload[STORAGE_KEY] = [];
+  for (const key of Object.keys(writePayload)) pendingCleanupKeys.delete(key);
+  for (const entry of keptEntries) pendingCleanupKeys.delete(recordStorageKey(entry.runId));
   const cleanupKeys = new Set(pendingCleanupKeys);
   for (const key of Object.keys(writePayload)) cleanupKeys.delete(key);
   for (const entry of keptEntries) cleanupKeys.delete(recordStorageKey(entry.runId));
@@ -341,6 +354,7 @@ function enqueueStorage(operation) {
   return next;
 }
 function queueStorage(operation) {
+  ensureStorageChangeListener();
   const locks = globalThis.navigator?.locks;
   if (locks && typeof locks.request === 'function') {
     return locks.request(CHECKPOINT_LOCK_NAME, () => enqueueStorage(operation));

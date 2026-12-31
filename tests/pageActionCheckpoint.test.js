@@ -146,7 +146,7 @@ describe('pageActionCheckpoint', () => {
         .join(','),
       'other-context,other-context-2'
     );
-    eq(local.get.mock.calls.length, 3);
+    eq(local.get.mock.calls.length, 4);
   });
   it('serializes checkpoint writes through Web Locks across extension contexts', async () => {
     let tail = Promise.resolve();
@@ -824,6 +824,76 @@ describe('pageActionCheckpoint', () => {
     expect(raw).not.toMatch(/hunter2|sk-test/i);
     const checkpoint = await ck('run-v2-secret');
     eqAll(checkpoint.instruction, GENERIC, checkpoint.planner.subGoals[0].description, REDACTED);
+  });
+  it('registers the storage change listener for save-only contexts', async () => {
+    const listeners = new Set();
+    const storageData = {};
+    installStorage(storageData, { listeners });
+    reset();
+    await saveP('local-first');
+    eq(listeners.size, 1);
+    const savedAt = Date.now();
+    storageData[INDEX_KEY] = {
+      version: 2,
+      runs: [
+        { runId: 'local-first', savedAt },
+        { runId: 'remote-run', savedAt },
+      ],
+    };
+    storageData[recordKey('remote-run')] = {
+      ...paused('remote-run', { savedAt }),
+      instruction: 'Remote task',
+      goals: [],
+    };
+    for (const listener of listeners)
+      listener(
+        {
+          [INDEX_KEY]: { newValue: storageData[INDEX_KEY] },
+          [recordKey('remote-run')]: { newValue: storageData[recordKey('remote-run')] },
+        },
+        'local'
+      );
+    const names = (await list()).map((record) => record.runId).sort();
+    expect(names).toEqual(['local-first', 'remote-run']);
+  });
+  it('migrates a legacy record even when a stale index entry lacks its V2 record key', async () => {
+    const storageData = {};
+    installStorage(storageData);
+    reset();
+    const savedAt = Date.now();
+    storageData[KEY] = [
+      { runId: 'X', status: 'paused', savedAt, instruction: 'Legacy X', goals: [] },
+    ];
+    storageData[INDEX_KEY] = { version: 2, runs: [{ runId: 'X', savedAt }] };
+    await saveP('Y');
+    const names = (await list()).map((record) => record.runId).sort();
+    expect(names).toEqual(['X', 'Y']);
+    expect(storageData[KEY]).toBeUndefined();
+    expect(storageData[recordKey('X')]).toBeDefined();
+  });
+  it('ignores corrupt tail index entries instead of displacing valid runs', async () => {
+    const storageData = {};
+    installStorage(storageData);
+    reset();
+    const savedAt = Date.now();
+    const runs = Array.from({ length: 8 }, (_, index) => ({
+      runId: `valid-${index}`,
+      savedAt,
+    }));
+    storageData[INDEX_KEY] = {
+      version: 2,
+      runs: [...runs, { runId: '', savedAt: 'bad' }, { runId: 'bad', savedAt: -1 }, null],
+    };
+    for (const entry of runs)
+      storageData[recordKey(entry.runId)] = {
+        ...paused(entry.runId, { savedAt }),
+        instruction: `Task ${entry.runId}`,
+        goals: [],
+      };
+    const names = (await list()).map((record) => record.runId).sort();
+    eq(names.length, 8);
+    expect(names).toContain('valid-0');
+    expect(names).toContain('valid-7');
   });
 });
 const deepNames = (tools, expected) =>

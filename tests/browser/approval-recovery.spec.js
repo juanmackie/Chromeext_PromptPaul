@@ -39,11 +39,13 @@ const checkpointsWithStatus = async (chat, statuses) => {
   const indexRuns = Array.isArray(local.promptPaulActCheckpointsV2?.runs)
     ? local.promptPaulActCheckpointsV2.runs
     : [];
-  const records = [
-    ...legacy,
-    ...indexRuns.map((entry) => local[`promptPaulActCheckpointsV2:${entry.runId}`]).filter(Boolean),
-  ];
-  return records.filter((entry) => statuses.includes(entry.status)).length;
+  const byId = new Map();
+  for (const record of legacy) if (record?.runId) byId.set(record.runId, record);
+  for (const entry of indexRuns) {
+    const record = local[`promptPaulActCheckpointsV2:${entry.runId}`];
+    if (record) byId.set(entry.runId, record);
+  }
+  return [...byId.values()].filter((entry) => statuses.includes(entry.status)).length;
 };
 const activeRunPointer = async (chat) =>
   (await getStorage(chat, 'promptPaulActiveRunV1', 'session')).promptPaulActiveRunV1 ?? null;
