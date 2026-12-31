@@ -32,6 +32,8 @@ const ENCODE_ATTEMPTS = [
   { width: 720, quality: 0.52 },
 ];
 const DATA_URL_SHAPE = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i;
+// Bound the spread argument count for String.fromCharCode.apply on large captures.
+const BASE64_CHUNK_BYTES = 8192;
 const unavailable = (code, message) => ({ success: true, result: { error: code, message } });
 export function getLookAtPageTool() {
   return {
@@ -73,6 +75,13 @@ const decodeScreenshot = async (dataUrl) => {
     return null;
   }
 };
+const bytesToBase64 = (bytes) => {
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += BASE64_CHUNK_BYTES) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(offset, offset + BASE64_CHUNK_BYTES));
+  }
+  return btoa(binary);
+};
 const encodeJpeg = async (bitmap, { width, quality }) => {
   try {
     const scale = Math.min(1, width / bitmap.width);
@@ -83,9 +92,7 @@ const encodeJpeg = async (bitmap, { width, quality }) => {
     canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const encoded = await canvas.convertToBlob({ type: 'image/jpeg', quality });
     const bytes = new Uint8Array(await encoded.arrayBuffer());
-    let binary = '';
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    return `data:image/jpeg;base64,${btoa(binary)}`;
+    return `data:image/jpeg;base64,${bytesToBase64(bytes)}`;
   } catch (_) {
     return '';
   }
