@@ -39,7 +39,7 @@ async function sourceTabWarning(tabId) {
     return 'The original source tab is no longer available. Attach its context again to continue.';
   }
 }
-async function resolveSkillInput(message) {
+export async function resolveSkillInput(message) {
   const skillsResp = await queryBackground({ action: 'getSkills' }, { skills: [] });
   const availableSkills = skillsResp?.skills || [];
   const skillsModule = await getChatSkills();
