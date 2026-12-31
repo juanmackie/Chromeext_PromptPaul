@@ -18,10 +18,12 @@ function runtimeFunction(name, context = {}) {
   const source = fs.readFileSync('content_script_page_actions.js', 'utf8');
   let start = source.indexOf(`  function ${name}(`);
   if (start < 0) start = source.indexOf(`  function* ${name}(`);
+  if (start < 0) start = source.indexOf(`  async function ${name}(`);
   if (start < 0) throw new Error('Missing shipped runtime helper: ' + name);
   const end = source.indexOf('\n  function ', start + 15);
   const generatorEnd = source.indexOf('\n  function* ', start + 15);
-  const bounds = [end, generatorEnd].filter((value) => value > start);
+  const asyncEnd = source.indexOf('\n  async function ', start + 15);
+  const bounds = [end, generatorEnd, asyncEnd].filter((value) => value > start);
   return vm.runInNewContext(source.slice(start, Math.min(...bounds)) + `; ${name};`, context);
 }
 afterEach(() => vi.useRealTimers());
@@ -112,6 +114,64 @@ function loadWaitCondition({ initialText = '', regionIndex = -1 } = {}) {
       text = value;
     },
     trigger: () => callback?.(),
+  };
+}
+function loadWaitSettled({
+  visibilityState = 'hidden',
+  resources = [],
+  busySequence = [[]],
+  advanceMs = 120,
+} = {}) {
+  const quietCalls = [];
+  let elapsedMs = 0;
+  let busyIndex = 0;
+  let disconnects = 0;
+  const document = {
+    visibilityState,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  class FakePerformanceObserver {
+    observe() {}
+    disconnect() {
+      disconnects += 1;
+    }
+  }
+  const waitSettled = runtimeFunction('waitSettled', {
+    document,
+    performance: {
+      now: () => elapsedMs,
+      getEntriesByType: (type) => (type === 'resource' ? resources : []),
+    },
+    PerformanceObserver: FakePerformanceObserver,
+    collectBusyElements: () => {
+      const index = Math.min(busyIndex, busySequence.length - 1);
+      busyIndex += 1;
+      return busySequence[index];
+    },
+    waitForDomQuiet: async (options) => {
+      quietCalls.push(options);
+      elapsedMs += advanceMs;
+      return { mutated: false, waitedMs: advanceMs, capped: false };
+    },
+    DOM_QUIET_MS: 120,
+    DOM_QUIET_MAX_MS: 500,
+    SETTLE_MAX_MS: 1_000,
+    SETTLE_BUSY_MAX_MS: 3_000,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    requestAnimationFrame: (callback) => {
+      callback(0);
+      return 1;
+    },
+    cancelAnimationFrame: () => {},
+  });
+  return {
+    waitSettled: (options = {}) => waitSettled({ startedAt: 0, ...options }),
+    quietCalls,
+    get disconnects() {
+      return disconnects;
+    },
   };
 }
 const quietRoot = () => ({ querySelectorAll: () => [] });
@@ -257,6 +317,26 @@ it('caps waitForDomQuiet at maxWaitMs when mutations keep arriving', async () =>
   await vi.advanceTimersByTimeAsync(100);
   expect(result).toEqual({ mutated: true, waitedMs: 500, capped: true });
   expect(disconnects).toHaveLength(1);
+});
+it('skips the throttled quiet wait only for an idle hidden tab', async () => {
+  const hidden = loadWaitSettled({ visibilityState: 'hidden' });
+  await expect(hidden.waitSettled()).resolves.toEqual({ waitedMs: 0, reason: 'quiet' });
+  expect(hidden.quietCalls).toEqual([]);
+  expect(hidden.disconnects).toBe(1);
+  const visible = loadWaitSettled({ visibilityState: 'visible' });
+  await expect(visible.waitSettled()).resolves.toEqual({ waitedMs: 120, reason: 'quiet' });
+  expect(visible.quietCalls).toEqual([{ quietMs: 120, maxWaitMs: 500 }]);
+  expect(visible.disconnects).toBe(1);
+});
+it('keeps baseline hidden waits for pending resources and new busy elements', async () => {
+  const resource = loadWaitSettled({ resources: [{ startTime: 10 }] });
+  await expect(resource.waitSettled()).resolves.toEqual({ waitedMs: 120, reason: 'resource' });
+  expect(resource.quietCalls).toHaveLength(1);
+  const busy = loadWaitSettled({
+    busySequence: [[{ id: 'busy' }], [{ id: 'busy' }], [], []],
+  });
+  await expect(busy.waitSettled()).resolves.toEqual({ waitedMs: 120, reason: 'busy' });
+  expect(busy.quietCalls).toHaveLength(1);
 });
 it('waits on page text event-driven and disconnects its MutationObserver', async () => {
   vi.useFakeTimers();

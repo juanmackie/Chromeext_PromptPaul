@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Hidden tab settlement effects fixture</title>
+  </head>
+  <body>
+    <label for="notes">Notes</label>
+    <input id="notes" />
+    <button id="instant-click" type="button">Instant hidden click</button>
+    <button id="busy-start" type="button">Start hidden work</button>
+    <button id="delayed-label" type="button" aria-label="Apply delayed label">
+      Apply delayed label
+    </button>
+    <button id="resource-start" type="button" aria-label="Start hidden resource">
+      Start hidden resource
+    </button>
+    <div style="height: 4000px">Scrollable content</div>
+    <script>
+      const mark = (name, value) => {
+        document.body.dataset[name] = value;
+      };
+      document.querySelector('#instant-click').addEventListener('click', () => {
+        const button = document.querySelector('#instant-click');
+        button.textContent = 'Instant click recorded';
+        mark('instantClicked', 'true');
+      });
+      document.querySelector('#busy-start').addEventListener('click', () => {
+        const busy = document.createElement('div');
+        busy.id = 'hidden-busy';
+        busy.setAttribute('role', 'progressbar');
+        busy.setAttribute('aria-busy', 'true');
+        busy.textContent = 'Working';
+        document.body.append(busy);
+        setTimeout(() => {
+          busy.remove();
+          mark('busyDone', 'true');
+        }, 900);
+      });
+      document.querySelector('#delayed-label').addEventListener('click', () => {
+        setTimeout(() => {
+          const button = document.querySelector('#delayed-label');
+          button.setAttribute('aria-label', 'Delayed label applied');
+          button.textContent = 'Delayed label applied';
+          mark('delayedDone', 'true');
+        }, 50);
+      });
+      document.querySelector('#resource-start').addEventListener('click', () => {
+        const request = new XMLHttpRequest();
+        // Synchronous completion makes the resource entry visible to waitSettled immediately.
+        request.open('GET', `/act-hidden-settle.html?hidden-resource=${Date.now()}`, false);
+        request.send();
+      });
+    </script>
+  </body>
+</html>

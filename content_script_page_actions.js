@@ -1576,10 +1576,23 @@
     try {
       for (;;) {
         const remaining = Math.max(1, deadlineMs - elapsed());
-        const quiet = await waitForDomQuiet({
-          quietMs: DOM_QUIET_MS,
-          maxWaitMs: Math.min(DOM_QUIET_MAX_MS, remaining),
-        });
+        // Hidden tabs clamp setTimeout to about one second, so waitForDomQuiet's
+        // 120ms quiet window cannot measure quiet there and makes every settled
+        // action pay the clamp. Skip it only when the hidden page has no pending
+        // resource and no newly busy element; either one keeps the baseline wait
+        // loop. Visible tabs keep the 120ms quiet window and double rAF, and any
+        // hidden async DOM effect missed here recovers on the next action through
+        // PAGE_STATE_STALE.
+        const hiddenFast =
+          document.visibilityState === 'hidden' &&
+          !pendingResource &&
+          !collectBusyElements().some((element) => !busyBefore.has(element));
+        const quiet = hiddenFast
+          ? { mutated: false, waitedMs: 0, capped: false }
+          : await waitForDomQuiet({
+              quietMs: DOM_QUIET_MS,
+              maxWaitMs: Math.min(DOM_QUIET_MAX_MS, remaining),
+            });
         if (pendingResource) {
           pendingResource = false;
           deadlineMs = Math.max(deadlineMs, SETTLE_BUSY_MAX_MS);
