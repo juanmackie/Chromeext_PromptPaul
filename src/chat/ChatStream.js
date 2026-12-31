@@ -139,9 +139,12 @@ export class StreamStateManager {
     return this._reasoningStartTime == null ? null : Date.now() - this._reasoningStartTime;
   }
   setStreamingElements(messageDiv, contentElement, uniqueId) {
+    if (this.currentStreamingMessageDiv && this.currentStreamingMessageDiv !== messageDiv)
+      this.currentStreamingMessageDiv.removeAttribute?.('data-streaming');
     this.currentStreamingMessageDiv = messageDiv;
     this.currentStreamingContentElement = contentElement;
     this.currentStreamingUniqueId = uniqueId;
+    if (messageDiv) messageDiv.setAttribute?.('data-streaming', 'true');
   }
   initStreamingElements(messageDiv, contentElement, uniqueId) {
     this.setStreamingElements(messageDiv, contentElement, uniqueId);
