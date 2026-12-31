@@ -32,7 +32,7 @@ function applyThemePreference(preference) {
   return isDark;
 }
 export function setupThemeToggle(toggleElement) {
-  if (!toggleElement) return;
+  if (!toggleElement) return Promise.resolve();
   const isSelect = toggleElement.tagName === 'SELECT';
   let currentPreference = 'light';
   const mediaQuery = window.matchMedia(SYSTEM_THEME_QUERY);
@@ -44,8 +44,18 @@ export function setupThemeToggle(toggleElement) {
       applyThemePreference(currentPreference);
     }
   }
-  chrome.storage.sync.get({ darkTheme: false, themePreference: '' }, (result) => {
-    setPreference(result.themePreference, result.darkTheme);
+  const ready = new Promise((resolve) => {
+    try {
+      chrome.storage.sync.get({ darkTheme: false, themePreference: '' }, (result) => {
+        try {
+          setPreference(result.themePreference, result.darkTheme);
+        } finally {
+          resolve();
+        }
+      });
+    } catch (_) {
+      resolve();
+    }
   });
   toggleElement.addEventListener('change', () => {
     const preference = isSelect
@@ -67,4 +77,5 @@ export function setupThemeToggle(toggleElement) {
       : changes.darkTheme?.newValue;
     setPreference(preference, changes.darkTheme?.newValue);
   });
+  return ready;
 }

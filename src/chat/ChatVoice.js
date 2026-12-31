@@ -52,10 +52,13 @@ function parseVoiceInputSettings(result) {
     voiceInputPermissionLastChecked: result?.[VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY] || null,
   };
 }
-export async function getVoiceInputSettings({ propagateErrors = false } = {}) {
-  const result = propagateErrors
-    ? await localStoreGet(VOICE_INPUT_SETTING_KEYS)
-    : await chromeStorageGet('local', VOICE_INPUT_SETTING_KEYS);
+export async function getVoiceInputSettings({ propagateErrors = false, readLocal = null } = {}) {
+  const result =
+    typeof readLocal === 'function'
+      ? await readLocal(VOICE_INPUT_SETTING_KEYS)
+      : propagateErrors
+        ? await localStoreGet(VOICE_INPUT_SETTING_KEYS)
+        : await chromeStorageGet('local', VOICE_INPUT_SETTING_KEYS);
   return parseVoiceInputSettings(result);
 }
 export const setVoiceInputSettings = (updates) => chromeStorageSet('local', updates);
