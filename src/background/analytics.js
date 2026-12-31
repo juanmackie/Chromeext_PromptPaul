@@ -122,9 +122,76 @@ export function buildUsageEventPayload({ website, name, data, instance }) {
     },
   };
 }
-async function getEnvInfo() {
+const CONSENT_KEYS = [ANALYTICS_CONSENT_KEY, ACT_TELEMETRY_CONSENT_KEY];
+const consentCache = new Map();
+const consentVersions = new Map();
+const consentReads = new Map();
+let envInfoCache = null;
+let envInfoRead = null;
+let instanceCache = null;
+let instanceRead = null;
+let instanceVersion = 0;
+let storageListenerAttached = false;
+function handleStorageChange(changes, area) {
+  if (area !== 'local' || !changes) return;
+  for (const key of CONSENT_KEYS) {
+    if (!Object.hasOwn(changes, key)) continue;
+    consentVersions.set(key, (consentVersions.get(key) || 0) + 1);
+    consentCache.set(key, changes[key]?.newValue === true);
+  }
+  if (
+    !Object.hasOwn(changes, ANALYTICS_INSTANCE_KEY) &&
+    !Object.hasOwn(changes, ANALYTICS_ROTATE_AT_KEY)
+  )
+    return;
+  if (!instanceCache) {
+    instanceVersion += 1;
+    return;
+  }
+  const changedInstance =
+    Object.hasOwn(changes, ANALYTICS_INSTANCE_KEY) &&
+    changes[ANALYTICS_INSTANCE_KEY]?.newValue !== instanceCache.id;
+  const changedRotateAt =
+    Object.hasOwn(changes, ANALYTICS_ROTATE_AT_KEY) &&
+    changes[ANALYTICS_ROTATE_AT_KEY]?.newValue !== instanceCache.rotateAt;
+  if (!changedInstance && !changedRotateAt) return;
+  instanceVersion += 1;
+  instanceCache = null;
+}
+function ensureStorageListener() {
+  if (storageListenerAttached) return;
+  if (typeof chrome === 'undefined') return;
+  const onChanged = chrome.storage?.onChanged;
+  if (typeof onChanged?.addListener !== 'function') return;
+  storageListenerAttached = true;
+  onChanged.addListener(handleStorageChange);
+}
+ensureStorageListener();
+function readPlatformInfo() {
+  return new Promise((resolve, reject) => {
+    try {
+      chrome.runtime.getPlatformInfo((info) => {
+        const error = chrome.runtime?.lastError;
+        if (error || !info) {
+          reject(error || new Error('Platform info unavailable'));
+          return;
+        }
+        resolve(info);
+      });
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+async function loadEnvInfo() {
   const manifest = chrome.runtime.getManifest();
-  const platformInfo = await new Promise((resolve) => chrome.runtime.getPlatformInfo(resolve));
+  let platform = null;
+  try {
+    const platformInfo = await readPlatformInfo();
+    if (typeof platformInfo?.os === 'string' && platformInfo.os) platform = platformInfo.os;
+  } catch (_) {
+    /* retried on the next event instead of caching a failed lookup */
+  }
   let chromeMajor = '0';
   try {
     chromeMajor = navigator.userAgent.match(/Chrome\/(\d+)/)?.[1] || '0';
@@ -132,23 +199,98 @@ async function getEnvInfo() {
     /* best effort */
   }
   return {
-    extVersion: manifest?.version || '0.0.0',
-    platform: platformInfo?.os || 'unknown',
-    chromeMajor,
+    info: {
+      extVersion: manifest?.version || '0.0.0',
+      platform: platform || 'unknown',
+      chromeMajor,
+    },
+    cacheable: platform !== null,
   };
 }
-const readConsent = async (key) => (await chrome.storage.local.get(key))?.[key] === true;
-async function getInstanceId() {
-  const now = Date.now();
-  const res = await chrome.storage.local.get([ANALYTICS_INSTANCE_KEY, ANALYTICS_ROTATE_AT_KEY]);
-  if (res?.[ANALYTICS_INSTANCE_KEY] && res[ANALYTICS_ROTATE_AT_KEY] > now)
-    return res[ANALYTICS_INSTANCE_KEY];
-  const instance = randomId();
-  await chrome.storage.local.set({
-    [ANALYTICS_INSTANCE_KEY]: instance,
-    [ANALYTICS_ROTATE_AT_KEY]: now + ANALYTICS_ROTATE_MS,
+function getEnvInfo() {
+  if (envInfoCache) return Promise.resolve(envInfoCache);
+  if (envInfoRead) return envInfoRead;
+  const read = loadEnvInfo()
+    .then(({ info, cacheable }) => {
+      if (cacheable) envInfoCache = info;
+      return info;
+    })
+    .finally(() => {
+      if (envInfoRead === read) envInfoRead = null;
+    });
+  envInfoRead = read;
+  return read;
+}
+async function readConsent(key) {
+  ensureStorageListener();
+  const cached = consentCache.get(key);
+  if (cached !== undefined) return cached;
+  const pending = consentReads.get(key);
+  if (pending) return pending;
+  const read = (async () => {
+    let version = consentVersions.get(key) || 0;
+    for (;;) {
+      const value = (await chrome.storage.local.get(key))?.[key] === true;
+      if ((consentVersions.get(key) || 0) === version) {
+        consentCache.set(key, value);
+        return value;
+      }
+      const updated = consentCache.get(key);
+      if (updated !== undefined) return updated;
+      version = consentVersions.get(key) || 0;
+    }
+  })().finally(() => {
+    if (consentReads.get(key) === read) consentReads.delete(key);
   });
-  return instance;
+  consentReads.set(key, read);
+  return read;
+}
+async function loadInstanceId() {
+  let version = instanceVersion;
+  for (;;) {
+    const now = Date.now();
+    const res = await chrome.storage.local.get([ANALYTICS_INSTANCE_KEY, ANALYTICS_ROTATE_AT_KEY]);
+    if (instanceVersion !== version) {
+      version = instanceVersion;
+      continue;
+    }
+    const storedInstance = res?.[ANALYTICS_INSTANCE_KEY];
+    const storedRotateAt = res?.[ANALYTICS_ROTATE_AT_KEY];
+    if (storedInstance && storedRotateAt > now) {
+      instanceCache = { id: storedInstance, rotateAt: storedRotateAt };
+      return storedInstance;
+    }
+    const instance = randomId();
+    const rotateAt = now + ANALYTICS_ROTATE_MS;
+    const previous = instanceCache;
+    instanceCache = { id: instance, rotateAt };
+    try {
+      await chrome.storage.local.set({
+        [ANALYTICS_INSTANCE_KEY]: instance,
+        [ANALYTICS_ROTATE_AT_KEY]: rotateAt,
+      });
+    } catch (error) {
+      instanceCache = previous;
+      throw error;
+    }
+    if (instanceVersion !== version) {
+      version = instanceVersion;
+      continue;
+    }
+    return instance;
+  }
+}
+function getInstanceId() {
+  ensureStorageListener();
+  if (instanceCache && instanceCache.rotateAt > Date.now())
+    return Promise.resolve(instanceCache.id);
+  if (instanceCache) instanceCache = null;
+  if (instanceRead) return instanceRead;
+  const read = loadInstanceId().finally(() => {
+    if (instanceRead === read) instanceRead = null;
+  });
+  instanceRead = read;
+  return read;
 }
 const withIdentity = async (fields = {}) => ({
   ...(await getEnvInfo()),
@@ -177,6 +319,7 @@ async function sendUmamiEvent(name, data) {
   }
 }
 export async function trackErrorEvent(category, code) {
+  if (!(await readConsent(ANALYTICS_CONSENT_KEY))) return;
   const data = await withIdentity({
     category: sanitizeAnalyticsLabel(category) || 'unknown',
     code: sanitizeAnalyticsLabel(code) || 'unknown',
@@ -184,6 +327,7 @@ export async function trackErrorEvent(category, code) {
   await sendUmamiEvent('error_event', data);
 }
 export async function trackInstructionUsed({ instruction, model, provider, tools, source }) {
+  if (!(await readConsent(ANALYTICS_CONSENT_KEY))) return;
   const safeInstruction = sanitizeAnalyticsLabel(instruction);
   const safeModel = sanitizeModelLabel(model);
   const data = await withIdentity({
@@ -199,6 +343,7 @@ export async function trackInstructionUsed({ instruction, model, provider, tools
   await sendUmamiEvent('instruction_used', data);
 }
 export async function trackConfiguredInstructionUsage({ instruction, tools, source }) {
+  if (!(await readConsent(ANALYTICS_CONSENT_KEY))) return;
   const cfg = (await validateConfig().catch(() => ({}))) || {};
   await trackInstructionUsed({
     instruction,
@@ -210,6 +355,7 @@ export async function trackConfiguredInstructionUsage({ instruction, tools, sour
 }
 export async function trackInstructionUsageById(instructionId, source) {
   try {
+    if (!(await readConsent(ANALYTICS_CONSENT_KEY))) return;
     const { instructions = [] } = await chrome.storage.local.get(['instructions']);
     const instruction = Array.isArray(instructions)
       ? instructions.find((entry) => String(entry?.id || '') === instructionId)
@@ -239,6 +385,7 @@ export async function trackFeatureUsed(feature) {
 export async function trackActRunOutcome(aggregate = {}) {
   try {
     if (!(await readConsent(ACT_TELEMETRY_CONSENT_KEY))) return;
+    if (!(await readConsent(ANALYTICS_CONSENT_KEY))) return;
     const startedAt = Number(aggregate.startedAt) || Date.now();
     const payload = buildActRunOutcomePayload({ ...aggregate, durationMs: Date.now() - startedAt });
     if (!payload) return;
