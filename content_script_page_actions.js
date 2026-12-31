@@ -1546,6 +1546,8 @@
     let deadlineMs = SETTLE_MAX_MS;
     let reason = 'quiet';
     let pendingResource = false;
+    let skippedHiddenFast = false;
+    let baselineWaitRan = false;
     let resourceObserver = null;
     const elapsed = () => Math.round(performance.now() - startedAt);
     const deadlineResult = () => ({
@@ -1578,21 +1580,25 @@
         const remaining = Math.max(1, deadlineMs - elapsed());
         // Hidden tabs clamp setTimeout to about one second, so waitForDomQuiet's
         // 120ms quiet window cannot measure quiet there and makes every settled
-        // action pay the clamp. Skip it only when the hidden page has no pending
-        // resource and no newly busy element; either one keeps the baseline wait
-        // loop. Visible tabs keep the 120ms quiet window and double rAF, and any
-        // hidden async DOM effect missed here recovers on the next action through
-        // PAGE_STATE_STALE.
+        // action pay the clamp. Skip that window only when a hidden tab has no
+        // observed resource entry and no newly busy element; either one keeps
+        // the baseline wait loop. Visible tabs keep the 120ms quiet window and
+        // double rAF. Async DOM or resource effects that start after this check
+        // are not observed here, so the skip is reported as hidden_fast and Act
+        // requires a fresh page_get_state before the next mutation instead of
+        // reusing the returned snapshot.
         const hiddenFast =
           document.visibilityState === 'hidden' &&
           !pendingResource &&
           !collectBusyElements().some((element) => !busyBefore.has(element));
+        if (hiddenFast) skippedHiddenFast = true;
         const quiet = hiddenFast
           ? { mutated: false, waitedMs: 0, capped: false }
           : await waitForDomQuiet({
               quietMs: DOM_QUIET_MS,
               maxWaitMs: Math.min(DOM_QUIET_MAX_MS, remaining),
             });
+        if (!hiddenFast) baselineWaitRan = true;
         if (pendingResource) {
           pendingResource = false;
           deadlineMs = Math.max(deadlineMs, SETTLE_BUSY_MAX_MS);
@@ -1600,7 +1606,9 @@
           if (elapsed() < deadlineMs) continue;
           return deadlineResult();
         }
-        if (collectBusyElements().some((element) => !busyBefore.has(element))) {
+        // The hiddenFast check already scanned busy elements this iteration;
+        // only rescan after a measured quiet wait.
+        if (!hiddenFast && collectBusyElements().some((element) => !busyBefore.has(element))) {
           deadlineMs = Math.max(deadlineMs, SETTLE_BUSY_MAX_MS);
           if (reason === 'quiet') reason = 'busy';
           if (elapsed() < deadlineMs) continue;
@@ -1628,7 +1636,12 @@
           frameId = requestAnimationFrame(finish);
         });
       });
-      return { waitedMs: Math.min(SETTLE_BUSY_MAX_MS, elapsed()), reason };
+      const skipped = skippedHiddenFast && !baselineWaitRan;
+      return {
+        waitedMs: Math.min(SETTLE_BUSY_MAX_MS, elapsed()),
+        reason: skipped ? 'hidden_fast' : reason,
+        ...(skipped ? { skipped: true } : {}),
+      };
     } finally {
       resourceObserver?.disconnect();
     }

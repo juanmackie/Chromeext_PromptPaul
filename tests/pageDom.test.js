@@ -121,17 +121,23 @@ function loadWaitSettled({
   resources = [],
   busySequence = [[]],
   advanceMs = 120,
+  observerResources = [],
 } = {}) {
   const quietCalls = [];
   let elapsedMs = 0;
   let busyIndex = 0;
   let disconnects = 0;
+  let observerCallback = null;
+  let observerDelivered = false;
   const document = {
     visibilityState,
     addEventListener: () => {},
     removeEventListener: () => {},
   };
   class FakePerformanceObserver {
+    constructor(callback) {
+      observerCallback = callback;
+    }
     observe() {}
     disconnect() {
       disconnects += 1;
@@ -151,6 +157,10 @@ function loadWaitSettled({
     },
     waitForDomQuiet: async (options) => {
       quietCalls.push(options);
+      if (!observerDelivered && observerResources.length && observerCallback) {
+        observerDelivered = true;
+        observerCallback({ getEntries: () => observerResources });
+      }
       elapsedMs += advanceMs;
       return { mutated: false, waitedMs: advanceMs, capped: false };
     },
@@ -320,7 +330,11 @@ it('caps waitForDomQuiet at maxWaitMs when mutations keep arriving', async () =>
 });
 it('skips the throttled quiet wait only for an idle hidden tab', async () => {
   const hidden = loadWaitSettled({ visibilityState: 'hidden' });
-  await expect(hidden.waitSettled()).resolves.toEqual({ waitedMs: 0, reason: 'quiet' });
+  await expect(hidden.waitSettled()).resolves.toEqual({
+    waitedMs: 0,
+    reason: 'hidden_fast',
+    skipped: true,
+  });
   expect(hidden.quietCalls).toEqual([]);
   expect(hidden.disconnects).toBe(1);
   const visible = loadWaitSettled({ visibilityState: 'visible' });
@@ -328,7 +342,7 @@ it('skips the throttled quiet wait only for an idle hidden tab', async () => {
   expect(visible.quietCalls).toEqual([{ quietMs: 120, maxWaitMs: 500 }]);
   expect(visible.disconnects).toBe(1);
 });
-it('keeps baseline hidden waits for pending resources and new busy elements', async () => {
+it('keeps baseline hidden waits for an observed resource entry and new busy elements', async () => {
   const resource = loadWaitSettled({ resources: [{ startTime: 10 }] });
   await expect(resource.waitSettled()).resolves.toEqual({ waitedMs: 120, reason: 'resource' });
   expect(resource.quietCalls).toHaveLength(1);
@@ -337,6 +351,15 @@ it('keeps baseline hidden waits for pending resources and new busy elements', as
   });
   await expect(busy.waitSettled()).resolves.toEqual({ waitedMs: 120, reason: 'busy' });
   expect(busy.quietCalls).toHaveLength(1);
+});
+it('keeps the baseline hidden wait when the resource observer reports a new entry', async () => {
+  const observed = loadWaitSettled({
+    visibilityState: 'hidden',
+    busySequence: [[{ id: 'busy' }], [], []],
+    observerResources: [{ startTime: 5 }],
+  });
+  await expect(observed.waitSettled()).resolves.toEqual({ waitedMs: 120, reason: 'resource' });
+  expect(observed.quietCalls).toHaveLength(1);
 });
 it('waits on page text event-driven and disconnects its MutationObserver', async () => {
   vi.useFakeTimers();

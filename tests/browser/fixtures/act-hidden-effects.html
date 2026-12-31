@@ -9,12 +9,13 @@
     <input id="notes" />
     <button id="instant-click" type="button">Instant hidden click</button>
     <button id="busy-start" type="button">Start hidden work</button>
-    <button id="delayed-label" type="button" aria-label="Apply delayed label">
-      Apply delayed label
+    <button id="delayed-effect" type="button" aria-label="Schedule delayed effect">
+      Schedule delayed effect
     </button>
     <button id="resource-start" type="button" aria-label="Start hidden resource">
       Start hidden resource
     </button>
+    <div id="effects"></div>
     <div style="height: 4000px">Scrollable content</div>
     <script>
       const mark = (name, value) => {
@@ -37,19 +38,27 @@
           mark('busyDone', 'true');
         }, 900);
       });
-      document.querySelector('#delayed-label').addEventListener('click', () => {
+      document.querySelector('#delayed-effect').addEventListener('click', () => {
         setTimeout(() => {
-          const button = document.querySelector('#delayed-label');
-          button.setAttribute('aria-label', 'Delayed label applied');
-          button.textContent = 'Delayed label applied';
+          const late = document.createElement('button');
+          late.id = 'late-action';
+          late.type = 'button';
+          late.textContent = 'Late action';
+          document.querySelector('#effects').append(late);
           mark('delayedDone', 'true');
         }, 50);
       });
       document.querySelector('#resource-start').addEventListener('click', () => {
-        const request = new XMLHttpRequest();
-        // Synchronous completion makes the resource entry visible to waitSettled immediately.
-        request.open('GET', `/act-hidden-settle.html?hidden-resource=${Date.now()}`, false);
-        request.send();
+        fetch(`/act-hidden-effects.html?hidden-resource=${Date.now()}`)
+          .then((response) => response.text())
+          .then(() => {
+            const finished = document.createElement('button');
+            finished.id = 'resource-done';
+            finished.type = 'button';
+            finished.textContent = 'Resource finished';
+            document.querySelector('#effects').append(finished);
+            mark('resourceDone', 'true');
+          });
       });
     </script>
   </body>

@@ -112,6 +112,7 @@ export function buildPageActionReceipt(
       if (typeof source[key] === 'boolean') evidence[key] = source[key];
     }
     if (source.scope) evidence.scope = String(source.scope).slice(0, 32);
+    if (result?.settle?.skipped === true) evidence.settleSkipped = true;
     return { disposition, evidence };
   }
   if (actionName === 'page_scroll') {
