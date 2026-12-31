@@ -150,11 +150,7 @@ it('re-measures near-bottom for a synchronous reasoning flush after a user scrol
   const previousRaf = globalThis.requestAnimationFrame;
   useFakeDocument('visible');
   globalThis.DOMParser = class {};
-  const frameQueue = [];
-  globalThis.requestAnimationFrame = (callback) => {
-    frameQueue.push(callback);
-    return frameQueue.length;
-  };
+  globalThis.requestAnimationFrame = () => 1;
   try {
     const state = new StreamStateManager();
     const reasoningElement = makeFakeElement();
@@ -165,7 +161,7 @@ it('re-measures near-bottom for a synchronous reasoning flush after a user scrol
     });
     state.setChatAreaRef(area);
     state.queueRenderReasoning('first');
-    state._flushReasoningRender();
+    state.flushPendingReasoning();
     eq(state._stickCache, true);
     await Promise.resolve();
     eq(area.scrollTo.mock.calls.length, 1);
