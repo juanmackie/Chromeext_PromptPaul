@@ -74,16 +74,17 @@ export function initChatModelStatus({
   const elements = { statusElement, modeElement, reasoningElement, modelElement };
   boundElements = elements;
   boundStore = store;
-  unsubscribeStatus = store.subscribe((snapshot) => {
+  const unsubscribe = store.subscribe((snapshot) => {
     effectiveProfileOverride = null;
     if (boundElements !== elements) return;
     renderSnapshot(elements, snapshot);
   });
+  unsubscribeStatus = unsubscribe;
   refreshStatus(elements);
   return {
     dispose() {
-      unsubscribeStatus?.();
-      unsubscribeStatus = null;
+      unsubscribe();
+      if (unsubscribeStatus === unsubscribe) unsubscribeStatus = null;
       if (boundElements === elements) {
         boundElements = null;
         boundStore = profileStore;

@@ -195,6 +195,46 @@ describe('sidebar model status', () => {
       else globalThis.chrome = previousChrome;
     }
   });
+  it('keeps a later model status controller subscribed when an earlier controller is disposed', async () => {
+    const previousChrome = globalThis.chrome;
+    const stored = { profiles, lastSelectedProfileId: 'selected' };
+    const listeners = new Set();
+    globalThis.chrome = {
+      runtime: {},
+      storage: {
+        local: { get: (_keys, callback) => callback({ ...stored }) },
+        onChanged: {
+          addListener: (listener) => listeners.add(listener),
+          removeListener: (listener) => listeners.delete(listener),
+        },
+      },
+    };
+    const makeElements = () => ({
+      statusElement: { title: '', setAttribute: vi.fn() },
+      modeElement: { textContent: '' },
+      reasoningElement: { textContent: '' },
+      modelElement: { textContent: '' },
+    });
+    const first = makeElements();
+    const second = makeElements();
+    let firstController;
+    let secondController;
+    try {
+      firstController = initChatModelStatus(first);
+      secondController = initChatModelStatus(second);
+      await flush();
+      firstController.dispose();
+      stored.lastSelectedProfileId = 'default';
+      for (const listener of [...listeners])
+        listener({ lastSelectedProfileId: { oldValue: 'selected', newValue: 'default' } }, 'local');
+      expect(second.modelElement.textContent).toBe('default-model');
+    } finally {
+      setEffectiveProfile(null);
+      secondController?.dispose();
+      if (previousChrome === undefined) delete globalThis.chrome;
+      else globalThis.chrome = previousChrome;
+    }
+  });
 });
 it('reroutes to a usable vision-capable alternate profile', async () => {
   const current = usableApi('current', 'gpt-3.5-turbo');
