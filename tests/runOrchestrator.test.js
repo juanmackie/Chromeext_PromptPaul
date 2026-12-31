@@ -1133,3 +1133,54 @@ describe('Anthropic provider resilience', () => {
     expect(lines).toEqual(['{"text":"x\ufffd']);
   });
 });
+describe('tool_complete event payloads', () => {
+  it('keeps full results for skill loader and user tools', async () => {
+    const instructions = 'Skill instruction line. '.repeat(300);
+    const skill = { name: 'humanizer', description: 'Makes text natural', instructions };
+    const orch = new RunOrchestrator(createStubSkillManager({ eligibleSkills: [skill] }), {
+      userToolExecutor: async () => ({ success: true, payload: 'U'.repeat(4_000) }),
+    });
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    orch.execute = async () => {};
+    const runId = await orch.startRun({
+      tool_choice: 'auto',
+      messages: [],
+      tools: [
+        {
+          name: 'lookup',
+          description: 'Lookup data',
+          endpointUrl: 'https://tools.example/lookup',
+          httpMethod: 'GET',
+          parameters: '',
+        },
+      ],
+    });
+    const run = orch.activeRuns.get(runId);
+    const originalExecuteTool = orch.executeTool.bind(orch);
+    const dispatched = [];
+    orch.executeTool = async (id, toolCall) => {
+      const result = await originalExecuteTool(id, toolCall);
+      dispatched.push({ name: toolCall.function.name, result });
+      return result;
+    };
+    run.activeToolCalls = new Map([
+      [0, callOf('skill-1', 'skill_view', { name: 'humanizer' })],
+      [1, callOf('tool-1', 'lookup', {})],
+    ]);
+    await orch._finalizeToolCall(run);
+    const completions = events.filter((event) => event.type === 'tool_complete');
+    expect(completions.map((event) => event.toolCall.function.name)).toEqual([
+      'skill_view',
+      'lookup',
+    ]);
+    expect(completions[0].result).toBe(dispatched[0].result);
+    expect(completions[1].result).toBe(dispatched[1].result);
+    expect(completions[0].result.result.skill.instructions).toBe(instructions);
+    expect(completions[1].result.result.payload).toBe('U'.repeat(4_000));
+    const toolMessages = run.conversationHistory.filter((message) => message.role === 'tool');
+    expect(toolMessages).toHaveLength(2);
+    expect(toolMessages[0].content).toContain(instructions);
+    expect(toolMessages[1].content).toContain('U'.repeat(4_000));
+  });
+});

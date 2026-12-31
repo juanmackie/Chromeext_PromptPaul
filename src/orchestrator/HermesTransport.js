@@ -125,7 +125,10 @@ export function normalizeHermesEvent(event) {
       type: 'tool_complete',
       capability: 'hermes',
       toolCall,
-      result: { success: p?.success !== false, summary: asString(p?.summary) },
+      result: {
+        success: p?.success !== false,
+        summary: typeof p?.summary === 'string' ? redactProviderErrorMessage(p.summary, 240) : '',
+      },
     };
   }
   if (type === 'approval.request') {

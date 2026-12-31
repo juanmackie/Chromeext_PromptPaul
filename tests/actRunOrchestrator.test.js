@@ -1230,6 +1230,91 @@ describe('RunOrchestrator page actions', () => {
     expect(toolResults[1].content).toContain('PAGE_ACTION_REFRESH_REQUIRED');
     expect(toolResults[1].content).toContain('current snapshot');
   });
+  it('bounds page-tool tool_complete payloads while preserving summaries and model history', async () => {
+    const secret = 'password=hunter2-secret';
+    const pageText = `${secret}\n` + 'Untrusted page sentence. '.repeat(8_000);
+    const hugeSnapshot = snap({
+      content: pageText,
+      elements: [el(0, 'input', 'Secret field', { type: 'text', text: 'private row text' })],
+    });
+    const { orch, events, run } = await start();
+    orch.execute = async () => {};
+    orch.executeTool = async () => ({
+      success: true,
+      result: {
+        snapshot: hugeSnapshot,
+        actionReceipt: receipt(DV, { kind: 'scope_diff', changed: true }),
+        message: `Action completed ${secret}`,
+        notice: 'Action completed and snapshot refreshed.',
+        toolResult: 'UNTRUSTED TOOL OUTPUT '.repeat(50),
+      },
+    });
+    run.activeToolCall = callOf('state-1', GS, {});
+    await orch._finalizeToolCall(run);
+    const complete = event(events, 'tool_complete');
+    const serializedEvent = JSON.stringify(complete);
+    expect(
+      new TextEncoder().encode(JSON.stringify(complete.result)).byteLength
+    ).toBeLessThanOrEqual(512);
+    expect(serializedEvent).not.toContain('Untrusted page sentence');
+    expect(serializedEvent).not.toContain('hunter2-secret');
+    expect(serializedEvent).not.toContain('private row text');
+    expect(serializedEvent).not.toContain('UNTRUSTED TOOL OUTPUT');
+    expect(complete.result).toMatchObject({
+      success: true,
+      message: '[redacted]',
+      notice: 'Action completed and snapshot refreshed.',
+      actionReceipt: { disposition: DV, evidence: { kind: 'scope_diff', changed: true } },
+    });
+    expect(complete.result.snapshot).toBeUndefined();
+    expect(complete.result.message.length).toBeLessThanOrEqual(160);
+    const toolMessage = run.conversationHistory.find((message) => message.role === 'tool');
+    expect(toolMessage.name).toBe(GS);
+    expect(toolMessage.content).toContain('Untrusted page sentence.');
+    expect(toolMessage.content).toContain(secret);
+    expect(toolMessage.content.length).toBeGreaterThan(100_000);
+  });
+  it('keeps bounded error, code, receipt, and outcome fields in page-tool summaries', async () => {
+    const { orch, events, run } = await start();
+    orch.execute = async () => {};
+    orch.executeTool = async () => ({
+      success: true,
+      result: {
+        error: 'PAGE_ACTION_DENIED',
+        code: 'PAGE_ACTION_DENIED',
+        message: 'Denied ' + 'because '.repeat(200),
+        actionReceipt: receipt(ND, { kind: 'denied', code: 'PAGE_ACTION_DENIED' }),
+        outcome: {
+          status: 'blocked',
+          reason: 'declined',
+          taskComplete: false,
+          completedSteps: 2,
+          blockedSteps: 1,
+        },
+        snapshot: snap(),
+      },
+    });
+    run.activeToolCall = callOf('click-1', 'page_click', target(1));
+    await orch._finalizeToolCall(run);
+    const complete = event(events, 'tool_complete');
+    expect(
+      new TextEncoder().encode(JSON.stringify(complete.result)).byteLength
+    ).toBeLessThanOrEqual(512);
+    expect(complete.result).toMatchObject({
+      error: 'PAGE_ACTION_DENIED',
+      code: 'PAGE_ACTION_DENIED',
+      actionReceipt: { disposition: ND, evidence: { kind: 'denied', code: 'PAGE_ACTION_DENIED' } },
+      outcome: {
+        status: 'blocked',
+        reason: 'declined',
+        taskComplete: false,
+        completedSteps: 2,
+        blockedSteps: 1,
+      },
+    });
+    expect(complete.result.message.length).toBeLessThanOrEqual(160);
+    expect(complete.result.snapshot).toBeUndefined();
+  });
   it('keeps observation and mutation budgets independent for long tasks', async () => {
     let pageY = 0;
     const snapshotAtPosition = () => ({

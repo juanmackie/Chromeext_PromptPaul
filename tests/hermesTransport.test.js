@@ -124,6 +124,15 @@ describe('Hermes event normalization', () => {
       type: 'hermes_approval_required',
       choices: ['once', 'session', 'always', 'deny'],
     });
+    const completed = normalizeHermesEvent({
+      type: 'tool.completed',
+      name: 'page_get_state',
+      success: true,
+      summary: `password=hunter2 ${'x'.repeat(2_000)}`,
+    });
+    eq(completed.result.success, true);
+    expect(completed.result.summary.length).toBeLessThanOrEqual(240);
+    expect(completed.result.summary).not.toContain('hunter2');
     same(normalizeHermesEvent({ type: 'run.cancelled' }), {
       type: 'hermes_terminal',
       status: 'stopped',

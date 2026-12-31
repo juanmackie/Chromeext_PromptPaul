@@ -249,6 +249,15 @@ it('executes a client tool through the page-action boundary and reports failures
   await successOrch._executeHermes(successRun);
   expect(submitted[0].result.result.snapshot.url).toBe('https://mail.google.com/');
   expect(events.map((event) => event.type)).toContain('tool_complete');
+  const completion = events.find((event) => event.type === 'tool_complete');
+  expect(
+    new TextEncoder().encode(JSON.stringify(completion.result)).byteLength
+  ).toBeLessThanOrEqual(512);
+  expect(completion.result).toMatchObject({
+    success: true,
+    actionReceipt: { disposition: 'delivered_verified' },
+  });
+  expect(completion.result.snapshot).toBeUndefined();
   submitted.length = 0;
   const failureOrch = makeOrch({
     hermesTransport: makeTransport('page_scroll', 'call-err'),
