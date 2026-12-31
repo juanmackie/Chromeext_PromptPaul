@@ -47,7 +47,7 @@ function loadWaitForDomQuiet() {
     Date: globalThis.Date,
     DOM_QUIET_MS: 120,
     DOM_QUIET_MAX_MS: 500,
-    shadowRootsIn: runtimeFunction('shadowRootsIn'),
+    shadowRootsIn: runtimeFunction('shadowRootsIn', { rememberShadowRoot: () => {} }),
   });
   return {
     waitForDomQuiet,
@@ -208,12 +208,15 @@ it('normalizes snapshot URLs to origin/path only', () => {
   for (const expected of ['secret', '#']) expect(snapshot.url).not.toContain(expected);
 });
 it('walks open shadow roots in document order and does not invent access to closed roots', () => {
-  const walk = runtimeFunction('walkPageActionNodes');
+  const rememberShadowRoot = vi.fn();
+  const walk = runtimeFunction('walkPageActionNodes', { rememberShadowRoot });
   const button = { childNodes: [] };
   const openHost = { childNodes: [], shadowRoot: { childNodes: [button] } };
   const closedHost = { childNodes: [], shadowRoot: null };
   const root = { childNodes: [openHost, closedHost] };
   expect([...walk(root)]).toEqual([root, openHost, button, closedHost]);
+  expect(rememberShadowRoot).toHaveBeenCalledTimes(1);
+  expect(rememberShadowRoot).toHaveBeenCalledWith(openHost.shadowRoot);
 });
 it('exits waitForDomQuiet at the initial quiet window when no mutations arrive', async () => {
   vi.useFakeTimers();

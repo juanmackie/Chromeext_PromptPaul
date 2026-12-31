@@ -169,6 +169,8 @@
   }
   const DIALOG_SELECTOR = 'dialog[open], [role="dialog"], [aria-modal="true"]';
   const POPUP_SELECTOR = 'dialog[open], [role="dialog"], [role="menu"]';
+  const MAX_CACHED_SHADOW_ROOTS = 64;
+  const shadowRootsByDocument = new WeakMap();
   const RESULT_CONTAINER_SELECTOR =
     'li, article, [role="listitem"], .arxiv-result, .search-result, .result-item';
   const INTERACTIVE_ROLES =
@@ -208,6 +210,53 @@
   }
   function isPopup(node) {
     return node.nodeType === Node.ELEMENT_NODE && node.matches(POPUP_SELECTOR) && isVisible(node);
+  }
+  // Cache open shadow roots from DOM walks so popup checks stay native and bounded.
+  function rememberShadowRoot(shadowRoot) {
+    if (!shadowRoot) return;
+    let roots = shadowRootsByDocument.get(document);
+    if (!roots) {
+      roots = new Set();
+      shadowRootsByDocument.set(document, roots);
+    }
+    if (roots.size < MAX_CACHED_SHADOW_ROOTS) roots.add(shadowRoot);
+  }
+  function* popupScopes() {
+    const body = document.body;
+    if (!body) return;
+    yield body;
+    const roots = shadowRootsByDocument.get(document);
+    if (!roots) return;
+    for (const shadowRoot of roots) {
+      if (!shadowRoot?.host?.isConnected) continue;
+      if (!findAncestor(shadowRoot.host, (node) => node === body)) continue;
+      yield shadowRoot;
+    }
+  }
+  function collectVisiblePopups() {
+    const popups = new Set();
+    const body = document.body;
+    if (!body) return popups;
+    if (isPopup(body)) popups.add(body);
+    for (const scope of popupScopes()) {
+      if (typeof scope.querySelectorAll !== 'function') continue;
+      for (const node of scope.querySelectorAll(POPUP_SELECTOR)) {
+        if (isPopup(node)) popups.add(node);
+      }
+    }
+    return popups;
+  }
+  function hasNewVisiblePopup(beforePopups) {
+    const body = document.body;
+    if (!body) return false;
+    if (!beforePopups.has(body) && isPopup(body)) return true;
+    for (const scope of popupScopes()) {
+      if (typeof scope.querySelectorAll !== 'function') continue;
+      for (const node of scope.querySelectorAll(POPUP_SELECTOR)) {
+        if (!beforePopups.has(node) && isPopup(node)) return true;
+      }
+    }
+    return false;
   }
   function getResultContainer(element) {
     return element?.closest?.(RESULT_CONTAINER_SELECTOR) || null;
@@ -333,10 +382,14 @@
         for (let index = childNodes.length - 1; index >= 0; index -= 1)
           pending.push(childNodes[index]);
       }
-      if (node.shadowRoot?.childNodes) {
-        const shadowChildren = node.shadowRoot.childNodes;
-        for (let index = shadowChildren.length - 1; index >= 0; index -= 1)
-          pending.push(shadowChildren[index]);
+      const shadowRoot = node.shadowRoot;
+      if (shadowRoot) {
+        rememberShadowRoot(shadowRoot);
+        if (shadowRoot.childNodes) {
+          const shadowChildren = shadowRoot.childNodes;
+          for (let index = shadowChildren.length - 1; index >= 0; index -= 1)
+            pending.push(shadowChildren[index]);
+        }
       }
       if (node.tagName === 'SLOT') {
         const assigned = node.assignedNodes({ flatten: true });
@@ -357,7 +410,10 @@
     if (!root || typeof root.querySelectorAll !== 'function') return;
     for (const element of root.querySelectorAll('*')) {
       if (++scanState.scanned > maxScanned) break;
-      if (element.shadowRoot) yield element.shadowRoot;
+      if (element.shadowRoot) {
+        rememberShadowRoot(element.shadowRoot);
+        yield element.shadowRoot;
+      }
     }
   }
   function collectRoots(root = document) {
@@ -2189,13 +2245,7 @@
       const ariaChanged = ARIA_STATE_ATTRS.some(
         (name, index) => element.getAttribute(name) !== beforeAria[index]
       );
-      let popupAppeared = false;
-      for (const node of walkPageActionNodes()) {
-        if (isPopup(node) && !beforePopups.has(node)) {
-          popupAppeared = true;
-          break;
-        }
-      }
+      const popupAppeared = !ariaChanged && hasNewVisiblePopup(beforePopups);
       const kind =
         (ariaChanged && 'aria_state_changed') ||
         (popupAppeared && 'popup_appeared') ||
@@ -2255,10 +2305,7 @@
       typeof record.checked === 'boolean' || record.checked === 'mixed' ? record.checked : null;
     const beforeFocus = getFocusedElement();
     const beforeAria = ARIA_STATE_ATTRS.map((name) => record.ref.getAttribute(name));
-    const beforePopups = new Set();
-    for (const node of walkPageActionNodes()) {
-      if (isPopup(node)) beforePopups.add(node);
-    }
+    const beforePopups = action === 'page_click' ? collectVisiblePopups() : null;
     const owningDialog =
       action === 'page_click'
         ? findAncestor(
