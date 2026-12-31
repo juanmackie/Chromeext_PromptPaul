@@ -4,6 +4,7 @@ import {
   resolveResumeInstruction,
   safeTabOrigin,
 } from '../utils/pageActionCheckpoint.js';
+import { readStoredRunJournal } from '../utils/runJournalStorage.js';
 import { loadStoredProfiles } from './providerRuntime.js';
 import { startProcedureCapture, stopProcedureCapture } from './pageAction.js';
 import {
@@ -368,20 +369,19 @@ const runHandlers = {
   getRunJournal: extensionOnly((request, sender, d) => {
     const { chrome, getRunJournalStorageKey, runOrchestrator } = d;
     const send = d.sendResponse;
-    const key = getRunJournalStorageKey();
-    chrome.storage.session
-      .get([key])
-      .then((result) => {
-        const journals = result?.[key] || {};
-        const requested = request.runId ? journals[request.runId] : null;
-        const activeRun = request.runId ? runOrchestrator.getRun(request.runId) : null;
-        send({
-          success: true,
-          journal: activeRun ? runOrchestrator.getRunJournal(request.runId) : requested || null,
-          active: Boolean(activeRun),
-          ...(activeRun?.ownerToken ? { ownerToken: activeRun.ownerToken } : {}),
-        });
-      })
+    const activeRun = request.runId ? runOrchestrator.getRun(request.runId) : null;
+    if (activeRun) {
+      send({
+        success: true,
+        journal: runOrchestrator.getRunJournal(request.runId),
+        active: true,
+        ...(activeRun.ownerToken ? { ownerToken: activeRun.ownerToken } : {}),
+      });
+      return true;
+    }
+    const baseKey = typeof getRunJournalStorageKey === 'function' ? getRunJournalStorageKey() : '';
+    readStoredRunJournal(chrome.storage.session, request.runId, baseKey ? { baseKey } : {})
+      .then((journal) => send({ success: true, journal: journal || null, active: false }))
       .catch((error) => send({ success: false, error: error.message }));
     return true;
   }, 'Run journals are available only to Prompt Paul pages.'),

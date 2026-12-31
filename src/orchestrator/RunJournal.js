@@ -2,11 +2,28 @@
 import { ACT_OUTCOME_REASONS, ACT_PROGRESS_CAPS } from '../act/index.js';
 import { getPageActionSiteOrigin } from '../utils/pageActionSitePolicies.js';
 import { redactProviderErrorMessage } from '../utils/runResilience.js';
-export const RUN_JOURNAL_STORAGE_KEY = 'promptPaulRunJournalsV1';
+import {
+  getRunJournalKey,
+  LEGACY_RUN_JOURNAL_STORAGE_KEY,
+  normalizeRunJournalIndex,
+  normalizeRunJournalRunId,
+  readStoredRunJournal,
+  RUN_JOURNAL_INDEX_KEY,
+  RUN_JOURNAL_STORAGE_KEY,
+} from '../utils/runJournalStorage.js';
+export {
+  getRunJournalKey,
+  LEGACY_RUN_JOURNAL_STORAGE_KEY,
+  readStoredRunJournal,
+  RUN_JOURNAL_INDEX_KEY,
+  RUN_JOURNAL_STORAGE_KEY,
+};
 export const RUN_JOURNAL_CAPS = Object.freeze({
   maxEvents: 128,
   maxBytes: 512 * 1024,
   maxRuns: 24,
+  // Keeps the journal area well below chrome.storage.session QUOTA_BYTES (10 MB).
+  maxTotalBytes: 4 * 1024 * 1024,
   coalesceMs: 25,
 });
 const EVENT_KEYS = [
@@ -29,6 +46,8 @@ const EVENT_KEYS = [
 ];
 const textEncoder = new TextEncoder();
 const snapshotMeasurements = new WeakMap();
+const isJournalObject = (value) =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const measureSnapshot = (snapshot) => {
   const cached = snapshotMeasurements.get(snapshot);
   if (cached) return cached;
@@ -37,6 +56,68 @@ const measureSnapshot = (snapshot) => {
   snapshotMeasurements.set(snapshot, measured);
   return measured;
 };
+function prepareSnapshot(runId, snapshot) {
+  if (!isJournalObject(snapshot)) return null;
+  if (Array.isArray(snapshot.events) && snapshot.events.length > RUN_JOURNAL_CAPS.maxEvents) {
+    snapshot.events = snapshot.events.slice(-RUN_JOURNAL_CAPS.maxEvents);
+    snapshotMeasurements.delete(snapshot);
+  }
+  let measured = measureSnapshot(snapshot);
+  if (measured.bytes > RUN_JOURNAL_CAPS.maxBytes && Array.isArray(snapshot.events)) {
+    let keep = Math.min(32, snapshot.events.length);
+    while (measured.bytes > RUN_JOURNAL_CAPS.maxBytes && snapshot.events.length > 0) {
+      snapshot.events = snapshot.events.slice(-keep);
+      snapshotMeasurements.delete(snapshot);
+      measured = measureSnapshot(snapshot);
+      if (keep === 0) break;
+      keep = keep > 1 ? Math.floor(keep / 2) : 0;
+    }
+  }
+  return {
+    runId,
+    key: getRunJournalKey(runId),
+    snapshot,
+    serialized: measured.serialized,
+    bytes: measured.bytes,
+    updatedAt: Number(snapshot.updatedAt) || 0,
+  };
+}
+function compareRunJournalOrder(runs, left, right) {
+  const leftAt = Number(runs[left]?.updatedAt || 0);
+  const rightAt = Number(runs[right]?.updatedAt || 0);
+  if (leftAt !== rightAt) return leftAt - rightAt;
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+function pruneJournalRuns(runs, protectedRunId) {
+  const ordered = Object.keys(runs).sort((left, right) =>
+    compareRunJournalOrder(runs, left, right)
+  );
+  const pruned = [];
+  let remaining = ordered.length;
+  let totalBytes = Object.values(runs).reduce((sum, entry) => sum + Number(entry?.bytes || 0), 0);
+  for (const runId of ordered) {
+    if (remaining <= RUN_JOURNAL_CAPS.maxRuns && totalBytes <= RUN_JOURNAL_CAPS.maxTotalBytes)
+      break;
+    if (runId === protectedRunId) continue;
+    totalBytes -= Number(runs[runId]?.bytes || 0);
+    remaining -= 1;
+    delete runs[runId];
+    pruned.push(runId);
+  }
+  return pruned;
+}
+function newestPreparedRunId(prepared) {
+  let newest = null;
+  for (const item of prepared.values()) {
+    if (
+      !newest ||
+      item.updatedAt > newest.updatedAt ||
+      (item.updatedAt === newest.updatedAt && item.runId > newest.runId)
+    )
+      newest = item;
+  }
+  return newest?.runId ?? null;
+}
 const capText = (value, max) => String(value || '').slice(0, max);
 const capTrim = (value, max) =>
   String(value || '')
@@ -323,43 +404,61 @@ export class RunJournal {
         const snapshots = new Map(this.pendingSnapshots);
         this.pendingSnapshots.clear();
         try {
-          const prepared = new Map();
+          const pendingPrepared = new Map();
           let changed = false;
           for (const [runId, snapshot] of snapshots) {
-            let measured = measureSnapshot(snapshot);
-            if (measured.bytes > RUN_JOURNAL_CAPS.maxBytes && Array.isArray(snapshot.events)) {
-              let keep = Math.min(32, snapshot.events.length);
-              while (measured.bytes > RUN_JOURNAL_CAPS.maxBytes && snapshot.events.length > 0) {
-                snapshot.events = snapshot.events.slice(-keep);
-                snapshotMeasurements.delete(snapshot);
-                measured = measureSnapshot(snapshot);
-                if (keep === 0) break;
-                keep = keep > 1 ? Math.floor(keep / 2) : 0;
-              }
-            }
-            prepared.set(runId, { snapshot, serialized: measured.serialized });
-            if (this.writtenSnapshots.get(runId) !== measured.serialized) changed = true;
+            if (!normalizeRunJournalRunId(runId)) continue;
+            const item = prepareSnapshot(runId, snapshot);
+            if (!item?.key) continue;
+            pendingPrepared.set(runId, item);
+            if (this.writtenSnapshots.get(runId) !== item.serialized) changed = true;
           }
           if (!changed) continue;
-          const result = await chrome.storage.session.get([RUN_JOURNAL_STORAGE_KEY]);
-          const journals = { ...(result?.[RUN_JOURNAL_STORAGE_KEY] || {}) };
-          for (const [runId, { snapshot, serialized }] of prepared) {
-            if (this.writtenSnapshots.get(runId) === serialized && Object.hasOwn(journals, runId))
-              continue;
-            journals[runId] = snapshot;
+          const stored = await chrome.storage.session.get([
+            RUN_JOURNAL_INDEX_KEY,
+            LEGACY_RUN_JOURNAL_STORAGE_KEY,
+          ]);
+          const storedIndex = normalizeRunJournalIndex(stored?.[RUN_JOURNAL_INDEX_KEY]);
+          const legacyPresent = Object.hasOwn(stored || {}, LEGACY_RUN_JOURNAL_STORAGE_KEY);
+          const legacyMap = isJournalObject(stored?.[LEGACY_RUN_JOURNAL_STORAGE_KEY])
+            ? stored[LEGACY_RUN_JOURNAL_STORAGE_KEY]
+            : null;
+          const prepared = new Map(pendingPrepared);
+          if (legacyMap) {
+            for (const [rawRunId, legacySnapshot] of Object.entries(legacyMap)) {
+              const runId = normalizeRunJournalRunId(rawRunId);
+              if (!runId || !isJournalObject(legacySnapshot)) continue;
+              if (Object.hasOwn(storedIndex.runs, runId) || prepared.has(runId)) continue;
+              const item = prepareSnapshot(runId, legacySnapshot);
+              if (!item?.key) continue;
+              prepared.set(runId, item);
+              snapshots.set(runId, legacySnapshot);
+            }
           }
-          const ordered = Object.entries(journals).sort(
-            (left, right) => Number(right[1]?.updatedAt || 0) - Number(left[1]?.updatedAt || 0)
+          const nextRuns = { ...storedIndex.runs };
+          for (const [runId, item] of prepared)
+            nextRuns[runId] = { updatedAt: item.updatedAt, bytes: item.bytes };
+          const prunedRunIds = pruneJournalRuns(nextRuns, newestPreparedRunId(prepared));
+          const removeKeys = new Set(
+            prunedRunIds
+              .filter((runId) => Object.hasOwn(storedIndex.runs, runId))
+              .map((runId) => getRunJournalKey(runId))
+              .filter(Boolean)
           );
-          for (const [staleRunId] of ordered.slice(RUN_JOURNAL_CAPS.maxRuns))
-            delete journals[staleRunId];
-          await chrome.storage.session.set({ [RUN_JOURNAL_STORAGE_KEY]: journals });
-          for (const [runId, { serialized }] of prepared) {
-            if (Object.hasOwn(journals, runId)) this.writtenSnapshots.set(runId, serialized);
+          if (legacyPresent) removeKeys.add(LEGACY_RUN_JOURNAL_STORAGE_KEY);
+          if (removeKeys.size > 0) await chrome.storage.session.remove([...removeKeys]);
+          const writePayload = { [RUN_JOURNAL_INDEX_KEY]: { version: 2, runs: nextRuns } };
+          for (const [runId, item] of prepared) {
+            if (!Object.hasOwn(nextRuns, runId)) continue;
+            writePayload[item.key] = item.snapshot;
+          }
+          await chrome.storage.session.set(writePayload);
+          for (const [runId, item] of prepared) {
+            if (Object.hasOwn(nextRuns, runId)) this.writtenSnapshots.set(runId, item.serialized);
             else this.writtenSnapshots.delete(runId);
           }
           for (const runId of [...this.writtenSnapshots.keys()])
-            if (!Object.hasOwn(journals, runId)) this.writtenSnapshots.delete(runId);
+            if (!Object.hasOwn(nextRuns, runId)) this.writtenSnapshots.delete(runId);
         } catch (_) {
           const hasNewerPendingSnapshots = this.pendingSnapshots.size > 0;
           for (const [runId, snapshot] of snapshots)
