@@ -127,6 +127,21 @@ it('highlights blocks with an explicit language class and keeps that class', () 
   );
   eq(wrappersOf(container).length, 3);
 });
+it('skips punctuation-only language labels and still highlights real language tokens', () => {
+  globalThis.hljs = { highlightElement: highlightElementSpy() };
+  const container = makeContainer([
+    { className: 'language--' },
+    { className: 'language-{' },
+    { className: 'language-c++' },
+    { className: 'Language-JS' },
+  ]);
+  postProcessRenderedContent(container);
+  same(
+    globalThis.hljs.highlightElement.mock.calls.map(([block]) => block.className),
+    ['language-c++', 'Language-JS']
+  );
+  eq(wrappersOf(container).length, 4);
+});
 it('does not re-highlight blocks that are already marked highlighted', () => {
   globalThis.hljs = { highlightElement: highlightElementSpy() };
   const container = makeContainer([{ className: 'language-js', highlighted: true }]);

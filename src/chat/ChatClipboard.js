@@ -73,7 +73,7 @@ export function attachCopyListeners(
     }
   });
 }
-const EXPLICIT_LANGUAGE_CLASS = /(?:^|\s)(?:language|lang)-/;
+const EXPLICIT_LANGUAGE_CLASS = /(?:^|\s)(?:language|lang)-[\w-]*\w/i;
 function hasExplicitLanguage(codeBlock) {
   const classNames = [codeBlock.className, codeBlock.parentElement?.className];
   return classNames.some(
