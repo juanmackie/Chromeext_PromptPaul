@@ -265,6 +265,11 @@ describe('shipped extraction wiring', () => {
     contains(viewerOut, '## Feed: Direct');
     eq(viewerOut.split('Body').length - 1, 1);
   });
+  it('rejects feed text inside pre elements served as XHTML or generic XML', () => {
+    const xml = buildRss(0);
+    for (const contentType of ['application/xhtml+xml', 'text/xml', 'application/xml'])
+      eq(withAdapterRuntime(chromePreDoc(xml, contentType)).getFeedDocumentXml(), '');
+  });
   it('rejects HTML pages with pre or code feed text, malformed XML, and feeds without items', () => {
     const xml = buildRss(0);
     const htmlPre = chromePreDoc(xml, 'text/html');

@@ -660,12 +660,13 @@
     const contentType = String(document.contentType || '').toLowerCase();
     const xmlContentType = /(?:xml|rss|atom)/i.test(contentType);
     const root = document.documentElement;
-    if (xmlContentType && root && isFeedRootName(root.nodeName)) return root.outerHTML;
     if (xmlContentType) {
+      if (root && isFeedRootName(root.nodeName)) return root.outerHTML;
       const viewerRoot = document.querySelector('#webkit-xml-viewer-source-xml')?.firstElementChild;
       if (viewerRoot && isFeedRootName(viewerRoot.nodeName)) return viewerRoot.outerHTML;
+      return '';
     }
-    if (!xmlContentType && contentType !== 'text/plain') return '';
+    if (contentType !== 'text/plain') return '';
     const body = document.body;
     if (!body || body.children?.length !== 1) return '';
     const pre = body.firstElementChild;
