@@ -1,6 +1,11 @@
 /** @fileoverview Track safe block boundaries while streaming Markdown.
  * @module streamMarkdown */
 export const STREAM_MARKDOWN_MAX_TAIL_CHARS = 2_000;
+const LIST_ITEM_LINE_PATTERN = /^[ \t]{0,3}(?:[-*+]|\d+[.)])[ \t]/u;
+const INDENTED_LINE_PATTERN = /^(?: {2,}|\t)\S/u;
+const REFERENCE_DEFINITION_PATTERN = /^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*\S/u;
+const BLANK_SPANNING_HTML_PATTERN = /^[ \t]{0,3}(?:<!--|<(?:pre|script|style|textarea)\b)/iu;
+const FENCE_LINE_PATTERN = /^( {0,3})(`{3,}|~{3,})(.*)$/u;
 export function createStreamingMarkdownState() {
   return {
     tail: '',
@@ -13,6 +18,7 @@ export function createStreamingMarkdownState() {
     renderedElement: null,
     tailElement: null,
     needsFullRender: false,
+    unsafeBlockSplit: false,
   };
 }
 export function advanceStreamingMarkdown(state, text) {
@@ -30,17 +36,18 @@ export function advanceStreamingMarkdown(state, text) {
   for (let newline = input.indexOf('\n'); newline >= 0; newline = input.indexOf('\n', lineStart)) {
     const line = input.slice(lineStart, newline).replace(/\r$/u, '');
     let closedFenceThisLine = false;
-    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
+    const fence = FENCE_LINE_PATTERN.exec(line);
     if (fence) {
-      const marker = fence[1];
+      const marker = fence[2];
       if (!inFence) {
+        if (fence[1]) state.unsafeBlockSplit = true;
         inFence = true;
         fenceChar = marker[0];
         fenceLength = marker.length;
       } else if (
         marker[0] === fenceChar &&
         marker.length >= fenceLength &&
-        /^\s*$/u.test(fence[2])
+        /^\s*$/u.test(fence[3])
       ) {
         inFence = false;
         fenceChar = '';
@@ -65,6 +72,7 @@ export function advanceStreamingMarkdown(state, text) {
       committedIndex = boundaryPosition;
       committedState =
         boundaryPosition === trimBoundaryPosition ? trimBoundaryState : committedState;
+      state.unsafeBlockSplit = true;
     }
   }
   const remainder = input.slice(committedIndex);
@@ -90,7 +98,92 @@ function rescanAccumulatedText(state, accumulatedText) {
   state.inFence = false;
   state.fenceChar = '';
   state.fenceLength = 0;
+  state.unsafeBlockSplit = false;
   return advanceStreamingMarkdown(state, accumulatedText);
+}
+function parseMarkdownFragment({ markdown, renderMarkdown, documentRef, DOMParserCtor }) {
+  const parsed = new DOMParserCtor().parseFromString(renderMarkdown(markdown), 'text/html');
+  const fragment = documentRef.createDocumentFragment();
+  for (const node of parsed.body.childNodes) {
+    fragment.appendChild(documentRef.importNode(node, true));
+  }
+  return fragment;
+}
+function hasCrossBlockMarkdownHazard(markdown) {
+  const lines = String(markdown || '').split('\n');
+  let fenceChar = '';
+  let fenceLength = 0;
+  let blockHasList = false;
+  let blockEndsIndented = false;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    const fence = FENCE_LINE_PATTERN.exec(line);
+    if (fence) {
+      const marker = fence[2];
+      if (!fenceChar) {
+        fenceChar = marker[0];
+        fenceLength = marker.length;
+      } else if (
+        marker[0] === fenceChar &&
+        marker.length >= fenceLength &&
+        /^\s*$/u.test(fence[3])
+      ) {
+        fenceChar = '';
+        fenceLength = 0;
+      }
+      blockHasList = false;
+      blockEndsIndented = false;
+      continue;
+    }
+    if (fenceChar) continue;
+    if (REFERENCE_DEFINITION_PATTERN.test(line) || BLANK_SPANNING_HTML_PATTERN.test(line))
+      return true;
+    if (line.trim()) {
+      if (LIST_ITEM_LINE_PATTERN.test(line)) blockHasList = true;
+      blockEndsIndented = INDENTED_LINE_PATTERN.test(line);
+      continue;
+    }
+    let nextIndex = index + 1;
+    while (nextIndex < lines.length && !lines[nextIndex].trim()) nextIndex++;
+    if (nextIndex < lines.length) {
+      const nextLine = lines[nextIndex];
+      const nextContinues =
+        LIST_ITEM_LINE_PATTERN.test(nextLine) || INDENTED_LINE_PATTERN.test(nextLine);
+      if (nextContinues && (blockHasList || blockEndsIndented)) return true;
+    }
+    blockHasList = false;
+    blockEndsIndented = false;
+    index = nextIndex - 1;
+  }
+  return false;
+}
+export function canReuseStreamedMarkdownDom(state, accumulatedText) {
+  if (!state || state.needsFullRender || state.unsafeBlockSplit) return false;
+  if (!state.renderedElement) return false;
+  if (state.tailElement && state.tailElement.parentElement !== state.renderedElement) return false;
+  return !hasCrossBlockMarkdownHazard(accumulatedText);
+}
+export function finalizeStreamedMarkdownDom(input) {
+  const { element, state, renderMarkdown, documentRef, DOMParserCtor } = input;
+  const tailElement = state.tailElement;
+  if (!tailElement) return true;
+  if (tailElement.parentElement !== element) return false;
+  if (state.inFence || tailElement.tagName === 'PRE') {
+    if (typeof DOMParserCtor !== 'function' || !documentRef) return false;
+    tailElement.replaceWith(
+      parseMarkdownFragment({
+        markdown: state.tail,
+        renderMarkdown,
+        documentRef,
+        DOMParserCtor,
+      })
+    );
+  } else {
+    tailElement.replaceWith(...tailElement.childNodes);
+  }
+  state.tailElement = null;
+  state.renderedTailText = '';
+  return true;
 }
 function renderFullAccumulatedState({
   element,
@@ -159,15 +252,14 @@ export function renderStreamingMarkdownDelta(input) {
   if (update.committed) {
     state.tailElement?.remove();
     state.tailElement = null;
-    const parsed = new DOMParserCtor().parseFromString(
-      renderMarkdown(update.committed),
-      'text/html'
+    element.appendChild(
+      parseMarkdownFragment({
+        markdown: update.committed,
+        renderMarkdown,
+        documentRef,
+        DOMParserCtor,
+      })
     );
-    const fragment = documentRef.createDocumentFragment();
-    for (const node of parsed.body.childNodes) {
-      fragment.appendChild(documentRef.importNode(node, true));
-    }
-    element.appendChild(fragment);
   }
   if (!update.tail) return;
   if (update.inFence) {

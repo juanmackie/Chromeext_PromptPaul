@@ -62,6 +62,10 @@ export function createStreamEventsController(chat) {
     );
     streamState.setReasoningContentElement(null);
   }
+  function renderTerminalContent(contentElement, body, allowStreamReuse = false) {
+    if (allowStreamReuse && streamState.reuseRenderedStreamContent?.(contentElement, body)) return;
+    renderMarkdownInto(contentElement, body);
+  }
   function finalizeStreamingBubbleForTerminal(event) {
     const messageDiv = streamState.getCurrentStreamingMessageDiv();
     const contentElement = streamState.getCurrentStreamingContentElement();
@@ -73,7 +77,7 @@ export function createStreamEventsController(chat) {
         event.grounding?.sources || [],
         event.completion
       );
-      renderMarkdownInto(contentElement, body);
+      renderTerminalContent(contentElement, body, true);
       const answer = resolveAssistantHistoryContent(event, streamState.getStreamedText());
       if (answer.trim()) streamState.addMessageToHistory({ role: 'assistant', content: answer });
     } else if (event.type === 'error')
@@ -271,7 +275,7 @@ export function createStreamEventsController(chat) {
       chat.voiceLoopManager?.onRunFinished(answer);
       const completedMessageDiv = streamState.getCurrentStreamingMessageDiv();
       if (streamState.getCurrentStreamingContentElement()) {
-        renderMarkdownInto(streamState.getCurrentStreamingContentElement(), body);
+        renderTerminalContent(streamState.getCurrentStreamingContentElement(), body, true);
         postProcessRenderedContent(streamState.getCurrentStreamingContentElement());
         const uid = streamState.getCurrentStreamingUniqueId();
         if (completedMessageDiv && uid) {
