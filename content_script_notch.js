@@ -326,7 +326,7 @@
         transform: translateY(-8px) scale(0.97); transform-origin: top center; }
       45% {
         opacity: 1; }
-      to { opacity: 1; clip-path: inset(0 0 0 0 round 0 0 24px 24px);
+      to { opacity: 1; clip-path: inset(-72px round 0 0 24px 24px);
         transform: translateY(0) scale(1); transform-origin: top center; } }
     @keyframes notch-settle { from {
         opacity: 0; transform: translateY(-6px); }
