@@ -20,6 +20,11 @@ export function appendBoundedSseBuffer(current, chunk, maxBytes = MAX_SSE_BUFFER
  * carried as a separate fragment so growth never re-flattens or re-scans the whole
  * pending buffer. The cap applies to pending plus chunk bytes, as with
  * appendBoundedSseBuffer.
+ *
+ * Chunks must be well-formed UTF-16 (for example TextDecoder output); splitting a
+ * surrogate pair across append() calls over-counts the cap by one byte pair. Use
+ * append() once per chunk, drain with nextLine() until it returns null, and call
+ * remaining() only at EOF; a later append() discards undrained lines.
  */
 export function createBoundedSseBuffer(maxBytes = MAX_SSE_BUFFER_BYTES) {
   let pending = '';
