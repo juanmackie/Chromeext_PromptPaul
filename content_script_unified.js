@@ -87,7 +87,7 @@
       if (scannedScripts >= YOUTUBE_SCRIPT_SCAN_LIMITS.maxScripts) break;
       const text = script.textContent;
       if (!text) continue;
-      if (scannedChars + text.length > YOUTUBE_SCRIPT_SCAN_LIMITS.maxChars) break;
+      if (scannedChars + text.length > YOUTUBE_SCRIPT_SCAN_LIMITS.maxChars) continue;
       scannedScripts += 1;
       scannedChars += text.length;
       if (callback(text) === true) break;
@@ -211,13 +211,21 @@
           }
           for (const record of records) {
             for (const node of record.addedNodes || []) {
-              if (!node || node.tagName !== 'SCRIPT') continue;
-              const text = node.textContent || '';
-              if (!text || text.length > YOUTUBE_SCRIPT_SCAN_LIMITS.maxChars) continue;
-              const playerResponse = parsePlayerResponseFromScript(text);
-              if (playerResponse) {
-                finish(playerResponse);
-                return;
+              if (!node) continue;
+              const scripts =
+                node.tagName === 'SCRIPT'
+                  ? [node]
+                  : typeof node.querySelectorAll === 'function'
+                    ? node.querySelectorAll('script')
+                    : [];
+              for (const script of scripts) {
+                const text = script.textContent || '';
+                if (!text || text.length > YOUTUBE_SCRIPT_SCAN_LIMITS.maxChars) continue;
+                const playerResponse = parsePlayerResponseFromScript(text);
+                if (playerResponse) {
+                  finish(playerResponse);
+                  return;
+                }
               }
             }
           }
