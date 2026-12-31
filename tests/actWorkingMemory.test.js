@@ -410,6 +410,18 @@ describe('compactPageTaskHistory parity and caching', () => {
     expect(JSON.stringify(repeat.value)).toBe(JSON.stringify(baselineRun.value));
   });
 
+  it('matches reference across turns when capped fields end with boundary whitespace', () => {
+    const boundaryTitle = `${'x'.repeat(159)} `;
+    const boundarySnapshotId = `${'s'.repeat(127)} `;
+    const toolContents = Array.from({ length: 4 }, (_, step) =>
+      toolSnapshotResult(step, { title: boundaryTitle, snapshotId: boundarySnapshotId })
+    );
+    const baseline = runActTurns(referenceCompactPageTaskHistory, toolContents);
+    const optimized = runActTurns(compactPageTaskHistory, toolContents);
+    expect(JSON.stringify(optimized)).toBe(JSON.stringify(baseline));
+    const fresh = compactPageTaskHistory(JSON.parse(JSON.stringify(optimized)), { activeTabId: 1 });
+    expect(JSON.stringify(fresh)).toBe(JSON.stringify(optimized));
+  });
   it('matches the reference output for duplicate snapshots, malformed JSON, snapshot-like text, and mixed or empty histories', () => {
     const history = [
       { role: 'user', content: 'Start' },

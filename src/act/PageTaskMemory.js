@@ -96,9 +96,10 @@ const compactSnapshotMessage = (message, payload, snapshot, tabId) => {
     if (cacheable) toolCompactionCache.set(message, { content, tabId, compacted });
   }
   if (content === compacted) return message;
-  const next = { ...message, content: compacted };
-  if (cacheable) toolCompactionCache.set(next, { content: compacted, tabId, compacted });
-  return next;
+  // Do not seed the cache for `next`: recompacting a canonical message is not always a
+  // fixed point (capPageText trims again at whitespace truncation boundaries), so the
+  // next pass must recompute from `next.content` to match the uncompacted path.
+  return { ...message, content: compacted };
 };
 const messageSizeCache = new WeakMap();
 const messageJsonLength = (message) => {
