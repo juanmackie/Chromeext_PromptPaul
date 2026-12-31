@@ -8,7 +8,7 @@ const MAX_ENTRIES = 2_000;
 const MAX_ENTRY_CHARS = 96 * 1024;
 const MAX_TOTAL_CHARS = 2 * 1024 * 1024;
 const WRITE_BATCH_MS = 250;
-const OWN_WRITE_HISTORY = 16;
+const OWN_WRITE_HISTORY = 10_000;
 const DEFAULT_TTL_MS = 60 * 60 * 1_000;
 const MAX_TTL_MS = 24 * 60 * 60 * 1_000;
 const SECRET_KEY_PATTERN =
@@ -120,7 +120,7 @@ function attachStorageChangeListener() {
   storageChangeListener = (changes, areaName) => {
     if (areaName !== 'session' || !changes) return;
     if (changes[CONFIG_KEY]) applyConfig(changes[CONFIG_KEY].newValue);
-    if (changes[STORAGE_KEY]) handleStoredChange(changes[STORAGE_KEY]);
+    if (changes[STORAGE_KEY] && context === 'background') handleStoredChange(changes[STORAGE_KEY]);
   };
   event.addListener(storageChangeListener);
 }
@@ -230,12 +230,12 @@ function cancelScheduledFlush() {
   clearTimeout(flushTimer);
   flushTimer = null;
 }
-function scheduleFlush() {
+function scheduleFlush(delay = WRITE_BATCH_MS) {
   if (flushTimer != null || flushPromise) return;
   flushTimer = setTimeout(() => {
     flushTimer = null;
     void flushPending({ exhaustive: false });
-  }, WRITE_BATCH_MS);
+  }, delay);
 }
 function rememberOwnWrite(updatedAt) {
   ownWriteTimestamps.add(updatedAt);
@@ -298,8 +298,9 @@ function replaceRingFromStored(storedEntries, preservePending) {
 }
 function handleStoredChange(change) {
   const next = change?.newValue;
-  if (next && lastWrittenUpdatedAt > 0 && Number(next.updatedAt) === lastWrittenUpdatedAt) {
-    ownWriteTimestamps.delete(Number(next.updatedAt));
+  const incomingUpdatedAt = Number(next?.updatedAt) || 0;
+  if (next && lastWrittenUpdatedAt > 0 && incomingUpdatedAt === lastWrittenUpdatedAt) {
+    ownWriteTimestamps.delete(incomingUpdatedAt);
     return;
   }
   if (next && ownWriteTimestamps.has(Number(next.updatedAt))) {
@@ -321,8 +322,9 @@ function handleStoredChange(change) {
   if (pending.length > 0) scheduleFlush();
 }
 async function performFlush(storage) {
-  if (!(await ensureLoaded(storage))) return false;
+  if (!(await ensureLoaded(storage))) return { ok: false, retry: false };
   const snapshot = ring.toArray();
+  const epoch = stateEpoch;
   const now = Date.now();
   const previousUpdatedAt = lastWrittenUpdatedAt;
   const updatedAt = previousUpdatedAt >= now ? previousUpdatedAt + 1 : now;
@@ -336,36 +338,50 @@ async function performFlush(storage) {
   } catch (_) {
     ownWriteTimestamps.delete(updatedAt);
     lastWrittenUpdatedAt = previousUpdatedAt;
-    return false;
+    return { ok: false, retry: false };
+  }
+  if (epoch !== stateEpoch) {
+    pending = [];
+    return { ok: true, retry: true };
   }
   if (batchLength > 0) pending.splice(0, Math.min(batchLength, pending.length));
-  return true;
+  return { ok: true, retry: false };
 }
 async function flushPending({ exhaustive = true } = {}) {
   cancelScheduledFlush();
-  while (pending.length > 0) {
+  let retry = false;
+  let retries = 0;
+  while (pending.length > 0 || retry) {
     if (flushPromise) {
       await flushPromise.catch(() => {});
       cancelScheduledFlush();
       if (!exhaustive) return pending.length === 0;
-      if (pending.length === 0) break;
+      if (pending.length === 0 && !retry) break;
       if (flushPromise) continue;
     }
     const storage = sessionStorage();
     if (!storage) return false;
     const run = performFlush(storage);
     flushPromise = run;
-    let ok;
+    let result;
     try {
-      ok = await run;
+      result = await run;
     } catch (_) {
-      ok = false;
+      result = { ok: false, retry: false };
     } finally {
       if (flushPromise === run) flushPromise = null;
     }
-    if (!ok) return false;
+    if (!result.ok) {
+      scheduleFlush(1_000);
+      return false;
+    }
+    retry = result.retry;
+    if (retry && ++retries > 2) {
+      scheduleFlush(1_000);
+      return false;
+    }
     if (!exhaustive) {
-      if (pending.length > 0) scheduleFlush();
+      if (pending.length > 0 || retry) scheduleFlush();
       return true;
     }
   }

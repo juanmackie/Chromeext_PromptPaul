@@ -326,3 +326,173 @@ describe('dev diagnostics persistence', () => {
     expect(recordDevDiagnostic('after_expiry', {})).toBeNull();
   });
 });
+
+function createRaceArea(initial = {}, options = {}) {
+  const data = structuredClone(initial);
+  const listeners = new Set();
+  const stats = { failNextSet: false };
+  const queued = [];
+  let deferEmit = options.deferEmit === true;
+  const emit = (changes, areaName = 'session') => {
+    for (const listener of [...listeners]) listener(changes, areaName);
+  };
+  const session = {
+    async get(keys) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      const result = {};
+      for (const key of list)
+        if (Object.hasOwn(data, key)) result[key] = structuredClone(data[key]);
+      return result;
+    },
+    async set(values) {
+      if (Object.hasOwn(values, STORAGE_KEY)) {
+        if (stats.failNextSet) {
+          stats.failNextSet = false;
+          throw new Error('storage set failed');
+        }
+        if (options.onSetBeforeWrite) await options.onSetBeforeWrite(values, { emit, data });
+      }
+      const changes = {};
+      for (const [key, value] of Object.entries(values)) {
+        changes[key] = {
+          oldValue: Object.hasOwn(data, key) ? structuredClone(data[key]) : undefined,
+          newValue: structuredClone(value),
+        };
+        data[key] = structuredClone(value);
+      }
+      const deliver = () => emit(changes, 'session');
+      if (deferEmit) queued.push(deliver);
+      else deliver();
+    },
+    async remove(keys) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      const changes = {};
+      for (const key of list) {
+        if (!Object.hasOwn(data, key)) continue;
+        changes[key] = { oldValue: structuredClone(data[key]), newValue: undefined };
+        delete data[key];
+      }
+      if (Object.keys(changes).length > 0 && !deferEmit) emit(changes, 'session');
+    },
+  };
+  const onChanged = {
+    addListener: (listener) => listeners.add(listener),
+    removeListener: (listener) => listeners.delete(listener),
+  };
+  return {
+    data,
+    stats,
+    session,
+    onChanged,
+    emit,
+    queued,
+    setDeferEmit: (value) => {
+      deferEmit = value;
+    },
+  };
+}
+describe('dev diagnostics concurrency hardening', () => {
+  beforeEach(() => {
+    resetDevDiagnosticsForTests();
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    resetDevDiagnosticsForTests();
+    vi.restoreAllMocks();
+    delete globalThis.chrome;
+  });
+  it('ignores stale own-write echoes after many deferred flushes', async () => {
+    const area = createRaceArea();
+    await startBackground(area);
+    area.setDeferEmit(true);
+    for (let index = 1; index <= 17; index += 1) {
+      recordDevDiagnostic(`e${index}`, { index });
+      await getDevDiagnostics();
+    }
+    for (const deliver of area.queued.splice(0)) deliver();
+    recordDevDiagnostic('e18', { index: 18 });
+    const result = await getDevDiagnostics();
+    expect(result.entries.map((entry) => entry.event)).toEqual(
+      Array.from({ length: 18 }, (_, index) => `e${index + 1}`)
+    );
+  });
+  it('merges an external write that arrives during an in-flight flush', async () => {
+    let inject = false;
+    const area = createRaceArea(
+      {},
+      {
+        onSetBeforeWrite: async (values, context) => {
+          if (!inject || !Object.hasOwn(values, STORAGE_KEY)) return;
+          inject = false;
+          const external = storedSnapshot([seedEntry(99, { external: true })]);
+          context.data[STORAGE_KEY] = structuredClone(external);
+          context.emit({ [STORAGE_KEY]: { oldValue: undefined, newValue: external } }, 'session');
+        },
+      }
+    );
+    await startBackground(area);
+    recordDevDiagnostic('local', {});
+    inject = true;
+    await getDevDiagnostics();
+    recordDevDiagnostic('after', {});
+    const result = await getDevDiagnostics();
+    expect(result.entries.map((entry) => entry.event)).toEqual(['seed', 'local', 'after']);
+  });
+  it('preserves an external clear that arrives during an in-flight flush', async () => {
+    let inject = false;
+    const area = createRaceArea(
+      {},
+      {
+        onSetBeforeWrite: async (values, context) => {
+          if (!inject || !Object.hasOwn(values, STORAGE_KEY)) return;
+          inject = false;
+          delete context.data[STORAGE_KEY];
+          context.emit(
+            {
+              [STORAGE_KEY]: {
+                oldValue: structuredClone(values[STORAGE_KEY]),
+                newValue: undefined,
+              },
+            },
+            'session'
+          );
+        },
+      }
+    );
+    await startBackground(area);
+    recordDevDiagnostic('local', {});
+    inject = true;
+    const result = await getDevDiagnostics();
+    expect(result.entries).toEqual([]);
+  });
+  it('retries a failed timer flush automatically', async () => {
+    vi.useFakeTimers();
+    try {
+      const area = createRaceArea();
+      await startBackground(area);
+      area.stats.failNextSet = true;
+      recordDevDiagnostic('one', {});
+      await vi.advanceTimersByTimeAsync(250);
+      expect(area.data[STORAGE_KEY]).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(area.data[STORAGE_KEY]?.entries.map((entry) => entry.event)).toEqual(['one']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('does not rebuild the diagnostics ring in non-background contexts on storage writes', async () => {
+    const entries = Array.from({ length: 2000 }, (_, index) =>
+      seedEntry(index, { text: 'x'.repeat(20) })
+    );
+    const area = createRaceArea({ [STORAGE_KEY]: storedSnapshot(entries) });
+    installChrome(area);
+    await initializeDevDiagnostics('chat');
+    await enableDevDiagnostics(60_000);
+    const stringify = vi.spyOn(JSON, 'stringify');
+    area.emit(
+      { [STORAGE_KEY]: { oldValue: undefined, newValue: structuredClone(area.data[STORAGE_KEY]) } },
+      'session'
+    );
+    expect(stringify.mock.calls.length).toBe(0);
+  });
+});
