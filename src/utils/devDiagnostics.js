@@ -4,8 +4,11 @@ export const DEV_DIAGNOSTICS_CONFIG_KEY = 'promptPaulDevDiagnosticsConfigV1';
 const CONFIG_KEY = DEV_DIAGNOSTICS_CONFIG_KEY;
 export const DEV_DIAGNOSTICS_STORAGE_KEY = 'promptPaulDevDiagnosticsV1';
 const STORAGE_KEY = DEV_DIAGNOSTICS_STORAGE_KEY;
+const MAX_ENTRIES = 2_000;
 const MAX_ENTRY_CHARS = 96 * 1024;
 const MAX_TOTAL_CHARS = 2 * 1024 * 1024;
+const WRITE_BATCH_MS = 250;
+const OWN_WRITE_HISTORY = 16;
 const DEFAULT_TTL_MS = 60 * 60 * 1_000;
 const MAX_TTL_MS = 24 * 60 * 60 * 1_000;
 const SECRET_KEY_PATTERN =
@@ -22,7 +25,67 @@ let enabled = false;
 let expiresAt = 0;
 let initialized = false;
 let sequence = 0;
-let writeQueue = Promise.resolve();
+let storageChangeEvent = null;
+let storageChangeListener = null;
+class DiagnosticRing {
+  constructor() {
+    this.entries = [];
+    this.charLengths = [];
+    this.head = 0;
+    this.totalChars = 0;
+  }
+  get size() {
+    return this.entries.length - this.head;
+  }
+  serializedChars() {
+    const size = this.size;
+    return size === 0 ? 2 : this.totalChars + size + 1;
+  }
+  push(entry, chars) {
+    this.entries.push(entry);
+    this.charLengths.push(chars);
+    this.totalChars += chars;
+  }
+  evictOldest() {
+    if (this.head >= this.entries.length) return;
+    this.totalChars -= this.charLengths[this.head];
+    this.entries[this.head] = undefined;
+    this.charLengths[this.head] = 0;
+    this.head += 1;
+  }
+  trim() {
+    while (this.size > MAX_ENTRIES) this.evictOldest();
+    while (this.serializedChars() > MAX_TOTAL_CHARS && this.size > 1) this.evictOldest();
+    this.compact();
+  }
+  compact() {
+    if (this.head === 0) return;
+    if (this.head < 1_024 && this.head * 2 < this.entries.length) return;
+    this.entries = this.entries.slice(this.head);
+    this.charLengths = this.charLengths.slice(this.head);
+    this.head = 0;
+  }
+  toArray() {
+    this.compact();
+    return this.entries.slice(this.head);
+  }
+  snapshot() {
+    this.compact();
+    return {
+      entries: this.entries.slice(this.head),
+      charLengths: this.charLengths.slice(this.head),
+    };
+  }
+}
+let ring = new DiagnosticRing();
+let pending = [];
+let loaded = false;
+let loadPromise = null;
+let stateEpoch = 0;
+let flushTimer = null;
+let flushPromise = null;
+let lastWrittenUpdatedAt = 0;
+const ownWriteTimestamps = new Set();
 const sessionStorage = () =>
   typeof chrome !== 'undefined' && chrome.storage?.session ? chrome.storage.session : null;
 function applyConfig(config) {
@@ -41,14 +104,25 @@ export async function initializeDevDiagnostics(nextContext = 'unknown') {
   try {
     const result = await storage.get(CONFIG_KEY);
     applyConfig(result?.[CONFIG_KEY]);
-    chrome.storage.onChanged?.addListener((changes, areaName) => {
-      if (areaName !== 'session' || !changes[CONFIG_KEY]) return;
-      applyConfig(changes[CONFIG_KEY].newValue);
-    });
+    attachStorageChangeListener();
   } catch (_) {
     enabled = false;
   }
   return enabled;
+}
+function attachStorageChangeListener() {
+  const event = typeof chrome !== 'undefined' ? chrome.storage?.onChanged : null;
+  if (storageChangeEvent === event || typeof event?.addListener !== 'function') return;
+  if (storageChangeEvent && storageChangeListener) {
+    storageChangeEvent.removeListener?.(storageChangeListener);
+  }
+  storageChangeEvent = event;
+  storageChangeListener = (changes, areaName) => {
+    if (areaName !== 'session' || !changes) return;
+    if (changes[CONFIG_KEY]) applyConfig(changes[CONFIG_KEY].newValue);
+    if (changes[STORAGE_KEY]) handleStoredChange(changes[STORAGE_KEY]);
+  };
+  event.addListener(storageChangeListener);
 }
 export async function enableDevDiagnostics(ttlMs = DEFAULT_TTL_MS) {
   const storage = sessionStorage();
@@ -77,6 +151,7 @@ export async function disableDevDiagnostics() {
   const storage = sessionStorage();
   enabled = false;
   expiresAt = 0;
+  await flushPending().catch(() => {});
   if (!storage) return false;
   await storage.set({ [CONFIG_KEY]: { enabled: false, expiresAt: 0 } });
   return true;
@@ -144,25 +219,166 @@ function boundEntry(entry) {
     data: { truncated: true, originalChars: serialized.length, summary },
   };
 }
-async function appendEntry(entry) {
-  const storage = sessionStorage();
-  if (!storage) return;
-  writeQueue = writeQueue
-    .catch(() => {})
-    .then(async () => {
+function entryCharLength(entry) {
+  return JSON.stringify(entry).length;
+}
+function trimPending() {
+  if (pending.length > ring.size) pending = pending.slice(pending.length - ring.size);
+}
+function cancelScheduledFlush() {
+  if (flushTimer == null) return;
+  clearTimeout(flushTimer);
+  flushTimer = null;
+}
+function scheduleFlush() {
+  if (flushTimer != null || flushPromise) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    void flushPending({ exhaustive: false });
+  }, WRITE_BATCH_MS);
+}
+function rememberOwnWrite(updatedAt) {
+  ownWriteTimestamps.add(updatedAt);
+  while (ownWriteTimestamps.size > OWN_WRITE_HISTORY) {
+    ownWriteTimestamps.delete(ownWriteTimestamps.values().next().value);
+  }
+}
+function mergeStoredEntries(storedEntries) {
+  if (storedEntries.length === 0) return;
+  const merged = new DiagnosticRing();
+  for (const entry of storedEntries) {
+    merged.push(entry, entryCharLength(entry));
+    merged.trim();
+  }
+  const local = ring.snapshot();
+  for (let index = 0; index < local.entries.length; index += 1) {
+    merged.push(local.entries[index], local.charLengths[index]);
+    merged.trim();
+  }
+  ring = merged;
+  trimPending();
+}
+function ensureLoaded(storage) {
+  if (loaded) return Promise.resolve(true);
+  if (loadPromise) return loadPromise;
+  const epoch = stateEpoch;
+  const current = (async () => {
+    try {
       const result = await storage.get(STORAGE_KEY);
-      const entries = Array.isArray(result?.[STORAGE_KEY]?.entries)
+      if (epoch !== stateEpoch) return loaded;
+      const storedEntries = Array.isArray(result?.[STORAGE_KEY]?.entries)
         ? result[STORAGE_KEY].entries
         : [];
-      entries.push(entry);
-      while (entries.length > 2_000) entries.shift();
-      while (JSON.stringify(entries).length > MAX_TOTAL_CHARS && entries.length > 1)
-        entries.shift();
-      await storage.set({
-        [STORAGE_KEY]: { schemaVersion: 1, updatedAt: Date.now(), entries },
-      });
+      mergeStoredEntries(storedEntries);
+      loaded = true;
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (loadPromise === current) loadPromise = null;
+    }
+  })();
+  loadPromise = current;
+  return current;
+}
+function replaceRingFromStored(storedEntries, preservePending) {
+  const merged = new DiagnosticRing();
+  for (const entry of storedEntries) {
+    merged.push(entry, entryCharLength(entry));
+    merged.trim();
+  }
+  if (preservePending) {
+    for (const entry of pending) {
+      merged.push(entry, entryCharLength(entry));
+      merged.trim();
+    }
+  }
+  ring = merged;
+  trimPending();
+}
+function handleStoredChange(change) {
+  const next = change?.newValue;
+  if (next && lastWrittenUpdatedAt > 0 && Number(next.updatedAt) === lastWrittenUpdatedAt) {
+    ownWriteTimestamps.delete(Number(next.updatedAt));
+    return;
+  }
+  if (next && ownWriteTimestamps.has(Number(next.updatedAt))) {
+    ownWriteTimestamps.delete(Number(next.updatedAt));
+    return;
+  }
+  stateEpoch += 1;
+  loadPromise = null;
+  if (next === undefined) {
+    ring = new DiagnosticRing();
+    pending = [];
+    loaded = true;
+    cancelScheduledFlush();
+    return;
+  }
+  const storedEntries = Array.isArray(next?.entries) ? next.entries : [];
+  replaceRingFromStored(storedEntries, pending.length > 0);
+  loaded = true;
+  if (pending.length > 0) scheduleFlush();
+}
+async function performFlush(storage) {
+  if (!(await ensureLoaded(storage))) return false;
+  const snapshot = ring.toArray();
+  const now = Date.now();
+  const previousUpdatedAt = lastWrittenUpdatedAt;
+  const updatedAt = previousUpdatedAt >= now ? previousUpdatedAt + 1 : now;
+  lastWrittenUpdatedAt = updatedAt;
+  rememberOwnWrite(updatedAt);
+  const batchLength = pending.length;
+  try {
+    await storage.set({
+      [STORAGE_KEY]: { schemaVersion: 1, updatedAt, entries: snapshot },
     });
-  await writeQueue;
+  } catch (_) {
+    ownWriteTimestamps.delete(updatedAt);
+    lastWrittenUpdatedAt = previousUpdatedAt;
+    return false;
+  }
+  if (batchLength > 0) pending.splice(0, Math.min(batchLength, pending.length));
+  return true;
+}
+async function flushPending({ exhaustive = true } = {}) {
+  cancelScheduledFlush();
+  while (pending.length > 0) {
+    if (flushPromise) {
+      await flushPromise.catch(() => {});
+      cancelScheduledFlush();
+      if (!exhaustive) return pending.length === 0;
+      if (pending.length === 0) break;
+      if (flushPromise) continue;
+    }
+    const storage = sessionStorage();
+    if (!storage) return false;
+    const run = performFlush(storage);
+    flushPromise = run;
+    let ok;
+    try {
+      ok = await run;
+    } catch (_) {
+      ok = false;
+    } finally {
+      if (flushPromise === run) flushPromise = null;
+    }
+    if (!ok) return false;
+    if (!exhaustive) {
+      if (pending.length > 0) scheduleFlush();
+      return true;
+    }
+  }
+  return true;
+}
+function appendEntry(entry) {
+  const storage = sessionStorage();
+  if (!storage) return;
+  ring.push(entry, entryCharLength(entry));
+  ring.trim();
+  pending.push(entry);
+  trimPending();
+  scheduleFlush();
 }
 export const sanitizeDevDiagnostic = (value) => sanitizeValue(value);
 export function recordDevDiagnostic(event, details = {}, options = {}) {
@@ -212,6 +428,7 @@ export function installDevErrorHandlers(sourceContext = context) {
 export async function getDevDiagnostics() {
   const storage = sessionStorage();
   if (!storage) return { schemaVersion: 1, entries: [] };
+  await flushPending().catch(() => {});
   const result = await storage.get(STORAGE_KEY);
   return result?.[STORAGE_KEY] || { schemaVersion: 1, entries: [] };
 }
@@ -219,7 +436,34 @@ export async function clearDevDiagnostics() {
   const storage = sessionStorage();
   enabled = false;
   expiresAt = 0;
+  await flushPending().catch(() => {});
+  cancelScheduledFlush();
+  stateEpoch += 1;
+  loadPromise = null;
+  ring = new DiagnosticRing();
+  pending = [];
+  loaded = false;
+  if (flushPromise) await flushPromise.catch(() => {});
   if (!storage) return false;
   await storage.remove([STORAGE_KEY, CONFIG_KEY]);
   return true;
+}
+export function resetDevDiagnosticsForTests() {
+  cancelScheduledFlush();
+  storageChangeEvent?.removeListener?.(storageChangeListener);
+  storageChangeEvent = null;
+  storageChangeListener = null;
+  context = 'unknown';
+  enabled = false;
+  expiresAt = 0;
+  initialized = false;
+  sequence = 0;
+  ring = new DiagnosticRing();
+  pending = [];
+  loaded = false;
+  loadPromise = null;
+  stateEpoch += 1;
+  flushPromise = null;
+  lastWrittenUpdatedAt = 0;
+  ownWriteTimestamps.clear();
 }
