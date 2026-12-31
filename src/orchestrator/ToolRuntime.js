@@ -57,7 +57,25 @@ function sameNameSet(a, b) {
 
 function snapshotRawTool(tool) {
   if (!tool || typeof tool !== 'object' || Array.isArray(tool)) return tool;
-  return [tool, tool.name, tool.description, tool.parameters, tool.endpointUrl, tool.httpMethod];
+  // Object `parameters` need content comparison to catch in-place nested mutation. String
+  // parameters (the common normalized form) compare by value with the reference check below.
+  let parametersJson = null;
+  if (tool.parameters && typeof tool.parameters === 'object') {
+    try {
+      parametersJson = JSON.stringify(tool.parameters);
+    } catch (_) {
+      parametersJson = undefined;
+    }
+  }
+  return [
+    tool,
+    tool.name,
+    tool.description,
+    tool.parameters,
+    tool.endpointUrl,
+    tool.httpMethod,
+    parametersJson,
+  ];
 }
 
 function rawToolsUnchanged(tools, snapshots) {
@@ -76,11 +94,29 @@ function rawToolsUnchanged(tools, snapshots) {
       snapshot[2] !== tool.description ||
       snapshot[3] !== tool.parameters ||
       snapshot[4] !== tool.endpointUrl ||
-      snapshot[5] !== tool.httpMethod
+      snapshot[5] !== tool.httpMethod ||
+      snapshot[6] === undefined
     )
       return false;
+    if (snapshot[6] !== null) {
+      let current;
+      try {
+        current = JSON.stringify(tool.parameters);
+      } catch (_) {
+        return false;
+      }
+      if (current !== snapshot[6]) return false;
+    }
   }
   return true;
+}
+
+function cloneToolValue(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(cloneToolValue);
+  const copy = {};
+  for (const key of Object.keys(value)) copy[key] = cloneToolValue(value[key]);
+  return copy;
 }
 export class ToolRuntimeMethods {
   async executeTool(runId, toolCall) {
@@ -446,7 +482,8 @@ export class ToolRuntimeMethods {
       sameNameSet(cache.reservedToolNames, reservedToolNames) &&
       (!Array.isArray(rawTools) || rawToolsUnchanged(rawTools, cache.rawSnapshots))
     )
-      return cache.userTools;
+      // Return fresh objects each turn so a caller mutating a tool cannot poison later turns.
+      return cache.userTools.map(cloneToolValue);
     const normalizedUserTools = Array.isArray(rawTools)
       ? rawTools
           .map((tool) => normalizeToolDefinition(tool))
@@ -472,7 +509,7 @@ export class ToolRuntimeMethods {
       rawSnapshots: Array.isArray(rawTools) ? rawTools.map(snapshotRawTool) : null,
       userTools,
     });
-    return userTools;
+    return userTools.map(cloneToolValue);
   }
   async _buildTools(run) {
     this.capabilities?.resetAvailabilityFlags(run);

@@ -953,6 +953,36 @@ describe('ToolRuntime user tool caching', () => {
     expect(toolBuildSpyCounts()).toEqual([1, 1]);
   });
 
+  it('detects in-place nested parameter mutations between turns', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager(), { capabilities: [] });
+    const run = makeRun({
+      config: { ...API_CONFIG, tool_choice: 'auto', tools: [configuredTool('alpha')] },
+    });
+    await orch._buildTools(run);
+    run.config.tools[0].parameters.properties.query.type = 'number';
+    run.config.tools[0].parameters.properties.extra = { type: 'boolean' };
+    resetToolBuildSpies();
+    const second = await orch._buildTools(run);
+    expect(second[0].function.parameters.properties).toEqual({
+      query: { type: 'number' },
+      extra: { type: 'boolean' },
+    });
+    expect(toolBuildSpyCounts()).toEqual([1, 1]);
+  });
+  it('returns fresh user tool objects so caller mutation cannot poison later turns', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager(), { capabilities: [] });
+    const run = makeRun({
+      config: { ...API_CONFIG, tool_choice: 'auto', tools: [configuredTool('alpha')] },
+    });
+    const first = await orch._buildTools(run);
+    first[0].function.description = 'POISONED';
+    first[0].function.parameters.properties.query.type = 'number';
+    resetToolBuildSpies();
+    const second = await orch._buildTools(run);
+    expect(second[0].function.description).toBe('Use alpha.');
+    expect(second[0].function.parameters.properties.query.type).toBe('string');
+    expect(toolBuildSpyCounts()).toEqual([0, 0]);
+  });
   it('keeps reserved-name filtering aligned across cached turns and capability changes', async () => {
     const reservedCapability = {
       id: 'reservedNote',
