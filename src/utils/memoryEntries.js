@@ -139,8 +139,41 @@ function normalizeEntryList(raw, fallbackTimestamp) {
   }
   return entries;
 }
-export const normalizeStoredMemoryEntries = (raw) =>
-  normalizeEntryList(raw, new Date(0).toISOString());
+const STORED_EPOCH = new Date(0).toISOString();
+let storedMemoryNormalizationCache = null;
+export function invalidateStoredMemoryEntriesCache() {
+  storedMemoryNormalizationCache = null;
+}
+function matchesNormalizedEntries(raw, normalized) {
+  if (!Array.isArray(raw) || raw.length !== normalized.length) return false;
+  for (let index = 0; index < normalized.length; index += 1) {
+    const candidate = raw[index];
+    const entry = normalized[index];
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return false;
+    if (
+      candidate.id !== entry.id ||
+      candidate.text !== entry.text ||
+      candidate.createdAt !== entry.createdAt ||
+      candidate.updatedAt !== entry.updatedAt
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+function freezeNormalizedEntries(entries) {
+  for (const entry of entries) Object.freeze(entry);
+  return Object.freeze(entries);
+}
+export function normalizeStoredMemoryEntries(raw) {
+  const cached = storedMemoryNormalizationCache;
+  if (cached) {
+    if (raw === cached || matchesNormalizedEntries(raw, cached)) return cached;
+  }
+  const normalized = freezeNormalizedEntries(normalizeEntryList(raw, STORED_EPOCH));
+  storedMemoryNormalizationCache = normalized;
+  return normalized;
+}
 export function normalizeMemoryEntriesForBackup(raw) {
   if (!Array.isArray(raw)) return { valid: false, error: 'Saved memory must be an array.' };
   if (raw.length > MEMORY_CAPS.maxEntries) {
