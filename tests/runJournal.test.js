@@ -2,9 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import {
   getRunJournalKey,
+  RunJournal,
   LEGACY_RUN_JOURNAL_STORAGE_KEY,
   readStoredRunJournal,
   RUN_JOURNAL_CAPS,
+  RUN_JOURNAL_CLEANUP_KEY,
+  RUN_JOURNAL_CLEANUP_MAX_KEYS,
   RUN_JOURNAL_INDEX_KEY,
   RUN_JOURNAL_STORAGE_KEY,
 } from '../src/orchestrator/RunJournal.js';
@@ -41,6 +44,7 @@ function createStorageMock() {
   const storageData = {};
   const session = {
     get: vi.fn(async (keys) => readStorageKeys(storageData, keys)),
+    getKeys: vi.fn(async () => Object.keys(storageData)),
     set: vi.fn(async (value) => Object.assign(storageData, structuredClone(value))),
     remove: vi.fn(async (keys) => {
       for (const key of Array.isArray(keys) ? keys : [keys]) delete storageData[key];
@@ -428,7 +432,11 @@ describe('run journal persistence', () => {
     orch._emitEvent(run.id, probe());
     await orch.runJournal.writePromise;
     const [readKeys] = session.get.mock.calls[0];
-    same(readKeys, [RUN_JOURNAL_INDEX_KEY, LEGACY_RUN_JOURNAL_STORAGE_KEY]);
+    same(readKeys, [
+      RUN_JOURNAL_INDEX_KEY,
+      LEGACY_RUN_JOURNAL_STORAGE_KEY,
+      RUN_JOURNAL_CLEANUP_KEY,
+    ]);
     const [writePayload] = session.set.mock.calls[0];
     same(Object.keys(writePayload).sort(), [RUN_JOURNAL_INDEX_KEY, journalKey(run.id)].sort());
     expect(session.remove).not.toHaveBeenCalled();
@@ -473,7 +481,10 @@ describe('run journal persistence', () => {
       'legacy-b',
       'new-run',
     ]);
-    expect(session.remove).toHaveBeenCalledWith([LEGACY_RUN_JOURNAL_STORAGE_KEY]);
+    expect(session.remove).toHaveBeenCalledWith([
+      LEGACY_RUN_JOURNAL_STORAGE_KEY,
+      RUN_JOURNAL_CLEANUP_KEY,
+    ]);
     session.get.mockClear();
     session.set.mockClear();
     session.remove.mockClear();
@@ -575,12 +586,12 @@ describe('run journal persistence', () => {
     expect(runs).toHaveProperty('run-b');
     expect(runs).not.toHaveProperty('run-a');
     expect(storageData).not.toHaveProperty(journalKey('run-a'));
-    expect(session.remove).toHaveBeenCalledWith([journalKey('run-a')]);
+    expect(session.remove).toHaveBeenCalledWith([journalKey('run-a'), RUN_JOURNAL_CLEANUP_KEY]);
   });
   it('prunes the oldest runs deterministically to stay within the total-byte budget', async () => {
     const store = createStorageMock();
     const content = 'y'.repeat(8_000);
-    for (let index = 0; index < 10; index += 1) {
+    for (let index = 0; index < 20; index += 1) {
       const runId = `large-${index}`;
       const journal = {
         version: 1,
@@ -605,16 +616,193 @@ describe('run journal persistence', () => {
     expect(total).toBeLessThanOrEqual(RUN_JOURNAL_CAPS.maxTotalBytes);
     expect(runs).toHaveProperty(run.id);
     expect(runs).not.toHaveProperty('large-0');
-    expect(runs).not.toHaveProperty('large-1');
-    expect(runs).toHaveProperty('large-9');
+    expect(runs).not.toHaveProperty('large-2');
+    expect(runs).toHaveProperty('large-3');
+    expect(runs).toHaveProperty('large-19');
     expect(storageData).not.toHaveProperty(journalKey('large-0'));
-    expect(storageData).not.toHaveProperty(journalKey('large-1'));
-    expect(session.remove).toHaveBeenCalledWith([journalKey('large-0'), journalKey('large-1')]);
+    expect(storageData).not.toHaveProperty(journalKey('large-2'));
+    expect(session.remove).toHaveBeenCalledWith([
+      journalKey('large-0'),
+      journalKey('large-1'),
+      journalKey('large-2'),
+      RUN_JOURNAL_CLEANUP_KEY,
+    ]);
     const storedBytes = Object.entries(storageData)
       .filter(([key]) => key.startsWith(`${RUN_JOURNAL_STORAGE_KEY}:`))
       .reduce((sum, [, value]) => sum + journalBytes(value), 0);
     expect(storedBytes).toBeLessThanOrEqual(RUN_JOURNAL_CAPS.maxTotalBytes);
     expect(storedBytes).toBeLessThan(10 * 1024 * 1024);
+  });
+  it('keeps every prepared run in a batch up to the raised 8 MB total budget', async () => {
+    const store = createStorageMock();
+    const { storageData, session, orch } = setupRuntime(store);
+    const runIds = [];
+    for (let index = 0; index < 16; index += 1) {
+      const run = createRun(`batch-${String(index).padStart(2, '0')}`);
+      run.journalUpdatedAt = 2_000 + index;
+      run.eventJournal = Array.from({ length: 60 }, (_, eventIndex) => ({
+        sequence: eventIndex + 1,
+        timestamp: eventIndex,
+        type: 'complete',
+        content: 'z'.repeat(8_000),
+      }));
+      orch.activeRuns.set(run.id, run);
+      orch._persistRunJournal(run);
+      runIds.push(run.id);
+    }
+    await orch.runJournal.writePromise;
+    const runs = storageData[RUN_JOURNAL_INDEX_KEY].runs;
+    same(Object.keys(runs).sort(), [...runIds].sort());
+    for (const runId of runIds) expect(storageData).toHaveProperty(journalKey(runId));
+    const total = Object.values(runs).reduce((sum, entry) => sum + entry.bytes, 0);
+    expect(total).toBeGreaterThan(4 * 1024 * 1024);
+    expect(total).toBeLessThanOrEqual(RUN_JOURNAL_CAPS.maxTotalBytes);
+    expect(session.remove).not.toHaveBeenCalled();
+  });
+  it('fails intact and requeues snapshots when a prepared batch exceeds the total-byte budget', async () => {
+    const store = createStorageMock();
+    const { storageData, session, orch } = setupRuntime(store);
+    for (let index = 0; index < 18; index += 1) {
+      const run = createRun(`overflow-${String(index).padStart(2, '0')}`);
+      run.journalUpdatedAt = 3_000 + index;
+      run.eventJournal = Array.from({ length: 60 }, (_, eventIndex) => ({
+        sequence: eventIndex + 1,
+        timestamp: eventIndex,
+        type: 'complete',
+        content: 'w'.repeat(8_000),
+      }));
+      orch.activeRuns.set(run.id, run);
+      orch._persistRunJournal(run);
+    }
+    await orch.runJournal.writePromise;
+    expect(session.set).not.toHaveBeenCalled();
+    expect(session.remove).not.toHaveBeenCalled();
+    same(Object.keys(storageData), []);
+    eq(orch.runJournal.pendingSnapshots.size, 18);
+    expect([...orch.runJournal.pendingSnapshots.keys()]).toContain('overflow-00');
+    expect([...orch.runJournal.pendingSnapshots.keys()]).toContain('overflow-17');
+  });
+  it('migrates legacy journals with missing keys and keeps newer per-run keys', async () => {
+    const store = createStorageMock();
+    const legacyA = { runId: 'legacy-a', status: 'complete', updatedAt: 10, events: [] };
+    const legacyB = { runId: 'legacy-b', status: 'complete', updatedAt: 20, events: [] };
+    const legacyCOld = { runId: 'legacy-c', status: 'complete', updatedAt: 30, events: [] };
+    const legacyCNew = {
+      runId: 'legacy-c',
+      status: 'complete',
+      updatedAt: 40,
+      events: [{ sequence: 1, timestamp: 1, type: 'complete', content: 'newer' }],
+    };
+    store.storageData[journalKey('legacy-c')] = legacyCNew;
+    store.storageData[LEGACY_RUN_JOURNAL_STORAGE_KEY] = {
+      'legacy-a': legacyA,
+      'legacy-b': legacyB,
+      'legacy-c': legacyCOld,
+    };
+    store.storageData[RUN_JOURNAL_INDEX_KEY] = {
+      version: 2,
+      runs: {
+        'legacy-a': { updatedAt: 10, bytes: journalBytes(legacyA) },
+        'legacy-b': { updatedAt: 20, bytes: journalBytes(legacyB) },
+        'legacy-c': { updatedAt: 40, bytes: journalBytes(legacyCNew) },
+      },
+    };
+    const { storageData, session, orch, run } = setupJournal('stale-index-live', store);
+    orch._emitEvent(run.id, probe());
+    await orch.runJournal.writePromise;
+    same(await readStoredRunJournal(session, 'legacy-a'), legacyA);
+    same(await readStoredRunJournal(session, 'legacy-b'), legacyB);
+    same(storageData[journalKey('legacy-a')], legacyA);
+    same(storageData[journalKey('legacy-b')], legacyB);
+    same(storageData[journalKey('legacy-c')], legacyCNew);
+    expect(storageData).not.toHaveProperty(LEGACY_RUN_JOURNAL_STORAGE_KEY);
+    same(session.get.mock.calls[1], [
+      [journalKey('legacy-a'), journalKey('legacy-b'), journalKey('legacy-c')],
+    ]);
+  });
+  it('removes V1 after every entry is migrated or intentionally pruned beyond maxRuns', async () => {
+    const store = createStorageMock();
+    const legacyMap = {};
+    for (let index = 0; index < 26; index += 1) {
+      legacyMap[`legacy-${String(index).padStart(2, '0')}`] = {
+        runId: `legacy-${String(index).padStart(2, '0')}`,
+        status: 'complete',
+        updatedAt: 100 + index,
+        events: [],
+      };
+    }
+    store.storageData[LEGACY_RUN_JOURNAL_STORAGE_KEY] = legacyMap;
+    const { storageData, orch, run } = setupJournal('live-after-legacy', store);
+    run.journalUpdatedAt = 10_000;
+    orch._emitEvent(run.id, probe());
+    await orch.runJournal.writePromise;
+    const runs = storageData[RUN_JOURNAL_INDEX_KEY].runs;
+    eq(Object.keys(runs).length, RUN_JOURNAL_CAPS.maxRuns);
+    expect(runs).not.toHaveProperty('legacy-00');
+    expect(runs).not.toHaveProperty('legacy-02');
+    expect(runs).toHaveProperty('legacy-03');
+    expect(runs).toHaveProperty(run.id);
+    expect(storageData).not.toHaveProperty(journalKey('legacy-00'));
+    expect(storageData).not.toHaveProperty(LEGACY_RUN_JOURNAL_STORAGE_KEY);
+  });
+  it('retries a failed cleanup removal from a persisted tombstone with a new journal instance', async () => {
+    const store = createStorageMock();
+    for (let index = 0; index < 24; index += 1) {
+      const runId = `stored-${String(index).padStart(2, '0')}`;
+      seedStoredJournal(store.storageData, runId, {
+        runId,
+        status: 'complete',
+        updatedAt: 1_000 + index,
+        terminal: true,
+        events: [],
+      });
+    }
+    const { storageData, session, orch, run } = setupJournal('live-cleanup', store);
+    session.remove.mockRejectedValueOnce(new Error('storage unavailable'));
+    orch._emitEvent(run.id, probe());
+    await orch.runJournal.writePromise;
+    expect(storageData).toHaveProperty(journalKey('stored-00'));
+    same(storageData[RUN_JOURNAL_CLEANUP_KEY], [journalKey('stored-00')]);
+    expect(storageData[RUN_JOURNAL_CLEANUP_KEY].length).toBeLessThanOrEqual(
+      RUN_JOURNAL_CLEANUP_MAX_KEYS
+    );
+    globalThis.chrome = { storage: { session } };
+    const nextJournal = new RunJournal();
+    nextJournal.persist({ ...run, eventJournal: [...run.eventJournal] }, true);
+    await nextJournal.writePromise;
+    expect(storageData).not.toHaveProperty(journalKey('stored-00'));
+    expect(storageData).not.toHaveProperty(RUN_JOURNAL_CLEANUP_KEY);
+  });
+  it('ignores shallow and corrupt index entries while reconciling keys and migrations', async () => {
+    const store = createStorageMock();
+    const live = { runId: 'reconcile-live', status: 'running', updatedAt: 9_000, events: [] };
+    store.storageData[journalKey('reconcile-live')] = live;
+    const legacyA = { runId: 'legacy-a', status: 'complete', updatedAt: 10, events: [] };
+    store.storageData[LEGACY_RUN_JOURNAL_STORAGE_KEY] = { 'legacy-a': legacyA };
+    store.storageData[RUN_JOURNAL_INDEX_KEY] = {
+      version: 2,
+      runs: {
+        'stale-huge': { updatedAt: 1, bytes: 9 * 1024 * 1024 },
+        'legacy-a': {},
+        corrupt: 'not-an-entry',
+        'reconcile-live': {},
+      },
+    };
+    const { storageData, orch, run } = setupJournal('reconcile-trigger', store);
+    run.journalUpdatedAt = 9_500;
+    orch._emitEvent(run.id, probe());
+    await orch.runJournal.writePromise;
+    const runs = storageData[RUN_JOURNAL_INDEX_KEY].runs;
+    expect(runs).not.toHaveProperty('stale-huge');
+    expect(runs).not.toHaveProperty('corrupt');
+    expect(runs).toHaveProperty('legacy-a');
+    expect(runs).toHaveProperty('reconcile-live');
+    expect(runs['legacy-a'].bytes).toBeGreaterThan(0);
+    eq(runs['reconcile-live'].bytes, journalBytes(live));
+    same(storageData[journalKey('legacy-a')], legacyA);
+    expect(storageData).not.toHaveProperty(LEGACY_RUN_JOURNAL_STORAGE_KEY);
+    same(storageData[journalKey('reconcile-live')], live);
+    expect(storageData).not.toHaveProperty(journalKey('stale-huge'));
   });
 });
 describe('stream event coalescing', () => {

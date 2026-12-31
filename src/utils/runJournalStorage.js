@@ -2,6 +2,8 @@
 export const RUN_JOURNAL_STORAGE_KEY = 'promptPaulRunJournalsV2';
 export const RUN_JOURNAL_INDEX_KEY = 'promptPaulRunJournalsV2Index';
 export const LEGACY_RUN_JOURNAL_STORAGE_KEY = 'promptPaulRunJournalsV1';
+export const RUN_JOURNAL_CLEANUP_KEY = 'promptPaulRunJournalsV2Cleanup';
+export const RUN_JOURNAL_CLEANUP_MAX_KEYS = 24;
 const RUN_JOURNAL_RUN_ID_MAX_CHARS = 200;
 const isJournalObject = (value) =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -48,7 +50,8 @@ export async function readStoredRunJournal(storage, runId, options = {}) {
   return isJournalObject(legacyJournal) ? legacyJournal : null;
 }
 /**
- * Normalizes a persisted journal index into the current bounded shape.
+ * Normalizes a persisted journal index into the current bounded shape, dropping shallow or
+ * corrupt entries so they do not consume run/byte budgets or mask legacy migration.
  * @param {*} value Raw stored index value.
  * @returns {{ version: number, runs: Record<string, { updatedAt: number, bytes: number }> }}
  */
@@ -60,10 +63,33 @@ export function normalizeRunJournalIndex(value) {
     if (!id || !isJournalObject(entry)) continue;
     const updatedAt = Number(entry.updatedAt);
     const bytes = Number(entry.bytes);
-    runs[id] = {
-      updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : 0,
-      bytes: Number.isFinite(bytes) && bytes > 0 ? Math.floor(bytes) : 0,
-    };
+    if (!Number.isFinite(updatedAt) || updatedAt < 0) continue;
+    if (!Number.isFinite(bytes) || bytes <= 0) continue;
+    runs[id] = { updatedAt, bytes: Math.floor(bytes) };
   }
   return { version: 2, runs };
+}
+/**
+ * Normalizes persisted cleanup tombstones, accepting only bounded run-journal keys this module
+ * owns so a corrupt tombstone cannot delete unrelated session data.
+ * @param {*} value Raw stored cleanup value.
+ * @returns {string[]} Valid cleanup storage keys in stored order.
+ */
+export function normalizeCleanupKeys(value) {
+  if (!Array.isArray(value)) return [];
+  const keys = [];
+  const seen = new Set();
+  const prefix = `${RUN_JOURNAL_STORAGE_KEY}:`;
+  for (const key of value) {
+    if (typeof key !== 'string' || seen.has(key)) continue;
+    if (key !== LEGACY_RUN_JOURNAL_STORAGE_KEY) {
+      if (!key.startsWith(prefix)) continue;
+      const id = normalizeRunJournalRunId(key.slice(prefix.length));
+      if (!id || getRunJournalKey(id) !== key) continue;
+    }
+    seen.add(key);
+    keys.push(key);
+    if (keys.length >= RUN_JOURNAL_CLEANUP_MAX_KEYS) break;
+  }
+  return keys;
 }
