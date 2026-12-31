@@ -476,6 +476,42 @@ describe('run owner token and channel errors', () => {
     expect(await pauseActRunForChange('run-pause')).toMatchObject({ success: true });
     expect(getRunAuth('run-pause').ownerToken).toBe('');
   });
+  it('refreshes a missing owner token before abort and pause', async () => {
+    clearRunOwnerToken('run-abort-missing');
+    chrome.runtime.sendMessage
+      .mockResolvedValueOnce({ active: true, ownerToken: 'owner-recovered-abort' })
+      .mockResolvedValueOnce({ success: true });
+    expect(await abortRun('run-abort-missing')).toBe(true);
+    expect(chrome.runtime.sendMessage.mock.calls[0][0]).toEqual({
+      action: 'getRunJournal',
+      runId: 'run-abort-missing',
+    });
+    expect(chrome.runtime.sendMessage.mock.calls[1][0]).toMatchObject({
+      action: 'abortRun',
+      ownerToken: 'owner-recovered-abort',
+    });
+
+    clearRunOwnerToken('run-pause-missing');
+    chrome.runtime.sendMessage
+      .mockResolvedValueOnce({ active: true, ownerToken: 'owner-recovered-pause' })
+      .mockResolvedValueOnce({ success: true, checkpointRunId: 'run-pause-missing' });
+    expect(await pauseActRunForChange('run-pause-missing')).toMatchObject({ success: true });
+    expect(chrome.runtime.sendMessage.mock.calls[2][0]).toEqual({
+      action: 'getRunJournal',
+      runId: 'run-pause-missing',
+    });
+    expect(chrome.runtime.sendMessage.mock.calls[3][0]).toMatchObject({
+      action: 'pauseActRunForChange',
+      ownerToken: 'owner-recovered-pause',
+    });
+  });
+  it('clears numeric run ids under their string key', () => {
+    setRunOwnerToken(7, 'owner-numeric');
+    expect(getRunAuth(7).ownerToken).toBe('owner-numeric');
+    expect(getRunAuth('7').ownerToken).toBe('owner-numeric');
+    clearRunOwnerToken(7);
+    expect(getRunAuth('7').ownerToken).toBe('');
+  });
   it('refreshes a missing owner token before a live approval decision', async () => {
     clearRunOwnerToken('run-1');
     chrome.runtime.sendMessage.mockResolvedValueOnce({

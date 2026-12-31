@@ -380,16 +380,14 @@ function loadSessionStore(source) {
   });
   const body = [
     extractConst(source, 'MAX_SESSIONS'),
-    extractConst(source, 'SESSION_TTL_MS'),
     extractFunction(source, 'releaseSessionRefs'),
     extractFunction(source, 'dropSession'),
-    extractFunction(source, 'pruneStaleSessions'),
     extractFunction(source, 'trimSessions'),
     extractFunction(source, 'touchSession'),
   ].join('\n');
   const context = { sessions, clearHighlight, Date, WeakMap, Set };
   vm.runInNewContext(
-    `${body}\nglobalThis.__store = { releaseSessionRefs, dropSession, pruneStaleSessions, trimSessions, touchSession, MAX_SESSIONS, SESSION_TTL_MS };`,
+    `${body}\nglobalThis.__store = { releaseSessionRefs, dropSession, trimSessions, touchSession, MAX_SESSIONS };`,
     context
   );
   return { ...context.__store, sessions, clearHighlight };
@@ -513,20 +511,20 @@ describe('content_script_page_actions.js bounded run sessions', () => {
     expect(labels).not.toContain('mark-a');
   });
 
-  it('prunes idle sessions past the TTL on the next page action', async () => {
+  it('keeps a long-idle run session so a paused Act run keeps its snapshot and budget', async () => {
     const harness = createContentScriptHarness();
-    await markRun(harness, 'run-stale', 'mark-stale');
+    await markRun(harness, 'run-idle', 'mark-idle');
 
     harness.advanceClock(24 * 60 * 60 * 1000);
     await harness.sendMessage({
       action: 'pageAction',
-      runId: 'run-fresh',
+      runId: 'run-other',
       pageAction: 'page_get_state',
       args: {},
       blockedOrigins: [],
     });
 
-    expect(harness.calloutLabels()).not.toContain('mark-stale');
+    expect(harness.calloutLabels()).toContain('mark-idle');
   });
 });
 
@@ -596,25 +594,25 @@ describe('content_script_page_actions.js session store cleanup', () => {
     expect(store.sessions.has('run-1')).toBe(false);
   });
 
-  it('pruneStaleSessions deletes idle sessions past the TTL but keeps in-flight ones', () => {
+  it('trimSessions keeps pending sessions when every other session is in flight', () => {
     const store = loadSessionStore(CONTENT_SCRIPT_SOURCE);
-    const now = Date.now();
-    store.sessions.set('idle', {
+    for (let index = 0; index < store.MAX_SESSIONS; index += 1)
+      store.sessions.set(`run-${index}`, {
+        pending: 1,
+        lastUsedAt: 0,
+        records: [],
+        fingerprints: new Set(),
+      });
+    store.sessions.set('run-new', {
       pending: 0,
-      lastUsedAt: now - store.SESSION_TTL_MS - 1,
-      records: [],
-      fingerprints: new Set(),
-    });
-    store.sessions.set('busy', {
-      pending: 1,
-      lastUsedAt: now - store.SESSION_TTL_MS - 1,
+      lastUsedAt: 0,
       records: [],
       fingerprints: new Set(),
     });
 
-    store.pruneStaleSessions(now);
+    store.trimSessions('run-new');
 
-    expect(store.sessions.has('idle')).toBe(false);
-    expect(store.sessions.has('busy')).toBe(true);
+    expect(store.sessions.size).toBe(store.MAX_SESSIONS + 1);
+    expect(store.sessions.has('run-0')).toBe(true);
   });
 });

@@ -43,7 +43,6 @@
   // A missed background clear (service-worker death, unresponsive tab) must not keep
   // page-action state for the document's lifetime, so retained runs stay bounded.
   const MAX_SESSIONS = 16;
-  const SESSION_TTL_MS = 30 * 60 * 1000;
   let snapshotCounter = 0;
   let activeSnapshotCache = null;
   function sanitizeUrl(value) {
@@ -2534,27 +2533,19 @@
     }
     releaseSessionRefs(session);
   }
-  function pruneStaleSessions(now = Date.now()) {
-    for (const [runId, session] of sessions) {
-      if (session.pending > 0) continue;
-      if (now - Number(session.lastUsedAt || 0) > SESSION_TTL_MS) dropSession(runId, session);
-    }
-  }
   function trimSessions(keepRunId) {
     while (sessions.size > MAX_SESSIONS) {
       let idleRunId = '';
-      let oldestRunId = '';
       for (const [runId, session] of sessions) {
         if (runId === keepRunId) continue;
-        if (!oldestRunId) oldestRunId = runId;
         if (session.pending === 0) {
           idleRunId = runId;
           break;
         }
       }
-      const victimRunId = idleRunId || oldestRunId;
-      if (!victimRunId) return;
-      dropSession(victimRunId, sessions.get(victimRunId));
+      // Never evict a session with an action in flight: it still holds live refs.
+      if (!idleRunId) return;
+      dropSession(idleRunId, sessions.get(idleRunId));
     }
   }
   function touchSession(runId, session) {
@@ -2573,7 +2564,6 @@
       );
     const sessionKey = String(request.runId || '');
     if (!sessionKey) throw new Error('A runId is required for page actions.');
-    pruneStaleSessions();
     let session = sessions.get(sessionKey);
     if (!session) {
       session = createPageActionSession(sessionKey);

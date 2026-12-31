@@ -179,7 +179,8 @@ export async function refreshRunOwnerToken(runId) {
   }
 }
 export function clearRunOwnerToken(runId) {
-  if (runId) runOwnerTokens.delete(runId);
+  const key = String(runId || '');
+  if (key) runOwnerTokens.delete(key);
 }
 export function resetRunState(streamState, runId) {
   streamState.resetRun();
@@ -241,6 +242,7 @@ export function prepareRunMessages(config, messages) {
 export async function abortRun(runId) {
   if (!runId) return false;
   try {
+    if (!getRunOwnerToken(runId)) await refreshRunOwnerToken(runId);
     const response = await sendRuntime({
       action: 'abortRun',
       runId,
@@ -257,6 +259,7 @@ export async function abortRun(runId) {
 export async function pauseActRunForChange(runId) {
   if (!runId) return { success: false, error: 'A run id is required.' };
   try {
+    if (!getRunOwnerToken(runId)) await refreshRunOwnerToken(runId);
     const response = await sendRuntime({
       action: 'pauseActRunForChange',
       runId,
