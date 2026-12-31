@@ -98,7 +98,7 @@ function limitSummarySize(summary) {
   let bytes = summaryBytes(summary);
   while (bytes > PAGE_TOOL_COMPLETE_RESULT_MAX_BYTES) {
     let trimmed = false;
-    for (const key of ['notice', 'message', 'error', 'code']) {
+    for (const key of ['notice', 'message', 'error', 'code', 'summary']) {
       const value = summary[key];
       if (typeof value !== 'string' || !value) continue;
       const excess = bytes - PAGE_TOOL_COMPLETE_RESULT_MAX_BYTES;
@@ -119,6 +119,16 @@ function limitSummarySize(summary) {
     }
   }
   return summary;
+}
+
+/** Summarizes a Hermes server tool completion with the shared byte and secret bounds. */
+export function summarizeHermesServerToolResult(result) {
+  const safe = result && typeof result === 'object' && !Array.isArray(result) ? result : {};
+  const summary = {};
+  summary.success = typeof safe.success === 'boolean' ? safe.success : true;
+  const text = boundedText(safe.summary, MAX_TEXT_CHARS);
+  if (text) summary.summary = text;
+  return limitSummarySize(summary);
 }
 
 export function summarizePageToolResult(result) {

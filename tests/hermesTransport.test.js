@@ -133,6 +133,29 @@ describe('Hermes event normalization', () => {
     eq(completed.result.success, true);
     expect(completed.result.summary.length).toBeLessThanOrEqual(240);
     expect(completed.result.summary).not.toContain('hunter2');
+    const bearer = normalizeHermesEvent({
+      type: 'tool.completed',
+      name: 'page_get_state',
+      success: true,
+      summary: 'Authorization: Bearer abcdefghijklmnop',
+    });
+    eq(bearer.result.summary, '[redacted]');
+    const key = normalizeHermesEvent({
+      type: 'tool.completed',
+      name: 'page_get_state',
+      success: true,
+      summary: 'sk-abcdefgh12345678',
+    });
+    eq(key.result.summary, '[redacted]');
+    const multibyte = normalizeHermesEvent({
+      type: 'tool.completed',
+      name: 'page_get_state',
+      success: true,
+      summary: '中'.repeat(500),
+    });
+    expect(
+      new TextEncoder().encode(JSON.stringify(multibyte.result)).byteLength
+    ).toBeLessThanOrEqual(512);
     same(normalizeHermesEvent({ type: 'run.cancelled' }), {
       type: 'hermes_terminal',
       status: 'stopped',

@@ -1,6 +1,7 @@
 /** @fileoverview Hermes Agent API transport with bounded SSE handling. @module HermesTransport */
 import { appendBoundedSseBuffer, readBoundedResponseText } from '../utils/streamSafety.js';
 import { createTimeoutSignal, redactProviderErrorMessage } from '../utils/runResilience.js';
+import { summarizeHermesServerToolResult } from './ToolCompleteEvent.js';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 const MAX_EVENT_BYTES = 512 * 1024;
 const HERMES_REQUEST_TIMEOUT_MS = 30_000;
@@ -125,10 +126,10 @@ export function normalizeHermesEvent(event) {
       type: 'tool_complete',
       capability: 'hermes',
       toolCall,
-      result: {
+      result: summarizeHermesServerToolResult({
         success: p?.success !== false,
-        summary: typeof p?.summary === 'string' ? redactProviderErrorMessage(p.summary, 240) : '',
-      },
+        summary: typeof p?.summary === 'string' ? p.summary : '',
+      }),
     };
   }
   if (type === 'approval.request') {
