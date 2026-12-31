@@ -12,6 +12,7 @@ import {
 } from '../src/chat/ChatModelStatus.js';
 vi.mock('../loadingManager.js', () => ({ loadingManager: { showToast: vi.fn() } }));
 const { selectOptimalProfile } = await import('../src/chat/ChatAPI.js');
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const validProfile = (overrides = {}) => ({
   id: 'profile',
   llmEndpoint: 'https://api.example.com/v1/chat/completions',
@@ -118,7 +119,7 @@ describe('sidebar model status', () => {
     expect(resolveDisplayedProfile(profiles, 'selected')).toMatchObject({ id: 'selected' });
     expect(resolveDisplayedProfile(profiles, 'broken')).toMatchObject({ id: 'default' });
   });
-  it('shows a vision reroute without changing the stored selection', () => {
+  it('shows a vision reroute without changing the stored selection', async () => {
     const previousChrome = globalThis.chrome;
     const stored = { profiles, lastSelectedProfileId: 'selected' };
     globalThis.chrome = {
@@ -134,14 +135,62 @@ describe('sidebar model status', () => {
       reasoningElement: { textContent: '' },
       modelElement: { textContent: '' },
     };
+    let controller;
     try {
-      initChatModelStatus(elements);
+      controller = initChatModelStatus(elements);
+      await flush();
       expect(elements.modelElement.textContent).toBe('selected-model');
       setEffectiveProfile({ provider: 'api', modelName: 'gpt-4o' });
       expect(elements.modelElement.textContent).toBe('gpt-4o');
       expect(stored.lastSelectedProfileId).toBe('selected');
     } finally {
       setEffectiveProfile(null);
+      controller?.dispose();
+      if (previousChrome === undefined) delete globalThis.chrome;
+      else globalThis.chrome = previousChrome;
+    }
+  });
+  it('updates the sidebar from profile storage changes without another read', async () => {
+    const previousChrome = globalThis.chrome;
+    const stored = { profiles, lastSelectedProfileId: 'selected' };
+    const listeners = new Set();
+    let gets = 0;
+    globalThis.chrome = {
+      runtime: {},
+      storage: {
+        local: {
+          get: (_keys, callback) => {
+            gets += 1;
+            callback({ ...stored });
+          },
+        },
+        onChanged: {
+          addListener: (listener) => listeners.add(listener),
+          removeListener: (listener) => listeners.delete(listener),
+        },
+      },
+    };
+    const elements = {
+      statusElement: { title: '', setAttribute: vi.fn() },
+      modeElement: { textContent: '' },
+      reasoningElement: { textContent: '' },
+      modelElement: { textContent: '' },
+    };
+    let controller;
+    try {
+      controller = initChatModelStatus(elements);
+      await flush();
+      expect(elements.modelElement.textContent).toBe('selected-model');
+      setEffectiveProfile({ provider: 'api', modelName: 'gpt-4o' });
+      expect(elements.modelElement.textContent).toBe('gpt-4o');
+      stored.lastSelectedProfileId = 'default';
+      for (const listener of [...listeners])
+        listener({ lastSelectedProfileId: { oldValue: 'selected', newValue: 'default' } }, 'local');
+      expect(elements.modelElement.textContent).toBe('default-model');
+      expect(gets).toBe(1);
+    } finally {
+      setEffectiveProfile(null);
+      controller?.dispose();
       if (previousChrome === undefined) delete globalThis.chrome;
       else globalThis.chrome = previousChrome;
     }

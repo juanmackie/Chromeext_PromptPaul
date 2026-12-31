@@ -5,6 +5,7 @@ import { loadingManager } from './loadingManager.js';
 import { byId, refId } from './src/chat/ChatDom.js';
 import { chatUI } from './src/chat/ChatUI.js';
 import { getApiConfig } from './src/chat/ChatAPI.js';
+import { profileStore, resolveUsableProfile } from './src/chat/ProfileStore.js';
 import { StreamStateManager } from './src/chat/ChatStream.js';
 import { chatComposer } from './src/chat/ChatComposer.js';
 import { isPageActionsEnabled, initPageActionsToggle } from './src/chat/ChatPageAutomation.js';
@@ -29,6 +30,15 @@ import {
   installDevErrorHandlers,
   recordDevDiagnostic,
 } from './src/utils/devDiagnostics.js';
+async function getConversationConfig() {
+  try {
+    const profile = resolveUsableProfile(await profileStore.getSnapshot());
+    if (profile) return { ...profile, profileId: profile.id };
+  } catch (_) {
+    /* Fall through to the authoritative config error path below. */
+  }
+  return getApiConfig();
+}
 void initializeDevDiagnostics('chat');
 installDevErrorHandlers('chat');
 const PANEL_OPENED_AT = performance.now();
@@ -165,7 +175,7 @@ document.addEventListener('DOMContentLoaded', () => {
   chat.conversationControls = chatComposer.createConversationController({
     button: refs.clearButton,
     isBusy: chat.isResponseBusy,
-    getConfig: getApiConfig,
+    getConfig: getConversationConfig,
     stop: chat.stopApiRequest,
     resetHermes: async (profileId) => {
       const response = await chrome.runtime.sendMessage({
@@ -190,10 +200,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   refs.clearButton?.addEventListener('click', chat.conversationControls.handleClick);
   void chat.conversationControls.refresh();
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && (changes.profiles || changes.lastSelectedProfileId))
-      void chat.conversationControls?.refresh();
-  });
+  profileStore.subscribe(() => void chat.conversationControls?.refresh());
   chat.consumePendingPanelActionOnLoad();
   createPinnedActionsController(chat);
   Object.assign(chat, createVoiceUiController(chat));
