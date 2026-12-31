@@ -88,35 +88,34 @@ function compareRunJournalOrder(runs, left, right) {
   if (leftAt !== rightAt) return leftAt - rightAt;
   return left < right ? -1 : left > right ? 1 : 0;
 }
-function pruneJournalRuns(runs, protectedRunId) {
+function pruneJournalRuns(runs, protectedRunIds) {
   const ordered = Object.keys(runs).sort((left, right) =>
     compareRunJournalOrder(runs, left, right)
   );
   const pruned = [];
   let remaining = ordered.length;
   let totalBytes = Object.values(runs).reduce((sum, entry) => sum + Number(entry?.bytes || 0), 0);
-  for (const runId of ordered) {
-    if (remaining <= RUN_JOURNAL_CAPS.maxRuns && totalBytes <= RUN_JOURNAL_CAPS.maxTotalBytes)
-      break;
-    if (runId === protectedRunId) continue;
+  const overCaps = () =>
+    remaining > RUN_JOURNAL_CAPS.maxRuns || totalBytes > RUN_JOURNAL_CAPS.maxTotalBytes;
+  const drop = (runId) => {
     totalBytes -= Number(runs[runId]?.bytes || 0);
     remaining -= 1;
     delete runs[runId];
     pruned.push(runId);
+  };
+  for (const runId of ordered) {
+    if (!overCaps()) break;
+    if (protectedRunIds.has(runId)) continue;
+    drop(runId);
+  }
+  if (overCaps()) {
+    for (const runId of ordered) {
+      if (!overCaps()) break;
+      if (!Object.hasOwn(runs, runId)) continue;
+      drop(runId);
+    }
   }
   return pruned;
-}
-function newestPreparedRunId(prepared) {
-  let newest = null;
-  for (const item of prepared.values()) {
-    if (
-      !newest ||
-      item.updatedAt > newest.updatedAt ||
-      (item.updatedAt === newest.updatedAt && item.runId > newest.runId)
-    )
-      newest = item;
-  }
-  return newest?.runId ?? null;
 }
 const capText = (value, max) => String(value || '').slice(0, max);
 const capTrim = (value, max) =>
@@ -423,6 +422,7 @@ export class RunJournal {
           const legacyMap = isJournalObject(stored?.[LEGACY_RUN_JOURNAL_STORAGE_KEY])
             ? stored[LEGACY_RUN_JOURNAL_STORAGE_KEY]
             : null;
+          const protectedRunIds = new Set(snapshots.keys());
           const prepared = new Map(pendingPrepared);
           if (legacyMap) {
             for (const [rawRunId, legacySnapshot] of Object.entries(legacyMap)) {
@@ -438,21 +438,36 @@ export class RunJournal {
           const nextRuns = { ...storedIndex.runs };
           for (const [runId, item] of prepared)
             nextRuns[runId] = { updatedAt: item.updatedAt, bytes: item.bytes };
-          const prunedRunIds = pruneJournalRuns(nextRuns, newestPreparedRunId(prepared));
-          const removeKeys = new Set(
+          const prunedRunIds = pruneJournalRuns(nextRuns, protectedRunIds);
+          const cleanupKeys = new Set(
             prunedRunIds
               .filter((runId) => Object.hasOwn(storedIndex.runs, runId))
               .map((runId) => getRunJournalKey(runId))
               .filter(Boolean)
           );
-          if (legacyPresent) removeKeys.add(LEGACY_RUN_JOURNAL_STORAGE_KEY);
-          if (removeKeys.size > 0) await chrome.storage.session.remove([...removeKeys]);
+          if (legacyPresent) cleanupKeys.add(LEGACY_RUN_JOURNAL_STORAGE_KEY);
           const writePayload = { [RUN_JOURNAL_INDEX_KEY]: { version: 2, runs: nextRuns } };
           for (const [runId, item] of prepared) {
             if (!Object.hasOwn(nextRuns, runId)) continue;
             writePayload[item.key] = item.snapshot;
           }
-          await chrome.storage.session.set(writePayload);
+          let cleanupDone = cleanupKeys.size === 0;
+          try {
+            await chrome.storage.session.set(writePayload);
+          } catch (writeError) {
+            const isQuotaError = /quota/i.test(String(writeError?.message || writeError || ''));
+            if (!cleanupKeys.size || !isQuotaError) throw writeError;
+            await chrome.storage.session.remove([...cleanupKeys]);
+            cleanupDone = true;
+            await chrome.storage.session.set(writePayload);
+          }
+          if (!cleanupDone) {
+            try {
+              await chrome.storage.session.remove([...cleanupKeys]);
+            } catch (_) {
+              /* stale keys are retried on a later drain */
+            }
+          }
           for (const [runId, item] of prepared) {
             if (Object.hasOwn(nextRuns, runId)) this.writtenSnapshots.set(runId, item.serialized);
             else this.writtenSnapshots.delete(runId);

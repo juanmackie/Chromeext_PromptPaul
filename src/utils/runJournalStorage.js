@@ -43,6 +43,7 @@ export async function readStoredRunJournal(storage, runId, options = {}) {
   const legacy = await storage.get([LEGACY_RUN_JOURNAL_STORAGE_KEY]);
   const legacyMap = legacy?.[LEGACY_RUN_JOURNAL_STORAGE_KEY];
   if (!isJournalObject(legacyMap)) return null;
+  if (!Object.hasOwn(legacyMap, id)) return null;
   const legacyJournal = legacyMap[id];
   return isJournalObject(legacyJournal) ? legacyJournal : null;
 }

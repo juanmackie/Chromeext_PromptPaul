@@ -483,6 +483,59 @@ describe('run journal persistence', () => {
     same(Object.keys(writePayload).sort(), [RUN_JOURNAL_INDEX_KEY, journalKey(run.id)].sort());
     expect(session.remove).not.toHaveBeenCalled();
   });
+  it('preserves legacy journals when the first migrated write fails and migrates on retry', async () => {
+    const store = createStorageMock();
+    const legacy = { runId: 'legacy-keep', status: 'complete', updatedAt: 10, events: [] };
+    store.storageData[LEGACY_RUN_JOURNAL_STORAGE_KEY] = { 'legacy-keep': legacy };
+    const { storageData, session, orch, run } = setupJournal('migration-failure-run', store);
+    session.set.mockRejectedValueOnce(new Error('storage unavailable'));
+    orch._emitEvent(run.id, probe());
+    await orch.runJournal.writePromise;
+    same(storageData[LEGACY_RUN_JOURNAL_STORAGE_KEY], { 'legacy-keep': legacy });
+    expect(storageData).not.toHaveProperty(RUN_JOURNAL_INDEX_KEY);
+    expect(session.remove).not.toHaveBeenCalled();
+    orch._terminateRun(run.id, { type: 'complete', content: 'Recovered.' });
+    await orch.runJournal.writePromise;
+    expect(storageData).not.toHaveProperty(LEGACY_RUN_JOURNAL_STORAGE_KEY);
+    same(storageData[journalKey('legacy-keep')], legacy);
+    match(storageData[journalKey(run.id)], { status: 'complete', terminal: true });
+  });
+  it('protects every run persisted in the same batch from pruning', async () => {
+    const store = createStorageMock();
+    for (let index = 0; index < 24; index += 1) {
+      const runId = `stored-${String(index).padStart(2, '0')}`;
+      seedStoredJournal(store.storageData, runId, {
+        runId,
+        status: 'complete',
+        updatedAt: 1_000 + index,
+        terminal: true,
+        events: [],
+      });
+    }
+    const { storageData, orch } = setupRuntime(store);
+    const first = createRun('live-a');
+    const second = createRun('live-b');
+    first.journalUpdatedAt = 1;
+    second.journalUpdatedAt = 2;
+    orch.activeRuns.set(first.id, first);
+    orch.activeRuns.set(second.id, second);
+    orch._emitEvent(first.id, probe());
+    orch._emitEvent(second.id, probe());
+    await orch.runJournal.writePromise;
+    const runs = storageData[RUN_JOURNAL_INDEX_KEY].runs;
+    eq(Object.keys(runs).length, RUN_JOURNAL_CAPS.maxRuns);
+    expect(runs).toHaveProperty('live-a');
+    expect(runs).toHaveProperty('live-b');
+    expect(runs).not.toHaveProperty('stored-00');
+    expect(runs).not.toHaveProperty('stored-01');
+    match(storageData[journalKey('live-a')], { runId: 'live-a' });
+    match(storageData[journalKey('live-b')], { runId: 'live-b' });
+  });
+  it('does not read inherited Object properties from the legacy map', async () => {
+    const store = createStorageMock();
+    store.storageData[LEGACY_RUN_JOURNAL_STORAGE_KEY] = {};
+    eq(await readStoredRunJournal(store.session, '__proto__'), null);
+  });
   it('keeps the newest live snapshot and prunes to maxRuns in run-id order on ties', async () => {
     const store = createStorageMock();
     for (let index = 0; index < 24; index += 1) {
