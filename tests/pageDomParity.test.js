@@ -70,6 +70,14 @@ it('keeps the full and targeted-mutation snapshot state keys byte-for-byte', () 
     const expected = parityFixture.state[testCase.id];
     expect(makeActSnapshotStateKey(testCase.snapshot), testCase.id).toBe(expected.full);
     expect(makeActSnapshotMutationStateKey(testCase.snapshot), testCase.id).toBe(expected.mutation);
+    expect(makeActSnapshotMutationStateKey(testCase.snapshot), `${testCase.id} mutation view`).toBe(
+      makeActSnapshotStateKey({
+        ...testCase.snapshot,
+        focusedElement: null,
+        scroll: null,
+        scrollContainers: [],
+      })
+    );
   }
 });
 it('reuses cached snapshot state keys for repeated snapshots and mutation views', () => {
