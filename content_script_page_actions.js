@@ -1714,9 +1714,11 @@
         if (lastComputeMs > WAIT_RECHECK_SLOW_MS) return;
         const now = performance.now();
         const elapsed = now - lastRecheckAt;
-        if (elapsed < WAIT_RECHECK_MIN_MS) {
+        // Scale the cooldown with scan cost so a ~10-15ms scan cannot run 20x/s.
+        const cooldown = Math.max(WAIT_RECHECK_MIN_MS, lastComputeMs * 4);
+        if (elapsed < cooldown) {
           if (recheckTimer === null) {
-            recheckTimer = setTimeout(runRecheck, WAIT_RECHECK_MIN_MS - elapsed);
+            recheckTimer = setTimeout(runRecheck, cooldown - elapsed);
           }
           return;
         }
