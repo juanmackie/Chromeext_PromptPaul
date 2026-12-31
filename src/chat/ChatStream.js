@@ -53,8 +53,8 @@ export class StreamStateManager {
     scrollToBottom(this._chatAreaRef);
   }
   // Coalesce near-bottom checks and scrolls per frame to avoid a forced layout per flushed delta.
-  _resolveStickToBottom() {
-    if (this._stickAreaRef !== this._chatAreaRef) {
+  _resolveStickToBottom(force = false) {
+    if (force || this._stickAreaRef !== this._chatAreaRef) {
       this._stickAreaRef = this._chatAreaRef;
       this._stickCache = null;
     }
@@ -132,7 +132,8 @@ export class StreamStateManager {
     clearTimeout(this._reasoningTimer);
     this._reasoningTimer = null;
     this._reasoningQueued = false;
-    this._flushReasoningRender();
+    // Synchronous flush from a stream event must not reuse a frame-cached scroll decision.
+    this._flushReasoningRender(true);
   }
   finalizeReasoning() {
     this.flushPendingReasoning();
@@ -145,14 +146,14 @@ export class StreamStateManager {
     this._reasoningFinalized = true;
     if (stick) this._scrollToBottom();
   }
-  _flushReasoningRender() {
+  _flushReasoningRender(forceStickDecision = false) {
     this._reasoningQueued = false;
     const element = this.currentReasoningContentElement;
     if (!element || !this._reasoningBuffer) return;
     const delta = this._reasoningBuffer;
     this._reasoningBuffer = '';
     this.accumulatedReasoningText += delta;
-    const stick = this._resolveStickToBottom();
+    const stick = this._resolveStickToBottom(forceStickDecision);
     this._renderMarkdownDelta(
       element,
       delta,
