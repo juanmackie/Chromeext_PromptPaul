@@ -3,7 +3,6 @@ export const RUN_JOURNAL_STORAGE_KEY = 'promptPaulRunJournalsV2';
 export const RUN_JOURNAL_INDEX_KEY = 'promptPaulRunJournalsV2Index';
 export const LEGACY_RUN_JOURNAL_STORAGE_KEY = 'promptPaulRunJournalsV1';
 const RUN_JOURNAL_RUN_ID_MAX_CHARS = 200;
-const RESERVED_RUN_IDS = new Set(['__proto__']);
 const isJournalObject = (value) =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 /**
@@ -14,8 +13,7 @@ const isJournalObject = (value) =>
 export function normalizeRunJournalRunId(runId) {
   if (typeof runId !== 'string' && typeof runId !== 'number') return '';
   const id = String(runId).trim();
-  if (!id || id.length > RUN_JOURNAL_RUN_ID_MAX_CHARS || RESERVED_RUN_IDS.has(id)) return '';
-  return id;
+  return id && id.length <= RUN_JOURNAL_RUN_ID_MAX_CHARS ? id : '';
 }
 /**
  * Builds the session storage key that holds one run journal snapshot.
@@ -50,33 +48,22 @@ export async function readStoredRunJournal(storage, runId, options = {}) {
   return isJournalObject(legacyJournal) ? legacyJournal : null;
 }
 /**
- * Reports whether a stored index value has the envelope shape this build expects.
- * @param {*} value Raw stored index value.
- * @returns {boolean} True when the index envelope is intact.
- */
-export function isValidRunJournalIndex(value) {
-  return isJournalObject(value) && isJournalObject(value.runs);
-}
-/**
  * Normalizes a persisted journal index into the current bounded shape.
  * @param {*} value Raw stored index value.
  * @returns {{ version: number, runs: Record<string, { updatedAt: number, bytes: number }> }}
  */
 export function normalizeRunJournalIndex(value) {
-  if (!isValidRunJournalIndex(value)) return { version: 2, runs: {} };
-  const entries = [];
+  const runs = {};
+  if (!isJournalObject(value) || !isJournalObject(value.runs)) return { version: 2, runs };
   for (const [runId, entry] of Object.entries(value.runs)) {
     const id = normalizeRunJournalRunId(runId);
     if (!id || !isJournalObject(entry)) continue;
     const updatedAt = Number(entry.updatedAt);
     const bytes = Number(entry.bytes);
-    entries.push([
-      id,
-      {
-        updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : 0,
-        bytes: Number.isFinite(bytes) && bytes > 0 ? Math.floor(bytes) : 0,
-      },
-    ]);
+    runs[id] = {
+      updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : 0,
+      bytes: Number.isFinite(bytes) && bytes > 0 ? Math.floor(bytes) : 0,
+    };
   }
-  return { version: 2, runs: Object.fromEntries(entries) };
+  return { version: 2, runs };
 }

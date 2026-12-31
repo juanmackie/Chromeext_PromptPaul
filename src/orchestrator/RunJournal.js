@@ -4,7 +4,6 @@ import { getPageActionSiteOrigin } from '../utils/pageActionSitePolicies.js';
 import { redactProviderErrorMessage } from '../utils/runResilience.js';
 import {
   getRunJournalKey,
-  isValidRunJournalIndex,
   LEGACY_RUN_JOURNAL_STORAGE_KEY,
   normalizeRunJournalIndex,
   normalizeRunJournalRunId,
@@ -47,21 +46,8 @@ const EVENT_KEYS = [
 ];
 const textEncoder = new TextEncoder();
 const snapshotMeasurements = new WeakMap();
-const JOURNAL_KEY_PREFIX = `${RUN_JOURNAL_STORAGE_KEY}:`;
 const isJournalObject = (value) =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-async function listSessionJournalKeys(storage) {
-  if (typeof storage.getKeys === 'function') {
-    const keys = await storage.getKeys();
-    return Array.isArray(keys)
-      ? keys.filter((key) => typeof key === 'string' && key.startsWith(JOURNAL_KEY_PREFIX))
-      : [];
-  }
-  const all = await storage.get(null);
-  return isJournalObject(all)
-    ? Object.keys(all).filter((key) => key.startsWith(JOURNAL_KEY_PREFIX))
-    : [];
-}
 const measureSnapshot = (snapshot) => {
   const cached = snapshotMeasurements.get(snapshot);
   if (cached) return cached;
@@ -210,7 +196,6 @@ export class RunJournal {
       {
         writePromise: Promise.resolve(),
         pendingSnapshots: new Map(),
-        deferredSnapshots: new Map(),
         writtenSnapshots: new Map(),
         pendingCleanupKeys: new Set(),
       },
@@ -367,16 +352,15 @@ export class RunJournal {
   }
   persist(run, immediate = false) {
     if (typeof chrome === 'undefined' || !chrome.storage?.session || !run) return;
-    this.deferredSnapshots.delete(run.id);
     this.pendingSnapshots.set(run.id, this.getSnapshot(run));
     this._limitPendingSnapshots();
     this._startDrain(immediate || run.terminal === true);
   }
-  _limitSnapshotMap(map) {
-    while (map.size > RUN_JOURNAL_CAPS.maxRuns) {
+  _limitPendingSnapshots() {
+    while (this.pendingSnapshots.size > RUN_JOURNAL_CAPS.maxRuns) {
       let oldestId = null;
       let oldest = Infinity;
-      for (const [id, snapshot] of map) {
+      for (const [id, snapshot] of this.pendingSnapshots) {
         const at = Number(snapshot?.updatedAt || 0);
         if (at < oldest) {
           oldest = at;
@@ -384,14 +368,8 @@ export class RunJournal {
         }
       }
       if (oldestId === null) break;
-      map.delete(oldestId);
+      this.pendingSnapshots.delete(oldestId);
     }
-  }
-  _limitPendingSnapshots() {
-    this._limitSnapshotMap(this.pendingSnapshots);
-  }
-  _limitDeferredSnapshots() {
-    this._limitSnapshotMap(this.deferredSnapshots);
   }
   _startDrain(force = false) {
     if (this.drainActive || this.pendingSnapshots.size === 0) return;
@@ -423,23 +401,16 @@ export class RunJournal {
     let latestRetryAttempted = false;
     try {
       while (this.pendingSnapshots.size > 0) {
-        const pendingBatch = new Map(this.pendingSnapshots);
-        const deferredBatch = new Map(this.deferredSnapshots);
+        const snapshots = new Map(this.pendingSnapshots);
         this.pendingSnapshots.clear();
-        this.deferredSnapshots.clear();
-        const snapshots = new Map(deferredBatch);
-        for (const [runId, snapshot] of pendingBatch) snapshots.set(runId, snapshot);
-        const overflowSnapshots = new Map();
         try {
-          const prepared = new Map();
-          const preparedSources = new Map();
+          const pendingPrepared = new Map();
           let changed = false;
           for (const [runId, snapshot] of snapshots) {
             if (!normalizeRunJournalRunId(runId)) continue;
             const item = prepareSnapshot(runId, snapshot);
             if (!item?.key) continue;
-            prepared.set(runId, item);
-            preparedSources.set(runId, pendingBatch.has(runId) ? 'pending' : 'deferred');
+            pendingPrepared.set(runId, item);
             if (this.writtenSnapshots.get(runId) !== item.serialized) changed = true;
           }
           if (!changed) {
@@ -453,43 +424,17 @@ export class RunJournal {
             }
             continue;
           }
-          // Bound the protected batch to the total-byte budget before pruning stored runs so a
-          // single oversized batch keeps its newest runs and defers the oldest instead of
-          // silently dropping them.
-          const protectedRunIds = new Set(
-            [...prepared.keys()].filter((runId) => preparedSources.get(runId) === 'pending')
-          );
-          const protectedFits = () => {
-            if (protectedRunIds.size > RUN_JOURNAL_CAPS.maxRuns) return false;
-            let total = 0;
-            for (const runId of protectedRunIds) total += Number(prepared.get(runId)?.bytes || 0);
-            return total <= RUN_JOURNAL_CAPS.maxTotalBytes;
-          };
-          while (protectedRunIds.size > 0 && !protectedFits()) {
-            const oldestRunId = [...protectedRunIds].sort((left, right) =>
-              compareRunJournalOrder(prepared, left, right)
-            )[0];
-            protectedRunIds.delete(oldestRunId);
-            const item = prepared.get(oldestRunId);
-            if (item) overflowSnapshots.set(oldestRunId, item.snapshot);
-            prepared.delete(oldestRunId);
-            preparedSources.delete(oldestRunId);
-          }
           const stored = await chrome.storage.session.get([
             RUN_JOURNAL_INDEX_KEY,
             LEGACY_RUN_JOURNAL_STORAGE_KEY,
           ]);
-          const indexPresent = Object.hasOwn(stored || {}, RUN_JOURNAL_INDEX_KEY);
-          const indexValid =
-            indexPresent && isValidRunJournalIndex(stored?.[RUN_JOURNAL_INDEX_KEY]);
-          const storedIndex = indexValid
-            ? normalizeRunJournalIndex(stored?.[RUN_JOURNAL_INDEX_KEY])
-            : { version: 2, runs: {} };
+          const storedIndex = normalizeRunJournalIndex(stored?.[RUN_JOURNAL_INDEX_KEY]);
           const legacyPresent = Object.hasOwn(stored || {}, LEGACY_RUN_JOURNAL_STORAGE_KEY);
-          let legacyMap = isJournalObject(stored?.[LEGACY_RUN_JOURNAL_STORAGE_KEY])
+          const legacyMap = isJournalObject(stored?.[LEGACY_RUN_JOURNAL_STORAGE_KEY])
             ? stored[LEGACY_RUN_JOURNAL_STORAGE_KEY]
             : null;
-          const legacyPreparedRunIds = new Set();
+          const protectedRunIds = new Set(snapshots.keys());
+          const prepared = new Map(pendingPrepared);
           if (legacyMap) {
             for (const [rawRunId, legacySnapshot] of Object.entries(legacyMap)) {
               const runId = normalizeRunJournalRunId(rawRunId);
@@ -498,115 +443,39 @@ export class RunJournal {
               const item = prepareSnapshot(runId, legacySnapshot);
               if (!item?.key) continue;
               prepared.set(runId, item);
-              legacyPreparedRunIds.add(runId);
               snapshots.set(runId, legacySnapshot);
-            }
-          }
-          const discoveredJournalKeys = new Map();
-          if (!indexValid) {
-            const orphanKeys = await listSessionJournalKeys(chrome.storage.session);
-            if (orphanKeys.length > 0) {
-              const orphanValues = await chrome.storage.session.get(orphanKeys);
-              for (const key of orphanKeys) {
-                const runId = normalizeRunJournalRunId(key.slice(JOURNAL_KEY_PREFIX.length));
-                discoveredJournalKeys.set(key, runId);
-                if (!runId || prepared.has(runId) || Object.hasOwn(storedIndex.runs, runId))
-                  continue;
-                const orphanSnapshot = orphanValues?.[key];
-                if (!isJournalObject(orphanSnapshot)) continue;
-                const item = prepareSnapshot(runId, orphanSnapshot);
-                if (!item?.key) continue;
-                prepared.set(runId, item);
-              }
             }
           }
           const nextRuns = { ...storedIndex.runs };
           for (const [runId, item] of prepared)
             nextRuns[runId] = { updatedAt: item.updatedAt, bytes: item.bytes };
           const prunedRunIds = pruneJournalRuns(nextRuns, protectedRunIds);
-          for (const runId of prunedRunIds) {
-            const item = prepared.get(runId);
-            if (!item || legacyPreparedRunIds.has(runId)) continue;
-            overflowSnapshots.set(runId, item.snapshot);
-          }
+          const legacyPreparedRunIds = new Set(
+            [...prepared.keys()].filter((runId) => !protectedRunIds.has(runId))
+          );
           const writtenRuns = { ...nextRuns };
           const writePayload = { [RUN_JOURNAL_INDEX_KEY]: { version: 2, runs: writtenRuns } };
           for (const [runId, item] of prepared) {
             if (!Object.hasOwn(writtenRuns, runId)) continue;
             writePayload[item.key] = item.snapshot;
           }
-          const earlyRemovedCleanupKeys = new Set();
           try {
             await chrome.storage.session.set(writePayload);
           } catch (writeError) {
             const isQuotaError = /quota/i.test(String(writeError?.message || writeError || ''));
             if (!isQuotaError) throw writeError;
-            // Free keys that are already pruned from the index: they are not part of writtenRuns
-            // and no longer stored, so removing them cannot discard a kept snapshot. The legacy
-            // V1 map is only shrunk to its kept subset (never deleted) until the V2 write succeeds.
-            const quotaFreedKeys = new Set();
-            for (const runId of prunedRunIds) {
-              if (!Object.hasOwn(storedIndex.runs, runId) || Object.hasOwn(writtenRuns, runId))
-                continue;
-              const key = getRunJournalKey(runId);
-              if (key) quotaFreedKeys.add(key);
-            }
-            for (const [key, runId] of discoveredJournalKeys)
-              if (!runId || !Object.hasOwn(writtenRuns, runId)) quotaFreedKeys.add(key);
-            let freedStorage = false;
-            if (quotaFreedKeys.size > 0) {
-              try {
-                await chrome.storage.session.remove([...quotaFreedKeys]);
-                for (const key of quotaFreedKeys) earlyRemovedCleanupKeys.add(key);
-                freedStorage = true;
-              } catch (_) {
-                /* fall through to payload shrinking */
-              }
-            }
-            if (legacyMap && Object.keys(legacyMap).length > 0) {
-              const keptLegacy = {};
-              let droppedLegacy = 0;
-              for (const [rawRunId, legacySnapshot] of Object.entries(legacyMap)) {
-                const runId = normalizeRunJournalRunId(rawRunId);
-                if (runId && Object.hasOwn(writtenRuns, runId)) keptLegacy[runId] = legacySnapshot;
-                else droppedLegacy += 1;
-              }
-              if (droppedLegacy > 0) {
-                try {
-                  await chrome.storage.session.set({
-                    [LEGACY_RUN_JOURNAL_STORAGE_KEY]: keptLegacy,
-                  });
-                  legacyMap = keptLegacy;
-                  freedStorage = true;
-                } catch (_) {
-                  /* fall through to payload shrinking */
-                }
-              }
-            }
+            // Never delete the legacy map or stored keys before a successful write: shrink the
+            // payload instead and leave unmigrated legacy runs in the V1 map for a later drain.
+            const remainingLegacy = new Set(legacyPreparedRunIds);
             let quotaError = writeError;
-            if (freedStorage) {
-              try {
-                await chrome.storage.session.set(writePayload);
-                quotaError = null;
-              } catch (retryError) {
-                if (!/quota/i.test(String(retryError?.message || retryError || '')))
-                  throw retryError;
-                quotaError = retryError;
-              }
-            }
-            const remainingUnprotected = new Set(
-              [...prepared.keys()].filter((runId) => !protectedRunIds.has(runId))
-            );
-            while (quotaError && remainingUnprotected.size > 0) {
-              const dropRunId = [...remainingUnprotected].sort((left, right) =>
+            while (quotaError && remainingLegacy.size > 0) {
+              const dropRunId = [...remainingLegacy].sort((left, right) =>
                 compareRunJournalOrder(writtenRuns, left, right)
               )[0];
-              remainingUnprotected.delete(dropRunId);
+              remainingLegacy.delete(dropRunId);
               delete writtenRuns[dropRunId];
               const dropped = prepared.get(dropRunId);
               if (dropped) delete writePayload[dropped.key];
-              if (dropped && !legacyPreparedRunIds.has(dropRunId))
-                overflowSnapshots.set(dropRunId, dropped.snapshot);
               writePayload[RUN_JOURNAL_INDEX_KEY] = { version: 2, runs: writtenRuns };
               try {
                 await chrome.storage.session.set(writePayload);
@@ -619,14 +488,9 @@ export class RunJournal {
             }
             if (quotaError) throw quotaError;
           }
-          const legacyRunIds = [];
-          for (const [rawRunId, legacySnapshot] of Object.entries(legacyMap || {})) {
-            const runId = normalizeRunJournalRunId(rawRunId);
-            if (!runId) continue;
-            if (!isJournalObject(legacySnapshot) && !Object.hasOwn(storedIndex.runs, runId))
-              continue;
-            legacyRunIds.push(runId);
-          }
+          const legacyRunIds = Object.keys(legacyMap || {})
+            .map((rawRunId) => normalizeRunJournalRunId(rawRunId))
+            .filter(Boolean);
           const legacyFullyMigrated =
             !legacyPresent || legacyRunIds.every((runId) => Object.hasOwn(writtenRuns, runId));
           const cleanupKeys = new Set(this.pendingCleanupKeys);
@@ -634,11 +498,8 @@ export class RunJournal {
           for (const runId of prunedRunIds) {
             if (!Object.hasOwn(storedIndex.runs, runId)) continue;
             const key = getRunJournalKey(runId);
-            if (key && !earlyRemovedCleanupKeys.has(key)) cleanupKeys.add(key);
+            if (key) cleanupKeys.add(key);
           }
-          for (const [key, runId] of discoveredJournalKeys)
-            if ((!runId || !Object.hasOwn(writtenRuns, runId)) && !earlyRemovedCleanupKeys.has(key))
-              cleanupKeys.add(key);
           if (legacyFullyMigrated && legacyPresent) cleanupKeys.add(LEGACY_RUN_JOURNAL_STORAGE_KEY);
           if (cleanupKeys.size > 0) {
             try {
@@ -655,27 +516,11 @@ export class RunJournal {
           for (const runId of [...this.writtenSnapshots.keys()])
             if (!Object.hasOwn(writtenRuns, runId) && !legacyPreparedRunIds.has(runId))
               this.writtenSnapshots.delete(runId);
-          for (const [runId, snapshot] of overflowSnapshots) {
-            if (this.pendingSnapshots.has(runId)) continue;
-            this.deferredSnapshots.set(runId, snapshot);
-          }
-          this._limitDeferredSnapshots();
         } catch (_) {
           const hasNewerPendingSnapshots = this.pendingSnapshots.size > 0;
-          for (const [runId, snapshot] of snapshots) {
-            if (
-              !pendingBatch.has(runId) &&
-              (deferredBatch.has(runId) || overflowSnapshots.has(runId))
-            )
-              continue;
+          for (const [runId, snapshot] of snapshots)
             if (!this.pendingSnapshots.has(runId)) this.pendingSnapshots.set(runId, snapshot);
-          }
-          for (const [runId, snapshot] of deferredBatch)
-            if (!this.pendingSnapshots.has(runId)) this.deferredSnapshots.set(runId, snapshot);
-          for (const [runId, snapshot] of overflowSnapshots)
-            if (!this.pendingSnapshots.has(runId)) this.deferredSnapshots.set(runId, snapshot);
           this._limitPendingSnapshots();
-          this._limitDeferredSnapshots();
           if (hasNewerPendingSnapshots && !latestRetryAttempted) {
             latestRetryAttempted = true;
             continue;
