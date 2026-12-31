@@ -56,6 +56,9 @@ export function createMenusController(chat) {
   let slashCatalogHoldUntil = 0;
   let slashCatalogRevision = -1;
   let slashStaleUpToRevision = -1;
+  // Newest revision observed from any reply; a lower value means the background service worker
+  // restarted and its counter reset, so the cache gate must be cleared to recover.
+  let slashLastSeenRevision = -1;
   let slashHeldCatalog = null;
   let slashLoaded = false;
   let builtSlashCandidates = null;
@@ -166,14 +169,25 @@ export function createMenusController(chat) {
       .then((response) => {
         const catalog = normalizeSlashCatalog(response);
         if (version !== slashCatalogVersion) return catalog;
+        let revisionRegressed = false;
+        if (catalog.revision !== null && catalog.revision < slashLastSeenRevision) {
+          // Background revision regressed (service worker restart or a reply that predates the
+          // latest reload). Clear the gate so the cache can recover, but do not cache this reply;
+          // the next fetch is authoritative. Within the hold it is still retained for reuse.
+          slashStaleUpToRevision = -1;
+          slashCatalogRevision = -1;
+          slashHeldCatalog = null;
+          revisionRegressed = true;
+        }
+        if (catalog.revision !== null) slashLastSeenRevision = catalog.revision;
         // The background increments a monotonic revision on every skill reload, so a response whose
         // revision is unchanged from the last invalidation predates that reload and must not be
         // cached as fresh. A failed or empty startup response is likewise left uncached so a later
         // open can retry. Within the post-change hold the stale response is still retained so a
         // keystroke burst reuses it instead of issuing one fetch per keystroke.
         if (
-          catalog.revision !== null &&
-          catalog.revision > slashStaleUpToRevision &&
+          !revisionRegressed &&
+          (catalog.revision === null || catalog.revision > slashStaleUpToRevision) &&
           slashCatalogHasEntries(catalog)
         ) {
           slashCatalog = catalog;

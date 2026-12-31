@@ -445,6 +445,47 @@ describe('slash menu skill cache', () => {
     }
   });
 
+  it('recovers the cache after a service-worker restart resets the skill revision', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(2_000_000);
+      nextResponse = seedSkills(['existing-skill'], 5);
+      const { userInput } = buildController();
+      await typeInput(userInput, '/');
+      expect(sendMessageMock).toHaveBeenCalledTimes(1);
+
+      // The service worker restarted (revision back to 1) and skills changed during that edit.
+      storageChangedListener({ customSkills: { newValue: [] } }, 'local');
+      vi.setSystemTime(2_001_000);
+      nextResponse = seedSkills(['existing-skill'], 1);
+      await typeInput(userInput, '');
+      await typeInput(userInput, '/');
+      expect(sendMessageMock).toHaveBeenCalledTimes(2);
+      // The regressed reply must not be cached; the next open refetches revision 1 and caches it.
+      await typeInput(userInput, '');
+      await typeInput(userInput, '/');
+      expect(sendMessageMock).toHaveBeenCalledTimes(3);
+      await typeInput(userInput, '');
+      await typeInput(userInput, '/');
+      expect(sendMessageMock).toHaveBeenCalledTimes(3);
+      expect(menuLabels()).toContain('/existing-skill');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('caches a catalog reply without a revision field after the hold expires', async () => {
+    const response = seedSkills(['existing-skill'], 1);
+    delete response.revision;
+    nextResponse = response;
+    const { userInput } = buildController();
+    await typeInput(userInput, '/');
+    await typeInput(userInput, '');
+    await typeInput(userInput, '/');
+    expect(menuLabels()).toContain('/existing-skill');
+    expect(sendMessageMock).toHaveBeenCalledTimes(1);
+  });
+
   it('issues at most one getSkills fetch per keystroke burst inside the post-change hold', async () => {
     vi.useFakeTimers();
     try {
