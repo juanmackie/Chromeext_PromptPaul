@@ -6,7 +6,7 @@ const INDENTED_LINE_PATTERN = /^(?: {2,}|\t)\S/u;
 const FENCE_LINE_PATTERN = /^( {0,3})(`{3,}|~{3,})(.*)$/u;
 function stripContainerPrefixes(line) {
   let text = line;
-  for (let pass = 0; pass < 4; pass += 1) {
+  for (let pass = 0; pass < 32; pass += 1) {
     const next = text.replace(/^[ \t]{0,3}(?:>[ \t]?|(?:[-*+]|\d+[.)])[ \t]+)/u, '');
     if (next === text) break;
     text = next;

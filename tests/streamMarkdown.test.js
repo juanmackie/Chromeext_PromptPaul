@@ -175,6 +175,7 @@ it.each([
   ['See [foo].\n\n- [foo]: /url\n'],
   ['See [foo].\n\n> [foo]: /url\n'],
   ['> ```js\n> const x = 1;\n> ```\n'],
+  ['> > > > > [foo]: /url\n\nsee [foo]\n'],
 ])('does not reuse incrementally rendered DOM for cross-block hazard %#', (markdown) => {
   const state = createStreamingMarkdownState();
   state.renderedElement = new FakeElement();
