@@ -607,11 +607,71 @@
     formatGitHubMetadata,
     formatFeedXml,
   } = globalThis.PromptPaulSiteFormatters;
-  function isFeedDocument() {
+  const FEED_XML_EDGE_CHARS = 1024;
+  function isFeedRootName(name) {
+    return /^(rss|feed)$/i.test(String(name || ''));
+  }
+  function hasBalancedFeedRoot(source, rootName) {
+    const tagPattern =
+      /<\/?([A-Za-z_][\w:.-]*)(?:"[^"]*"|'[^']*'|[^<>"'])*>|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<!DOCTYPE[^>]*>/g;
+    const stack = [];
+    let rootClosed = false;
+    let match;
+    while ((match = tagPattern.exec(source))) {
+      const raw = match[0];
+      if (
+        raw.startsWith('<?') ||
+        raw.startsWith('<!--') ||
+        raw.startsWith('<![CDATA[') ||
+        raw.startsWith('<!DOCTYPE')
+      )
+        continue;
+      const name = (match[1] || '').toLowerCase();
+      if (!name) continue;
+      if (raw.startsWith('</')) {
+        if (!stack.length || stack.pop() !== name) return false;
+        if (!stack.length) {
+          if (rootClosed || name !== rootName) return false;
+          rootClosed = true;
+        }
+        continue;
+      }
+      if (rootClosed || (!stack.length && name !== rootName)) return false;
+      if (!/\/\s*>$/.test(raw)) stack.push(name);
+      else if (!stack.length) rootClosed = true;
+    }
+    return rootClosed && stack.length === 0;
+  }
+  function isFeedXmlSource(xmlText) {
+    let source = String(xmlText || '');
+    if (source.charCodeAt(0) === 0xfeff) source = source.slice(1);
+    const head = source.slice(0, FEED_XML_EDGE_CHARS);
+    const rootMatch = head.match(
+      /^\s*(?:(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)\s*)*(<(rss|feed)(?=[\s>/]))/i
+    );
+    if (!rootMatch) return false;
+    const rootName = rootMatch[2].toLowerCase();
+    const tail = source.slice(-FEED_XML_EDGE_CHARS);
+    if (!new RegExp(`</${rootName}\\s*>\\s*(?:<!--[\\s\\S]*?-->\\s*)*$`, 'i').test(tail))
+      return false;
+    return hasBalancedFeedRoot(source, rootName);
+  }
+  function getFeedDocumentXml() {
     const contentType = String(document.contentType || '').toLowerCase();
-    if (!contentType.includes('xml')) return false;
+    const xmlContentType = /(?:xml|rss|atom)/i.test(contentType);
     const root = document.documentElement;
-    return Boolean(root && /^(rss|feed)$/i.test(root.nodeName || ''));
+    if (xmlContentType && root && isFeedRootName(root.nodeName)) return root.outerHTML;
+    if (xmlContentType) {
+      const viewerRoot = document.querySelector('#webkit-xml-viewer-source-xml')?.firstElementChild;
+      if (viewerRoot && isFeedRootName(viewerRoot.nodeName)) return viewerRoot.outerHTML;
+    }
+    if (!xmlContentType && contentType !== 'text/plain') return '';
+    const body = document.body;
+    if (!body || body.children?.length !== 1) return '';
+    const pre = body.firstElementChild;
+    if (!pre || pre.nodeName !== 'PRE' || pre.children?.length) return '';
+    const xmlText = String(pre.textContent || '');
+    return isFeedXmlSource(xmlText) ? xmlText : '';
   }
   function collectRedditThread(platformInfo) {
     const postElement = document.querySelector('shreddit-post');
@@ -706,8 +766,9 @@
   const ADAPTER_SCORE_BONUS = 1500;
   function extractPlatformAdapter(platformInfo) {
     try {
-      if (isFeedDocument()) {
-        const feedMarkdown = formatFeedXml(document.documentElement.outerHTML);
+      const feedXml = getFeedDocumentXml();
+      if (feedXml) {
+        const feedMarkdown = formatFeedXml(feedXml);
         return feedMarkdown
           ? {
               type: 'adapter-feed',
@@ -756,6 +817,27 @@
       }
     }
     const adapterCandidate = extractPlatformAdapter(platformInfo);
+    if (adapterCandidate?.type === 'adapter-feed') {
+      const scored = scoreExtractionCandidate(adapterCandidate, 'adapter', pageSignals);
+      console.log(
+        `PromptPaul: Using adapter (${scored.contentLength} chars, score ${scored.score}) - ${scored.reason}`
+      );
+      traceCompleted({
+        source: 'adapter',
+        success: true,
+        contentChars: String(adapterCandidate.data || '').length,
+        score: scored.score,
+        reason: scored.reason,
+      });
+      return {
+        ...adapterCandidate,
+        platform,
+        platformInfo,
+        readStrategy,
+        extractionSource: 'adapter',
+        extractionReason: scored.reason,
+      };
+    }
     const readabilityResult = extractReadability();
     const fallbackResult = extractFallback();
     const chosen = chooseExtractionResult(
