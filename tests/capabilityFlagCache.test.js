@@ -93,7 +93,7 @@ afterEach(() => {
 describe('capability flag cache', () => {
   it('tracks only the documented availability storage keys', () => {
     expect(CAPABILITY_FLAG_STORAGE_KEYS).toEqual({
-      memory: [MEMORY_ENABLED_KEY, MEMORY_ENTRIES_KEY],
+      memory: [MEMORY_ENABLED_KEY],
       recentWork: [RECENT_WORK_ENABLED_KEY],
       webSearch: ['searchProvider', 'braveSearchApiKey', 'exaSearchApiKey'],
     });
@@ -141,10 +141,11 @@ describe('capability flag cache', () => {
     ).toEqual([1, 1, 1]);
     onChanged.emit({ [MEMORY_ENTRIES_KEY]: { newValue: [] } });
     await memory();
-    expect(loads.memory).toHaveBeenCalledTimes(2);
+    // Availability depends only on MEMORY_ENABLED_KEY; entry writes must not evict it.
+    expect(loads.memory).toHaveBeenCalledTimes(1);
     onChanged.emit({ [MEMORY_ENABLED_KEY]: { newValue: false } });
     await memory();
-    expect(loads.memory).toHaveBeenCalledTimes(3);
+    expect(loads.memory).toHaveBeenCalledTimes(2);
     onChanged.emit({ [RECENT_WORK_ENABLED_KEY]: { newValue: false } });
     await recentWork();
     expect(loads.recentWork).toHaveBeenCalledTimes(2);
@@ -176,6 +177,38 @@ describe('capability flag cache', () => {
       await expect(provider(), flag).resolves.toBe(true);
       expect(attempts, flag).toBe(2);
     }
+  });
+
+  it('retries after a synchronously throwing loader', async () => {
+    const cache = createCapabilityFlagCache();
+    let attempts = 0;
+    const load = () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('sync storage failure');
+      return Promise.resolve(true);
+    };
+    const provider = cache.memoryEnabledProvider(load);
+    await expect(provider()).rejects.toThrow('sync storage failure');
+    await expect(provider()).resolves.toBe(true);
+    await expect(provider()).resolves.toBe(true);
+    expect(attempts).toBe(2);
+  });
+
+  it('does not publish an in-flight read invalidated while it loads', async () => {
+    const onChanged = createOnChanged();
+    const cache = createCapabilityFlagCache({ onChanged });
+    let calls = 0;
+    const load = vi.fn(async () => {
+      calls += 1;
+      await Promise.resolve();
+      return calls === 1;
+    });
+    const provider = cache.memoryEnabledProvider(load);
+    const pending = provider();
+    onChanged.emit({ [MEMORY_ENABLED_KEY]: { newValue: false } });
+    await expect(pending).resolves.toBe(true);
+    await expect(provider()).resolves.toBe(false);
+    expect(load).toHaveBeenCalledTimes(2);
   });
 
   it('normalizes missing or corrupt values to the same boolean as its consumers', async () => {
