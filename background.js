@@ -80,10 +80,7 @@ const notchService = createNotchService({
 const actNotificationController = createActNotificationController({ chrome, logger: console });
 const menuController = createMenuController({ executeTabContentExtraction });
 const pageActionExecutor = createPageActionExecutor({ getRunOrchestrator: () => runOrchestrator });
-const searchService = createSearchService({
-  ensurePageActionContentScript,
-  executeTabContentExtraction,
-});
+const searchService = createSearchService({ executeTabContentExtraction });
 pageTabController.ensureTabReady = ensurePageActionContentScript;
 runOrchestrator = new RunOrchestrator(skillManager, {
   codexAuthProvider: (profileId) => codexAuthManager.getValidAuth(profileId),
