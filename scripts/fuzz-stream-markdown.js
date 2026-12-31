@@ -14,7 +14,7 @@
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
-const { chromium } = require('playwright');
+const { chromium } = require('@playwright/test');
 const repoRoot = path.resolve(__dirname, '..');
 
 const DEFAULT_CASES = 2000;

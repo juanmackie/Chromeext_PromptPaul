@@ -13,12 +13,12 @@ function isValidOpeningFence(fence) {
 }
 function stripContainerPrefixes(line) {
   let text = line;
-  for (;;) {
+  for (let pass = 0; pass < 32; pass += 1) {
     const next = text.replace(/^[ \t]{0,3}(?:>[ \t]?|(?:[-*+]|\d+[.)])(?:[ \t]+|$))/u, '');
-    if (next === text) break;
+    if (next === text) return text.replace(/^[ \t]{0,3}/u, '');
     text = next;
   }
-  return text.replace(/^[ \t]{0,3}/u, '');
+  return null;
 }
 export function createStreamingMarkdownState() {
   return {
@@ -169,6 +169,7 @@ function hasCrossBlockMarkdownHazard(markdown) {
     if (REFERENCE_DEF_MARKER_PATTERN.test(line) || HTML_TAG_START_PATTERN.test(line)) {
       return true;
     }
+    if (candidate === null) return true;
     if (line.trim() === '' && !BLANK_BLOCK_LINE_PATTERN.test(line)) return true;
     if (!fence && /^(?:`{3,}|~{3,})/u.test(candidate)) return true;
     if (!BLANK_BLOCK_LINE_PATTERN.test(line)) {
