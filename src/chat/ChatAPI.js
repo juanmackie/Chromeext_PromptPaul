@@ -32,6 +32,19 @@ let configCache = null;
 let configCacheTimestamp = 0;
 const CONFIG_CACHE_TTL = 30000;
 const runOwnerTokens = new Map();
+// Owner tokens are secrets kept only in memory. Bound the map so a missed terminal
+// event cannot grow the panel; evicted runs recover their token via refreshRunOwnerToken.
+const MAX_RUN_OWNER_TOKENS = 128;
+const rememberRunOwnerToken = (runId, ownerToken) => {
+  const key = String(runId);
+  runOwnerTokens.delete(key);
+  runOwnerTokens.set(key, ownerToken);
+  while (runOwnerTokens.size > MAX_RUN_OWNER_TOKENS) {
+    const oldestRunId = runOwnerTokens.keys().next().value;
+    if (oldestRunId === undefined) break;
+    runOwnerTokens.delete(oldestRunId);
+  }
+};
 function invalidateConfigCache() {
   configCache = null;
   configCacheTimestamp = 0;
@@ -95,7 +108,7 @@ export async function startRun(runConfig) {
   if (response.error) throw new Error(response.error);
   if (!response.runId || typeof response.ownerToken !== 'string' || !response.ownerToken)
     throw new Error('Run authorization was not established. Reload Prompt Paul and try again.');
-  runOwnerTokens.set(response.runId, response.ownerToken);
+  rememberRunOwnerToken(response.runId, response.ownerToken);
   if (response.sourceTabId != null) runConfig.sourceTabId = response.sourceTabId;
   await setActiveRun(response.runId, runConfig.sourceTabId);
   return response.runId;
@@ -116,7 +129,7 @@ export async function resumeActRun(checkpoint, options = {}) {
   }
   if (!response?.success || !response.runId || !response.ownerToken)
     throw new Error(response?.error || 'The Act checkpoint could not be resumed.');
-  runOwnerTokens.set(response.runId, response.ownerToken);
+  rememberRunOwnerToken(response.runId, response.ownerToken);
   await setActiveRun(response.runId, response.sourceTabId ?? checkpoint.sourceTabId ?? null);
   return { runId: response.runId, sourceTabId: response.sourceTabId ?? null };
 }
@@ -133,14 +146,22 @@ export async function resumeActCorrection({ checkpointRunId, instruction } = {})
   });
   if (!response?.success || !response.runId || !response.ownerToken)
     throw new Error(response?.error || 'The corrected Act task could not be started.');
-  runOwnerTokens.set(response.runId, response.ownerToken);
+  rememberRunOwnerToken(response.runId, response.ownerToken);
   await setActiveRun(response.runId, response.sourceTabId ?? null);
   return { runId: response.runId, sourceTabId: response.sourceTabId ?? null };
 }
-const getRunOwnerToken = (runId) => runOwnerTokens.get(runId) || '';
+const getRunOwnerToken = (runId) => {
+  if (!runId) return '';
+  const key = String(runId);
+  const ownerToken = runOwnerTokens.get(key);
+  if (!ownerToken) return '';
+  runOwnerTokens.delete(key);
+  runOwnerTokens.set(key, ownerToken);
+  return ownerToken;
+};
 export function setRunOwnerToken(runId, ownerToken) {
   if (!runId || typeof ownerToken !== 'string' || !ownerToken) return false;
-  runOwnerTokens.set(String(runId), ownerToken);
+  rememberRunOwnerToken(runId, ownerToken);
   return true;
 }
 export async function refreshRunOwnerToken(runId) {

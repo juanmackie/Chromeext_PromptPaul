@@ -40,6 +40,10 @@
   const SETTLE_MAX_MS = 1_000;
   const SETTLE_BUSY_MAX_MS = 3_000;
   const sessions = new Map();
+  // A missed background clear (service-worker death, unresponsive tab) must not keep
+  // page-action state for the document's lifetime, so retained runs stay bounded.
+  const MAX_SESSIONS = 16;
+  const SESSION_TTL_MS = 30 * 60 * 1000;
   let snapshotCounter = 0;
   let activeSnapshotCache = null;
   function sanitizeUrl(value) {
@@ -2489,6 +2493,76 @@
       navigated: output === null,
     };
   }
+  function createPageActionSession(runId) {
+    const now = Date.now();
+    return {
+      runId,
+      records: [],
+      elementIds: new WeakMap(),
+      nextElementId: 0,
+      snapshotId: '',
+      actions: 0,
+      highlighted: null,
+      fingerprints: new Set(),
+      fingerprint: '',
+      pending: 0,
+      createdAt: now,
+      lastUsedAt: now,
+    };
+  }
+  function releaseSessionRefs(session) {
+    clearHighlight(session);
+    for (const record of Array.isArray(session.records) ? session.records : [])
+      if (record && typeof record === 'object') record.ref = null;
+    if (session.focusedRecord && typeof session.focusedRecord === 'object')
+      session.focusedRecord.ref = null;
+    session.records = [];
+    session.focusedRecord = null;
+    session.fingerprints?.clear();
+    session.elementIds = new WeakMap();
+    session.snapshotId = '';
+    session.fingerprint = '';
+    session.routeId = '';
+  }
+  function dropSession(runId, session) {
+    if (!session) return;
+    sessions.delete(runId);
+    // An in-flight action still holds its own record refs; GC releases them when it settles.
+    if (session.pending > 0) {
+      clearHighlight(session);
+      return;
+    }
+    releaseSessionRefs(session);
+  }
+  function pruneStaleSessions(now = Date.now()) {
+    for (const [runId, session] of sessions) {
+      if (session.pending > 0) continue;
+      if (now - Number(session.lastUsedAt || 0) > SESSION_TTL_MS) dropSession(runId, session);
+    }
+  }
+  function trimSessions(keepRunId) {
+    while (sessions.size > MAX_SESSIONS) {
+      let idleRunId = '';
+      let oldestRunId = '';
+      for (const [runId, session] of sessions) {
+        if (runId === keepRunId) continue;
+        if (!oldestRunId) oldestRunId = runId;
+        if (session.pending === 0) {
+          idleRunId = runId;
+          break;
+        }
+      }
+      const victimRunId = idleRunId || oldestRunId;
+      if (!victimRunId) return;
+      dropSession(victimRunId, sessions.get(victimRunId));
+    }
+  }
+  function touchSession(runId, session) {
+    session.lastUsedAt = Date.now();
+    if (sessions.get(runId) !== session) return;
+    sessions.delete(runId);
+    sessions.set(runId, session);
+  }
   async function executePageAction(request, countAction = true) {
     const blockedOrigins = request.blockedOrigins;
     if (Array.isArray(blockedOrigins) && blockedOrigins.slice(0, 200).includes(location.origin))
@@ -2499,21 +2573,23 @@
       );
     const sessionKey = String(request.runId || '');
     if (!sessionKey) throw new Error('A runId is required for page actions.');
+    pruneStaleSessions();
     let session = sessions.get(sessionKey);
     if (!session) {
-      session = {
-        runId: sessionKey,
-        records: [],
-        elementIds: new WeakMap(),
-        nextElementId: 0,
-        snapshotId: '',
-        actions: 0,
-        highlighted: null,
-        fingerprints: new Set(),
-        fingerprint: '',
-      };
+      session = createPageActionSession(sessionKey);
       sessions.set(sessionKey, session);
+      trimSessions(sessionKey);
     }
+    touchSession(sessionKey, session);
+    session.pending += 1;
+    try {
+      return await runPageActionForSession(session, request, countAction);
+    } finally {
+      session.pending = Math.max(0, session.pending - 1);
+      session.lastUsedAt = Date.now();
+    }
+  }
+  async function runPageActionForSession(session, request, countAction) {
     const action = String(request.pageAction || '');
     if (action === 'page_batch') return runBatch(session, request);
     if (countAction) {
@@ -2538,10 +2614,8 @@
     return runTarget(session, request, action, settleContext);
   }
   function clearSession(runId) {
-    const session = sessions.get(String(runId || ''));
-    if (!session) return;
-    clearHighlight(session);
-    sessions.delete(String(runId || ''));
+    const key = String(runId || '');
+    dropSession(key, sessions.get(key));
   }
   const PROCEDURE_CAPTURE_MAX_STEPS = 16;
   const PROCEDURE_CLICK_SELECTOR = [
