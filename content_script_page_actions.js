@@ -27,6 +27,9 @@
   const MAX_INDEXED_LABELS = 32;
   const MAX_SEARCH_SOURCE_CHARS = 120_000;
   const MAX_WAIT_MS = 10_000;
+  const WAIT_POLL_MS = 250;
+  const WAIT_RECHECK_MIN_MS = 50;
+  const WAIT_RECHECK_SLOW_MS = 16;
   const MAX_BATCH_ACTIONS = 6;
   const REGION_SIZE = 32;
   const MAX_REGIONS = 12;
@@ -1658,12 +1661,21 @@
       let observeText = false;
       let dirty = true;
       let timer = null;
+      let deadlineTimer = null;
+      let recheckTimer = null;
+      let deadline = Infinity;
+      let lastRecheckAt = -Infinity;
+      let lastComputeMs = 0;
       let finished = false;
       const finish = (satisfied) => {
         if (finished) return;
         finished = true;
         if (timer !== null) clearTimeout(timer);
         timer = null;
+        if (deadlineTimer !== null) clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+        if (recheckTimer !== null) clearTimeout(recheckTimer);
+        recheckTimer = null;
         if (observer) {
           observer.disconnect();
           observer = null;
@@ -1681,12 +1693,49 @@
           ),
         });
       };
+      const computeTracked = () => {
+        const computeStartedAt = performance.now();
+        const satisfied = computeMatches();
+        lastComputeMs = performance.now() - computeStartedAt;
+        return satisfied;
+      };
+      const matches = (forceCheck = false) => {
+        if (observeText && !forceCheck) {
+          if (!dirty) return false;
+          dirty = false;
+        } else if (observeText) {
+          dirty = false;
+        }
+        return computeTracked();
+      };
+      const runRecheck = () => {
+        recheckTimer = null;
+        if (finished || !dirty) return;
+        if (lastComputeMs > WAIT_RECHECK_SLOW_MS) return;
+        const now = performance.now();
+        const elapsed = now - lastRecheckAt;
+        if (elapsed < WAIT_RECHECK_MIN_MS) {
+          if (recheckTimer === null) {
+            recheckTimer = setTimeout(runRecheck, WAIT_RECHECK_MIN_MS - elapsed);
+          }
+          return;
+        }
+        lastRecheckAt = now;
+        if (matches()) return finish(true);
+        if (performance.now() >= deadline) return finish(false);
+      };
+      const onMutation = () => {
+        if (finished) return;
+        dirty = true;
+        // Expensive full-page scans keep the original 250ms poll cadence instead of
+        // adding an immediate scan per mutation on huge DOMs.
+        if (lastComputeMs > WAIT_RECHECK_SLOW_MS || recheckTimer !== null) return;
+        runRecheck();
+      };
       let pollCount = 0;
       if (observePageText && typeof MutationObserver === 'function' && document.documentElement) {
         try {
-          observer = new MutationObserver(() => {
-            dirty = true;
-          });
+          observer = new MutationObserver(onMutation);
           const observerOptions = {
             childList: true,
             subtree: true,
@@ -1710,27 +1759,28 @@
           observeText = false;
         }
       }
-      const matches = (forceCheck = false) => {
-        if (observeText && !forceCheck) {
-          if (!dirty) return false;
-          dirty = false;
-        } else if (observeText) {
-          dirty = false;
-        }
-        return computeMatches();
-      };
       const initiallySatisfied = matches(true);
       if (initiallySatisfied || timeoutMs === 0) return finish(initiallySatisfied);
-      const deadline = performance.now() + timeoutMs;
+      deadline = performance.now() + timeoutMs;
+      const finishAtDeadline = () => {
+        if (finished) return;
+        if (!observeText || dirty) {
+          if (matches(true)) return finish(true);
+        }
+        finish(false);
+      };
       const poll = () => {
         timer = null;
         if (finished) return;
         pollCount += 1;
+        if (performance.now() >= deadline) return finishAtDeadline();
         if (matches(pollCount % 4 === 0)) return finish(true);
         if (performance.now() >= deadline) return finish(false);
-        timer = setTimeout(poll, 250);
+        const remaining = deadline - performance.now();
+        timer = setTimeout(poll, Math.max(1, Math.min(WAIT_POLL_MS, remaining)));
       };
-      timer = setTimeout(poll, 250);
+      deadlineTimer = setTimeout(finishAtDeadline, timeoutMs);
+      timer = setTimeout(poll, WAIT_POLL_MS);
     });
   }
   function getLabelProxy(element) {

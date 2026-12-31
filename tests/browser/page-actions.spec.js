@@ -403,6 +403,172 @@ test('settles input and scroll in a hidden tab without quarantining its bridge',
     }
   );
 });
+test('rechecks page_wait promptly on DOM mutations and honors hidden timeouts', async () => {
+  test.setTimeout(90_000);
+  const baseUrl = fixtureUrl(fixtureServer, 'act-wait-latency.html');
+  await withIsolatedBrowser(
+    'prompt-paul-wait-latency-',
+    { realVisibility: true },
+    async (context) => {
+      const harnessPage = await openHarness(context);
+      const visibleUrl = `${baseUrl}?tab=visible`;
+      const hiddenUrl = `${baseUrl}?tab=hidden`;
+      const hiddenTabId = await harnessPage.evaluate(async (url) => {
+        const [harnessTab] = await chrome.tabs.query({ url: location.href });
+        await chrome.tabs.update(harnessTab.id, { active: true });
+        await chrome.windows.update(harnessTab.windowId, { focused: true });
+        const hidden = await chrome.tabs.create({
+          url,
+          active: false,
+          windowId: harnessTab.windowId,
+        });
+        return hidden.id;
+      }, hiddenUrl);
+      await expect
+        .poll(() =>
+          harnessPage.evaluate(async (id) => (await chrome.tabs.get(id)).status, hiddenTabId)
+        )
+        .toBe('complete');
+      const visibleTarget = await openPage(context, visibleUrl);
+      await visibleTarget.bringToFront();
+      await expect
+        .poll(() =>
+          harnessPage.evaluate(
+            async ({ visibleUrl, hiddenTabId }) => {
+              const [visibleTab] = await chrome.tabs.query({ url: `${visibleUrl}*` });
+              const read = async (id) => {
+                const [result] = await chrome.scripting.executeScript({
+                  target: { tabId: id },
+                  func: () => document.visibilityState,
+                });
+                return result.result;
+              };
+              return { visible: await read(visibleTab.id), hidden: await read(hiddenTabId) };
+            },
+            { visibleUrl, hiddenTabId }
+          )
+        )
+        .toEqual({ visible: 'visible', hidden: 'hidden' });
+      const setStatus = (url, text) =>
+        harnessPage.evaluate(
+          async ({ url, text }) => {
+            const [tab] = await chrome.tabs.query({ url: `${url}*` });
+            await chrome.scripting.executeScript({
+              target: { tabId: tab.id },
+              func: (next) => {
+                document.getElementById('status').textContent = next;
+              },
+              args: [text],
+            });
+          },
+          { url, text }
+        );
+      const waitAndMutate = async ({ url, runId, args, mutate, delayMs }) => {
+        const wait = harnessPage.evaluate(
+          ({ url, runId, args }) => {
+            const started = performance.now();
+            return window.pageActionHarness
+              .directAction(url, runId, 'page_wait', args)
+              .then((response) => ({ response, wall: Math.round(performance.now() - started) }));
+          },
+          { url, runId, args }
+        );
+        if (mutate) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          await mutate();
+        }
+        return wait;
+      };
+      for (const [label, url, latencyLimit] of [
+        ['visible', visibleUrl, 200],
+        ['hidden', hiddenUrl, 400],
+      ]) {
+        await setStatus(url, 'Loading results');
+        const appeared = await waitAndMutate({
+          url,
+          runId: `wait-${label}-appear`,
+          args: { condition: 'text', text: 'ready', timeoutMs: 3_000 },
+          delayMs: 50,
+          mutate: () => setStatus(url, 'Ready results'),
+        });
+        expect(appeared.response, JSON.stringify(appeared)).toMatchObject({
+          success: true,
+          condition: 'text',
+          satisfied: true,
+          actionReceipt: {
+            disposition: 'delivered_verified',
+            evidence: { kind: 'wait_condition', matched: true },
+          },
+        });
+        expect(appeared.response.waitedMs).toBeLessThan(latencyLimit);
+        await setStatus(url, 'Loading results');
+        const disappeared = await waitAndMutate({
+          url,
+          runId: `wait-${label}-gone`,
+          args: { condition: 'text_gone', text: 'loading', timeoutMs: 3_000 },
+          delayMs: 50,
+          mutate: () => setStatus(url, ''),
+        });
+        expect(disappeared.response, JSON.stringify(disappeared)).toMatchObject({
+          success: true,
+          condition: 'text_gone',
+          satisfied: true,
+          actionReceipt: {
+            disposition: 'delivered_verified',
+            evidence: { kind: 'wait_condition', matched: true },
+          },
+        });
+        expect(disappeared.response.waitedMs).toBeLessThan(latencyLimit);
+      }
+      await setStatus(hiddenUrl, 'Loading results');
+      const timeout = await harnessPage.evaluate(async (url) => {
+        const started = performance.now();
+        const response = await window.pageActionHarness.directAction(
+          url,
+          'wait-hidden-timeout',
+          'page_wait',
+          { condition: 'text', text: 'neverpresent', timeoutMs: 700 }
+        );
+        return { response, wall: Math.round(performance.now() - started) };
+      }, hiddenUrl);
+      expect(timeout.response, JSON.stringify(timeout)).toMatchObject({
+        success: true,
+        condition: 'text',
+        satisfied: false,
+        waitedMs: 700,
+        actionReceipt: {
+          disposition: 'delivered_unverified',
+          evidence: { kind: 'wait_condition', matched: false },
+        },
+      });
+      // Static no-mutation waits remain bounded by Chrome's hidden-tab 1s timer wakeup grid.
+      expect(timeout.wall).toBeLessThan(2_500);
+      await setStatus(hiddenUrl, 'Loading results');
+      const lateWait = harnessPage.evaluate(async (url) => {
+        const started = performance.now();
+        const response = await window.pageActionHarness.directAction(
+          url,
+          'wait-hidden-late-timeout',
+          'page_wait',
+          { condition: 'text', text: 'neverpresent', timeoutMs: 700 }
+        );
+        return { response, wall: Math.round(performance.now() - started) };
+      }, hiddenUrl);
+      await new Promise((resolve) => setTimeout(resolve, 750));
+      await setStatus(hiddenUrl, 'Loading later');
+      const lateTimeout = await lateWait;
+      expect(lateTimeout.response, JSON.stringify(lateTimeout)).toMatchObject({
+        satisfied: false,
+        waitedMs: 700,
+        actionReceipt: {
+          disposition: 'delivered_unverified',
+          evidence: { kind: 'wait_condition', matched: false },
+        },
+      });
+      expect(lateTimeout.wall).toBeLessThan(1_300);
+    }
+  );
+});
 test('pauses when a page click opens a JavaScript dialog and resumes without replay', async () => {
   test.setTimeout(60_000);
   const url = fixtureUrl(fixtureServer, 'form.html');
