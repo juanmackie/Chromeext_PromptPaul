@@ -174,6 +174,89 @@ it('supports empty input without changing state', () => {
     fenceClosed: false,
   });
 });
+it('streams a long unclosed fence chunk by chunk and commits it when it closes', () => {
+  const state = createStreamingMarkdownState();
+  const element = new FakeElement();
+  const parsedBlocks = [];
+  const input = {
+    element,
+    state,
+    renderMarkdown: (markdown) => markdown,
+    documentRef: fakeDocument(),
+    DOMParserCtor: class {
+      parseFromString(html) {
+        parsedBlocks.push(html);
+        return { body: { childNodes: [] } };
+      }
+    },
+  };
+  const body = Array.from(
+    { length: 400 },
+    (_, index) => `const value${index} = compute(${index}); // ${'é'.repeat(3)}`
+  ).join('\n');
+  const openFence = '```js\n' + body + '\n';
+  let accumulatedText = '';
+  for (let offset = 0; offset < openFence.length; offset += 37) {
+    const delta = openFence.slice(offset, offset + 37);
+    accumulatedText += delta;
+    renderStreamingMarkdownDelta({ ...input, delta, accumulatedText });
+  }
+  expect(state.inFence).toBe(true);
+  expect(state.tail).toBe(openFence);
+  expect(parsedBlocks).toEqual([]);
+  const pre = element.children.find((child) => child.tagName === 'PRE');
+  expect(pre).toBeTruthy();
+  expect(pre.children.map((child) => child.textContent).join('')).toBe(openFence);
+  const rest = '```\n\nNext paragraph.\n\nDone';
+  for (let offset = 0; offset < rest.length; offset += 5) {
+    const delta = rest.slice(offset, offset + 5);
+    accumulatedText += delta;
+    renderStreamingMarkdownDelta({ ...input, delta, accumulatedText });
+  }
+  expect(parsedBlocks[0]).toBe(openFence + '```\n\n');
+  expect(parsedBlocks.join('')).toContain('Next paragraph.');
+  expect(state.inFence).toBe(false);
+  expect(state.tail).toBe('Done');
+});
+it('streams mixed prose, fences, and unicode chunks without loss or duplication', () => {
+  const sample = [
+    '# Título 🚀\n\nPrimeiro parágrafo com **negrito** e [link](https://example.com).\n\n',
+    '```js\nconst saudação = "olá";\nconsole.log(saudação);\n```\n\n',
+    'Outro parágrafo — “citações” e emoji 🎉.\n\n',
+    '~~~\nbloco til\ncontinua\n',
+    '~~~\n\nFim.',
+  ].join('');
+  for (const chunkSize of [3, 17, 64, 500]) {
+    const state = createStreamingMarkdownState();
+    const element = new FakeElement();
+    const parsedBlocks = [];
+    const input = {
+      element,
+      state,
+      renderMarkdown: (markdown) => markdown,
+      documentRef: fakeDocument(),
+      DOMParserCtor: class {
+        parseFromString(html) {
+          parsedBlocks.push(html);
+          return { body: { childNodes: [] } };
+        }
+      },
+    };
+    let accumulatedText = '';
+    for (let offset = 0; offset < sample.length; offset += chunkSize) {
+      const delta = sample.slice(offset, offset + chunkSize);
+      accumulatedText += delta;
+      renderStreamingMarkdownDelta({ ...input, delta, accumulatedText });
+    }
+    const tailText =
+      state.tailElement?.tagName === 'PRE'
+        ? state.tailElement.children.map((child) => child.textContent).join('')
+        : state.tailElement?.innerHTML || '';
+    expect(parsedBlocks.join('') + tailText).toBe(sample);
+    expect(state.tail.trim()).toBe('Fim.');
+    expect(state.inFence).toBe(false);
+  }
+});
 it('resolves a cross-block reference link when streamed reasoning finalizes', async () => {
   const { marked } = await import('marked');
   const { StreamStateManager } = await import('../src/chat/ChatStream.js');
