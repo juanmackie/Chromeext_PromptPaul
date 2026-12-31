@@ -3,9 +3,21 @@
 export const STREAM_MARKDOWN_MAX_TAIL_CHARS = 2_000;
 const LIST_ITEM_LINE_PATTERN = /^[ \t]{0,3}(?:[-*+]|\d+[.)])[ \t]/u;
 const INDENTED_LINE_PATTERN = /^(?: {2,}|\t)\S/u;
-const REFERENCE_DEFINITION_PATTERN = /^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*\S/u;
-const BLANK_SPANNING_HTML_PATTERN = /^[ \t]{0,3}(?:<!--|<(?:pre|script|style|textarea)\b)/iu;
 const FENCE_LINE_PATTERN = /^( {0,3})(`{3,}|~{3,})(.*)$/u;
+function stripContainerPrefixes(line) {
+  let text = line;
+  for (let pass = 0; pass < 4; pass += 1) {
+    const next = text.replace(/^[ \t]{0,3}(?:>[ \t]?|(?:[-*+]|\d+[.)])[ \t]+)/u, '');
+    if (next === text) break;
+    text = next;
+  }
+  return text.replace(/^[ \t]{0,3}/u, '');
+}
+function isHtmlBlockOrReferenceHazard(line) {
+  const candidate = stripContainerPrefixes(line);
+  if (/^\[.*\]:/u.test(candidate)) return true;
+  return /^<[A-Za-z/!?]/u.test(candidate);
+}
 export function createStreamingMarkdownState() {
   return {
     tail: '',
@@ -116,7 +128,7 @@ function hasCrossBlockMarkdownHazard(markdown) {
   let blockHasList = false;
   let blockEndsIndented = false;
   for (let index = 0; index < lines.length; index++) {
-    const line = lines[index];
+    const line = lines[index].replace(/\r$/u, '');
     const fence = FENCE_LINE_PATTERN.exec(line);
     if (fence) {
       const marker = fence[2];
@@ -136,8 +148,9 @@ function hasCrossBlockMarkdownHazard(markdown) {
       continue;
     }
     if (fenceChar) continue;
-    if (REFERENCE_DEFINITION_PATTERN.test(line) || BLANK_SPANNING_HTML_PATTERN.test(line))
-      return true;
+    const candidate = stripContainerPrefixes(line);
+    if (/^(?:`{3,}|~{3,})/u.test(candidate)) return true;
+    if (isHtmlBlockOrReferenceHazard(line)) return true;
     if (line.trim()) {
       if (LIST_ITEM_LINE_PATTERN.test(line)) blockHasList = true;
       blockEndsIndented = INDENTED_LINE_PATTERN.test(line);

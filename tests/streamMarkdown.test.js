@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   advanceStreamingMarkdown,
+  canReuseStreamedMarkdownDom,
   createStreamingMarkdownState,
   renderStreamingMarkdownDelta,
   STREAM_MARKDOWN_MAX_TAIL_CHARS,
@@ -164,6 +165,27 @@ it('does not parse an open code fence while it streams', () => {
     },
   });
   expect([parsedChars, state.inFence]).toEqual([0, true]);
+});
+it.each([
+  ['<details>\n\n**bold**\n\n</details>\n'],
+  ['<div>\n\ntext\n'],
+  ['<table>\n\n<tr><td>x</td></tr>\n\n</table>\n'],
+  ['<?php\n\nx\n\n?>\n'],
+  ['See [foo].\n\n[foo]:\n/url\n'],
+  ['See [foo].\n\n- [foo]: /url\n'],
+  ['See [foo].\n\n> [foo]: /url\n'],
+  ['> ```js\n> const x = 1;\n> ```\n'],
+])('does not reuse incrementally rendered DOM for cross-block hazard %#', (markdown) => {
+  const state = createStreamingMarkdownState();
+  state.renderedElement = new FakeElement();
+  state.tailElement = new FakeElement('div');
+  state.tailElement.parentElement = state.renderedElement;
+  expect(canReuseStreamedMarkdownDom(state, markdown)).toBe(false);
+});
+it('allows reuse for plain prose without cross-block hazards', () => {
+  const state = createStreamingMarkdownState();
+  state.renderedElement = new FakeElement();
+  expect(canReuseStreamedMarkdownDom(state, 'Plain paragraph\n\nSecond paragraph')).toBe(true);
 });
 it('supports empty input without changing state', () => {
   const state = createStreamingMarkdownState();
