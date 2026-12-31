@@ -231,28 +231,6 @@ function contentText(content) {
     .filter(Boolean)
     .join('\n');
 }
-function buildPrefixMatchLengths(text, start) {
-  const length = text.length - start;
-  const matches = new Uint32Array(length);
-  let windowStart = 0;
-  let windowEnd = 0;
-  for (let index = 1; index < length; index += 1) {
-    if (index < windowEnd) {
-      matches[index] = Math.min(windowEnd - index, matches[index - windowStart]);
-    }
-    while (
-      index + matches[index] < length &&
-      text[start + matches[index]] === text[start + index + matches[index]]
-    ) {
-      matches[index] += 1;
-    }
-    if (index + matches[index] > windowEnd) {
-      windowStart = index;
-      windowEnd = index + matches[index];
-    }
-  }
-  return matches;
-}
 function hasTooFewDistinctCharacters(text, start, end) {
   const asciiSeen = new Uint8Array(128);
   const otherSeen = new Set();
@@ -338,9 +316,7 @@ export function detectRepeatedOutput(value, options = {}) {
     const needle = searchWindow.slice(start, start + minChars);
     const maxMatchPosition = start + startMaxFragmentChars;
     let searchPosition = start + minChars;
-    let matches = 0;
     let checkedWindowDiversity = false;
-    let prefixMatches = null;
     let getDistinctCharacters = null;
     while (searchPosition <= maxMatchPosition) {
       const matchPosition = searchWindow.indexOf(needle, searchPosition);
@@ -354,21 +330,12 @@ export function detectRepeatedOutput(value, options = {}) {
         searchPosition = matchPosition + 1;
         continue;
       }
-      matches += 1;
-      if (matches > 4 && !prefixMatches) {
-        prefixMatches = buildPrefixMatchLengths(text, start);
-      }
-      let repetitions;
-      if (prefixMatches) {
-        repetitions = 1 + Math.floor(prefixMatches[size] / size);
-      } else {
-        const fragment = text.slice(start, start + size);
-        let cursor = start;
-        repetitions = 0;
-        while (text.startsWith(fragment, cursor)) {
-          repetitions += 1;
-          cursor += size;
-        }
+      const fragment = text.slice(start, start + size);
+      let cursor = start;
+      let repetitions = 0;
+      while (text.startsWith(fragment, cursor)) {
+        repetitions += 1;
+        cursor += size;
       }
       if (repetitions >= 2) {
         const coverage = (repetitions * size) / text.length;

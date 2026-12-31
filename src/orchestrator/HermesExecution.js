@@ -49,11 +49,17 @@ export class HermesExecutionMethods {
     const current = run.accumulatedText || '';
     if (!current) {
       run.accumulatedText = recovered;
+      run.outputSafetyTail = null;
+      run.outputSafetyPending = '';
       this._emitEvent(run.id, { type: 'content', data: recovered });
     } else if (recovered.startsWith(current)) {
       const remainder = recovered.slice(current.length);
       if (remainder) this._emitReadableAnswer(run, remainder);
-    } else run.accumulatedText = recovered;
+    } else {
+      run.accumulatedText = recovered;
+      run.outputSafetyTail = null;
+      run.outputSafetyPending = '';
+    }
   }
   _isHermesClientToolName(name) {
     return (

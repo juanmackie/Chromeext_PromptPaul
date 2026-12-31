@@ -16,6 +16,8 @@ import { createRunBudgetState } from './RunMetrics.js';
 import { P } from './RunConstants.js';
 const RUN_DEFAULTS = {
   accumulatedText: '',
+  outputSafetyTail: null,
+  outputSafetyPending: '',
   activeToolCall: null,
   hasReasoning: false,
   completionReason: null,

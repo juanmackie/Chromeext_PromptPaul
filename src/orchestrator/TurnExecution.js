@@ -71,7 +71,12 @@ export class TurnExecutionMethods {
       { thinkingBlock: null, hasReasoning: false, completionReason: null },
       { completionUsage: null, completionUsageTraced: false, completionProvider: null },
       { tokenLimitReached: false, recoveryAttempted: false, recoverySucceeded: false },
-      { outputSafetyCheckLength: 0, thinkParser: createThinkParser() }
+      {
+        outputSafetyCheckLength: 0,
+        outputSafetyTail: null,
+        outputSafetyPending: '',
+        thinkParser: createThinkParser(),
+      }
     );
     if (Array.isArray(requestConfig.messages) && requestConfig.messages.length > 0) {
       const newMessages = requestConfig.messages

@@ -16,6 +16,9 @@ import { RUN_STATES } from '../utils/runState.js';
 const toCount = (v) => Math.max(0, Math.floor(Number(v) || 0));
 const toMs = (v) => Math.max(0, Math.round(Number(v) || 0));
 const asList = (v) => (Array.isArray(v) ? v : []);
+const OUTPUT_SAFETY_FIRST_CHECK_CHARS = 512;
+const OUTPUT_SAFETY_CHECK_INTERVAL_CHARS = 4_096;
+const OUTPUT_SAFETY_SCAN_WINDOW_CHARS = 32_768;
 export class RunMetricsMethods {
   _getWebSearchMetadata(run) {
     if (!run?.webSearch?.enabled) return null;
@@ -139,7 +142,7 @@ export class RunMetricsMethods {
       { recoveryAttempted: true, accumulatedText: '', activeToolCall: null },
       { activeToolCalls: null, thinkingBlock: null, thinkParser: createThinkParser() },
       { completionReason: null, completionUsage: null, completionUsageTraced: false },
-      { outputSafetyCheckLength: 0 }
+      { outputSafetyCheckLength: 0, outputSafetyTail: null, outputSafetyPending: '' }
     );
   }
   async _executeEmptyResponseRecovery(run, executeRecovery, prompt) {
@@ -187,22 +190,56 @@ export class RunMetricsMethods {
     return error;
   }
   _checkOutputSafety(run, force = false) {
-    const outputLength = run.accumulatedText.length;
-    if (!force && (outputLength < 120 || outputLength - (run.outputSafetyCheckLength || 0) < 512))
-      return;
+    const text = run.accumulatedText;
+    const outputLength = text.length;
+    const checkedLength = run.outputSafetyCheckLength || 0;
+    const minGrowth =
+      checkedLength === 0 ? OUTPUT_SAFETY_FIRST_CHECK_CHARS : OUTPUT_SAFETY_CHECK_INTERVAL_CHARS;
+    if (!force && (outputLength < 120 || outputLength - checkedLength < minGrowth)) return;
     run.outputSafetyCheckLength = outputLength;
-    const repetition = rr.detectRepeatedOutput(run.accumulatedText);
+    const scanText = force ? text : this._takeOutputSafetyScanWindow(run, text);
+    const repetition = rr.detectRepeatedOutput(scanText);
     if (!repetition) return;
     throw Object.assign(new Error(P.REPETITION_ERROR), {
       code: 'REPETITIVE_OUTPUT',
       repetition,
     });
   }
+  _recordOutputSafetyContent(run, content) {
+    const pending = (run.outputSafetyPending || '') + content;
+    run.outputSafetyPending =
+      pending.length > OUTPUT_SAFETY_SCAN_WINDOW_CHARS
+        ? pending.slice(pending.length - OUTPUT_SAFETY_SCAN_WINDOW_CHARS)
+        : pending;
+  }
+  _takeOutputSafetyScanWindow(run, text) {
+    const pending = run.outputSafetyPending || '';
+    run.outputSafetyPending = '';
+    if (run.outputSafetyTail == null) {
+      const missingPrefix =
+        pending.length < text.length && pending.length !== OUTPUT_SAFETY_SCAN_WINDOW_CHARS;
+      const window = this._outputSafetyScanWindow(missingPrefix ? text : pending);
+      run.outputSafetyTail = window;
+      return window;
+    }
+    const window = this._outputSafetyScanWindow((run.outputSafetyTail || '') + pending);
+    run.outputSafetyTail = window;
+    return window;
+  }
+  _outputSafetyScanWindow(text) {
+    if (text.length <= OUTPUT_SAFETY_SCAN_WINDOW_CHARS) return text;
+    let start = text.length - OUTPUT_SAFETY_SCAN_WINDOW_CHARS;
+    const code = text.charCodeAt(start);
+    const previous = text.charCodeAt(start - 1);
+    if (code >= 0xdc00 && code <= 0xdfff && previous >= 0xd800 && previous <= 0xdbff) start += 1;
+    return text.slice(start);
+  }
   _emitReadableAnswer(run, content) {
     if (!content) return;
     if (run?.timing && run.timing.firstTokenMs === null && String(content).trim())
       run.timing.firstTokenMs = Math.max(0, Date.now() - run.timing.startedAt);
     run.accumulatedText += content;
+    this._recordOutputSafetyContent(run, content);
     this._checkOutputSafety(run);
     this._emitEvent(run.id, { type: 'content', data: content });
   }
