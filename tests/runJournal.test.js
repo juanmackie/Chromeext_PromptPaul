@@ -500,6 +500,27 @@ describe('run journal persistence', () => {
     same(storageData[journalKey('legacy-keep')], legacy);
     match(storageData[journalKey(run.id)], { status: 'complete', terminal: true });
   });
+  it('shrinks the payload instead of deleting legacy journals when a write hits the quota', async () => {
+    const store = createStorageMock();
+    const legacyA = { runId: 'legacy-a', status: 'complete', updatedAt: 10, events: [] };
+    const legacyB = { runId: 'legacy-b', status: 'complete', updatedAt: 20, events: [] };
+    store.storageData[LEGACY_RUN_JOURNAL_STORAGE_KEY] = {
+      'legacy-a': legacyA,
+      'legacy-b': legacyB,
+    };
+    const { storageData, session, orch, run } = setupJournal('quota-run', store);
+    session.set.mockRejectedValueOnce(new Error('QUOTA_BYTES quota exceeded'));
+    orch._emitEvent(run.id, probe());
+    await orch.runJournal.writePromise;
+    expect(storageData).toHaveProperty(LEGACY_RUN_JOURNAL_STORAGE_KEY);
+    match(storageData[journalKey('legacy-b')], { runId: 'legacy-b' });
+    match(storageData[journalKey(run.id)], { runId: 'quota-run' });
+    expect(storageData).not.toHaveProperty(journalKey('legacy-a'));
+    orch._emitEvent(run.id, { type: 'tool_ready', toolCall: { function: { name: 'probe' } } });
+    await orch.runJournal.writePromise;
+    match(storageData[journalKey('legacy-a')], { runId: 'legacy-a' });
+    expect(storageData).not.toHaveProperty(LEGACY_RUN_JOURNAL_STORAGE_KEY);
+  });
   it('protects every run persisted in the same batch from pruning', async () => {
     const store = createStorageMock();
     for (let index = 0; index < 24; index += 1) {
