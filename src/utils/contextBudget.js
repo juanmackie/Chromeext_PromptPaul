@@ -52,8 +52,7 @@ function fitResult(text, originalTokens, originalChars, includedTokens, included
 export function fitTextToTokenBudget(text, maxTokens) {
   const normalized = normalizeBudgetText(String(text || ''));
   const budget = Math.max(0, Math.floor(maxTokens || 0));
-  const prefix = scanPrefixTokens(normalized, budget);
-  const originalTokens = prefix.totalTokens;
+  const originalTokens = countTextTokens(normalized);
   if (originalTokens <= budget) {
     return fitResult(
       normalized,
@@ -67,7 +66,8 @@ export function fitTextToTokenBudget(text, maxTokens) {
   if (budget <= 0 || normalized.length === 0) {
     return fitResult('', originalTokens, normalized.length, 0, 0, normalized.length > 0);
   }
-  const clipped = trimToNaturalBoundary(normalized.slice(0, prefix.maxLength));
+  const maxLength = findBudgetPrefixLength(normalized, budget);
+  const clipped = trimToNaturalBoundary(normalized.slice(0, maxLength));
   return fitResult(
     clipped ? `${clipped}...` : '',
     originalTokens,
@@ -77,50 +77,132 @@ export function fitTextToTokenBudget(text, maxTokens) {
     true
   );
 }
-function scanPrefixTokens(text, budget = Infinity) {
+// Approximate micro-token weights deliberately overestimate the exact token formula so the
+// prefix scan can skip Math.ceil divisions until the running total approaches the budget.
+const TOKEN_UNIT_SCALE = 10_000;
+const COMPACT_APPROX_UNITS = 3_126; // Slightly above 1/3.2 * TOKEN_UNIT_SCALE.
+const DENSE_APPROX_UNITS = 8_700; // Slightly above 1/1.15 * TOKEN_UNIT_SCALE.
+const WHITESPACE_APPROX_UNITS = 1_251; // Slightly above 1/8 * TOKEN_UNIT_SCALE.
+const APPROX_MARGIN_UNITS = 10;
+let denseBmpCache = null;
+const denseAstralPages = new Map();
+function isDenseBmpCode(code) {
+  if (!denseBmpCache) denseBmpCache = new Uint8Array(0x10000);
+  const cached = denseBmpCache[code];
+  if (cached !== 0) return cached === 1;
+  const dense = DENSE_TOKEN_SCRIPT_PATTERN.test(String.fromCharCode(code));
+  denseBmpCache[code] = dense ? 1 : 2;
+  return dense;
+}
+function isDenseAstralCodePoint(codePoint, text, index) {
+  const pageKey = codePoint >> 8;
+  let page = denseAstralPages.get(pageKey);
+  if (!page) {
+    page = new Uint8Array(256);
+    denseAstralPages.set(pageKey, page);
+  }
+  const offset = codePoint & 0xff;
+  const cached = page[offset];
+  if (cached !== 0) return cached === 1;
+  const dense = DENSE_TOKEN_SCRIPT_PATTERN.test(text.slice(index, index + 2));
+  page[offset] = dense ? 1 : 2;
+  return dense;
+}
+function countTextTokens(text) {
   let compactAsciiChars = 0;
   let denseScriptChars = 0;
   let whitespaceChars = 0;
-  let maxLength = 0;
-  const trackPrefix = Number.isFinite(budget);
-  const tokensFor = () =>
-    Math.ceil(compactAsciiChars / 3.2 + denseScriptChars / 1.15 + whitespaceChars / 8);
-  for (let index = 0; index < text.length; index += 1) {
+  const length = text.length;
+  for (let index = 0; index < length; index += 1) {
     const code = text.charCodeAt(index);
     if (code < 0x80) {
       if ((code >= 0x09 && code <= 0x0d) || code === 0x20) whitespaceChars += 1;
       else compactAsciiChars += 1;
-      if (trackPrefix && tokensFor() <= budget) maxLength = index + 1;
       continue;
     }
-    if (
-      code >= 0xd800 &&
-      code <= 0xdbff &&
-      index + 1 < text.length &&
-      text.charCodeAt(index + 1) >= 0xdc00 &&
-      text.charCodeAt(index + 1) <= 0xdfff
-    ) {
+    if (code >= 0xd800 && code <= 0xdbff && index + 1 < length) {
       const next = text.charCodeAt(index + 1);
-      const codePoint = (code - 0xd800) * 0x400 + (next - 0xdc00) + 0x10000;
-      const character = text.slice(index, index + 2);
-      if (trackPrefix) {
-        compactAsciiChars += 1;
-        if (tokensFor() <= budget) maxLength = index + 1;
-        compactAsciiChars -= 1;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        const codePoint = (code - 0xd800) * 0x400 + (next - 0xdc00) + 0x10000;
+        if (isWhitespaceCodePoint(codePoint)) whitespaceChars += 1;
+        else if (isDenseAstralCodePoint(codePoint, text, index)) denseScriptChars += 1;
+        else compactAsciiChars += 1;
+        index += 1;
+        continue;
       }
-      if (isWhitespaceCodePoint(codePoint)) whitespaceChars += 1;
-      else if (DENSE_TOKEN_SCRIPT_PATTERN.test(character)) denseScriptChars += 1;
-      else compactAsciiChars += 1;
-      if (trackPrefix && tokensFor() <= budget) maxLength = index + 2;
-      index += 1;
-      continue;
     }
     if (isWhitespaceCodePoint(code)) whitespaceChars += 1;
-    else if (DENSE_TOKEN_SCRIPT_PATTERN.test(text[index])) denseScriptChars += 1;
+    else if (isDenseBmpCode(code)) denseScriptChars += 1;
     else compactAsciiChars += 1;
-    if (trackPrefix && tokensFor() <= budget) maxLength = index + 1;
   }
-  return { maxLength, totalTokens: tokensFor() };
+  return Math.ceil(compactAsciiChars / 3.2 + denseScriptChars / 1.15 + whitespaceChars / 8);
+}
+function findBudgetPrefixLength(text, budget) {
+  let compactAsciiChars = 0;
+  let denseScriptChars = 0;
+  let whitespaceChars = 0;
+  let maxLength = 0;
+  let approxUnits = 0;
+  const safeBudgetUnits =
+    budget >= 1_000_000_000 ? Infinity : budget * TOKEN_UNIT_SCALE - APPROX_MARGIN_UNITS;
+  const tokensFor = () =>
+    Math.ceil(compactAsciiChars / 3.2 + denseScriptChars / 1.15 + whitespaceChars / 8);
+  const length = text.length;
+  for (let index = 0; index < length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) {
+      if ((code >= 0x09 && code <= 0x0d) || code === 0x20) {
+        whitespaceChars += 1;
+        approxUnits += WHITESPACE_APPROX_UNITS;
+      } else {
+        compactAsciiChars += 1;
+        approxUnits += COMPACT_APPROX_UNITS;
+      }
+      if (approxUnits > safeBudgetUnits && tokensFor() > budget) return maxLength;
+      maxLength = index + 1;
+      continue;
+    }
+    if (code >= 0xd800 && code <= 0xdbff && index + 1 < length) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        const codePoint = (code - 0xd800) * 0x400 + (next - 0xdc00) + 0x10000;
+        const tempApproxUnits = approxUnits + COMPACT_APPROX_UNITS;
+        if (tempApproxUnits <= safeBudgetUnits) maxLength = index + 1;
+        else {
+          compactAsciiChars += 1;
+          if (tokensFor() <= budget) maxLength = index + 1;
+          compactAsciiChars -= 1;
+        }
+        if (isWhitespaceCodePoint(codePoint)) {
+          whitespaceChars += 1;
+          approxUnits += WHITESPACE_APPROX_UNITS;
+        } else if (isDenseAstralCodePoint(codePoint, text, index)) {
+          denseScriptChars += 1;
+          approxUnits += DENSE_APPROX_UNITS;
+        } else {
+          compactAsciiChars += 1;
+          approxUnits += COMPACT_APPROX_UNITS;
+        }
+        if (approxUnits > safeBudgetUnits && tokensFor() > budget) return maxLength;
+        maxLength = index + 2;
+        index += 1;
+        continue;
+      }
+    }
+    if (isWhitespaceCodePoint(code)) {
+      whitespaceChars += 1;
+      approxUnits += WHITESPACE_APPROX_UNITS;
+    } else if (isDenseBmpCode(code)) {
+      denseScriptChars += 1;
+      approxUnits += DENSE_APPROX_UNITS;
+    } else {
+      compactAsciiChars += 1;
+      approxUnits += COMPACT_APPROX_UNITS;
+    }
+    if (approxUnits > safeBudgetUnits && tokensFor() > budget) return maxLength;
+    maxLength = index + 1;
+  }
+  return maxLength;
 }
 function isWhitespaceCodePoint(codePoint) {
   return (
@@ -129,7 +211,7 @@ function isWhitespaceCodePoint(codePoint) {
     (codePoint >= 0x2000 && codePoint <= 0x200a)
   );
 }
-export const estimateTextTokens = (text) => scanPrefixTokens(String(text || '')).totalTokens;
+export const estimateTextTokens = (text) => countTextTokens(String(text || ''));
 export function inferModelContextTokens(modelId) {
   const model = String(modelId || '')
     .trim()
@@ -140,11 +222,11 @@ export function inferModelContextTokens(modelId) {
   return DEFAULT_MODEL_CONTEXT_TOKENS;
 }
 function normalizeBudgetText(text) {
-  return text
-    .replace(/\u0000/gu, '') // eslint-disable-line no-control-regex
-    .replace(/\r\n/gu, '\n')
-    .replace(/\n{4,}/gu, '\n\n\n')
-    .trim();
+  let normalized = text;
+  if (normalized.includes('\u0000')) normalized = normalized.replace(/\u0000/gu, ''); // eslint-disable-line no-control-regex
+  if (normalized.includes('\r\n')) normalized = normalized.replace(/\r\n/gu, '\n');
+  if (normalized.includes('\n\n\n\n')) normalized = normalized.replace(/\n{4,}/gu, '\n\n\n');
+  return normalized.trim();
 }
 function trimToNaturalBoundary(text) {
   const hardTrimmed = text.trimEnd();

@@ -218,4 +218,24 @@ describe('fitTextToTokenBudget exact parity with the prior scan', () => {
       }
     }
   });
+  it('matches exact and adjacent token budgets across scripts and normalization', () => {
+    const samples = [
+      `${'a'.repeat(40)}. ${'b'.repeat(40)}`,
+      '汉字かなカナ 한글 문장입니다。 另一个句子！ '.repeat(8),
+      'Emoji 😀🧑🏽‍💻 漢字 and text. '.repeat(8),
+      '𠀀𠀁 astral Han and emoji 😀. '.repeat(8),
+      'line1\r\nline2\r\n\u0000\r\n\u0000\n\n\n\n\n\u0000end  ',
+      `word ${'w'.repeat(120)}\n\ntail sentence. `,
+      'a\u0000b\r\u0000\nc\n\n\u0000\n\nd',
+      `${'word '.repeat(200)}\u0000\u0000final sentence.`,
+    ];
+    for (const text of samples) {
+      const exact = referenceEstimateTokens(referenceNormalize(text));
+      const budgets = new Set([0, 1, 2, exact - 2, exact - 1, exact, exact + 1]);
+      for (const budget of budgets) {
+        if (budget < 0) continue;
+        expect(fitTextToTokenBudget(text, budget)).toEqual(referenceFitText(text, budget));
+      }
+    }
+  });
 });
