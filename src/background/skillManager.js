@@ -36,6 +36,7 @@ class SkillManager {
     this._cacheExpiry = 0;
     this._reloadLock = null;
     this._builtInSkillNames = new Set();
+    this._customSkillParseCache = new Map();
   }
   async init() {
     if (this.initialized) return;
@@ -92,6 +93,7 @@ class SkillManager {
   async _loadCustomSkillsInto(targetMap) {
     try {
       const result = await chrome.storage.local.get(['customSkills']);
+      const referencedSkillMd = new Set();
       for (const skill of result.customSkills || [])
         try {
           const skillMd = typeof skill.skillMd === 'string' ? skill.skillMd : null;
@@ -99,18 +101,45 @@ class SkillManager {
             console.warn(`Custom skill '${skill.name}' is not in canonical SKILL.md format.`);
             continue;
           }
-          const parsed = parseEntry(skillMd, skill.name, 'Custom skill');
-          if (!parsed) continue;
-          addParsedSkill(targetMap, parsed, skillMd, {
+          referencedSkillMd.add(skillMd);
+          const cached = this._customSkillParse(skillMd, skill.name);
+          if (!cached) continue;
+          addParsedSkill(targetMap, cached.parsed, skillMd, {
             type: 'custom',
             lastUpdated: skill.lastUpdated,
+            procedure: cached.procedure,
           });
         } catch (e) {
           console.error(`Failed to load custom skill '${skill.name}':`, e);
         }
+      this._pruneCustomSkillParseCache(referencedSkillMd);
     } catch (e) {
       console.error('Failed to load custom skills:', e);
     }
+  }
+  /** Parses each distinct custom SKILL.md once and caches the parse with the Act procedure that
+   * origin lookups reuse, so neither is repeated per call. Only valid skills are cached, so a
+   * malformed or edited skill is re-parsed from its new markdown, and disabled skills skip the
+   * procedure parse that lookups never need. */
+  _customSkillParse(skillMd, name) {
+    const cached = this._customSkillParseCache.get(skillMd);
+    if (cached) return cached;
+    const parsed = parseEntry(skillMd, name, 'Custom skill');
+    if (!parsed) return null;
+    const entry = {
+      parsed,
+      procedure:
+        parsed.metadata['user-invocable'] === false
+          ? null
+          : parseActProcedureFromMarkdown(parsed.instructions),
+    };
+    this._customSkillParseCache.set(skillMd, entry);
+    return entry;
+  }
+  // Keeps the parse cache bounded by the SKILL.md content still present in storage.
+  _pruneCustomSkillParseCache(referencedSkillMd) {
+    for (const key of this._customSkillParseCache.keys())
+      if (!referencedSkillMd.has(key)) this._customSkillParseCache.delete(key);
   }
   async saveCustomSkill(skillMd) {
     const parsed = parseSkillMarkdown(typeof skillMd === 'string' ? skillMd : '');
@@ -206,9 +235,9 @@ class SkillManager {
     for (const skill of this.skills.values()) {
       if (skill.type !== 'custom' || !skill.parsed?.valid) continue;
       if (skill.parsed.metadata['user-invocable'] === false) continue;
-      const parsed = parseActProcedureFromMarkdown(skill.parsed.instructions);
-      if (!parsed?.ok || parsed.procedure.origin !== expected) continue;
-      const steps = parsed.procedure.steps || [];
+      const procedure = skill.procedure;
+      if (!procedure?.ok || procedure.procedure.origin !== expected) continue;
+      const steps = procedure.procedure.steps || [];
       matches.push({
         name: skill.parsed.metadata.name,
         description: String(skill.parsed.metadata.description || '').slice(0, 140),
