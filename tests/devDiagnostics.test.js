@@ -464,6 +464,29 @@ describe('dev diagnostics concurrency hardening', () => {
     inject = true;
     const result = await getDevDiagnostics();
     expect(result.entries).toEqual([]);
+    expect(area.data[STORAGE_KEY]).toBeUndefined();
+  });
+  it('keeps local pending entries across two external writes during flush retries', async () => {
+    let injections = 0;
+    const area = createRaceArea(
+      {},
+      {
+        onSetBeforeWrite: async (values, context) => {
+          if (!Object.hasOwn(values, STORAGE_KEY) || injections >= 2) return;
+          injections += 1;
+          const external = storedSnapshot([seedEntry(100 + injections, { external: true })]);
+          context.data[STORAGE_KEY] = structuredClone(external);
+          context.emit({ [STORAGE_KEY]: { oldValue: undefined, newValue: external } }, 'session');
+        },
+      }
+    );
+    await startBackground(area);
+    recordDevDiagnostic('local', {});
+    await getDevDiagnostics();
+    recordDevDiagnostic('after', {});
+    const result = await getDevDiagnostics();
+    expect(result.entries.map((entry) => entry.event)).toContain('local');
+    expect(result.entries.map((entry) => entry.event)).toContain('after');
   });
   it('retries a failed timer flush automatically', async () => {
     vi.useFakeTimers();

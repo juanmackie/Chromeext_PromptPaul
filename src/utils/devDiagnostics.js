@@ -82,6 +82,7 @@ let pending = [];
 let loaded = false;
 let loadPromise = null;
 let stateEpoch = 0;
+let externalClearEpoch = -1;
 let flushTimer = null;
 let flushPromise = null;
 let lastWrittenUpdatedAt = 0;
@@ -313,6 +314,7 @@ function handleStoredChange(change) {
     ring = new DiagnosticRing();
     pending = [];
     loaded = true;
+    externalClearEpoch = stateEpoch;
     cancelScheduledFlush();
     return;
   }
@@ -341,7 +343,14 @@ async function performFlush(storage) {
     return { ok: false, retry: false };
   }
   if (epoch !== stateEpoch) {
-    pending = [];
+    if (externalClearEpoch === stateEpoch && pending.length === 0 && ring.size === 0) {
+      try {
+        await storage.remove?.([STORAGE_KEY]);
+      } catch (_) {
+        /* external clear already removed it */
+      }
+      return { ok: true, retry: false };
+    }
     return { ok: true, retry: true };
   }
   if (batchLength > 0) pending.splice(0, Math.min(batchLength, pending.length));
@@ -479,6 +488,7 @@ export function resetDevDiagnosticsForTests() {
   loaded = false;
   loadPromise = null;
   stateEpoch += 1;
+  externalClearEpoch = -1;
   flushPromise = null;
   lastWrittenUpdatedAt = 0;
   ownWriteTimestamps.clear();
