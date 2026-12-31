@@ -279,7 +279,10 @@ it('requires fresh inspection after a verified hidden-fast mutation as well', as
   const blocked = await mutate(orch, runId, 'hidden-verified-2', 'stale-mutation');
   expect(blocked.result).toMatchObject({ error: 'PAGE_ACTION_INSPECTION_REQUIRED' });
   eq(actionsNamed(calls, 'page_input').length, 1);
-  const fresh = await orch.executeTool(runId, makeCall('hidden-verified-state', 'page_get_state', {}));
+  const fresh = await orch.executeTool(
+    runId,
+    makeCall('hidden-verified-state', 'page_get_state', {})
+  );
   expect([fresh.result.error, run.pageActions.reverifiedAfterUnverified]).toEqual([
     undefined,
     true,
