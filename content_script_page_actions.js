@@ -169,7 +169,6 @@
   }
   const DIALOG_SELECTOR = 'dialog[open], [role="dialog"], [aria-modal="true"]';
   const POPUP_SELECTOR = 'dialog[open], [role="dialog"], [role="menu"]';
-  const MAX_CACHED_SHADOW_ROOTS = 64;
   const shadowRootsByDocument = new WeakMap();
   const RESULT_CONTAINER_SELECTOR =
     'li, article, [role="listitem"], .arxiv-result, .search-result, .result-item';
@@ -213,13 +212,26 @@
   }
   // Cache open shadow roots from DOM walks so popup checks stay native and bounded.
   function rememberShadowRoot(shadowRoot) {
-    if (!shadowRoot) return;
+    if (!shadowRoot?.host?.isConnected) return;
     let roots = shadowRootsByDocument.get(document);
     if (!roots) {
       roots = new Set();
       shadowRootsByDocument.set(document, roots);
     }
-    if (roots.size < MAX_CACHED_SHADOW_ROOTS) roots.add(shadowRoot);
+    roots.add(shadowRoot);
+  }
+  function refreshShadowRootCache() {
+    const roots = new Set();
+    const body = document.body;
+    if (body) {
+      if (body.shadowRoot) roots.add(body.shadowRoot);
+      if (typeof body.querySelectorAll === 'function') {
+        for (const element of body.querySelectorAll('*')) {
+          if (element.shadowRoot) roots.add(element.shadowRoot);
+        }
+      }
+    }
+    shadowRootsByDocument.set(document, roots);
   }
   function* popupScopes() {
     const body = document.body;
@@ -227,9 +239,14 @@
     yield body;
     const roots = shadowRootsByDocument.get(document);
     if (!roots) return;
-    for (const shadowRoot of roots) {
-      if (!shadowRoot?.host?.isConnected) continue;
-      if (!findAncestor(shadowRoot.host, (node) => node === body)) continue;
+    for (const shadowRoot of [...roots]) {
+      if (
+        !shadowRoot?.host?.isConnected ||
+        !findAncestor(shadowRoot.host, (node) => node === body)
+      ) {
+        roots.delete(shadowRoot);
+        continue;
+      }
       yield shadowRoot;
     }
   }
@@ -2305,7 +2322,13 @@
       typeof record.checked === 'boolean' || record.checked === 'mixed' ? record.checked : null;
     const beforeFocus = getFocusedElement();
     const beforeAria = ARIA_STATE_ATTRS.map((name) => record.ref.getAttribute(name));
-    const beforePopups = action === 'page_click' ? collectVisiblePopups() : null;
+    const beforePopups =
+      action === 'page_click'
+        ? (() => {
+            refreshShadowRootCache();
+            return collectVisiblePopups();
+          })()
+        : null;
     const owningDialog =
       action === 'page_click'
         ? findAncestor(

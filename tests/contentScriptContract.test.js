@@ -107,7 +107,7 @@ describe('content_script_page_actions.js / pageDom.js drift guard', () => {
 
 function loadPopupHelpers() {
   const source = readFileSync(CONTENT_SCRIPT_PATH, 'utf8');
-  const constants = ['POPUP_SELECTOR', 'MAX_CACHED_SHADOW_ROOTS', 'IGNORE_SELECTOR'].map((name) => {
+  const constants = ['POPUP_SELECTOR', 'IGNORE_SELECTOR'].map((name) => {
     const match = source.match(new RegExp(`const ${name}\\s*=\\s*[^;]+;`));
     if (!match) throw new Error(`Missing ${name} in content_script_page_actions.js`);
     return match[0];
@@ -123,6 +123,7 @@ function loadPopupHelpers() {
     'isVisible',
     'isPopup',
     'rememberShadowRoot',
+    'refreshShadowRootCache',
     'popupScopes',
     'collectVisiblePopups',
     'hasNewVisiblePopup',
@@ -135,7 +136,7 @@ function loadPopupHelpers() {
   vm.runInNewContext(
     `${constants.join('\n')}\n${cacheMatch[0]}\nlet activeSnapshotCache = null;\n` +
       `${functions.join('\n')}\n` +
-      'globalThis.helpers = { collectVisiblePopups, hasNewVisiblePopup, rememberShadowRoot };',
+      'globalThis.helpers = { collectVisiblePopups, hasNewVisiblePopup, rememberShadowRoot, refreshShadowRootCache };',
     sandbox,
     { filename: 'content_script_page_actions.js', timeout: 1_000 }
   );
@@ -145,6 +146,7 @@ function loadPopupHelpers() {
 function matchesSimpleSelector(element, selector) {
   const part = selector.trim();
   if (!part) return false;
+  if (part === '*') return true;
   const tagMatch = part.match(/^[a-z][a-z0-9-]*/i);
   if (tagMatch && element.tagName.toLowerCase() !== tagMatch[0].toLowerCase()) return false;
   const attrPattern = /\[([^\]=]+)(?:="([^"]*)")?\]/g;
@@ -291,5 +293,37 @@ describe('content_script_page_actions.js popup queries', () => {
 
     body.children = body.children.filter((child) => child !== retainedDialog);
     expect(helpers.hasNewVisiblePopup(before)).toBe(false);
+  });
+
+  it('refreshes newly mounted and many shadow roots before popup capture and evicts stale roots', () => {
+    const { document, helpers } = loadPopupHelpers();
+    const body = makeFakeElement('body');
+    document.body = body;
+    helpers.refreshShadowRootCache();
+    // Mount a shadow host after the previous scan, with a pre-existing visible menu.
+    const host = appendLight(body, makeFakeElement('div'));
+    const shadowRoot = attachFakeShadow(host);
+    const retainedMenu = appendShadow(shadowRoot, makeFakeElement('div', { role: 'menu' }));
+    // Cached before set is stale until the click-time refresh.
+    const staleBefore = helpers.collectVisiblePopups();
+    expect(staleBefore.size).toBe(0);
+    helpers.refreshShadowRootCache();
+    const refreshedBefore = helpers.collectVisiblePopups();
+    expect(refreshedBefore.has(retainedMenu)).toBe(true);
+    expect(helpers.hasNewVisiblePopup(refreshedBefore)).toBe(false);
+    // More than 64 live shadow roots are all considered; detached roots are evicted.
+    const many = [];
+    for (let index = 0; index < 70; index += 1) {
+      const nextHost = appendLight(body, makeFakeElement('div'));
+      const nextRoot = attachFakeShadow(nextHost);
+      const popup = appendShadow(nextRoot, makeFakeElement('div', { role: 'dialog' }));
+      many.push({ nextHost, nextRoot, popup });
+    }
+    helpers.refreshShadowRootCache();
+    const popups = helpers.collectVisiblePopups();
+    expect(popups.has(many.at(-1).popup)).toBe(true);
+    expect(popups.size).toBe(71);
+    for (const entry of many) entry.nextHost.isConnected = false;
+    expect([...helpers.collectVisiblePopups()].length).toBe(1);
   });
 });
