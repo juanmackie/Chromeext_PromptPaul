@@ -21,6 +21,7 @@ const CAPS = PAGE_ACTION_CHECKPOINT_CAPS;
 const TTL_MS = PAGE_ACTION_CHECKPOINT_TTL_MS;
 const STORAGE_KEY = PAGE_ACTION_CHECKPOINT_STORAGE_KEY;
 const INDEX_KEY = PAGE_ACTION_CHECKPOINT_INDEX_KEY;
+const CLEANUP_KEY = 'promptPaulActCheckpointsV2Cleanup';
 const RECORD_KEY_PREFIX = PAGE_ACTION_CHECKPOINT_RECORD_KEY_PREFIX;
 const recordStorageKey = (runId) => `${RECORD_KEY_PREFIX}${runId}`;
 const isCheckpointStorageKey = (key) =>
@@ -198,6 +199,10 @@ function normalizeStoredIndex(value) {
   }
   return runs.slice(-CAPS.maxRecords);
 }
+function normalizeCleanupKeys(value) {
+  const keys = Array.isArray(value?.keys) ? value.keys : [];
+  return keys.filter((key) => typeof key === 'string' && key.length <= 200).slice(0, 64);
+}
 async function loadStoredRecords() {
   const stored = await storageGet(chrome.storage.local, [STORAGE_KEY, INDEX_KEY]);
   const oldest = Date.now() - TTL_MS;
@@ -259,8 +264,9 @@ async function commitStoredCheckpoint({ upsert = null, removeId = '' } = {}) {
       cachedRecords = null;
     }
   }
-  const stored = await storageGet(chrome.storage.local, [STORAGE_KEY, INDEX_KEY]);
+  const stored = await storageGet(chrome.storage.local, [STORAGE_KEY, INDEX_KEY, CLEANUP_KEY]);
   const oldest = Date.now() - TTL_MS;
+  const storedCleanupKeys = normalizeCleanupKeys(stored?.[CLEANUP_KEY]);
   const legacyPresent = Object.hasOwn(stored || {}, STORAGE_KEY);
   const legacyRecords = normalizeStoredRecords(stored?.[STORAGE_KEY], oldest);
   const rawIndexRuns = normalizeStoredIndex(stored?.[INDEX_KEY]);
@@ -306,17 +312,19 @@ async function commitStoredCheckpoint({ upsert = null, removeId = '' } = {}) {
   if (legacyPresent) writePayload[STORAGE_KEY] = [];
   for (const key of Object.keys(writePayload)) pendingCleanupKeys.delete(key);
   for (const entry of keptEntries) pendingCleanupKeys.delete(recordStorageKey(entry.runId));
-  const cleanupKeys = new Set(pendingCleanupKeys);
+  const cleanupKeys = new Set([...pendingCleanupKeys, ...storedCleanupKeys]);
   for (const key of Object.keys(writePayload)) cleanupKeys.delete(key);
   for (const entry of keptEntries) cleanupKeys.delete(recordStorageKey(entry.runId));
   for (const entry of rawIndexRuns) {
     if (!keptIds.has(entry.runId)) cleanupKeys.add(recordStorageKey(entry.runId));
   }
   if (legacyPresent) cleanupKeys.add(STORAGE_KEY);
+  if (cleanupKeys.size > 0)
+    writePayload[CLEANUP_KEY] = { version: 1, keys: [...cleanupKeys].slice(0, 64) };
   await storageSet(chrome.storage.local, writePayload);
   if (cleanupKeys.size > 0) {
     try {
-      await storageRemove(chrome.storage.local, [...cleanupKeys]);
+      await storageRemove(chrome.storage.local, [...cleanupKeys, CLEANUP_KEY]);
       for (const key of cleanupKeys) pendingCleanupKeys.delete(key);
     } catch (_) {
       for (const key of cleanupKeys) pendingCleanupKeys.add(key);

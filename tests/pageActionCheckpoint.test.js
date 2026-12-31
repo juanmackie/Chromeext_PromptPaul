@@ -575,7 +575,11 @@ describe('pageActionCheckpoint', () => {
     const local = installStorage(storageData);
     reset();
     await saveP('run-one', { savedAt: Date.now() });
-    expect(local.get.mock.calls[0][0]).toEqual([KEY, INDEX_KEY]);
+    expect(local.get.mock.calls[0][0]).toEqual([
+      KEY,
+      INDEX_KEY,
+      'promptPaulActCheckpointsV2Cleanup',
+    ]);
     expect(Object.keys(local.set.mock.calls[0][0]).sort()).toEqual(
       [INDEX_KEY, recordKey('run-one')].sort()
     );
@@ -585,7 +589,11 @@ describe('pageActionCheckpoint', () => {
     local.remove.mockClear();
     await saveP('run-two', { savedAt: Date.now() });
     eqAll(local.get.mock.calls.length, 1, local.set.mock.calls.length, 1);
-    expect(local.get.mock.calls[0][0]).toEqual([KEY, INDEX_KEY]);
+    expect(local.get.mock.calls[0][0]).toEqual([
+      KEY,
+      INDEX_KEY,
+      'promptPaulActCheckpointsV2Cleanup',
+    ]);
     expect(Object.keys(local.set.mock.calls[0][0]).sort()).toEqual(
       [INDEX_KEY, recordKey('run-two')].sort()
     );
@@ -800,6 +808,25 @@ describe('pageActionCheckpoint', () => {
     expect(storageData[recordKey('clear-remove-fail')]).toBeDefined();
     await saveP('next-record', { savedAt });
     expect(storageData[recordKey('clear-remove-fail')]).toBeUndefined();
+  });
+  it('retries cleanup after a restart using the stored cleanup tombstone', async () => {
+    const storageData = {};
+    const local = installStorage(storageData);
+    reset();
+    const savedAt = Date.now();
+    await saveP('restart-clean', { savedAt });
+    local.remove.mockImplementationOnce(() => {
+      throw new Error('remove failed');
+    });
+    await clear('restart-clean');
+    expect(storageData[recordKey('restart-clean')]).toBeDefined();
+    expect(storageData.promptPaulActCheckpointsV2Cleanup?.keys).toContain(
+      recordKey('restart-clean')
+    );
+    reset();
+    await saveP('after-restart', { savedAt });
+    expect(storageData[recordKey('restart-clean')]).toBeUndefined();
+    expect(storageData.promptPaulActCheckpointsV2Cleanup).toBeUndefined();
   });
   it('does not cache a failed read and propagates storage errors', async () => {
     const storageData = {};
