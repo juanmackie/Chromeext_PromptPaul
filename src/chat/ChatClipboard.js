@@ -73,10 +73,21 @@ export function attachCopyListeners(
     }
   });
 }
+const EXPLICIT_LANGUAGE_CLASS = /(?:^|\s)(?:language|lang)-/;
+function hasExplicitLanguage(codeBlock) {
+  const classNames = [codeBlock.className, codeBlock.parentElement?.className];
+  return classNames.some(
+    (className) => typeof className === 'string' && EXPLICIT_LANGUAGE_CLASS.test(className)
+  );
+}
 export function postProcessRenderedContent(container) {
   if (!container) return;
   container.querySelectorAll('pre code').forEach((codeBlock) => {
-    if (typeof hljs !== 'undefined' && !codeBlock.dataset.highlighted) {
+    if (
+      typeof hljs !== 'undefined' &&
+      !codeBlock.dataset.highlighted &&
+      hasExplicitLanguage(codeBlock)
+    ) {
       try {
         hljs.highlightElement(codeBlock);
       } catch (error) {
