@@ -35,22 +35,35 @@ class SkillManager {
     this._metadataCache = null;
     this._cacheExpiry = 0;
     this._reloadLock = null;
+    this._reloadQueued = false;
     this._builtInSkillNames = new Set();
   }
   async init() {
     if (this.initialized) return;
     return (this.initPromise ||= (async () => {
-      await this.loadSkills();
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area === 'local' && changes.customSkills) this.loadSkills();
       });
+      await this.loadSkills();
       this.initialized = true;
     })());
   }
   loadSkills() {
-    return (this._reloadLock ||= this._doLoadSkills().finally(() => {
-      this._reloadLock = null;
-    }));
+    if (this._reloadLock) {
+      this._reloadQueued = true;
+      return this._reloadLock;
+    }
+    this._reloadLock = (async () => {
+      try {
+        do {
+          this._reloadQueued = false;
+          await this._doLoadSkills();
+        } while (this._reloadQueued);
+      } finally {
+        this._reloadLock = null;
+      }
+    })();
+    return this._reloadLock;
   }
   async whenSettled() {
     if (this.initPromise) await this.initPromise.catch(() => {});

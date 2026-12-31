@@ -100,7 +100,7 @@ const cloneTools = (tools) =>
     tool && typeof tool === 'object' && !Array.isArray(tool)
       ? typeof structuredClone === 'function'
         ? structuredClone(tool)
-        : { ...tool }
+        : JSON.parse(JSON.stringify(tool))
       : tool
   );
 export async function resolveStoredRunConfig(config) {

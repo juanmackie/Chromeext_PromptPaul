@@ -64,7 +64,11 @@ if (typeof chrome !== 'undefined' && chrome.storage)
     if (changes.promptPaulTools) invalidateToolsCache();
     if (changes.customSkills) invalidateSkillsCache();
   });
-const cloneApiConfig = (config) => ({ ...config });
+const cloneValue = (value) =>
+  typeof structuredClone === 'function'
+    ? structuredClone(value)
+    : JSON.parse(JSON.stringify(value));
+const cloneApiConfig = (config) => cloneValue(config);
 export async function getApiConfigCached() {
   const now = Date.now();
   if (configCache && now - configCacheTimestamp < CACHE_TTL_MS) return cloneApiConfig(configCache);
@@ -105,10 +109,6 @@ export async function getApiConfig() {
     });
   });
 }
-const cloneValue = (value) =>
-  typeof structuredClone === 'function'
-    ? structuredClone(value)
-    : JSON.parse(JSON.stringify(value));
 const cloneToolList = (tools) =>
   tools.map((tool) =>
     tool && typeof tool === 'object' && !Array.isArray(tool) ? cloneValue(tool) : tool
