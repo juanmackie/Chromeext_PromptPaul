@@ -197,6 +197,7 @@ export class RunJournal {
         writePromise: Promise.resolve(),
         pendingSnapshots: new Map(),
         writtenSnapshots: new Map(),
+        pendingCleanupKeys: new Set(),
       },
       { drainActive: false, drainTimer: null, drainResolve: null }
     );
@@ -412,7 +413,17 @@ export class RunJournal {
             pendingPrepared.set(runId, item);
             if (this.writtenSnapshots.get(runId) !== item.serialized) changed = true;
           }
-          if (!changed) continue;
+          if (!changed) {
+            if (this.pendingCleanupKeys.size > 0) {
+              try {
+                await chrome.storage.session.remove([...this.pendingCleanupKeys]);
+                this.pendingCleanupKeys.clear();
+              } catch (_) {
+                /* retried on the next drain */
+              }
+            }
+            continue;
+          }
           const stored = await chrome.storage.session.get([
             RUN_JOURNAL_INDEX_KEY,
             LEGACY_RUN_JOURNAL_STORAGE_KEY,
@@ -482,18 +493,19 @@ export class RunJournal {
             .filter(Boolean);
           const legacyFullyMigrated =
             !legacyPresent || legacyRunIds.every((runId) => Object.hasOwn(writtenRuns, runId));
-          const cleanupKeys = new Set(
-            prunedRunIds
-              .filter((runId) => Object.hasOwn(storedIndex.runs, runId))
-              .map((runId) => getRunJournalKey(runId))
-              .filter(Boolean)
-          );
+          const cleanupKeys = new Set(this.pendingCleanupKeys);
+          this.pendingCleanupKeys.clear();
+          for (const runId of prunedRunIds) {
+            if (!Object.hasOwn(storedIndex.runs, runId)) continue;
+            const key = getRunJournalKey(runId);
+            if (key) cleanupKeys.add(key);
+          }
           if (legacyFullyMigrated && legacyPresent) cleanupKeys.add(LEGACY_RUN_JOURNAL_STORAGE_KEY);
           if (cleanupKeys.size > 0) {
             try {
               await chrome.storage.session.remove([...cleanupKeys]);
             } catch (_) {
-              /* stale keys are retried on a later drain */
+              for (const key of cleanupKeys) this.pendingCleanupKeys.add(key);
             }
           }
           for (const [runId, item] of prepared) {
