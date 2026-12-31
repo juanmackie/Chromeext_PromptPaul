@@ -842,6 +842,114 @@ describe('Anthropic content parts', () => {
       },
     ]);
   });
+  it('keeps multi-megabyte image mappings exact across repeated builds and in-place mutation', () => {
+    const bigPng = 'A'.repeat(1024 * 1024);
+    const bigJpeg = 'B'.repeat(1024 * 1024);
+    const imagePart = { type: 'image_url', image_url: { url: `data:image/png;base64,${bigPng}` } };
+    const textPart = { type: 'text', text: 'before' };
+    const malformedPart = {
+      type: 'image_url',
+      image_url: { url: 'data:image/png;base64,not-valid!' },
+    };
+    const history = [{ role: 'user', content: [textPart, imagePart, malformedPart] }];
+    const orch = testOrch();
+    const build = () => orch._buildAnthropicMessages({ conversationHistory: history });
+    const first = build();
+    expect(first[0].content).toEqual([
+      { type: 'text', text: 'before' },
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: bigPng } },
+    ]);
+    const snapshot = JSON.stringify(first);
+    expect(JSON.stringify(build())).toBe(snapshot);
+    first[0].content[1].source.data = 'mutated';
+    expect(JSON.stringify(build())).toBe(snapshot);
+
+    textPart.text = 'after';
+    imagePart.image_url.url = `data:image/jpeg;base64,${bigJpeg}`;
+    malformedPart.image_url.url = 'data:image/gif;base64,AA==';
+    expect(build()[0].content).toEqual([
+      { type: 'text', text: 'after' },
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: bigJpeg } },
+      { type: 'image', source: { type: 'base64', media_type: 'image/gif', data: 'AA==' } },
+    ]);
+
+    imagePart.image_url.url = 'https://example.test/page.png';
+    malformedPart.image_url.url = 'data:image/gif;base64,AA==!';
+    expect(build()[0].content).toEqual([{ type: 'text', text: 'after' }]);
+
+    imagePart.type = 'text';
+    imagePart.text = 'now text';
+    expect(build()[0].content).toEqual([
+      { type: 'text', text: 'after' },
+      { type: 'text', text: 'now text' },
+    ]);
+  });
+  it('keeps mixed block order, thinking, tool use, and tool results equal across builds', () => {
+    const history = [
+      { role: 'system', content: 'ignored' },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Look' },
+          { type: 'image_url', image_url: { url: png } },
+          { type: 'image_url', image_url: { url: 'data:image/SVG+XML;base64,AA==' } },
+          { type: 'audio_url', audio_url: { url: 'data:audio/mpeg;base64,AAA' } },
+          42,
+        ],
+      },
+      {
+        role: 'assistant',
+        content: 'Checking',
+        _anthropicThinking: { thinking: 'Need state', signature: 'sig-1' },
+        tool_calls: [
+          {
+            id: 'call_1',
+            type: 'function',
+            function: { name: 'page_get_state', arguments: '{"include":["title"]}' },
+          },
+        ],
+      },
+      { role: 'tool', tool_call_id: 'call_1', name: 'page_get_state', content: '{"success":true}' },
+    ];
+    const orch = testOrch();
+    const first = orch._buildAnthropicMessages({ conversationHistory: history });
+    const second = orch._buildAnthropicMessages({ conversationHistory: history });
+    expect(second).toEqual(first);
+    expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+    expect(first).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Look' },
+          {
+            type: 'image',
+            source: { type: 'base64', media_type: 'image/png', data: png.split(',')[1] },
+          },
+          {
+            type: 'image',
+            source: { type: 'base64', media_type: 'image/SVG+XML', data: 'AA==' },
+          },
+        ],
+      },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'Need state', signature: 'sig-1' },
+          { type: 'text', text: 'Checking' },
+          {
+            type: 'tool_use',
+            id: 'call_1',
+            name: 'page_get_state',
+            input: { include: ['title'] },
+          },
+        ],
+      },
+      {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'call_1', content: '{"success":true}' }],
+      },
+    ]);
+  });
 });
 describe('local run timing', () => {
   it('summarizes bounded durations and counts without content', () => {
