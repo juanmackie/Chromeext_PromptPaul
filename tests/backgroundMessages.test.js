@@ -118,6 +118,30 @@ describe('background capability message handlers', () => {
     expect(skillManager.getSlashCommands).toHaveBeenCalledOnce();
     responded(deps, { skills: undefined, slashCommands: undefined });
   });
+  it('awaits pending skill reloads before answering getSkills', async () => {
+    let releaseReload;
+    const whenSettled = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          releaseReload = () => {
+            resolve();
+          };
+        })
+    );
+    const skillManager = {
+      whenSettled,
+      getSkillsList: vi.fn(() => ['fresh-skill']),
+      getSlashCommands: vi.fn(() => []),
+    };
+    const deps = pageDeps({ rejectUnauthorizedMessage: vi.fn(), skillManager });
+    eq(handleSkillMessage({ action: 'getSkills' }, {}, deps), true);
+    expect(deps.sendResponse).not.toHaveBeenCalled();
+    releaseReload();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(whenSettled).toHaveBeenCalledOnce();
+    responded(deps, { skills: ['fresh-skill'], slashCommands: [] });
+  });
   it('saves a workflow skill for extension pages and refuses other senders', async () => {
     const skillManager = {
       saveCustomSkill: vi.fn(async () => ({ success: true, name: 'archive-builds' })),

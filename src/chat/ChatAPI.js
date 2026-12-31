@@ -31,16 +31,20 @@ export async function selectOptimalProfile(profiles, selectedProfileId, mediaDat
 const CACHE_TTL_MS = 30000;
 let configCache = null;
 let configCacheTimestamp = 0;
+let configCacheVersion = 0;
 let toolsCache = null;
 let toolsCacheTimestamp = 0;
 let toolsCacheVersion = 0;
 let skillsCache = null;
 let skillsCacheTimestamp = 0;
 let skillsCacheVersion = 0;
+let skillsCacheHoldUntil = 0;
+const SKILLS_CACHE_CHANGE_HOLD_MS = 500;
 const runOwnerTokens = new Map();
 function invalidateConfigCache() {
   configCache = null;
   configCacheTimestamp = 0;
+  configCacheVersion += 1;
 }
 function invalidateToolsCache() {
   toolsCache = null;
@@ -51,6 +55,7 @@ function invalidateSkillsCache() {
   skillsCache = null;
   skillsCacheTimestamp = 0;
   skillsCacheVersion += 1;
+  skillsCacheHoldUntil = Date.now() + SKILLS_CACHE_CHANGE_HOLD_MS;
 }
 if (typeof chrome !== 'undefined' && chrome.storage)
   chrome.storage.onChanged?.addListener((changes, area) => {
@@ -63,10 +68,14 @@ const cloneApiConfig = (config) => ({ ...config });
 export async function getApiConfigCached() {
   const now = Date.now();
   if (configCache && now - configCacheTimestamp < CACHE_TTL_MS) return cloneApiConfig(configCache);
+  const version = configCacheVersion;
   const config = await getApiConfig();
-  configCache = cloneApiConfig(config);
-  configCacheTimestamp = now;
-  return cloneApiConfig(configCache);
+  if (version === configCacheVersion) {
+    configCache = cloneApiConfig(config);
+    configCacheTimestamp = Date.now();
+    return cloneApiConfig(configCache);
+  }
+  return cloneApiConfig(config);
 }
 export async function getApiConfig() {
   return new Promise((resolve, reject) => {
@@ -96,9 +105,13 @@ export async function getApiConfig() {
     });
   });
 }
+const cloneValue = (value) =>
+  typeof structuredClone === 'function'
+    ? structuredClone(value)
+    : JSON.parse(JSON.stringify(value));
 const cloneToolList = (tools) =>
   tools.map((tool) =>
-    tool && typeof tool === 'object' && !Array.isArray(tool) ? { ...tool } : tool
+    tool && typeof tool === 'object' && !Array.isArray(tool) ? cloneValue(tool) : tool
   );
 export async function getTools() {
   const now = Date.now();
@@ -125,7 +138,7 @@ export async function getTools() {
 }
 const cloneSkillEntries = (entries) =>
   entries.map((entry) =>
-    entry && typeof entry === 'object' && !Array.isArray(entry) ? { ...entry } : entry
+    entry && typeof entry === 'object' && !Array.isArray(entry) ? cloneValue(entry) : entry
   );
 const cloneSkillsResponse = (response) => ({
   skills: cloneSkillEntries(response.skills),
@@ -151,7 +164,7 @@ export async function getSkillsCached() {
   const snapshot = { skills: skills || [], slashCommands: slashCommands || [] };
   if (snapshot.skills.length === 0 && snapshot.slashCommands.length === 0)
     return unavailableSkillsResponse();
-  if (version === skillsCacheVersion) {
+  if (version === skillsCacheVersion && Date.now() >= skillsCacheHoldUntil) {
     skillsCache = snapshot;
     skillsCacheTimestamp = Date.now();
   }

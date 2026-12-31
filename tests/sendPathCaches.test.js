@@ -505,3 +505,80 @@ describe('side panel storage caches', () => {
     expect(JSON.stringify(second)).not.toContain('apiKey');
   });
 });
+
+describe('send-path cache hardening', () => {
+  it('deep-clones nested tool and skill metadata returned from caches', async () => {
+    const { stub: toolStub, module: toolModule } = await importWithCaches(
+      '../src/chat/ChatAPI.js',
+      { promptPaulTools: [userTool()] }
+    );
+    const tools = await toolModule.getTools();
+    tools[0].name = 'mutated';
+    expect((await toolModule.getTools())[0].name).toBe('user_tool_0');
+    toolStub.local.get.mockClear();
+
+    const { stub: skillStub, module: skillModule } = await importWithCaches(
+      '../src/chat/ChatAPI.js',
+      {}
+    );
+    const skillsResponse = {
+      skills: [
+        {
+          name: 'humanizer',
+          description: 'Makes text natural',
+          allowedTools: ['read_url'],
+          metadata: { tags: ['style'] },
+        },
+      ],
+      slashCommands: [],
+    };
+    skillStub.runtime.sendMessage.mockResolvedValue(skillsResponse);
+    const first = await skillModule.getSkillsCached();
+    first.skills[0].allowedTools.push('mutated');
+    first.skills[0].metadata.tags.push('mutated');
+    const second = await skillModule.getSkillsCached();
+    expect(second.skills[0].allowedTools).toEqual(['read_url']);
+    expect(second.skills[0].metadata.tags).toEqual(['style']);
+  });
+
+  it('does not publish an in-flight API config read invalidated before it resolved', async () => {
+    const { stub, module } = await importWithCaches('../src/chat/ChatAPI.js', {
+      profiles: [apiProfile({ id: 'profile-0', modelName: 'old-model' })],
+      lastSelectedProfileId: 'profile-0',
+    });
+    let finishRead;
+    stub.local.get.mockImplementationOnce((keys, callback) => {
+      finishRead = callback;
+    });
+    const pending = module.getApiConfigCached();
+    stub.applyChanges({
+      profiles: { newValue: [apiProfile({ id: 'profile-0', modelName: 'new-model' })] },
+    });
+    finishRead({
+      profiles: [apiProfile({ id: 'profile-0', modelName: 'old-model' })],
+      lastSelectedProfileId: 'profile-0',
+    });
+    expect((await pending).modelName).toBe('old-model');
+    expect((await module.getApiConfigCached()).modelName).toBe('new-model');
+  });
+
+  it('does not cache a pre-change skills response immediately after customSkills invalidation', async () => {
+    const { stub, module } = await importWithCaches('../src/chat/ChatAPI.js', {});
+    stub.runtime.sendMessage.mockResolvedValue({
+      skills: [{ name: 'old-skill' }],
+      slashCommands: [],
+    });
+    await module.getSkillsCached();
+    stub.applyChanges({ customSkills: { newValue: [] } });
+    // First response after the change is treated as potentially pre-reload and not cached.
+    const firstAfterChange = await module.getSkillsCached();
+    expect(firstAfterChange.skills.map((skill) => skill.name)).toEqual(['old-skill']);
+    stub.runtime.sendMessage.mockResolvedValue({
+      skills: [{ name: 'fresh-skill' }],
+      slashCommands: [],
+    });
+    expect((await module.getSkillsCached()).skills.map((skill) => skill.name)).toEqual([
+      'fresh-skill',
+    ]);
+  });
+});

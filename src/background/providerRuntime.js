@@ -97,7 +97,11 @@ async function loadRunStorageSnapshot() {
 }
 const cloneTools = (tools) =>
   tools.map((tool) =>
-    tool && typeof tool === 'object' && !Array.isArray(tool) ? { ...tool } : tool
+    tool && typeof tool === 'object' && !Array.isArray(tool)
+      ? typeof structuredClone === 'function'
+        ? structuredClone(tool)
+        : { ...tool }
+      : tool
   );
 export async function resolveStoredRunConfig(config) {
   const profileId = typeof config?.profileId === 'string' ? config.profileId.trim() : '';

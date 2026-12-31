@@ -52,6 +52,14 @@ class SkillManager {
       this._reloadLock = null;
     }));
   }
+  async whenSettled() {
+    if (this.initPromise) await this.initPromise.catch(() => {});
+    while (this._reloadLock) {
+      const pending = this._reloadLock;
+      await pending.catch(() => {});
+      if (this._reloadLock === pending) break;
+    }
+  }
   async _doLoadSkills() {
     const skills = new Map();
     const builtInNames = new Set();
