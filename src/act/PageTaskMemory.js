@@ -46,15 +46,59 @@ export function recordPageTaskNote(run, text, tabId = null, item, status = 'done
     quotaItem: item ? addActQuotaItem(run.pageActions.planner, item, status, itemId) : undefined,
   };
 }
-const parseToolContent = (content) => {
-  const text = String(content || '');
-  if (!text.includes('snapshot')) return null;
+const snapshotCompactionNotice =
+  'Older page snapshot compacted. Call page_get_state for current controls.';
+const parseJsonObject = (text) => {
   try {
     const value = JSON.parse(text);
     return value && typeof value === 'object' ? value : null;
   } catch (_) {
     return null;
   }
+};
+const toolContentParseCache = new WeakMap();
+const parseToolContent = (message) => {
+  const content = message?.content;
+  if (typeof content !== 'string') {
+    const text = String(content || '');
+    return text.includes('snapshot') ? parseJsonObject(text) : null;
+  }
+  if (!content.includes('snapshot')) return null;
+  const cached = toolContentParseCache.get(message);
+  if (cached && cached.content === content) return cached.payload;
+  const payload = parseJsonObject(content);
+  toolContentParseCache.set(message, { content, payload });
+  return payload;
+};
+const toolCompactionCache = new WeakMap();
+const compactSnapshotMessage = (message, payload, snapshot, tabId) => {
+  const content = message.content;
+  const cacheable = typeof content === 'string';
+  const cached = cacheable ? toolCompactionCache.get(message) : null;
+  let compacted;
+  if (cached && cached.content === content && cached.tabId === tabId) {
+    compacted = cached.compacted;
+  } else {
+    compacted = JSON.stringify({
+      success: payload?.success !== false,
+      result: {
+        tabId: tabId || undefined,
+        snapshot: {
+          snapshotId: capPageText(snapshot.snapshotId, 128),
+          url: capPageText(snapshot.url, 120),
+          title: capPageText(snapshot.title, 160),
+          fingerprint: capPageText(snapshot.fingerprint, 160),
+          compacted: true,
+        },
+        notice: snapshotCompactionNotice,
+      },
+    });
+    if (cacheable) toolCompactionCache.set(message, { content, tabId, compacted });
+  }
+  if (content === compacted) return message;
+  const next = { ...message, content: compacted };
+  if (cacheable) toolCompactionCache.set(next, { content: compacted, tabId, compacted });
+  return next;
 };
 const messageSizeCache = new WeakMap();
 const messageJsonLength = (message) => {
@@ -109,7 +153,7 @@ export function compactPageTaskHistory(messages, options = {}) {
   const parsedToolPayloads = new Map();
   messages.forEach((message, index) => {
     if (message?.role !== 'tool') return;
-    const payload = parseToolContent(message.content);
+    const payload = parseToolContent(message);
     parsedToolPayloads.set(index, payload);
     if (!payload?.result?.snapshot) return;
     latestByTab.set(Number(payload?.result?.tabId || activeTabId || 0) || 0, index);
@@ -121,23 +165,7 @@ export function compactPageTaskHistory(messages, options = {}) {
     if (!snapshot) return message;
     const tabId = Number(payload?.result?.tabId || activeTabId || 0) || 0;
     if (latestByTab.get(tabId) === index && (!activeTabId || tabId === activeTabId)) return message;
-    return {
-      ...message,
-      content: JSON.stringify({
-        success: payload?.success !== false,
-        result: {
-          tabId: tabId || undefined,
-          snapshot: {
-            snapshotId: capPageText(snapshot.snapshotId, 128),
-            url: capPageText(snapshot.url, 120),
-            title: capPageText(snapshot.title, 160),
-            fingerprint: capPageText(snapshot.fingerprint, 160),
-            compacted: true,
-          },
-          notice: 'Older page snapshot compacted. Call page_get_state for current controls.',
-        },
-      }),
-    };
+    return compactSnapshotMessage(message, payload, snapshot, tabId);
   });
   const sizes = compacted.map((message) => messageJsonLength(message));
   let size = sizes.reduce((total, entry) => total + entry, 0);
