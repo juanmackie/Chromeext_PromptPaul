@@ -533,6 +533,71 @@
         });
         form.append(name, submit);
         root.append(form);
+      } else if (kind === 'outline-dense') {
+        root.append(el('h2', {}, 'Dense snapshot section'));
+        root.append(el('p', {}, 'Intro paragraph for outline ordering.'));
+        const outer = el('div', {
+          role: 'button',
+          tabindex: '0',
+          'aria-label': 'Outer control',
+        });
+        outer.append(button('Nested one'), button('Nested two'));
+        root.append(outer);
+        const host = el('x-outline-shadow');
+        const shadow = host.attachShadow({ mode: 'open' });
+        shadow.append(el('p', {}, 'Shadow paragraph'), button('Shadow action'));
+        root.append(host);
+        const bar = el('div', { 'aria-label': 'Dense action bar' });
+        bar.style.cssText =
+          'position:fixed;left:0;top:0;width:1280px;height:420px;overflow:hidden;z-index:10';
+        for (let index = 0; index < 190; index += 1) {
+          const action = button(`Dense action ${index} Cedar ${'x'.repeat(260)}`);
+          action.style.cssText =
+            'display:inline-block;width:120px;height:18px;padding:0;margin:0;overflow:hidden;vertical-align:top;font-size:10px;line-height:18px';
+          bar.append(action);
+        }
+        document.body.append(bar);
+        const modal = el('section', {
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': 'Outline modal',
+        });
+        modal.style.cssText =
+          'position:fixed;left:20px;top:20px;width:300px;z-index:20;background:white;padding:8px';
+        modal.append(
+          el('h3', {}, 'Modal heading'),
+          el('p', {}, 'Modal body text'),
+          button('Modal confirm')
+        );
+        document.body.append(modal);
+      } else if (kind === 'outline-shadow-modal') {
+        root.append(
+          el('h3', { role: 'heading', 'aria-level': '4' }, 'Role heading'),
+          el('p', {}, 'Visible outline paragraph')
+        );
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.style.cssText = 'display:block;width:120px;height:30px';
+        const svgText = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        svgText.textContent = 'SVG hidden outline text';
+        svg.append(svgText);
+        root.append(svg);
+        const host = el('x-shadow-modal');
+        host.style.cssText = 'display:block';
+        const shadow = host.attachShadow({ mode: 'open' });
+        const dialog = el('div', {
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': 'Shadow modal',
+        });
+        dialog.style.cssText =
+          'position:fixed;left:20px;top:20px;width:320px;background:white;padding:8px;z-index:10';
+        dialog.append(
+          el('h3', {}, 'Shadow modal heading'),
+          el('p', {}, 'Shadow modal body text'),
+          button('Shadow modal confirm')
+        );
+        shadow.append(dialog);
+        document.body.append(host);
       } else {
         root.textContent = 'Unknown local benchmark task.';
       }

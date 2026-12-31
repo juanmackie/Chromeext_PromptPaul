@@ -203,6 +203,11 @@
   const INTERACTIVE_ROLE_SET = new Set(INTERACTIVE_ROLES);
   const NON_TEXT_INPUT_TYPES =
     'checkbox radio button submit reset image file hidden password'.split(' ');
+  const OUTLINE_CONTEXT_SELECTOR = [
+    'main, header, footer, nav, aside, form, ul, ol, tr, dialog, [role="dialog"]',
+    '[aria-modal="true"], [role="list"], [role="row"], [role="region"], [role="banner"]',
+    '[role="navigation"]',
+  ].join(', ');
   const OUTLINE_CONTEXT_TAGS = new Set(
     'main header footer nav aside form ul ol tr dialog'.split(' ')
   );
@@ -214,6 +219,9 @@
     'banner',
     'navigation',
   ]);
+  const OUTLINE_HEADING_SELECTOR = 'h1, h2, h3, h4, h5, h6, [role="heading"]';
+  const OUTLINE_SKIPPED_INPUT_SELECTOR =
+    'input, textarea, select, option, [contenteditable="true"]';
   function matchesControlSelector(element) {
     if (element.namespaceURI !== HTML_NAMESPACE) return element.matches(CONTROL_SELECTOR);
     if (CONTROL_TAG_NAMES.has(element.tagName)) return true;
@@ -224,12 +232,14 @@
     return tabindex !== null && tabindex !== '-1';
   }
   function matchesOutlineContext(node, tag) {
+    if (node.namespaceURI !== HTML_NAMESPACE) return node.matches(OUTLINE_CONTEXT_SELECTOR);
     if (OUTLINE_CONTEXT_TAGS.has(tag)) return true;
     const role = node.getAttribute('role');
     if (role !== null && OUTLINE_CONTEXT_ROLES.has(role)) return true;
     return node.getAttribute('aria-modal') === 'true';
   }
   function isOutlineHeading(node, tag) {
+    if (node.namespaceURI !== HTML_NAMESPACE) return node.matches(OUTLINE_HEADING_SELECTOR);
     if (
       tag.length === 2 &&
       tag.charCodeAt(0) === 104 &&
@@ -240,6 +250,7 @@
     return node.getAttribute('role') === 'heading';
   }
   function isOutlineSkippedInput(node, tag) {
+    if (node.namespaceURI !== HTML_NAMESPACE) return node.matches(OUTLINE_SKIPPED_INPUT_SELECTOR);
     return (
       tag === 'input' ||
       tag === 'textarea' ||
@@ -260,9 +271,10 @@
       if (current.nodeType === Node.ELEMENT_NODE && current.matches(DIALOG_SELECTOR)) return true;
       if (typeof current.querySelector === 'function' && current.querySelector(DIALOG_SELECTOR))
         return true;
-      if (typeof current.querySelectorAll !== 'function') continue;
-      for (const element of current.querySelectorAll('*')) {
-        if (element.shadowRoot) pending.push(element.shadowRoot);
+      if (typeof current.querySelector !== 'function') continue;
+      const walker = document.createTreeWalker(current, NodeFilter.SHOW_ELEMENT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.shadowRoot) pending.push(node.shadowRoot);
       }
     }
     return false;
@@ -427,9 +439,15 @@
     }
   }
   const BUSY_SELECTOR = '[aria-busy="true"], [role="progressbar"]';
+  const OUTLINE_IGNORED_SELECTOR =
+    'script, style, noscript, img, picture, video, audio, iframe, svg, canvas, object, embed';
   const OUTLINE_IGNORED_TAGS = new Set(
     'script style noscript img picture video audio iframe svg canvas object embed'.split(' ')
   );
+  function isOutlineIgnoredElement(node, tag) {
+    if (node.namespaceURI !== HTML_NAMESPACE) return node.matches(OUTLINE_IGNORED_SELECTOR);
+    return OUTLINE_IGNORED_TAGS.has(tag);
+  }
   const RECORD_STRING_KEYS = 'role name label title placeholder type formMethod href target'.split(
     ' '
   );
@@ -559,7 +577,7 @@
       }
       if (!isElementNode(node) || isIgnored(node)) return;
       const tag = node.tagName.toLowerCase();
-      if (OUTLINE_IGNORED_TAGS.has(tag)) return;
+      if (isOutlineIgnoredElement(node, tag)) return;
       const record = byElement.get(node);
       if (record) {
         appendLine(formatRecord(record), depth);
@@ -620,7 +638,9 @@
       }
       if (!isElementNode(node) || isIgnored(node)) return null;
       const tag = node.tagName.toLowerCase();
-      if (OUTLINE_IGNORED_TAGS.has(tag)) return null;
+      if (isOutlineIgnoredElement(node, tag)) return null;
+      // Record entries keep non-record fallback lines/children: when the payload
+      // count excludes a record, rendering falls back to normal outline traversal.
       const order = recordOrder.get(node);
       const recordIndex = order === undefined ? -1 : order;
       const isModal = node === modal;
@@ -679,6 +699,7 @@
           if (child !== null) children.push(child);
         }
       }
+      if (recordIndex < 0 && line === undefined && children.length === 0) return null;
       const entry = {
         recordIndex,
         line,
@@ -1481,6 +1502,7 @@
         }
       }
       buildPayloadForCount(best);
+      outlinePlan = null;
     }
     session.snapshotId = snapshotId;
     const focused = getFocusedElement();
