@@ -2,6 +2,12 @@
 /** @module ChatClipboard */
 import { loadingManager } from '../../loadingManager.js';
 import { divEl, el, spanEl } from './ChatDom.js';
+// highlight.js runs synchronously on the main thread; a ~540KB block takes about half a
+// second. Typical snippets stay below these caps; oversized or over-budget blocks keep
+// their plain text, wrapper, and copy button but lose token colors so large messages
+// render and copy quickly.
+export const MAX_HIGHLIGHT_BLOCK_CHARS = 64_000;
+export const MAX_HIGHLIGHT_MESSAGE_CHARS = 200_000;
 function flashCopyFeedback(
   target,
   message,
@@ -75,12 +81,22 @@ export function attachCopyListeners(
 }
 export function postProcessRenderedContent(container) {
   if (!container) return;
+  let remainingHighlightChars = MAX_HIGHLIGHT_MESSAGE_CHARS;
+  let highlightBudgetSpent = false;
   container.querySelectorAll('pre code').forEach((codeBlock) => {
-    if (typeof hljs !== 'undefined' && !codeBlock.dataset.highlighted) {
-      try {
-        hljs.highlightElement(codeBlock);
-      } catch (error) {
-        console.warn('Failed to highlight code block:', error);
+    if (typeof hljs !== 'undefined' && !codeBlock.dataset.highlighted && !highlightBudgetSpent) {
+      const codeChars = codeBlock.textContent.length;
+      if (codeChars <= MAX_HIGHLIGHT_BLOCK_CHARS) {
+        if (codeChars > remainingHighlightChars) {
+          highlightBudgetSpent = true;
+        } else {
+          remainingHighlightChars -= codeChars;
+          try {
+            hljs.highlightElement(codeBlock);
+          } catch (error) {
+            console.warn('Failed to highlight code block:', error);
+          }
+        }
       }
     }
     const pre = codeBlock.parentElement;
