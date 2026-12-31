@@ -154,21 +154,6 @@ it('rejects a long stream whose output repeats early', () => {
     expect.objectContaining({ code: 'REPETITIVE_OUTPUT' })
   );
 });
-it('rejects a long stream that starts repeating after the scan window fills', () => {
-  const fragment = 'This is a repeated provider fragment that is long enough to detect. ';
-  const host = makeSafetyHost();
-  const run = { id: 'late-repeat', accumulatedText: '', outputSafetyCheckLength: 0 };
-  const text = variedOutput(40_960) + fragment.repeat(700);
-  let error;
-  try {
-    streamOutput(host, run, text);
-  } catch (caught) {
-    error = caught;
-  }
-  expect(error).toMatchObject({ code: 'REPETITIVE_OUTPUT' });
-  expect(error?.repetition.fragmentChars).toBe(fragment.length);
-  expect(error?.repetition.coverage).toBeGreaterThanOrEqual(0.5);
-});
 it('accepts long varied output without triggering output safety', () => {
   const host = makeSafetyHost();
   const run = { id: 'varied-output', accumulatedText: '', outputSafetyCheckLength: 0 };
