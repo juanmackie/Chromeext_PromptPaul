@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   advanceStreamingMarkdown,
+  canReuseStreamedMarkdownDom,
   createStreamingMarkdownState,
   renderStreamingMarkdownDelta,
   STREAM_MARKDOWN_MAX_TAIL_CHARS,
@@ -164,6 +165,69 @@ it('does not parse an open code fence while it streams', () => {
     },
   });
   expect([parsedChars, state.inFence]).toEqual([0, true]);
+});
+it.each([
+  ['<details>\n\n**bold**\n\n</details>\n'],
+  ['<div>\n\ntext\n'],
+  ['<table>\n\n<tr><td>x</td></tr>\n\n</table>\n'],
+  ['<?php\n\nx\n\n?>\n'],
+  ['See [foo].\n\n[foo]:\n/url\n'],
+  ['See [foo].\n\n- [foo]: /url\n'],
+  ['See [foo].\n\n> [foo]: /url\n'],
+  ['> ```js\n> const x = 1;\n> ```\n'],
+  ['> > > > > [foo]: /url\n\nsee [foo]\n'],
+  ['See [foo bar].\n\n[foo\nbar]: https://example.com/multi\n'],
+  ['See [foo bar].\n\n> [foo\n> bar]: /url\n'],
+  ['A <span>open\n\nclose</span>\n'],
+  ['Text <div>open\n\nclose</div>\n'],
+  ['-\n\n- item\n'],
+  ['1.\n\n2. item\n'],
+  ['See [x].\n\n```js`bad\n\n[x]: https://example.com/x\n'],
+  ['| a | b |\n|---|---|\n| 1 | 2 |\n\t\n| 3 | 4 |\n'],
+  ['\t- item\n\n\t  continuation\n'],
+  ['First\n\u00a0\nSecond\n'],
+  ['Para\r\rPara\n\nTail\n'],
+  ['text\r```js\ncode\n\nmore\n'],
+])('does not reuse incrementally rendered DOM for cross-block hazard %#', (markdown) => {
+  const state = createStreamingMarkdownState();
+  state.renderedElement = new FakeElement();
+  state.tailElement = new FakeElement('div');
+  state.tailElement.parentElement = state.renderedElement;
+  expect(canReuseStreamedMarkdownDom(state, markdown)).toBe(false);
+});
+it('allows reuse for plain prose without cross-block hazards', () => {
+  const state = createStreamingMarkdownState();
+  state.renderedElement = new FakeElement();
+  expect(canReuseStreamedMarkdownDom(state, 'Plain paragraph\n\nSecond paragraph')).toBe(true);
+});
+it('allows reuse for fenced code containing html-like text and reference markers', () => {
+  const state = createStreamingMarkdownState();
+  state.renderedElement = new FakeElement();
+  state.tailElement = new FakeElement('div');
+  state.tailElement.parentElement = state.renderedElement;
+  const markdown =
+    'Intro paragraph.\n\n```html\n<div>\n[x]: /url\n</div>\n```\n\nOutro paragraph.\n';
+  expect(canReuseStreamedMarkdownDom(state, markdown)).toBe(true);
+});
+it('does not treat a backtick fence with a backtick info string as a fence', () => {
+  const state = createStreamingMarkdownState();
+  expect(advanceStreamingMarkdown(state, '```js`bad\n\nnext')).toMatchObject({
+    committed: '```js`bad\n\n',
+    tail: 'next',
+    inFence: false,
+  });
+});
+it('does not commit on whitespace-only lines containing tabs or unicode spaces', () => {
+  const tabState = createStreamingMarkdownState();
+  expect(advanceStreamingMarkdown(tabState, 'First\n\t\nSecond\n\nThird')).toMatchObject({
+    committed: 'First\n\t\nSecond\n\n',
+    tail: 'Third',
+  });
+  const unicodeState = createStreamingMarkdownState();
+  expect(advanceStreamingMarkdown(unicodeState, 'First\n\u00a0\nSecond\n\nThird')).toMatchObject({
+    committed: 'First\n\u00a0\nSecond\n\n',
+    tail: 'Third',
+  });
 });
 it('supports empty input without changing state', () => {
   const state = createStreamingMarkdownState();

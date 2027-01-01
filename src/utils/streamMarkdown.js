@@ -1,6 +1,25 @@
 /** @fileoverview Track safe block boundaries while streaming Markdown.
  * @module streamMarkdown */
 export const STREAM_MARKDOWN_MAX_TAIL_CHARS = 2_000;
+const LIST_ITEM_LINE_PATTERN = /^[ \t]{0,3}(?:[-*+]|\d+[.)])(?:[ \t]|$)/u;
+const INDENTED_LINE_PATTERN = /^[ \t]+\S/u;
+const FENCE_LINE_PATTERN = /^( {0,3})(`{3,}|~{3,})(.*)$/u;
+const HTML_TAG_START_PATTERN = /<[A-Za-z/!?]/u;
+const REFERENCE_DEF_MARKER_PATTERN = /\]:/u;
+const BLANK_BLOCK_LINE_PATTERN = /^ *$/u;
+const LONE_CR_PATTERN = /\r(?!\n)/u;
+function isValidOpeningFence(fence) {
+  return !(fence[2][0] === '`' && fence[3].includes('`'));
+}
+function stripContainerPrefixes(line) {
+  let text = line;
+  for (let pass = 0; pass < 32; pass += 1) {
+    const next = text.replace(/^[ \t]{0,3}(?:>[ \t]?|(?:[-*+]|\d+[.)])(?:[ \t]+|$))/u, '');
+    if (next === text) return text.replace(/^[ \t]{0,3}/u, '');
+    text = next;
+  }
+  return null;
+}
 export function createStreamingMarkdownState() {
   return {
     tail: '',
@@ -13,6 +32,7 @@ export function createStreamingMarkdownState() {
     renderedElement: null,
     tailElement: null,
     needsFullRender: false,
+    unsafeBlockSplit: false,
   };
 }
 export function advanceStreamingMarkdown(state, text) {
@@ -30,28 +50,29 @@ export function advanceStreamingMarkdown(state, text) {
   for (let newline = input.indexOf('\n'); newline >= 0; newline = input.indexOf('\n', lineStart)) {
     const line = input.slice(lineStart, newline).replace(/\r$/u, '');
     let closedFenceThisLine = false;
-    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
-    if (fence) {
-      const marker = fence[1];
-      if (!inFence) {
+    const fence = FENCE_LINE_PATTERN.exec(line);
+    if (!inFence) {
+      if (fence && isValidOpeningFence(fence)) {
+        if (fence[1]) state.unsafeBlockSplit = true;
         inFence = true;
-        fenceChar = marker[0];
-        fenceLength = marker.length;
-      } else if (
-        marker[0] === fenceChar &&
-        marker.length >= fenceLength &&
-        /^\s*$/u.test(fence[2])
-      ) {
-        inFence = false;
-        fenceChar = '';
-        fenceLength = 0;
-        fenceClosed = true;
-        closedFenceThisLine = true;
+        fenceChar = fence[2][0];
+        fenceLength = fence[2].length;
       }
+    } else if (
+      fence &&
+      fence[2][0] === fenceChar &&
+      fence[2].length >= fenceLength &&
+      /^\s*$/u.test(fence[3])
+    ) {
+      inFence = false;
+      fenceChar = '';
+      fenceLength = 0;
+      fenceClosed = true;
+      closedFenceThisLine = true;
     }
     const boundaryState = { inFence, fenceChar, fenceLength };
     if (newline + 1 === trimBoundaryPosition) trimBoundaryState = boundaryState;
-    const blankLine = !line.trim() && lineStart > 0;
+    const blankLine = BLANK_BLOCK_LINE_PATTERN.test(line) && lineStart > 0;
     if ((!inFence && blankLine) || closedFenceThisLine) {
       committedIndex = newline + 1;
       committedState = boundaryState;
@@ -65,6 +86,7 @@ export function advanceStreamingMarkdown(state, text) {
       committedIndex = boundaryPosition;
       committedState =
         boundaryPosition === trimBoundaryPosition ? trimBoundaryState : committedState;
+      state.unsafeBlockSplit = true;
     }
   }
   const remainder = input.slice(committedIndex);
@@ -90,7 +112,112 @@ function rescanAccumulatedText(state, accumulatedText) {
   state.inFence = false;
   state.fenceChar = '';
   state.fenceLength = 0;
+  state.unsafeBlockSplit = false;
   return advanceStreamingMarkdown(state, accumulatedText);
+}
+function parseMarkdownFragment({ markdown, renderMarkdown, documentRef, DOMParserCtor }) {
+  const parsed = new DOMParserCtor().parseFromString(renderMarkdown(markdown), 'text/html');
+  const fragment = documentRef.createDocumentFragment();
+  for (const node of parsed.body.childNodes) {
+    fragment.appendChild(documentRef.importNode(node, true));
+  }
+  return fragment;
+}
+// Reuse is only safe when every commit boundary (a pure-space blank line or a closed top-level
+// fence) is a real block boundary in marked's whole-document parse. Reject documents whose
+// blocks can interact across those boundaries:
+// - reference/footnote definitions (`]:`) and raw HTML (`<tag`, `</`, `<!--`, `<?`, `<![`)
+//   anywhere outside a tracked fenced code block, including multi-line labels and inline tags
+// - fences hidden behind container prefixes (streaming only tracks top-level fences)
+// - list or indented-code continuation across blank lines (list looseness and block grouping)
+// - whitespace-only lines that are not pure spaces (tab-delimited table rows) and lone CRs
+// Backtick fences with a backtick in the info string are not fences in CommonMark, so both
+// streaming boundaries and this scan track them as ordinary lines.
+function hasCrossBlockMarkdownHazard(markdown) {
+  const source = String(markdown || '');
+  if (LONE_CR_PATTERN.test(source)) return true;
+  const lines = source.split('\n').map((line) => line.replace(/\r$/u, ''));
+  let fenceChar = '';
+  let fenceLength = 0;
+  let blockHasList = false;
+  let blockEndsIndented = false;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    const fence = FENCE_LINE_PATTERN.exec(line);
+    if (fenceChar) {
+      if (
+        fence &&
+        fence[2][0] === fenceChar &&
+        fence[2].length >= fenceLength &&
+        /^\s*$/u.test(fence[3])
+      ) {
+        fenceChar = '';
+        fenceLength = 0;
+      }
+      blockHasList = false;
+      blockEndsIndented = false;
+      continue;
+    }
+    if (fence && isValidOpeningFence(fence)) {
+      fenceChar = fence[2][0];
+      fenceLength = fence[2].length;
+      blockHasList = false;
+      blockEndsIndented = false;
+      continue;
+    }
+    const candidate = stripContainerPrefixes(line);
+    if (REFERENCE_DEF_MARKER_PATTERN.test(line) || HTML_TAG_START_PATTERN.test(line)) {
+      return true;
+    }
+    if (candidate === null) return true;
+    if (line.trim() === '' && !BLANK_BLOCK_LINE_PATTERN.test(line)) return true;
+    if (!fence && /^(?:`{3,}|~{3,})/u.test(candidate)) return true;
+    if (!BLANK_BLOCK_LINE_PATTERN.test(line)) {
+      if (LIST_ITEM_LINE_PATTERN.test(line)) blockHasList = true;
+      blockEndsIndented = INDENTED_LINE_PATTERN.test(line);
+      continue;
+    }
+    let nextIndex = index + 1;
+    while (nextIndex < lines.length && BLANK_BLOCK_LINE_PATTERN.test(lines[nextIndex])) nextIndex++;
+    if (nextIndex < lines.length) {
+      const nextLine = lines[nextIndex];
+      const nextContinues =
+        LIST_ITEM_LINE_PATTERN.test(nextLine) || INDENTED_LINE_PATTERN.test(nextLine);
+      if (nextContinues && (blockHasList || blockEndsIndented)) return true;
+    }
+    blockHasList = false;
+    blockEndsIndented = false;
+    index = nextIndex - 1;
+  }
+  return false;
+}
+export function canReuseStreamedMarkdownDom(state, accumulatedText) {
+  if (!state || state.needsFullRender || state.unsafeBlockSplit) return false;
+  if (!state.renderedElement) return false;
+  if (state.tailElement && state.tailElement.parentElement !== state.renderedElement) return false;
+  return !hasCrossBlockMarkdownHazard(accumulatedText);
+}
+export function finalizeStreamedMarkdownDom(input) {
+  const { element, state, renderMarkdown, documentRef, DOMParserCtor } = input;
+  const tailElement = state.tailElement;
+  if (!tailElement) return true;
+  if (tailElement.parentElement !== element) return false;
+  if (state.inFence || tailElement.tagName === 'PRE') {
+    if (typeof DOMParserCtor !== 'function' || !documentRef) return false;
+    tailElement.replaceWith(
+      parseMarkdownFragment({
+        markdown: state.tail,
+        renderMarkdown,
+        documentRef,
+        DOMParserCtor,
+      })
+    );
+  } else {
+    tailElement.replaceWith(...tailElement.childNodes);
+  }
+  state.tailElement = null;
+  state.renderedTailText = '';
+  return true;
 }
 function renderFullAccumulatedState({
   element,
@@ -159,15 +286,14 @@ export function renderStreamingMarkdownDelta(input) {
   if (update.committed) {
     state.tailElement?.remove();
     state.tailElement = null;
-    const parsed = new DOMParserCtor().parseFromString(
-      renderMarkdown(update.committed),
-      'text/html'
+    element.appendChild(
+      parseMarkdownFragment({
+        markdown: update.committed,
+        renderMarkdown,
+        documentRef,
+        DOMParserCtor,
+      })
     );
-    const fragment = documentRef.createDocumentFragment();
-    for (const node of parsed.body.childNodes) {
-      fragment.appendChild(documentRef.importNode(node, true));
-    }
-    element.appendChild(fragment);
   }
   if (!update.tail) return;
   if (update.inFence) {

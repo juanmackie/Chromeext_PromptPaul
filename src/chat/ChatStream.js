@@ -4,7 +4,9 @@ import { renderMarkdown } from '../utils/domSanitizer.js';
 import { randomId } from '../utils/ids.js';
 import { isNearBottom, scrollToBottom } from './ChatDom.js';
 import {
+  canReuseStreamedMarkdownDom,
   createStreamingMarkdownState,
+  finalizeStreamedMarkdownDom,
   renderStreamingMarkdownDelta,
 } from '../utils/streamMarkdown.js';
 const MAX_HISTORY_MESSAGES = 150;
@@ -81,6 +83,22 @@ export class StreamStateManager {
     this._renderMarkdownDelta(element, delta, this._markdownState, this.accumulatedStreamedText);
     this._lastRenderAt = Date.now();
     if (stick) this._scrollToBottom();
+  }
+  reuseRenderedStreamContent(element, body) {
+    if (!element || element !== this.currentStreamingContentElement) return false;
+    if (body !== this.accumulatedStreamedText) return false;
+    if (this._renderBuffer || this._renderQueued || this._renderTimer != null) return false;
+    const markdownState = this._markdownState;
+    if (markdownState.renderedElement !== element) return false;
+    if (!canReuseStreamedMarkdownDom(markdownState, this.accumulatedStreamedText)) return false;
+    if (typeof document === 'undefined' || typeof DOMParser === 'undefined') return false;
+    return finalizeStreamedMarkdownDom({
+      element,
+      state: markdownState,
+      renderMarkdown,
+      documentRef: document,
+      DOMParserCtor: DOMParser,
+    });
   }
   queueRenderReasoning(delta) {
     this._reasoningFinalized = false;
