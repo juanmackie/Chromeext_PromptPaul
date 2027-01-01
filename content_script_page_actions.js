@@ -65,12 +65,46 @@
     }
     return (hash >>> 0).toString(16).padStart(8, '0');
   }
+  function isCollapsibleWhitespace(code) {
+    if (code <= 0x20) return code === 0x20 || (code >= 0x09 && code <= 0x0d);
+    if (code < 0xa0) return false;
+    return (
+      code === 0xa0 ||
+      code === 0x1680 ||
+      (code >= 0x2000 && code <= 0x200a) ||
+      code === 0x2028 ||
+      code === 0x2029 ||
+      code === 0x202f ||
+      code === 0x205f ||
+      code === 0x3000 ||
+      code === 0xfeff
+    );
+  }
   function capText(value, maxLength = MAX_TEXT_CHARS) {
-    return String(value || '')
-      .replace(/\u0000/gu, '') // eslint-disable-line no-control-regex
-      .replace(/\s+/gu, ' ')
-      .trim()
-      .slice(0, maxLength);
+    const text = String(value || '');
+    const limit = Math.max(0, maxLength);
+    if (limit === 0) return '';
+    const parts = [];
+    let outLength = 0;
+    let pendingSpace = false;
+    for (let index = 0; index < text.length; index += 1) {
+      const code = text.charCodeAt(index);
+      if (code === 0) continue;
+      if (isCollapsibleWhitespace(code)) {
+        if (outLength > 0) pendingSpace = true;
+        continue;
+      }
+      if (pendingSpace) {
+        if (outLength >= limit) break;
+        parts.push(' ');
+        outLength += 1;
+        pendingSpace = false;
+      }
+      if (outLength >= limit) break;
+      parts.push(text[index]);
+      outLength += 1;
+    }
+    return parts.join('');
   }
   function getAttributeValue(element, name, max = MAX_ATTRIBUTE_CHARS) {
     return capText(element.getAttribute(name) || '', max);
@@ -305,11 +339,46 @@
       )
     );
   }
-  function redactText(value) {
-    return String(value || '')
+  function applyRedaction(text) {
+    return text
       .replace(/\b(?:\d[ -]*?){13,19}\b/gu, '[REDACTED_NUMBER]')
       .replace(/\b\d{3}[- ]?\d{2}[- ]?\d{4}\b/gu, '[REDACTED_ID]')
       .replace(/\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}\b/giu, '[REDACTED_TOKEN]');
+  }
+  function isRedactionSafeBoundary(code) {
+    if (code >= 0xd800 && code <= 0xdfff) return false;
+    if (code <= 0x7f) {
+      const isLetter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+      const isDigit = code >= 48 && code <= 57;
+      if (isLetter || isDigit || code === 95) return false;
+      if (code === 32 || (code >= 9 && code <= 13)) return false;
+      if (code === 46 || code === 126 || code === 43 || code === 47 || code === 61 || code === 45)
+        return false;
+      return true;
+    }
+    return !isCollapsibleWhitespace(code);
+  }
+  function findSafeRedactionSliceEnd(raw, fromIndex) {
+    for (let index = Math.max(0, fromIndex - 1); index < raw.length; index += 1) {
+      if (isRedactionSafeBoundary(raw.charCodeAt(index))) return index + 1;
+    }
+    return raw.length;
+  }
+  function redactText(value, maxLength = Infinity) {
+    const raw = String(value || '');
+    const bounded = Number.isFinite(maxLength) && maxLength >= 0;
+    if (!bounded) return applyRedaction(raw);
+    const limit = Math.floor(maxLength);
+    if (limit === 0) return '';
+    if (raw.length <= 16_384) return applyRedaction(raw).slice(0, limit);
+    if (!/[0-9]|bearer|basic/i.test(raw)) return raw.slice(0, limit);
+    let end = Math.max(1, Math.min(raw.length, Math.max(4096, limit * 8)));
+    for (;;) {
+      const sliceEnd = end >= raw.length ? raw.length : findSafeRedactionSliceEnd(raw, end);
+      const candidate = applyRedaction(raw.slice(0, sliceEnd));
+      if (sliceEnd >= raw.length || candidate.length >= limit) return candidate.slice(0, limit);
+      end = Math.min(raw.length, Math.max(sliceEnd + 1, end * 2));
+    }
   }
   function* walkPageActionNodes(root = document.body, { prune = false } = {}) {
     if (!root) return;
@@ -413,11 +482,14 @@
     else if (element.isContentEditable) value = element.innerText ?? element.textContent;
     else if (element.hasAttribute('aria-valuetext') || element.hasAttribute('aria-valuenow'))
       value = element.getAttribute('aria-valuetext') ?? element.getAttribute('aria-valuenow');
-    return value === undefined
-      ? undefined
-      : redactText(value)
-          .replace(/\u0000/gu, '') // eslint-disable-line no-control-regex
-          .slice(0, MAX_VALUE_CHARS);
+    if (value === undefined) return undefined;
+    const rawValue = String(value || '');
+    const redacted = rawValue.includes('\u0000')
+      ? redactText(rawValue)
+      : redactText(rawValue, MAX_VALUE_CHARS);
+    return redacted
+      .replace(/\u0000/gu, '') // eslint-disable-line no-control-regex
+      .slice(0, MAX_VALUE_CHARS);
   }
   function buildTextFromRoot(root, maxChars) {
     if (!root || maxChars <= 0) return '';
@@ -433,7 +505,7 @@
         continue;
       const remaining = maxChars - text.length;
       if (remaining <= 0) break;
-      text += ` ${redactText(String(node.textContent || '')).slice(0, remaining)}`;
+      text += ` ${redactText(String(node.textContent || ''), remaining).slice(0, remaining)}`;
     }
     return text.trim().slice(0, maxChars);
   }
@@ -471,7 +543,7 @@
       if (chars >= MAX_OUTLINE_CHARS || (background && node === modal)) return;
       if (node.nodeType === Node.TEXT_NODE) {
         if (node.parentElement && visible(node.parentElement))
-          appendLine(capText(redactText(node.textContent), 640), depth);
+          appendLine(capText(redactText(node.textContent, 640), 640), depth);
         return;
       }
       if (!isElementNode(node) || isIgnored(node) || node.matches(OUTLINE_IGNORED_SELECTOR)) return;
@@ -489,7 +561,10 @@
       if (/^h[1-6]$/.test(tag) || node.getAttribute('role') === 'heading') {
         if (visible(node)) {
           const level = node.getAttribute('aria-level') || tag.slice(1);
-          appendLine(`heading ${level}: ${capText(redactText(node.textContent))}`, depth);
+          appendLine(
+            `heading ${level}: ${capText(redactText(node.textContent, MAX_TEXT_CHARS))}`,
+            depth
+          );
         }
         return;
       }
@@ -791,13 +866,13 @@
     const message = errorIds
       .map((errorId) => root.getElementById?.(errorId))
       .filter((target) => target && target !== element)
-      .map((target) => capText(redactText(target.textContent || ''), 160))
+      .map((target) => capText(redactText(target.textContent || '', 160), 160))
       .filter(Boolean)
       .join(' ')
       .trim()
       .slice(0, 160);
     if (!message) return '';
-    return sensitive ? redactText(message).slice(0, 160) : message;
+    return sensitive ? redactText(message, 160).slice(0, 160) : message;
   }
   function isInvalid(element) {
     if (element.getAttribute('aria-invalid') === 'true') return true;
@@ -1068,7 +1143,7 @@
                 ? 'status'
                 : '';
           if (kind) {
-            const text = capText(redactText(node.textContent || ''), 200);
+            const text = capText(redactText(node.textContent || '', 200), 200);
             const key = `${kind}:${text}`;
             if (text && !seenNotices.has(key)) {
               seenNotices.add(key);
