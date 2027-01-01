@@ -1,52 +1,137 @@
 /** @fileoverview Skill detection and command parsing for chat: slash commands, */
 /** @module ChatSkills */
 import { normalizeSkillName } from '../utils/skillParser.js';
-function levenshtein(a, b) {
+const MAX_BAND_DISTANCE = 2;
+const BAND_SCRATCH_WIDTH = 2 * MAX_BAND_DISTANCE + 3;
+const bandPrevScratch = new Int32Array(BAND_SCRATCH_WIDTH);
+const bandCurScratch = new Int32Array(BAND_SCRATCH_WIDTH);
+function levenshteinWithin(a, b, maxDist) {
   const an = a.length;
   const bn = b.length;
-  const matrix = [];
-  for (let i = 0; i <= bn; i++) matrix[i] = [i];
-  for (let j = 0; j <= an; j++) matrix[0][j] = j;
-  for (let i = 1; i <= bn; i++) {
-    for (let j = 1; j <= an; j++)
-      matrix[i][j] =
-        a[j - 1] === b[i - 1]
-          ? matrix[i - 1][j - 1]
-          : 1 + Math.min(matrix[i - 1][j], matrix[i][j - 1], matrix[i - 1][j - 1]);
+  if (Math.abs(an - bn) > maxDist) return maxDist + 1;
+  const width = 2 * maxDist + 3;
+  const offset = maxDist + 1;
+  const inf = maxDist + 1;
+  let prev;
+  let cur;
+  if (width <= BAND_SCRATCH_WIDTH) {
+    prev = bandPrevScratch;
+    cur = bandCurScratch;
+  } else {
+    prev = new Int32Array(width);
+    cur = new Int32Array(width);
   }
-  return matrix[bn][an];
+  prev.fill(inf);
+  cur.fill(inf);
+  const firstEnd = Math.min(maxDist, bn);
+  for (let d = 0; d <= firstEnd; d++) prev[offset + d] = d;
+  for (let i = 1; i <= an; i++) {
+    cur.fill(inf);
+    const dStart = Math.max(-maxDist, -i);
+    const dEnd = Math.min(maxDist, bn - i);
+    let rowMin = inf;
+    for (let d = dStart; d <= dEnd; d++) {
+      const j = i + d;
+      let value;
+      if (j === 0) value = i;
+      else {
+        const cost = a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1;
+        const del = prev[offset + d + 1] + 1;
+        const ins = cur[offset + d - 1] + 1;
+        const sub = prev[offset + d] + cost;
+        value = del < ins ? (del < sub ? del : sub) : ins < sub ? ins : sub;
+      }
+      if (value > inf) value = inf;
+      cur[offset + d] = value;
+      if (value < rowMin) rowMin = value;
+    }
+    if (rowMin > maxDist) return inf;
+    const swap = prev;
+    prev = cur;
+    cur = swap;
+  }
+  const result = prev[offset + (bn - an)];
+  return result > maxDist ? inf : result;
 }
 const flattenSkillName = (name) => name.replace(/-/g, '');
+const catalogCache = {
+  rawNames: [],
+  normalized: [],
+  flattened: [],
+};
+// Cache only the current catalog's normalized names; names are validated on every call so a
+// changed catalog (customSkills reload or a new skill list) cannot serve stale entries.
+function getCatalogEntries(availableSkills) {
+  const count = availableSkills.length;
+  const cachedNames = catalogCache.rawNames;
+  if (cachedNames.length === count) {
+    let unchanged = true;
+    for (let i = 0; i < count; i++) {
+      if (availableSkills[i].name !== cachedNames[i]) {
+        unchanged = false;
+        break;
+      }
+    }
+    if (unchanged) return catalogCache;
+  }
+  const nextRawNames = new Array(count);
+  const nextNormalized = new Array(count);
+  const nextFlattened = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const rawName = availableSkills[i].name;
+    nextRawNames[i] = rawName;
+    const name = normalizeSkillName(rawName);
+    nextNormalized[i] = name;
+    nextFlattened[i] = flattenSkillName(name);
+  }
+  catalogCache.rawNames = nextRawNames;
+  catalogCache.normalized = nextNormalized;
+  catalogCache.flattened = nextFlattened;
+  return catalogCache;
+}
+function scanExactSkillMatches(q, qFlat, availableSkills, catalog) {
+  const matches = [];
+  for (let i = 0; i < availableSkills.length; i++) {
+    const sn = catalog.normalized[i];
+    if (sn === q || catalog.flattened[i] === qFlat) matches.push(availableSkills[i]);
+  }
+  return matches;
+}
 function findExactSkillMatches(query, availableSkills) {
   const q = normalizeSkillName(query);
-  const qFlat = flattenSkillName(q);
-  return availableSkills.filter((s) => {
-    const sn = normalizeSkillName(s.name);
-    return sn === q || flattenSkillName(sn) === qFlat;
-  });
+  return scanExactSkillMatches(
+    q,
+    flattenSkillName(q),
+    availableSkills,
+    getCatalogEntries(availableSkills)
+  );
 }
 export function resolveSkillName(query, availableSkills) {
   if (!query || !availableSkills || availableSkills.length === 0) return null;
+  const catalog = getCatalogEntries(availableSkills);
   const q = normalizeSkillName(query);
   const qFlat = flattenSkillName(q);
-  const exactMatches = findExactSkillMatches(query, availableSkills);
+  const exactMatches = scanExactSkillMatches(q, qFlat, availableSkills, catalog);
   if (exactMatches.length > 1) return null;
   if (exactMatches.length === 1) return exactMatches[0];
   const threshold = q.length >= 6 ? 2 : 1;
   let best = null;
   let bestDist = Infinity;
   let tied = false;
-  for (const s of availableSkills) {
-    const sn = normalizeSkillName(s.name);
-    const snFlat = flattenSkillName(sn);
-    let dist = levenshtein(q, sn);
-    if (snFlat !== sn) dist = Math.min(dist, levenshtein(qFlat, snFlat));
+  for (let i = 0; i < availableSkills.length; i++) {
+    const sn = catalog.normalized[i];
+    const snFlat = catalog.flattened[i];
+    let dist = levenshteinWithin(q, sn, threshold);
+    if (snFlat !== sn) {
+      const flatDist = levenshteinWithin(qFlat, snFlat, threshold);
+      if (flatDist < dist) dist = flatDist;
+    }
     if (dist > threshold) continue;
     if (dist < bestDist) {
       bestDist = dist;
-      best = s;
+      best = availableSkills[i];
       tied = false;
-    } else if (dist === bestDist && s !== best) tied = true;
+    } else if (dist === bestDist && availableSkills[i] !== best) tied = true;
   }
   return tied ? null : best;
 }
@@ -80,13 +165,15 @@ const trimSkillBody = (body) =>
     .replace(/^[,:;-]+\s*/, '')
     .replace(/^(?:and|to|for|on|then|in)\b[\s,:;-]*/i, '')
     .trim();
+const SKILL_INTENT_PATTERNS = [
+  /(?:use|apply|with|invoke|using|applying)\s+\/?(\w[\w-]*)\s+skill/i,
+  /(?:use|apply|with|invoke|using|applying)\s+\/(\w[\w-]*)/i,
+];
+const LOOSE_SKILL_INTENT_PATTERN =
+  /(?:use|apply|with|invoke)\s+(?:the\s+)?(\w[\w-]*)\s+(?:to|for|on|and|then|in)\s+(.*)$/i;
 export function detectSkillIntent(message, availableSkills) {
   if (!availableSkills || availableSkills.length === 0) return null;
-  const skillPatterns = [
-    /(?:use|apply|with|invoke|using|applying)\s+\/?(\w[\w-]*)\s+skill/i,
-    /(?:use|apply|with|invoke|using|applying)\s+\/(\w[\w-]*)/i,
-  ];
-  for (const pattern of skillPatterns) {
+  for (const pattern of SKILL_INTENT_PATTERNS) {
     const match = message.match(pattern);
     if (!match) continue;
     const foundSkill = resolveSkillName(match[1].toLowerCase(), availableSkills);
@@ -96,9 +183,7 @@ export function detectSkillIntent(message, availableSkills) {
         body: trimSkillBody(message.slice((match.index || 0) + match[0].length)),
       };
   }
-  const loose = message.match(
-    /(?:use|apply|with|invoke)\s+(?:the\s+)?(\w[\w-]*)\s+(?:to|for|on|and|then|in)\s+(.*)$/i
-  );
+  const loose = message.match(LOOSE_SKILL_INTENT_PATTERN);
   if (loose) {
     const matches = findExactSkillMatches(loose[1].toLowerCase(), availableSkills);
     if (matches.length === 1)

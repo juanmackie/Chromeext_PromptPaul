@@ -18,10 +18,12 @@ function runtimeFunction(name, context = {}) {
   const source = fs.readFileSync('content_script_page_actions.js', 'utf8');
   let start = source.indexOf(`  function ${name}(`);
   if (start < 0) start = source.indexOf(`  function* ${name}(`);
+  if (start < 0) start = source.indexOf(`  async function ${name}(`);
   if (start < 0) throw new Error('Missing shipped runtime helper: ' + name);
   const end = source.indexOf('\n  function ', start + 15);
   const generatorEnd = source.indexOf('\n  function* ', start + 15);
-  const bounds = [end, generatorEnd].filter((value) => value > start);
+  const asyncEnd = source.indexOf('\n  async function ', start + 15);
+  const bounds = [end, generatorEnd, asyncEnd].filter((value) => value > start);
   return vm.runInNewContext(source.slice(start, Math.min(...bounds)) + `; ${name};`, context);
 }
 afterEach(() => vi.useRealTimers());
@@ -47,7 +49,7 @@ function loadWaitForDomQuiet() {
     Date: globalThis.Date,
     DOM_QUIET_MS: 120,
     DOM_QUIET_MAX_MS: 500,
-    shadowRootsIn: runtimeFunction('shadowRootsIn'),
+    shadowRootsIn: runtimeFunction('shadowRootsIn', { rememberShadowRoot: () => {} }),
   });
   return {
     waitForDomQuiet,
@@ -56,12 +58,20 @@ function loadWaitForDomQuiet() {
     disconnects,
   };
 }
-function loadWaitCondition({ initialText = '', regionIndex = -1 } = {}) {
+function loadWaitCondition({
+  initialText = '',
+  regionIndex = -1,
+  computeCosts = [0],
+  locationHref = 'https://example.com/',
+} = {}) {
   let text = initialText;
+  let computeIndex = 0;
+  let perfOffsetMs = 0;
   const buildCalls = [];
   const observed = [];
   const disconnects = [];
   const document = { documentElement: { nodeType: 1 }, body: { nodeType: 1 } };
+  const location = { href: locationHref };
   let callback = null;
   class FakeMutationObserver {
     constructor(handler) {
@@ -84,15 +94,22 @@ function loadWaitCondition({ initialText = '', regionIndex = -1 } = {}) {
     requireRegion: () => regionIndex,
     invalidError: (message) => new Error(message),
     MAX_WAIT_MS: 10_000,
-    sanitizeUrl: (value) => String(value || ''),
-    location: { href: 'https://example.com/' },
+    WAIT_POLL_MS: 250,
+    WAIT_RECHECK_MIN_MS: 50,
+    WAIT_RECHECK_SLOW_MS: 16,
+    sanitizeUrl: (value) => String(value || '').split(/[?#]/, 1)[0],
+    location,
     REGION_SIZE: 32,
+    collectRoots: () => [document, document.documentElement],
     buildTextFromRoot: (root, maxChars) => {
+      const cost = computeCosts[Math.min(computeIndex, computeCosts.length - 1)] || 0;
+      computeIndex += 1;
+      perfOffsetMs += cost;
       buildCalls.push({ root, maxChars });
       return text;
     },
     MAX_SEARCH_SOURCE_CHARS: 120_000,
-    performance: { now: () => Date.now() },
+    performance: { now: () => Date.now() + perfOffsetMs },
     MutationObserver: FakeMutationObserver,
     document,
     setTimeout: globalThis.setTimeout,
@@ -111,7 +128,78 @@ function loadWaitCondition({ initialText = '', regionIndex = -1 } = {}) {
     setText: (value) => {
       text = value;
     },
+    setUrl: (href) => {
+      location.href = href;
+    },
     trigger: () => callback?.(),
+  };
+}
+function loadWaitSettled({
+  visibilityState = 'hidden',
+  resources = [],
+  busySequence = [[]],
+  advanceMs = 120,
+  observerResources = [],
+} = {}) {
+  const quietCalls = [];
+  let elapsedMs = 0;
+  let busyIndex = 0;
+  let disconnects = 0;
+  let observerCallback = null;
+  let observerDelivered = false;
+  const document = {
+    visibilityState,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  class FakePerformanceObserver {
+    constructor(callback) {
+      observerCallback = callback;
+    }
+    observe() {}
+    disconnect() {
+      disconnects += 1;
+    }
+  }
+  const waitSettled = runtimeFunction('waitSettled', {
+    document,
+    performance: {
+      now: () => elapsedMs,
+      getEntriesByType: (type) => (type === 'resource' ? resources : []),
+    },
+    PerformanceObserver: FakePerformanceObserver,
+    collectBusyElements: () => {
+      const index = Math.min(busyIndex, busySequence.length - 1);
+      busyIndex += 1;
+      return busySequence[index];
+    },
+    waitForDomQuiet: async (options) => {
+      quietCalls.push(options);
+      if (!observerDelivered && observerResources.length && observerCallback) {
+        observerDelivered = true;
+        observerCallback({ getEntries: () => observerResources });
+      }
+      elapsedMs += advanceMs;
+      return { mutated: false, waitedMs: advanceMs, capped: false };
+    },
+    DOM_QUIET_MS: 120,
+    DOM_QUIET_MAX_MS: 500,
+    SETTLE_MAX_MS: 1_000,
+    SETTLE_BUSY_MAX_MS: 3_000,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    requestAnimationFrame: (callback) => {
+      callback(0);
+      return 1;
+    },
+    cancelAnimationFrame: () => {},
+  });
+  return {
+    waitSettled: (options = {}) => waitSettled({ startedAt: 0, ...options }),
+    quietCalls,
+    get disconnects() {
+      return disconnects;
+    },
   };
 }
 const quietRoot = () => ({ querySelectorAll: () => [] });
@@ -208,12 +296,15 @@ it('normalizes snapshot URLs to origin/path only', () => {
   for (const expected of ['secret', '#']) expect(snapshot.url).not.toContain(expected);
 });
 it('walks open shadow roots in document order and does not invent access to closed roots', () => {
-  const walk = runtimeFunction('walkPageActionNodes');
+  const rememberShadowRoot = vi.fn();
+  const walk = runtimeFunction('walkPageActionNodes', { rememberShadowRoot });
   const button = { childNodes: [] };
   const openHost = { childNodes: [], shadowRoot: { childNodes: [button] } };
   const closedHost = { childNodes: [], shadowRoot: null };
   const root = { childNodes: [openHost, closedHost] };
   expect([...walk(root)]).toEqual([root, openHost, button, closedHost]);
+  expect(rememberShadowRoot).toHaveBeenCalledTimes(1);
+  expect(rememberShadowRoot).toHaveBeenCalledWith(openHost.shadowRoot);
 });
 it('exits waitForDomQuiet at the initial quiet window when no mutations arrive', async () => {
   vi.useFakeTimers();
@@ -258,6 +349,39 @@ it('caps waitForDomQuiet at maxWaitMs when mutations keep arriving', async () =>
   expect(result).toEqual({ mutated: true, waitedMs: 500, capped: true });
   expect(disconnects).toHaveLength(1);
 });
+it('skips the throttled quiet wait only for an idle hidden tab', async () => {
+  const hidden = loadWaitSettled({ visibilityState: 'hidden' });
+  await expect(hidden.waitSettled()).resolves.toEqual({
+    waitedMs: 0,
+    reason: 'hidden_fast',
+    skipped: true,
+  });
+  expect(hidden.quietCalls).toEqual([]);
+  expect(hidden.disconnects).toBe(1);
+  const visible = loadWaitSettled({ visibilityState: 'visible' });
+  await expect(visible.waitSettled()).resolves.toEqual({ waitedMs: 120, reason: 'quiet' });
+  expect(visible.quietCalls).toEqual([{ quietMs: 120, maxWaitMs: 500 }]);
+  expect(visible.disconnects).toBe(1);
+});
+it('keeps baseline hidden waits for an observed resource entry and new busy elements', async () => {
+  const resource = loadWaitSettled({ resources: [{ startTime: 10 }] });
+  await expect(resource.waitSettled()).resolves.toEqual({ waitedMs: 120, reason: 'resource' });
+  expect(resource.quietCalls).toHaveLength(1);
+  const busy = loadWaitSettled({
+    busySequence: [[{ id: 'busy' }], [{ id: 'busy' }], [], []],
+  });
+  await expect(busy.waitSettled()).resolves.toEqual({ waitedMs: 120, reason: 'busy' });
+  expect(busy.quietCalls).toHaveLength(1);
+});
+it('keeps the baseline hidden wait when the resource observer reports a new entry', async () => {
+  const observed = loadWaitSettled({
+    visibilityState: 'hidden',
+    busySequence: [[{ id: 'busy' }], [], []],
+    observerResources: [{ startTime: 5 }],
+  });
+  await expect(observed.waitSettled()).resolves.toEqual({ waitedMs: 120, reason: 'resource' });
+  expect(observed.quietCalls).toHaveLength(1);
+});
 it('waits on page text event-driven and disconnects its MutationObserver', async () => {
   vi.useFakeTimers();
   const env = loadWaitCondition({ initialText: 'Loading results' });
@@ -280,15 +404,114 @@ it('waits on page text event-driven and disconnects its MutationObserver', async
   expect(result).toBeUndefined();
   env.setText('Ready now');
   env.trigger();
-  await vi.advanceTimersByTimeAsync(250);
+  await vi.advanceTimersByTimeAsync(0);
   expect(env.buildCalls).toHaveLength(2);
   expect(result).toMatchObject({
     success: true,
     condition: 'text',
     satisfied: true,
-    waitedMs: 500,
+    waitedMs: 250,
     snapshotId: 'snap-1',
+    actionReceipt: {
+      disposition: 'delivered_verified',
+      evidence: { kind: 'wait_condition', matched: true },
+    },
   });
+  expect(env.disconnects).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(250);
+  env.trigger();
+  expect(env.buildCalls).toHaveLength(2);
+});
+it('coalesces mutation rechecks within the cheap-compute cooldown', async () => {
+  vi.useFakeTimers();
+  const env = loadWaitCondition({ initialText: 'Loading results' });
+  let result;
+  env
+    .waitCondition({ records: [] }, { condition: 'text', text: 'ready', timeoutMs: 1_000 })
+    .then((value) => (result = value));
+  await vi.advanceTimersByTimeAsync(10);
+  env.setText('Still loading');
+  env.trigger();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.buildCalls).toHaveLength(2);
+  env.setText('Ready');
+  for (let index = 0; index < 4; index += 1) env.trigger();
+  expect(env.buildCalls).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(49);
+  expect(env.buildCalls).toHaveLength(2);
+  expect(result).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(env.buildCalls).toHaveLength(3);
+  expect(result).toMatchObject({ satisfied: true, waitedMs: 60 });
+  expect(env.disconnects).toHaveLength(1);
+  env.trigger();
+  expect(env.buildCalls).toHaveLength(3);
+});
+it('clears a pending coalesced recheck when the safety poll resolves the wait', async () => {
+  vi.useFakeTimers();
+  const env = loadWaitCondition({ initialText: 'Loading results' });
+  let result;
+  env
+    .waitCondition({ records: [] }, { condition: 'text', text: 'ready', timeoutMs: 1_000 })
+    .then((value) => (result = value));
+  await vi.advanceTimersByTimeAsync(230);
+  env.setText('Still loading');
+  env.trigger();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.buildCalls).toHaveLength(2);
+  env.setText('Ready');
+  await vi.advanceTimersByTimeAsync(10);
+  env.trigger();
+  expect(env.buildCalls).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(10);
+  expect(env.buildCalls).toHaveLength(3);
+  expect(result).toMatchObject({ satisfied: true, waitedMs: 250 });
+  await vi.advanceTimersByTimeAsync(100);
+  env.trigger();
+  expect(env.buildCalls).toHaveLength(3);
+  expect(env.disconnects).toHaveLength(1);
+});
+it('falls back to the safety poll after an expensive full-page compute', async () => {
+  vi.useFakeTimers();
+  const env = loadWaitCondition({ initialText: 'Loading results', computeCosts: [25] });
+  let result;
+  env
+    .waitCondition({ records: [] }, { condition: 'text', text: 'ready', timeoutMs: 1_000 })
+    .then((value) => (result = value));
+  expect(env.buildCalls).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(10);
+  env.setText('Ready');
+  for (let index = 0; index < 4; index += 1) env.trigger();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.buildCalls).toHaveLength(1);
+  expect(result).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(239);
+  expect(env.buildCalls).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(env.buildCalls).toHaveLength(2);
+  expect(result).toMatchObject({ satisfied: true });
+  expect(env.disconnects).toHaveLength(1);
+});
+it('throttles further immediate rechecks after an expensive observer check', async () => {
+  vi.useFakeTimers();
+  const env = loadWaitCondition({ initialText: 'Loading results', computeCosts: [0, 25, 0] });
+  let result;
+  env
+    .waitCondition({ records: [] }, { condition: 'text', text: 'ready', timeoutMs: 1_000 })
+    .then((value) => (result = value));
+  await vi.advanceTimersByTimeAsync(10);
+  env.setText('Still loading');
+  env.trigger();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.buildCalls).toHaveLength(2);
+  env.setText('Ready');
+  env.trigger();
+  expect(env.buildCalls).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(239);
+  expect(env.buildCalls).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(env.buildCalls).toHaveLength(3);
+  expect(result).toMatchObject({ satisfied: true });
   expect(env.disconnects).toHaveLength(1);
 });
 it('times out an unchanged page text wait without rebuilding and cleans up', async () => {
@@ -306,8 +529,88 @@ it('times out an unchanged page text wait without rebuilding and cleans up', asy
     condition: 'text',
     satisfied: false,
     waitedMs: 700,
+    actionReceipt: {
+      disposition: 'delivered_unverified',
+      evidence: { kind: 'wait_condition', matched: false },
+    },
   });
   expect(env.disconnects).toHaveLength(1);
+  env.trigger();
+  expect(env.buildCalls).toHaveLength(1);
+});
+it('resolves timeout zero and immediate matches from the initial check', async () => {
+  vi.useFakeTimers();
+  const missing = loadWaitCondition({ initialText: 'Loading results' });
+  const zeroResult = await missing.waitCondition(
+    { records: [] },
+    { condition: 'text', text: 'ready', timeoutMs: 0 }
+  );
+  expect(zeroResult).toMatchObject({ satisfied: false, waitedMs: 0 });
+  expect(missing.buildCalls).toHaveLength(1);
+  expect(missing.disconnects).toHaveLength(1);
+  const present = loadWaitCondition({ initialText: 'Ready' });
+  const immediateResult = await present.waitCondition(
+    { records: [], snapshotId: 'snap-now' },
+    { condition: 'text', text: 'ready', timeoutMs: 0 }
+  );
+  expect(immediateResult).toMatchObject({
+    satisfied: true,
+    waitedMs: 0,
+    snapshotId: 'snap-now',
+    actionReceipt: { disposition: 'delivered_verified' },
+  });
+});
+it('rechecks text_gone and case-insensitive CJK matches immediately', async () => {
+  vi.useFakeTimers();
+  const env = loadWaitCondition({ initialText: 'Loading 日本語' });
+  let result;
+  env
+    .waitCondition({ records: [] }, { condition: 'text_gone', text: 'loading', timeoutMs: 1_000 })
+    .then((value) => (result = value));
+  expect(env.buildCalls).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(20);
+  env.setText('日本語 READY');
+  env.trigger();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(result).toMatchObject({ satisfied: true, waitedMs: 20 });
+  const cjk = loadWaitCondition({ initialText: 'Loading' });
+  let cjkResult;
+  cjk
+    .waitCondition({ records: [] }, { condition: 'text', text: '日本語 ready', timeoutMs: 1_000 })
+    .then((value) => (cjkResult = value));
+  await vi.advanceTimersByTimeAsync(10);
+  cjk.setText('日本語 Ready');
+  cjk.trigger();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(cjkResult).toMatchObject({ satisfied: true, waitedMs: 10 });
+});
+it('keeps region waits on snapshot records without observing page text', async () => {
+  vi.useFakeTimers();
+  const env = loadWaitCondition({ regionIndex: 0 });
+  const result = await env.waitCondition(
+    { records: [{ index: 0, label: 'Status', text: 'Ready' }], snapshotId: 'snap-region' },
+    { condition: 'text', text: 'ready', regionId: 'region-0', timeoutMs: 1_000 }
+  );
+  expect(result).toMatchObject({ satisfied: true, snapshotId: 'snap-region', waitedMs: 0 });
+  expect(env.observed).toHaveLength(0);
+  expect(env.buildCalls).toHaveLength(0);
+});
+it('detects url_changed only through polling of sanitized URLs', async () => {
+  vi.useFakeTimers();
+  const env = loadWaitCondition({
+    locationHref: 'https://example.com/start?token=1#fragment',
+  });
+  let result;
+  env
+    .waitCondition({ records: [] }, { condition: 'url_changed', timeoutMs: 1_000 })
+    .then((value) => (result = value));
+  expect(env.observed).toHaveLength(0);
+  env.setUrl('https://example.com/start?other=2#changed');
+  await vi.advanceTimersByTimeAsync(250);
+  expect(result).toBeUndefined();
+  env.setUrl('https://example.com/next?token=3');
+  await vi.advanceTimersByTimeAsync(250);
+  expect(result).toMatchObject({ satisfied: true, waitedMs: 500 });
 });
 it('discloses bounded safe values, masking credentials and excluded input types', () => {
   eq(normalizePageElement({ tag: 'input', label: 'City', value: 'Brisbane' }).value, 'Brisbane');

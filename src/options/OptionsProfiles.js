@@ -28,7 +28,7 @@ export async function resolveCodexProfileId() {
   return profileId;
 }
 export async function ensureCodexProfile(profileId) {
-  const profiles = await getStoredProfiles();
+  const profiles = [...(await getStoredProfiles())];
   let profile = profiles.find((entry) => entry.id === profileId);
   if (!profile) {
     profile = {
@@ -44,6 +44,7 @@ export async function ensureCodexProfile(profileId) {
     };
     profiles.push(profile);
   } else {
+    profile = { ...profile };
     Object.assign(profile, {
       provider: 'codex',
       name: 'Codex',
@@ -52,6 +53,7 @@ export async function ensureCodexProfile(profileId) {
       reasoningLevel: profile.reasoningLevel || DEFAULT_CODEX_REASONING_LEVEL,
       lastUpdated: new Date().toLocaleString(),
     });
+    profiles[profiles.findIndex((entry) => entry.id === profileId)] = profile;
   }
   const prepared = prepareProfileWrite(profiles, profile);
   if (!prepared.ok) {
@@ -63,12 +65,17 @@ export async function ensureCodexProfile(profileId) {
   return profile;
 }
 export async function persistProfileModelSettings(profileId, modelName, reasoningLevel) {
-  const profiles = await getStoredProfiles();
-  const profile = profiles.find((entry) => entry.id === profileId);
-  if (!profile) return;
-  profile.modelName = modelName;
-  if (reasoningLevel) profile.reasoningLevel = reasoningLevel;
-  profile.lastUpdated = new Date().toLocaleString();
+  const stored = await getStoredProfiles();
+  const index = stored.findIndex((entry) => entry.id === profileId);
+  if (index < 0) return;
+  const profiles = [...stored];
+  const profile = {
+    ...profiles[index],
+    modelName,
+    ...(reasoningLevel ? { reasoningLevel } : {}),
+    lastUpdated: new Date().toLocaleString(),
+  };
+  profiles[index] = profile;
   await dom
     .setLocal({ profiles })
     .catch((error) => console.warn('Options: Failed to persist model settings:', error));

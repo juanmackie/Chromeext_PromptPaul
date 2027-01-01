@@ -382,24 +382,355 @@ test('settles input and scroll in a hidden tab without quarantining its bridge',
       );
       expect(input.success, JSON.stringify(input)).toBe(true);
       expect(input.actionReceipt.disposition).toBe('delivered_verified');
+      expect(input.settle?.reason).toBe('hidden_fast');
+      expect(input.settle?.skipped).toBe(true);
+      expect(input.settle?.waitedMs).toBeLessThan(250);
       expect(await inspectTarget()).toMatchObject({
         value: 'Background note',
         visibility: 'hidden',
       });
+      const directScroll = await direct('page_scroll', { direction: 'down', pages: 0.5 });
+      expect(directScroll.success, JSON.stringify(directScroll)).toBe(true);
+      expect(directScroll.settle?.reason).toBe('hidden_fast');
+      expect(directScroll.settle?.skipped).toBe(true);
+      expect(directScroll.settle?.waitedMs).toBeLessThan(250);
       const started = await harnessCall(harnessPage, 'startRun', targetUrl);
       const runId = started.runId;
       expect(runId, JSON.stringify(started)).toBeTruthy();
       const runTool = pageToolRunner(harnessPage, runId);
-      await runTool('hidden-state', 'page_get_state');
+      const hiddenState = await runTool('hidden-state', 'page_get_state');
+      expect(hiddenState.result?.snapshot, JSON.stringify(hiddenState)).toBeTruthy();
+      const hiddenNotes = elementByLabel(hiddenState.result.snapshot, 'Notes');
+      const hiddenInput = await runTool.input(
+        'hidden-input',
+        hiddenState.result.snapshot,
+        hiddenNotes,
+        'Run note'
+      );
+      expect(hiddenInput.success, JSON.stringify(hiddenInput)).toBe(true);
+      expect(hiddenInput.result?.settle?.reason).toBe('hidden_fast');
+      expect(hiddenInput.result?.settle?.skipped).toBe(true);
+      expect(hiddenInput.result?.settle?.waitedMs).toBeLessThan(250);
+      const afterHiddenInput = await runTool('hidden-after-input', 'page_get_state');
+      expect(afterHiddenInput.success, JSON.stringify(afterHiddenInput)).toBe(true);
+      expect(afterHiddenInput.result?.snapshot, JSON.stringify(afterHiddenInput)).toBeTruthy();
       const scroll = await runTool('hidden-scroll', 'page_scroll', {
         direction: 'down',
         pages: 0.5,
       });
       expect(scroll.success, JSON.stringify(scroll)).toBe(true);
+      expect(scroll.result?.settle?.reason).toBe('hidden_fast');
+      expect(scroll.result?.settle?.skipped).toBe(true);
+      expect(scroll.result?.settle?.waitedMs).toBeLessThan(250);
       expect((await inspectTarget()).scrollY).toBeGreaterThan(0);
       expect((await inspectTarget()).visibility).toBe('hidden');
       const fresh = await runTool('after-hidden-scroll', 'page_get_state');
       expect(fresh.result?.snapshot, JSON.stringify(fresh)).toBeTruthy();
+    }
+  );
+});
+test('keeps hidden busy waits and requires fresh inspection after hidden-fast effects', async () => {
+  test.setTimeout(90_000);
+  const targetUrl = fixtureUrl(fixtureServer, 'act-hidden-effects.html');
+  await withIsolatedBrowser(
+    'prompt-paul-hidden-effects-',
+    { realVisibility: true },
+    async (context) => {
+      const harnessPage = await openHarness(context);
+      const targetTabId = await harnessPage.evaluate(async (url) => {
+        const [tab] = await chrome.tabs.query({ url: location.href });
+        await chrome.tabs.update(tab.id, { active: true });
+        await chrome.windows.update(tab.windowId, { focused: true });
+        return (await chrome.tabs.create({ url, active: false, windowId: tab.windowId })).id;
+      }, targetUrl);
+      await expect
+        .poll(() =>
+          harnessPage.evaluate(async (id) => (await chrome.tabs.get(id)).status, targetTabId)
+        )
+        .toBe('complete');
+      const inspectTarget = () =>
+        harnessPage.evaluate(async (id) => {
+          const [state] = await chrome.scripting.executeScript({
+            target: { tabId: id },
+            func: () => ({
+              visibility: document.visibilityState,
+              instantClicked: document.body.dataset.instantClicked || '',
+              notesValue: document.querySelector('#notes').value,
+              lateAction: Boolean(document.querySelector('#late-action')),
+              busy: Boolean(document.querySelector('#hidden-busy')),
+              busyDone: document.body.dataset.busyDone || '',
+              delayedDone: document.body.dataset.delayedDone || '',
+              resourceDone: document.body.dataset.resourceDone || '',
+              resourceFinished: Boolean(document.querySelector('#resource-done')),
+            }),
+          });
+          return state.result;
+        }, targetTabId);
+      const direct = (action, args = {}) =>
+        runDirectPageAction(harnessPage, targetUrl, 'hidden-effects', action, args);
+      expect((await inspectTarget()).visibility).toBe('hidden');
+      const state = await direct('page_get_state');
+      expect(state.success, JSON.stringify(state)).toBe(true);
+      const instant = elementByLabel(state.snapshot, 'Instant hidden click');
+      const instantClick = await direct('page_click', targetArgs(state.snapshot, instant));
+      expect(instantClick.success, JSON.stringify(instantClick)).toBe(true);
+      expect(instantClick.settle).toMatchObject({ reason: 'hidden_fast', skipped: true });
+      expect(instantClick.settle?.waitedMs).toBeLessThan(250);
+      expect(await inspectTarget()).toMatchObject({ instantClicked: 'true' });
+      const started = await harnessCall(harnessPage, 'startRun', targetUrl);
+      const runId = started.runId;
+      expect(runId, JSON.stringify(started)).toBeTruthy();
+      const runTool = pageToolRunner(harnessPage, runId);
+      const hiddenState = await runTool('hidden-effects-state', 'page_get_state');
+      const delayedButton = elementByLabel(hiddenState.result.snapshot, 'Schedule delayed effect');
+      const delayedClick = await runTool.click(
+        'hidden-delayed-click',
+        hiddenState.result.snapshot,
+        delayedButton
+      );
+      expect(delayedClick.success, JSON.stringify(delayedClick)).toBe(true);
+      expect(delayedClick.result?.settle).toMatchObject({ reason: 'hidden_fast', skipped: true });
+      expect(delayedClick.result?.settle?.waitedMs).toBeLessThan(250);
+      expect(delayedClick.result?.actionReceipt).toEqual({
+        disposition: 'delivered_unverified',
+        evidence: { kind: 'action_dispatched', settleSkipped: true },
+      });
+      const staleNotes = elementByLabel(delayedClick.result.snapshot, 'Notes');
+      const blockedInput = await runTool.input(
+        'hidden-stale-input',
+        delayedClick.result.snapshot,
+        staleNotes,
+        'Must not dispatch'
+      );
+      expect(blockedInput.result?.error, JSON.stringify(blockedInput)).toBe(
+        'PAGE_ACTION_INSPECTION_REQUIRED'
+      );
+      expect(blockedInput.result?.actionReceipt).toEqual({
+        disposition: 'not_delivered',
+        evidence: { kind: 'inspection_required' },
+      });
+      await expect
+        .poll(async () => (await inspectTarget()).delayedDone, { timeout: 5_000 })
+        .toBe('true');
+      expect(await inspectTarget()).toMatchObject({ notesValue: '', lateAction: true });
+      const inspected = await runTool('hidden-after-delay', 'page_get_state');
+      expect(elementByLabel(inspected.result.snapshot, 'Late action').index).toBeGreaterThanOrEqual(
+        0
+      );
+      const stale = await runTool.click(
+        'hidden-delayed-stale',
+        hiddenState.result.snapshot,
+        delayedButton
+      );
+      expect(stale.result?.error, JSON.stringify(stale)).toBe('PAGE_STATE_STALE');
+      expect(stale.result?.actionReceipt).toEqual({
+        disposition: 'not_delivered',
+        evidence: { kind: 'stale_snapshot' },
+      });
+      expect(stale.result?.snapshot, JSON.stringify(stale)).toBeTruthy();
+      expect(elementByLabel(stale.result.snapshot, 'Late action').index).toBeGreaterThanOrEqual(0);
+      const busyButton = elementByLabel(stale.result.snapshot, 'Start hidden work');
+      const busyClick = await runTool.click('hidden-busy-click', stale.result.snapshot, busyButton);
+      expect(busyClick.success, JSON.stringify(busyClick)).toBe(true);
+      expect(busyClick.result?.settle?.reason).toBe('busy');
+      expect(busyClick.result?.settle?.skipped).toBeUndefined();
+      expect(busyClick.result?.settle?.waitedMs).toBeGreaterThanOrEqual(700);
+      expect(await inspectTarget()).toMatchObject({ busy: false, busyDone: 'true' });
+      const resourceButton = elementByLabel(busyClick.result.snapshot, 'Start hidden resource');
+      const resourceClick = await runTool.click(
+        'hidden-resource-click',
+        busyClick.result.snapshot,
+        resourceButton
+      );
+      expect(resourceClick.success, JSON.stringify(resourceClick)).toBe(true);
+      expect(resourceClick.result?.settle).toMatchObject({ reason: 'hidden_fast', skipped: true });
+      expect(resourceClick.result?.settle?.waitedMs).toBeLessThan(250);
+      expect(resourceClick.result?.actionReceipt).toEqual({
+        disposition: 'delivered_unverified',
+        evidence: { kind: 'action_dispatched', settleSkipped: true },
+      });
+      const resourceBlocked = await runTool.click(
+        'hidden-resource-blocked',
+        resourceClick.result.snapshot,
+        resourceButton
+      );
+      expect(resourceBlocked.result?.error, JSON.stringify(resourceBlocked)).toBe(
+        'PAGE_ACTION_INSPECTION_REQUIRED'
+      );
+      await expect
+        .poll(async () => (await inspectTarget()).resourceDone, { timeout: 5_000 })
+        .toBe('true');
+      expect(await inspectTarget()).toMatchObject({ notesValue: '', resourceFinished: true });
+      const finalState = await runTool('hidden-after-resource', 'page_get_state');
+      expect(
+        elementByLabel(finalState.result.snapshot, 'Resource finished').index
+      ).toBeGreaterThanOrEqual(0);
+    }
+  );
+});
+test('rechecks page_wait promptly on DOM mutations and honors hidden timeouts', async () => {
+  test.setTimeout(90_000);
+  const baseUrl = fixtureUrl(fixtureServer, 'act-wait-latency.html');
+  await withIsolatedBrowser(
+    'prompt-paul-wait-latency-',
+    { realVisibility: true },
+    async (context) => {
+      const harnessPage = await openHarness(context);
+      const visibleUrl = `${baseUrl}?tab=visible`;
+      const hiddenUrl = `${baseUrl}?tab=hidden`;
+      const hiddenTabId = await harnessPage.evaluate(async (url) => {
+        const [harnessTab] = await chrome.tabs.query({ url: location.href });
+        await chrome.tabs.update(harnessTab.id, { active: true });
+        await chrome.windows.update(harnessTab.windowId, { focused: true });
+        const hidden = await chrome.tabs.create({
+          url,
+          active: false,
+          windowId: harnessTab.windowId,
+        });
+        return hidden.id;
+      }, hiddenUrl);
+      await expect
+        .poll(() =>
+          harnessPage.evaluate(async (id) => (await chrome.tabs.get(id)).status, hiddenTabId)
+        )
+        .toBe('complete');
+      const visibleTarget = await openPage(context, visibleUrl);
+      await visibleTarget.bringToFront();
+      await expect
+        .poll(() =>
+          harnessPage.evaluate(
+            async ({ visibleUrl, hiddenTabId }) => {
+              const [visibleTab] = await chrome.tabs.query({ url: `${visibleUrl}*` });
+              const read = async (id) => {
+                const [result] = await chrome.scripting.executeScript({
+                  target: { tabId: id },
+                  func: () => document.visibilityState,
+                });
+                return result.result;
+              };
+              return { visible: await read(visibleTab.id), hidden: await read(hiddenTabId) };
+            },
+            { visibleUrl, hiddenTabId }
+          )
+        )
+        .toEqual({ visible: 'visible', hidden: 'hidden' });
+      const setStatus = (url, text) =>
+        harnessPage.evaluate(
+          async ({ url, text }) => {
+            const [tab] = await chrome.tabs.query({ url: `${url}*` });
+            await chrome.scripting.executeScript({
+              target: { tabId: tab.id },
+              func: (next) => {
+                document.getElementById('status').textContent = next;
+              },
+              args: [text],
+            });
+          },
+          { url, text }
+        );
+      const waitAndMutate = async ({ url, runId, args, mutate, delayMs }) => {
+        const wait = harnessPage.evaluate(
+          ({ url, runId, args }) => {
+            const started = performance.now();
+            return window.pageActionHarness
+              .directAction(url, runId, 'page_wait', args)
+              .then((response) => ({ response, wall: Math.round(performance.now() - started) }));
+          },
+          { url, runId, args }
+        );
+        if (mutate) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          await mutate();
+        }
+        return wait;
+      };
+      for (const [label, url, latencyLimit] of [
+        ['visible', visibleUrl, 200],
+        ['hidden', hiddenUrl, 400],
+      ]) {
+        await setStatus(url, 'Loading results');
+        const appeared = await waitAndMutate({
+          url,
+          runId: `wait-${label}-appear`,
+          args: { condition: 'text', text: 'ready', timeoutMs: 3_000 },
+          delayMs: 50,
+          mutate: () => setStatus(url, 'Ready results'),
+        });
+        expect(appeared.response, JSON.stringify(appeared)).toMatchObject({
+          success: true,
+          condition: 'text',
+          satisfied: true,
+          actionReceipt: {
+            disposition: 'delivered_verified',
+            evidence: { kind: 'wait_condition', matched: true },
+          },
+        });
+        expect(appeared.response.waitedMs).toBeLessThan(latencyLimit);
+        await setStatus(url, 'Loading results');
+        const disappeared = await waitAndMutate({
+          url,
+          runId: `wait-${label}-gone`,
+          args: { condition: 'text_gone', text: 'loading', timeoutMs: 3_000 },
+          delayMs: 50,
+          mutate: () => setStatus(url, ''),
+        });
+        expect(disappeared.response, JSON.stringify(disappeared)).toMatchObject({
+          success: true,
+          condition: 'text_gone',
+          satisfied: true,
+          actionReceipt: {
+            disposition: 'delivered_verified',
+            evidence: { kind: 'wait_condition', matched: true },
+          },
+        });
+        expect(disappeared.response.waitedMs).toBeLessThan(latencyLimit);
+      }
+      await setStatus(hiddenUrl, 'Loading results');
+      const timeout = await harnessPage.evaluate(async (url) => {
+        const started = performance.now();
+        const response = await window.pageActionHarness.directAction(
+          url,
+          'wait-hidden-timeout',
+          'page_wait',
+          { condition: 'text', text: 'neverpresent', timeoutMs: 700 }
+        );
+        return { response, wall: Math.round(performance.now() - started) };
+      }, hiddenUrl);
+      expect(timeout.response, JSON.stringify(timeout)).toMatchObject({
+        success: true,
+        condition: 'text',
+        satisfied: false,
+        waitedMs: 700,
+        actionReceipt: {
+          disposition: 'delivered_unverified',
+          evidence: { kind: 'wait_condition', matched: false },
+        },
+      });
+      // Static no-mutation waits remain bounded by Chrome's hidden-tab 1s timer wakeup grid.
+      expect(timeout.wall).toBeLessThan(2_500);
+      await setStatus(hiddenUrl, 'Loading results');
+      const lateWait = harnessPage.evaluate(async (url) => {
+        const started = performance.now();
+        const response = await window.pageActionHarness.directAction(
+          url,
+          'wait-hidden-late-timeout',
+          'page_wait',
+          { condition: 'text', text: 'neverpresent', timeoutMs: 700 }
+        );
+        return { response, wall: Math.round(performance.now() - started) };
+      }, hiddenUrl);
+      await new Promise((resolve) => setTimeout(resolve, 750));
+      await setStatus(hiddenUrl, 'Loading later');
+      const lateTimeout = await lateWait;
+      expect(lateTimeout.response, JSON.stringify(lateTimeout)).toMatchObject({
+        satisfied: false,
+        waitedMs: 700,
+        actionReceipt: {
+          disposition: 'delivered_unverified',
+          evidence: { kind: 'wait_condition', matched: false },
+        },
+      });
+      expect(lateTimeout.wall).toBeLessThan(1_300);
     }
   );
 });
@@ -654,6 +985,273 @@ test('a denied high-risk click leaves its dialog visible and undispatched', asyn
   expect(await target.locator('[data-dialog-id="own"]').isVisible()).toBe(true);
   expect(await target.evaluate(() => window.__dialogDismissClicks)).toBe(0);
 });
+test('verifies page_click popup appearance while retained, closed and detached popups stay unverified', async () => {
+  const url = fixtureUrl(fixtureServer, 'links.html');
+  const target = await openTarget(url);
+  await target.evaluate(() => {
+    const root = document.createElement('section');
+    root.id = 'popup-probe';
+    root.innerHTML = `
+      <button id="keep-popup" type="button">Keep popup open</button>
+      <button id="open-menu" type="button">Open popup menu</button>
+      <button id="close-menu" type="button">Close popup menu</button>
+      <button id="detach-menu" type="button">Detach popup menu</button>
+      <div id="retained-menu" role="menu" aria-label="Retained menu" style="min-height:8px;border:1px solid #000;padding:4px">Retained menu</div>
+      <div id="closable-menu" role="menu" aria-label="Closable menu" style="min-height:8px;border:1px solid #000;padding:4px"></div>
+      <div id="new-menu" role="menu" aria-label="New menu" style="min-height:8px;border:1px solid #000;padding:4px" hidden>New menu</div>
+    `;
+    document.querySelector('main').append(root);
+    const newMenu = document.getElementById('new-menu');
+    const closableMenu = document.getElementById('closable-menu');
+    document.getElementById('open-menu').addEventListener('click', () => {
+      newMenu.hidden = false;
+    });
+    document.getElementById('close-menu').addEventListener('click', () => {
+      closableMenu.hidden = true;
+    });
+    document.getElementById('detach-menu').addEventListener('click', () => {
+      newMenu.remove();
+    });
+  });
+  const popupAct = actFor(url, 'popup-light');
+  const state = await popupAct('page_get_state');
+  const keepResult = await popupAct.click(
+    state.snapshot,
+    elementByLabel(state.snapshot, 'Keep popup open')
+  );
+  expect(keepResult.success, JSON.stringify(keepResult)).toBe(true);
+  expect(keepResult.actionReceipt).toEqual({
+    disposition: 'delivered_unverified',
+    evidence: { kind: 'action_dispatched' },
+  });
+  const closeResult = await popupAct.click(
+    keepResult.snapshot,
+    elementByLabel(keepResult.snapshot, 'Close popup menu')
+  );
+  expect(closeResult.actionReceipt).toEqual({
+    disposition: 'delivered_unverified',
+    evidence: { kind: 'action_dispatched' },
+  });
+  const openResult = await popupAct.click(
+    closeResult.snapshot,
+    elementByLabel(closeResult.snapshot, 'Open popup menu')
+  );
+  expect(openResult.actionReceipt).toEqual({
+    disposition: 'delivered_verified',
+    evidence: { kind: 'popup_appeared' },
+  });
+  await expect(target.locator('#new-menu')).toBeVisible();
+  const detachResult = await popupAct.click(
+    openResult.snapshot,
+    elementByLabel(openResult.snapshot, 'Detach popup menu')
+  );
+  expect(detachResult.actionReceipt).toEqual({
+    disposition: 'delivered_verified',
+    evidence: { kind: 'page_content_changed' },
+  });
+  await expect(target.locator('#new-menu')).toHaveCount(0);
+});
+test('keeps stale and occluded page_click failures unchanged while popups are visible', async () => {
+  const url = fixtureUrl(fixtureServer, 'dynamic-page.html');
+  const target = await openTarget(url);
+  await target.evaluate(() => {
+    const menu = document.createElement('div');
+    menu.id = 'external-popup';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'External popup');
+    menu.style.cssText = 'min-height:8px;border:1px solid #000;padding:4px';
+    menu.textContent = 'External popup';
+    document.body.append(menu);
+  });
+  const popupAct = actFor(url, 'popup-stale');
+  const state = await popupAct('page_get_state');
+  const control = elementByLabel(state.snapshot, 'Run dynamic action');
+  await target.evaluate(() => window.replaceDynamicTarget());
+  const stale = await popupAct.click(state.snapshot, control);
+  expect(stale).toMatchObject({ success: false, code: 'PAGE_STATE_STALE', preDispatch: true });
+  expect(stale.actionReceipt).toBeUndefined();
+  const refreshed = await popupAct('page_get_state');
+  const current = elementByLabel(refreshed.snapshot, 'Run dynamic action');
+  await target.evaluate(() => window.coverDynamicTarget());
+  const covered = await popupAct.click(refreshed.snapshot, current);
+  expect(covered).toMatchObject({
+    success: false,
+    code: 'PAGE_ACTION_TARGET_OCCLUDED',
+    preDispatch: true,
+    occluder: { tag: 'div' },
+  });
+  expect(covered.actionReceipt).toBeUndefined();
+  await expect(target.locator('#status')).toHaveText('Idle');
+});
+test('detects and dismisses shadow-root popups on page_click', async () => {
+  const url = fixtureUrl(fixtureServer, 'links.html');
+  const target = await openTarget(url);
+  await target.evaluate(() => {
+    const host = document.createElement('div');
+    host.id = 'shadow-popup-host';
+    document.body.append(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.textContent = 'Open shadow dialog';
+    const noop = document.createElement('button');
+    noop.type = 'button';
+    noop.textContent = 'Noop shadow action';
+    const dialog = document.createElement('section');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-label', 'Shadow notice');
+    dialog.style.cssText = 'min-height:8px;border:1px solid #000;padding:4px';
+    dialog.hidden = true;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = 'Close shadow dialog';
+    close.addEventListener('click', () => {
+      dialog.hidden = true;
+    });
+    dialog.append(close);
+    open.addEventListener('click', () => {
+      dialog.hidden = false;
+    });
+    shadow.append(open, noop, dialog);
+    const lazyHost = document.createElement('div');
+    lazyHost.id = 'lazy-shadow-host';
+    document.body.append(lazyHost);
+    const lazyOpen = document.createElement('button');
+    lazyOpen.type = 'button';
+    lazyOpen.textContent = 'Open lazy shadow dialog';
+    lazyOpen.addEventListener('click', () => {
+      const lazyShadow = lazyHost.attachShadow({ mode: 'open' });
+      const lazyDialog = document.createElement('section');
+      lazyDialog.setAttribute('role', 'dialog');
+      lazyDialog.setAttribute('aria-label', 'Lazy shadow dialog');
+      lazyDialog.style.cssText = 'min-height:8px;border:1px solid #000;padding:4px';
+      lazyDialog.textContent = 'Lazy shadow dialog';
+      lazyShadow.append(lazyDialog);
+    });
+    document.body.append(lazyOpen);
+  });
+  const shadowAct = actFor(url, 'shadow-popup');
+  const state = await shadowAct('page_get_state');
+  const opened = await shadowAct.click(
+    state.snapshot,
+    elementByLabel(state.snapshot, 'Open shadow dialog')
+  );
+  expect(opened.actionReceipt).toEqual({
+    disposition: 'delivered_verified',
+    evidence: { kind: 'popup_appeared' },
+  });
+  const retained = await shadowAct.click(
+    opened.snapshot,
+    elementByLabel(opened.snapshot, 'Noop shadow action')
+  );
+  expect(retained.actionReceipt).toEqual({
+    disposition: 'delivered_unverified',
+    evidence: { kind: 'action_dispatched' },
+  });
+  const closed = await shadowAct.click(
+    retained.snapshot,
+    elementByLabel(retained.snapshot, 'Close shadow dialog')
+  );
+  expect(closed.actionReceipt).toEqual({
+    disposition: 'delivered_verified',
+    evidence: { kind: 'dialog_dismissed', changed: true },
+  });
+  const lazyOpened = await shadowAct.click(
+    closed.snapshot,
+    elementByLabel(closed.snapshot, 'Open lazy shadow dialog')
+  );
+  expect(lazyOpened.actionReceipt).toEqual({
+    disposition: 'delivered_verified',
+    evidence: { kind: 'popup_appeared' },
+  });
+});
+test('queries popups only for page_click actions', async () => {
+  const url = fixtureUrl(fixtureServer, 'form.html');
+  await openTarget(url);
+  await call('ping', url);
+  const tab = await call('findTab', url);
+  expect(tab?.id).toBeTruthy();
+  const installProbe = () =>
+    shared.harness.evaluate(async (tabId) => {
+      const [{ result }] = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          const popupSelector = 'dialog[open], [role="dialog"], [role="menu"]';
+          window.__ppPopupQueryCount = 0;
+          window.__ppPopupQueryRestore = [];
+          for (const proto of [Element.prototype, ShadowRoot.prototype, Document.prototype]) {
+            const original = proto.querySelectorAll;
+            if (typeof original !== 'function') continue;
+            window.__ppPopupQueryRestore.push([proto, original]);
+            proto.querySelectorAll = function (selector, ...rest) {
+              if (selector === popupSelector) window.__ppPopupQueryCount += 1;
+              return original.call(this, selector, ...rest);
+            };
+          }
+          return true;
+        },
+      });
+      return result;
+    }, tab.id);
+  const resetProbe = () =>
+    shared.harness.evaluate(async (tabId) => {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          window.__ppPopupQueryCount = 0;
+        },
+      });
+    }, tab.id);
+  const readProbe = () =>
+    shared.harness.evaluate(async (tabId) => {
+      const [{ result }] = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => window.__ppPopupQueryCount,
+      });
+      return result;
+    }, tab.id);
+  const restoreProbe = () =>
+    shared.harness.evaluate(async (tabId) => {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          for (const [proto, original] of window.__ppPopupQueryRestore || []) {
+            proto.querySelectorAll = original;
+          }
+          window.__ppPopupQueryRestore = [];
+        },
+      });
+    }, tab.id);
+  const formAct = actFor(url, 'popup-scan-count');
+  try {
+    expect(await installProbe()).toBe(true);
+    await resetProbe();
+    const state = await formAct('page_get_state');
+    expect(state.success, JSON.stringify(state)).toBe(true);
+    expect(await readProbe()).toBe(0);
+    await resetProbe();
+    const input = await formAct.input(
+      state.snapshot,
+      elementByLabel(state.snapshot, 'Subject'),
+      'hello'
+    );
+    expect(input.success, JSON.stringify(input)).toBe(true);
+    expect(await readProbe()).toBe(0);
+    await resetProbe();
+    const scroll = await formAct('page_scroll', { direction: 'down', pages: 1 });
+    expect(scroll.success, JSON.stringify(scroll)).toBe(true);
+    expect(await readProbe()).toBe(0);
+    await resetProbe();
+    const clicked = await formAct.click(
+      scroll.snapshot,
+      elementByLabel(scroll.snapshot, 'Save draft')
+    );
+    expect(clicked.success, JSON.stringify(clicked)).toBe(true);
+    expect(await readProbe()).toBe(2);
+  } finally {
+    await restoreProbe().catch(() => {});
+  }
+});
 test('refuses a link whose live destination changes during pointer events', async () => {
   const url = fixtureUrl(fixtureServer, 'mutating-link.html');
   const target = await openTarget(url);
@@ -675,4 +1273,73 @@ test('refuses a form submit whose action changes during input events', async () 
   const result = await formAct.input(initial.snapshot, message, 'hello', { submit: true });
   expect(result).toMatchObject({ success: false, code: 'PAGE_STATE_STALE', preDispatch: true });
   expect(target.url()).toBe(url);
+});
+test('builds a bounded dense outline with matching omission count and DOM order', async () => {
+  const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=outline-dense');
+  const target = await openTarget(url);
+  await target.bringToFront();
+  const state = await actFor(url, 'outline-dense').state();
+  expect(state.success, JSON.stringify(state)).toBe(true);
+  const snapshot = state.snapshot;
+  const totalControls = 195;
+  expect(snapshot.elements.length).toBeGreaterThan(0);
+  expect(snapshot.elements.length).toBeLessThan(totalControls);
+  const omitted = snapshot.header.match(/At least (\d+) further control\(s\) were not listed\./);
+  expect(omitted, snapshot.header).toBeTruthy();
+  expect(Number(omitted[1])).toBe(totalControls - snapshot.elements.length);
+  expect(snapshot.elements.map((element) => element.index)).toEqual(
+    Array.from({ length: snapshot.elements.length }, (_, index) => index)
+  );
+  const lines = snapshot.content.split('\n');
+  expect(lines[0]).toBe('dialog "Outline modal"');
+  const lineIndex = (pattern) => lines.findIndex((line) => pattern.test(line));
+  const orderedLines = [
+    /^ {2}heading 3: Modal heading$/,
+    /^ {2}Modal body text$/,
+    /^background$/,
+    /^ {2}main$/,
+    /^ {4}heading 2: Dense snapshot section$/,
+    /^ {4}Intro paragraph for outline ordering\.$/,
+    /^ {4}\[0\] <div role="button" label="Outer control"/,
+    /^ {6}\[1\] <button label="Nested one"/,
+    /^ {6}\[2\] <button label="Nested two"/,
+    /^ {4}Shadow paragraph$/,
+    /^ {4}\[3\] <button label="Shadow action"/,
+  ].map(lineIndex);
+  for (const index of orderedLines) expect(index).toBeGreaterThan(-1);
+  expect(orderedLines).toEqual([...orderedLines].sort((left, right) => left - right));
+  const recordIndices = [...snapshot.content.matchAll(/^\s*\[(\d+)\] </gm)].map((match) =>
+    Number(match[1])
+  );
+  expect(recordIndices.length).toBeGreaterThan(0);
+  for (const index of recordIndices) expect(index).toBeLessThan(snapshot.elements.length);
+});
+test('detects a modal attached to a body shadow root', async () => {
+  const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=outline-body-shadow-modal');
+  const target = await openTarget(url);
+  await target.bringToFront();
+  const state = await actFor(url, 'outline-body-shadow-modal').state();
+  expect(state.success, JSON.stringify(state)).toBe(true);
+  const snapshot = state.snapshot;
+  expect(snapshot.content.startsWith('dialog "Body shadow modal"\n')).toBe(true);
+  expect(snapshot.content).toContain('  heading 3: Body shadow heading');
+  expect(snapshot.content).toContain('  Body shadow body text');
+  expect(snapshot.elements.some((element) => element.label === 'Body shadow confirm')).toBe(true);
+});
+test('detects a custom modal inside a shadow root and keeps outline edge predicates', async () => {
+  const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=outline-shadow-modal');
+  const target = await openTarget(url);
+  await target.bringToFront();
+  const state = await actFor(url, 'outline-shadow-modal').state();
+  expect(state.success, JSON.stringify(state)).toBe(true);
+  const snapshot = state.snapshot;
+  expect(snapshot.content.startsWith('dialog "Shadow modal"\n')).toBe(true);
+  expect(snapshot.content).toContain('  heading 3: Shadow modal heading');
+  expect(snapshot.content).toContain('  Shadow modal body text');
+  expect(snapshot.content).toContain('\nbackground\n  main\n');
+  expect(snapshot.content).toContain('    heading 4: Role heading');
+  expect(snapshot.content).toContain('    Visible outline paragraph');
+  expect(snapshot.content).not.toContain('SVG hidden outline text');
+  expect(snapshot.content.match(/dialog "Shadow modal"/g)).toHaveLength(1);
+  expect(snapshot.elements.some((element) => element.label === 'Shadow modal confirm')).toBe(true);
 });

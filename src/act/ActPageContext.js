@@ -39,6 +39,13 @@ export class ActPageContextMethods {
     const pa = run?.pageActions;
     if (!pa) return false;
     if (pa.recoveryCheckpoint) return true;
+    if (
+      pa.lastActionReceipt?.evidence?.settleSkipped === true &&
+      pa.reverifiedAfterUnverified !== true
+    )
+      // Hidden-fast settling did not observe quiet, even when the synchronous DOM change
+      // verified delivery; async effects can still make the returned snapshot stale.
+      return true;
     return (
       ['delivered_unverified', 'in_flight'].includes(pa.lastActionReceipt?.disposition) &&
       pa.reverifiedAfterUnverified !== true &&

@@ -83,21 +83,115 @@
       (entity) => XML_ENTITIES[entity]
     );
   }
-  function xmlTextToPlainText(raw) {
-    const text = String(raw || '');
-    const cdata = text.match(/<!\[CDATA\[([\s\S]*?)]]>/);
-    if (cdata) {
-      return String(cdata[1])
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-    }
-    return decodeXmlEntities(
-      text
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
+  function isXmlWhitespace(code) {
+    if (code <= 0x20) return code === 0x20 || (code >= 0x09 && code <= 0x0d);
+    if (code < 0xa0) return false;
+    return (
+      code === 0xa0 ||
+      code === 0x1680 ||
+      (code >= 0x2000 && code <= 0x200a) ||
+      code === 0x2028 ||
+      code === 0x2029 ||
+      code === 0x202f ||
+      code === 0x205f ||
+      code === 0x3000 ||
+      code === 0xfeff
     );
+  }
+  function fullXmlTextToPlainText(content, decodeEntities) {
+    const plain = content
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return decodeEntities ? decodeXmlEntities(plain) : plain;
+  }
+  function boundedXmlTextToPlainText(text, maxChars, decodeEntities) {
+    const target = Math.floor(maxChars) + 1;
+    const parts = [];
+    let cleanLen = 0;
+    let pendingSpace = false;
+    let i = 0;
+    const n = text.length;
+    while (i < n) {
+      const code = text.charCodeAt(i);
+      if (isXmlWhitespace(code)) {
+        pendingSpace = true;
+        i += 1;
+        continue;
+      }
+      if (code === 0x3c) {
+        const gt = text.indexOf('>', i + 1);
+        if (gt > i + 1) {
+          pendingSpace = true;
+          i = gt + 1;
+          continue;
+        }
+      }
+      let piece;
+      if (decodeEntities && code === 0x26) {
+        if (text.startsWith('&lt;', i)) {
+          piece = '<';
+          i += 4;
+        } else if (text.startsWith('&gt;', i)) {
+          piece = '>';
+          i += 4;
+        } else if (text.startsWith('&quot;', i)) {
+          piece = '"';
+          i += 6;
+        } else if (text.startsWith('&#39;', i)) {
+          piece = "'";
+          i += 5;
+        } else if (text.startsWith('&apos;', i)) {
+          piece = "'";
+          i += 6;
+        } else if (text.startsWith('&amp;', i)) {
+          piece = '&';
+          i += 5;
+        } else {
+          piece = '&';
+          i += 1;
+        }
+      } else if (code === 0) {
+        if (pendingSpace && cleanLen > 0) {
+          parts.push(' ');
+          cleanLen += 1;
+        }
+        pendingSpace = false;
+        parts.push('\u0000');
+        i += 1;
+        continue;
+      } else {
+        piece = text[i];
+        i += 1;
+      }
+      if (pendingSpace && cleanLen > 0) {
+        parts.push(' ');
+        cleanLen += 1;
+      }
+      pendingSpace = false;
+      parts.push(piece);
+      cleanLen += 1;
+      if (cleanLen >= target) return parts.join('');
+    }
+    return parts.join('');
+  }
+  function xmlTextToPlainText(raw, maxChars = Infinity) {
+    const text = String(raw || '');
+    let content = text;
+    let decodeEntities = true;
+    const cdataStart = text.indexOf('<![CDATA[');
+    if (cdataStart !== -1) {
+      const cdataEnd = text.indexOf(']]>', cdataStart + 9);
+      if (cdataEnd !== -1) {
+        content = text.slice(cdataStart + 9, cdataEnd);
+        decodeEntities = false;
+      }
+    }
+    if (!Number.isFinite(maxChars) || maxChars < 0) {
+      return fullXmlTextToPlainText(content, decodeEntities);
+    }
+    if (maxChars <= 0) return '';
+    return boundedXmlTextToPlainText(content, maxChars, decodeEntities);
   }
   function extractXmlTag(block, tag) {
     const match = block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'i'));
@@ -114,32 +208,48 @@
     const limits = { ...SITE_EXTRACTOR_CAPS, ...caps };
     const source = String(xmlText || '');
     const isRss = /<rss[\s>]/i.test(source);
-    const isAtom = /<feed[\s>]/i.test(source);
+    const isAtom = isRss ? false : /<feed[\s>]/i.test(source);
     if (!isRss && !isAtom) return null;
     const itemTag = isRss ? 'item' : 'entry';
     const headEnd = source.search(new RegExp(`<${itemTag}[\\s>]`, 'i'));
     const head = headEnd === -1 ? source : source.slice(0, headEnd);
     const title = clampInlineText(
-      xmlTextToPlainText(extractXmlTag(head, 'title')),
+      xmlTextToPlainText(extractXmlTag(head, 'title'), limits.itemText),
       limits.itemText
     );
-    const itemBlocks = source.match(new RegExp(`<${itemTag}[\\s\\S]*?</${itemTag}>`, 'gi')) || [];
-    const items = itemBlocks.slice(0, limits.feedItems).map((block) => {
+    const itemRe = new RegExp(`<${itemTag}[\\s\\S]*?</${itemTag}>`, 'gi');
+    const itemBlocks = [];
+    const feedItemLimit = limits.feedItems;
+    const numericItemLimit = feedItemLimit === undefined ? Infinity : Number(feedItemLimit);
+    if (Number.isFinite(numericItemLimit) && numericItemLimit >= 0) {
+      const take = Math.floor(numericItemLimit);
+      let itemMatch;
+      while (itemBlocks.length < take && (itemMatch = itemRe.exec(source)) !== null) {
+        itemBlocks.push(itemMatch[0]);
+      }
+    } else if (numericItemLimit === Infinity) {
+      let itemMatch;
+      while ((itemMatch = itemRe.exec(source)) !== null) itemBlocks.push(itemMatch[0]);
+    } else if (!Number.isNaN(numericItemLimit)) {
+      itemBlocks.push(...(source.match(itemRe) || []).slice(0, feedItemLimit));
+    }
+    const items = itemBlocks.map((block) => {
       const itemTitle = clampInlineText(
-        xmlTextToPlainText(extractXmlTag(block, 'title')),
+        xmlTextToPlainText(extractXmlTag(block, 'title'), limits.itemText),
         limits.itemText
       );
       const hrefMatch = block.match(/<link\b[^>]*\bhref=["']([^"']+)["']/i);
       const link = hrefMatch
         ? clampInlineText(hrefMatch[1], 500)
-        : clampInlineText(xmlTextToPlainText(extractXmlTag(block, 'link')), 500);
+        : clampInlineText(xmlTextToPlainText(extractXmlTag(block, 'link'), 500), 500);
       const date = clampInlineText(
-        xmlTextToPlainText(firstXmlTag(block, ['pubDate', 'updated', 'published'])),
+        xmlTextToPlainText(firstXmlTag(block, ['pubDate', 'updated', 'published']), 60),
         60
       );
       const snippet = clampExtractorText(
         xmlTextToPlainText(
-          firstXmlTag(block, ['description', 'summary', 'content:encoded', 'content'])
+          firstXmlTag(block, ['description', 'summary', 'content:encoded', 'content']),
+          limits.feedSnippet
         ),
         limits.feedSnippet
       );

@@ -196,8 +196,25 @@ const skillAction = (handler) =>
   );
 export const skillActionHandlers = {
   getSkills: skillAction((request, skills, send) => {
-    send({ skills: skills.getSkillsList(), slashCommands: skills.getSlashCommands() });
-    return true;
+    const respondWithSkills = () => {
+      const payload = {
+        skills: skills.getSkillsList(),
+        slashCommands: skills.getSlashCommands(),
+      };
+      if (typeof skills.getSkillsRevision === 'function')
+        payload.revision = skills.getSkillsRevision();
+      return payload;
+    };
+    if (typeof skills.whenSettled !== 'function') {
+      send(respondWithSkills());
+      return true;
+    }
+    return respondAsync(
+      send,
+      skills.whenSettled().then(respondWithSkills),
+      (response) => response,
+      (error) => ({ error: error.message })
+    );
   }),
   getSkillContent: skillAction((request, skills, send) =>
     respondAsync(

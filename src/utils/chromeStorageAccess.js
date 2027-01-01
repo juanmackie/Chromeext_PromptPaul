@@ -27,3 +27,20 @@ export function storageSet(storage, value) {
     }
   });
 }
+export function storageRemove(storage, keys) {
+  return new Promise((resolve, reject) => {
+    try {
+      if (typeof storage.remove !== 'function') {
+        resolve();
+        return;
+      }
+      storage.remove(keys, () => {
+        const error = runtimeError();
+        if (error) reject(new Error(error.message));
+        else resolve();
+      });
+    } catch (error) {
+      reject(error);
+    }
+  });
+}

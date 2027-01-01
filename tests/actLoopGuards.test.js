@@ -225,6 +225,72 @@ it('does not force a redundant inspection after an unverified mutation returns a
   eq(actionsNamed(calls, 'page_get_state').length, 1);
   eq(actionsNamed(calls, 'page_input').length, 2);
 });
+it('requires fresh inspection after a hidden-fast mutation returns an unverified snapshot', async () => {
+  const { orch, runId, run, calls } = await startWithState(({ actionName }) => {
+    if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
+    return {
+      success: true,
+      snapshot: makeSnapshot(),
+      settle: { waitedMs: 0, reason: 'hidden_fast', skipped: true },
+      actionReceipt: pageActionReceipt('delivered_unverified', { kind: 'action_dispatched' }),
+    };
+  });
+  const first = await mutate(orch, runId, 'hidden-fast-1', 'stale');
+  eq(first.result.error, undefined);
+  eq(first.result.actionReceipt.disposition, 'delivered_unverified');
+  eq(first.result.actionReceipt.evidence.settleSkipped, true);
+  expect(first.result.settle).toEqual({ waitedMs: 0, reason: 'hidden_fast', skipped: true });
+  eq(run.pageActions.freshActionSnapshotAfterUnverified, false);
+  eq(orch._needsFreshPageInspection(run), true);
+  const blocked = await mutate(orch, runId, 'hidden-fast-2', 'stale-mutation');
+  expect(blocked.result).toMatchObject({
+    error: 'PAGE_ACTION_INSPECTION_REQUIRED',
+    actionReceipt: pageActionReceipt('not_delivered', { kind: 'inspection_required' }),
+  });
+  eq(actionsNamed(calls, 'page_input').length, 1);
+  const fresh = await orch.executeTool(runId, makeCall('hidden-fast-state', 'page_get_state', {}));
+  expect([fresh.result.error, run.pageActions.reverifiedAfterUnverified]).toEqual([
+    undefined,
+    true,
+  ]);
+  const next = await mutate(orch, runId, 'hidden-fast-3', 'fresh');
+  eq(next.result.error, undefined);
+  eq(actionsNamed(calls, 'page_input').length, 2);
+});
+it('requires fresh inspection after a verified hidden-fast mutation as well', async () => {
+  const { orch, runId, run, calls } = await startWithState(({ actionName }) => {
+    if (actionName === 'page_get_state') return { success: true, snapshot: makeSnapshot() };
+    return {
+      success: true,
+      snapshot: makeSnapshot(),
+      settle: { waitedMs: 0, reason: 'hidden_fast', skipped: true },
+      actionReceipt: pageActionReceipt('delivered_verified', {
+        kind: 'input_value_match',
+        matched: true,
+        settleSkipped: true,
+      }),
+    };
+  });
+  const first = await mutate(orch, runId, 'hidden-verified-1', 'alpha');
+  eq(first.result.error, undefined);
+  eq(first.result.actionReceipt.disposition, 'delivered_verified');
+  eq(first.result.actionReceipt.evidence.settleSkipped, true);
+  eq(orch._needsFreshPageInspection(run), true);
+  const blocked = await mutate(orch, runId, 'hidden-verified-2', 'stale-mutation');
+  expect(blocked.result).toMatchObject({ error: 'PAGE_ACTION_INSPECTION_REQUIRED' });
+  eq(actionsNamed(calls, 'page_input').length, 1);
+  const fresh = await orch.executeTool(
+    runId,
+    makeCall('hidden-verified-state', 'page_get_state', {})
+  );
+  expect([fresh.result.error, run.pageActions.reverifiedAfterUnverified]).toEqual([
+    undefined,
+    true,
+  ]);
+  const next = await mutate(orch, runId, 'hidden-verified-3', 'fresh');
+  eq(next.result.error, undefined);
+  eq(actionsNamed(calls, 'page_input').length, 2);
+});
 it('treats merged-frame control, value, and scroll deltas as progress with a constant fingerprint', async () => {
   let clicks = 0;
   let state = makeSnapshot({

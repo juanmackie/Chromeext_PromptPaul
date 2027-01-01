@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MAX_RECENT_WORK_ENTRIES,
   MAX_RECENT_WORK_QUERY_CHARS,
@@ -17,8 +17,11 @@ import {
   sanitizeRecentWorkVisit,
 } from '../src/context/index.js';
 import {
+  MAX_RECENT_WORK_WRITE_RETRIES,
   RECENT_WORK_ENABLED_KEY,
   RECENT_WORK_ENTRIES_KEY,
+  RECENT_WORK_WRITE_COALESCE_MS,
+  RECENT_WORK_WRITE_RETRY_MS,
   clearRecentWork,
   createRecentWorkTracker,
   isRecentWorkEnabled,
@@ -239,6 +242,9 @@ describe('recent-work storage adapter', () => {
   });
 });
 describe('createRecentWorkTracker', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   const activeTab = (url, overrides = {}) => ({
     active: true,
     status: 'complete',
@@ -247,6 +253,23 @@ describe('createRecentWorkTracker', () => {
     incognito: false,
     ...overrides,
   });
+  const countingStorage = (initial, hooks = {}) => {
+    const backing = createFakeStorage(initial);
+    const counts = { gets: 0, sets: 0, keys: [] };
+    const storage = {
+      get: async (keys) => {
+        counts.gets += 1;
+        counts.keys.push(keys);
+        if (hooks.beforeGet) await hooks.beforeGet();
+        return backing.get(keys);
+      },
+      set: async (values) => {
+        counts.sets += 1;
+        return backing.set(values);
+      },
+    };
+    return { backing, counts, storage };
+  };
   it('records only active, complete, non-incognito HTTP(S) tabs and ignores duplicates', async () => {
     const storage = createFakeStorage();
     const tracker = createRecentWorkTracker({ storage, now: () => NOW });
@@ -256,10 +279,12 @@ describe('createRecentWorkTracker', () => {
       ),
       true
     );
+    await tracker.flush();
     same(storage.data[RECENT_WORK_ENTRIES_KEY], [
       { url: 'https://example.com/page', title: 'Client', host: 'example.com', visitedAt: NOW },
     ]);
     const writesAfterFirst = storage.writes;
+    eq(writesAfterFirst, 1);
     eq(
       await tracker.track(
         activeTab('https://example.com/page?token=secret#frag', { title: 'Client' })
@@ -277,6 +302,7 @@ describe('createRecentWorkTracker', () => {
     ]) {
       eq(await tracker.track(tab), false);
     }
+    await tracker.flush();
     eq(storage.writes, writesAfterFirst);
   });
   it('does nothing while tracking is disabled', async () => {
@@ -292,43 +318,333 @@ describe('createRecentWorkTracker', () => {
     eq(await tracker.track(activeTab('https://example.com/page')), false);
     eq(storage.writes, 0);
   });
-  it('serializes concurrent writes so no visit is lost', async () => {
-    const storage = createMemoryStorage({}, { delay: 2 });
-    const tracker = createRecentWorkTracker({ storage, now: () => NOW });
-    const [first, second] = await Promise.all([
-      tracker.track(activeTab('https://example.com/one', { title: 'One' })),
-      tracker.track(activeTab('https://example.com/two', { title: 'Two' })),
-    ]);
+  it('caches enabled state and entries across visits without re-reading storage', async () => {
+    const seed = entryFrom('https://example.com/seed', 'Seed', NOW - 5_000);
+    const { backing, counts, storage } = countingStorage({
+      [RECENT_WORK_ENABLED_KEY]: true,
+      [RECENT_WORK_ENTRIES_KEY]: [seed],
+    });
+    let clock = NOW;
+    const tracker = createRecentWorkTracker({ storage, now: () => (clock += 1_000) });
+    eq(await tracker.track(activeTab('https://example.com/a', { title: 'A' })), true);
     await tracker.flush();
-    eq(first, true);
-    eq(second, true);
-    same(urls(storage.data[RECENT_WORK_ENTRIES_KEY]).sort(), [
-      'https://example.com/one',
-      'https://example.com/two',
+    eq(counts.gets, 1);
+    same(counts.keys[0], [RECENT_WORK_ENABLED_KEY, RECENT_WORK_ENTRIES_KEY]);
+    eq(counts.sets, 1);
+    eq(await tracker.track(activeTab('https://example.com/b', { title: 'B' })), true);
+    eq(await tracker.track(activeTab('https://example.com/b', { title: 'B' })), false);
+    eq(await tracker.track(activeTab('https://example.com/a', { title: 'A updated' })), true);
+    eq(counts.gets, 1);
+    await tracker.flush();
+    eq(counts.gets, 1);
+    eq(counts.sets, 2);
+    same(urls(backing.data[RECENT_WORK_ENTRIES_KEY]), [
+      'https://example.com/a',
+      'https://example.com/b',
+      'https://example.com/seed',
+    ]);
+    same(backing.data[RECENT_WORK_ENTRIES_KEY][0].title, 'A updated');
+    // Our own storage change echo must not invalidate the cache.
+    const echo = JSON.parse(JSON.stringify(backing.data[RECENT_WORK_ENTRIES_KEY]));
+    tracker.handleStorageChange(
+      {
+        [RECENT_WORK_ENTRIES_KEY]: {
+          oldValue: backing.data[RECENT_WORK_ENTRIES_KEY],
+          newValue: echo,
+        },
+      },
+      'local'
+    );
+    eq(await tracker.track(activeTab('https://example.com/c', { title: 'C' })), true);
+    eq(counts.gets, 1);
+    await tracker.flush();
+    same(urls(backing.data[RECENT_WORK_ENTRIES_KEY])[0], 'https://example.com/c');
+  });
+  it('coalesces rapid SPA updates into one bounded write', async () => {
+    vi.useFakeTimers();
+    const { backing, counts, storage } = countingStorage({
+      [RECENT_WORK_ENABLED_KEY]: true,
+      [RECENT_WORK_ENTRIES_KEY]: [],
+    });
+    let clock = NOW;
+    const tracker = createRecentWorkTracker({ storage, now: () => (clock += 1_000) });
+    const pending = [];
+    for (let index = 0; index < 1_000; index += 1) {
+      pending.push(
+        tracker.track(
+          activeTab(`https://spa.example.com/article/${index}`, { title: `Article ${index}` })
+        )
+      );
+    }
+    const results = await Promise.all(pending);
+    expect(results.every(Boolean)).toBe(true);
+    eq(counts.gets, 1);
+    eq(counts.sets, 0);
+    same(backing.data[RECENT_WORK_ENTRIES_KEY], []);
+    await vi.advanceTimersByTimeAsync(RECENT_WORK_WRITE_COALESCE_MS);
+    eq(counts.sets, 1);
+    eq(counts.gets, 1);
+    const stored = backing.data[RECENT_WORK_ENTRIES_KEY];
+    eq(stored.length, MAX_RECENT_WORK_ENTRIES);
+    eq(stored[0].url, 'https://spa.example.com/article/999');
+    eq(stored[0].title, 'Article 999');
+    for (let index = 1; index < stored.length; index += 1) {
+      expect(stored[index - 1].visitedAt).toBeGreaterThan(stored[index].visitedAt);
+    }
+  });
+  it('preserves prune, order, TTL, cap, and dedupe semantics when flushing coalesced visits', async () => {
+    vi.useFakeTimers();
+    const seed = [];
+    for (let index = 0; index < MAX_RECENT_WORK_ENTRIES; index += 1) {
+      seed.push(
+        visit(`https://seed${index}.example.com/page`, `Seed ${index}`, NOW - (index + 1) * 60_000)
+      );
+    }
+    seed.push(visit('https://expired.example.com/gone', 'Expired', NOW - RECENT_WORK_TTL_MS - 1));
+    const { backing, counts, storage } = countingStorage({
+      [RECENT_WORK_ENABLED_KEY]: true,
+      [RECENT_WORK_ENTRIES_KEY]: seed,
+    });
+    let clock = NOW;
+    const tracker = createRecentWorkTracker({ storage, now: () => (clock += 1_000) });
+    const rawVisits = [
+      visit('https://seed0.example.com/page', 'Seed 0 updated', NOW + 1_000),
+      visit('https://example.com/a', 'A one', NOW + 2_000),
+      visit('https://example.com/b', 'B one', NOW + 3_000),
+      visit('https://example.com/a', 'A two', NOW + 4_000),
+    ];
+    for (const rawVisit of rawVisits) {
+      eq(await tracker.track(activeTab(rawVisit.url, { title: rawVisit.title })), true);
+    }
+    eq(counts.sets, 0);
+    await tracker.flush();
+    let expected = seed;
+    for (const rawVisit of rawVisits) {
+      expected = recordRecentWorkVisit(expected, rawVisit, rawVisit.visitedAt);
+    }
+    same(backing.data[RECENT_WORK_ENTRIES_KEY], expected);
+    eq(backing.data[RECENT_WORK_ENTRIES_KEY][0].url, 'https://example.com/a');
+    eq(backing.data[RECENT_WORK_ENTRIES_KEY][0].title, 'A two');
+    eq(
+      backing.data[RECENT_WORK_ENTRIES_KEY].some((entry) => entry.url.includes('expired')),
+      false
+    );
+    eq(
+      backing.data[RECENT_WORK_ENTRIES_KEY].filter((entry) => entry.url === 'https://example.com/a')
+        .length,
+      1
+    );
+  });
+  it('prunes cached entries past the 24h TTL as visit time advances', async () => {
+    const { backing, storage } = countingStorage({
+      [RECENT_WORK_ENABLED_KEY]: true,
+      [RECENT_WORK_ENTRIES_KEY]: [
+        visit('https://example.com/boundary', 'Boundary', NOW - RECENT_WORK_TTL_MS),
+        visit('https://example.com/expired', 'Expired', NOW - RECENT_WORK_TTL_MS - 1),
+      ],
+    });
+    let clock = NOW - 1_000;
+    const tracker = createRecentWorkTracker({ storage, now: () => (clock += 1_000) });
+    eq(await tracker.track(activeTab('https://example.com/a', { title: 'A' })), true);
+    await tracker.flush();
+    same(urls(backing.data[RECENT_WORK_ENTRIES_KEY]), [
+      'https://example.com/a',
+      'https://example.com/boundary',
+    ]);
+    clock = NOW + RECENT_WORK_TTL_MS - 1_000;
+    eq(await tracker.track(activeTab('https://example.com/b', { title: 'B' })), true);
+    await tracker.flush();
+    same(urls(backing.data[RECENT_WORK_ENTRIES_KEY]), [
+      'https://example.com/b',
+      'https://example.com/a',
     ]);
   });
-  it('returns false instead of throwing when storage fails', async () => {
-    let failGet = true;
-    let failSet = false;
+  it('invalidates cached state immediately on Options pause and clear changes', async () => {
+    vi.useFakeTimers();
+    const seed = visit('https://example.com/seed', 'Seed', NOW - 1_000);
+    const { backing, counts, storage } = countingStorage({
+      [RECENT_WORK_ENABLED_KEY]: true,
+      [RECENT_WORK_ENTRIES_KEY]: [seed],
+    });
+    let clock = NOW;
+    const tracker = createRecentWorkTracker({ storage, now: () => (clock += 1_000) });
+    eq(await tracker.track(activeTab('https://example.com/a', { title: 'A' })), true);
+    await tracker.flush();
+    eq(counts.gets, 1);
+    eq(counts.sets, 1);
+    await setRecentWorkEnabled(false, backing);
+    tracker.handleStorageChange(
+      { [RECENT_WORK_ENABLED_KEY]: { oldValue: true, newValue: false } },
+      'local'
+    );
+    eq(await tracker.track(activeTab('https://example.com/b', { title: 'B' })), false);
+    eq(counts.gets, 1);
+    eq(counts.sets, 1);
+    tracker.handleStorageChange(
+      { [RECENT_WORK_ENABLED_KEY]: { oldValue: false, newValue: true } },
+      'local'
+    );
+    eq(await tracker.track(activeTab('https://example.com/b', { title: 'B' })), true);
+    const beforeClear = backing.data[RECENT_WORK_ENTRIES_KEY];
+    await clearRecentWork(backing);
+    tracker.handleStorageChange(
+      { [RECENT_WORK_ENTRIES_KEY]: { oldValue: beforeClear, newValue: [] } },
+      'local'
+    );
+    await vi.advanceTimersByTimeAsync(RECENT_WORK_WRITE_COALESCE_MS * 2);
+    eq(counts.sets, 1);
+    same(backing.data[RECENT_WORK_ENTRIES_KEY], []);
+    eq(await tracker.track(activeTab('https://example.com/c', { title: 'C' })), true);
+    await tracker.flush();
+    eq(counts.gets, 1);
+    eq(counts.sets, 2);
+    same(urls(backing.data[RECENT_WORK_ENTRIES_KEY]), ['https://example.com/c']);
+  });
+  it('loads existing entries on a cold start and keeps them across a worker restart', async () => {
+    const { backing, counts, storage } = countingStorage({
+      [RECENT_WORK_ENABLED_KEY]: true,
+      [RECENT_WORK_ENTRIES_KEY]: [
+        entryFrom('https://example.com/recent', 'Recent', NOW - 1_000),
+        entryFrom('https://example.com/expired', 'Expired', NOW - RECENT_WORK_TTL_MS - 1),
+      ],
+    });
+    let clock = NOW;
+    const tracker = createRecentWorkTracker({ storage, now: () => (clock += 1_000) });
+    eq(await tracker.track(activeTab('https://example.com/new', { title: 'New' })), true);
+    await tracker.flush();
+    eq(counts.gets, 1);
+    eq(counts.sets, 1);
+    same(urls(backing.data[RECENT_WORK_ENTRIES_KEY]), [
+      'https://example.com/new',
+      'https://example.com/recent',
+    ]);
+    const restarted = createRecentWorkTracker({ storage, now: () => (clock += 1_000) });
+    eq(await restarted.track(activeTab('https://example.com/after-restart', { title: 'R' })), true);
+    await restarted.flush();
+    eq(counts.gets, 2);
+    same(urls(backing.data[RECENT_WORK_ENTRIES_KEY]), [
+      'https://example.com/after-restart',
+      'https://example.com/new',
+      'https://example.com/recent',
+    ]);
+  });
+  it('returns false without throwing when reads fail and recovers on the next visit', async () => {
     const backing = createFakeStorage();
+    let failGet = true;
     const storage = {
       get: async (keys) => {
         if (failGet) throw new Error('storage unavailable');
         return backing.get(keys);
       },
+      set: (values) => backing.set(values),
+    };
+    const tracker = createRecentWorkTracker({ storage, now: () => NOW });
+    eq(await tracker.track(activeTab('https://example.com/page')), false);
+    failGet = false;
+    eq(await tracker.track(activeTab('https://example.com/page')), true);
+    await tracker.flush();
+    same(urls(backing.data[RECENT_WORK_ENTRIES_KEY]), ['https://example.com/page']);
+  });
+  it('retries failed writes and keeps the latest coalesced entries', async () => {
+    vi.useFakeTimers();
+    const backing = createFakeStorage({ [RECENT_WORK_ENABLED_KEY]: true });
+    let failSet = true;
+    let attempts = 0;
+    const storage = {
+      get: (keys) => backing.get(keys),
       set: async (values) => {
+        attempts += 1;
+        if (failSet) throw new Error('quota exceeded');
+        return backing.set(values);
+      },
+    };
+    let clock = NOW;
+    const tracker = createRecentWorkTracker({ storage, now: () => (clock += 1_000) });
+    eq(await tracker.track(activeTab('https://example.com/a', { title: 'A' })), true);
+    await vi.advanceTimersByTimeAsync(RECENT_WORK_WRITE_COALESCE_MS);
+    eq(attempts, 1);
+    eq(backing.data[RECENT_WORK_ENTRIES_KEY], undefined);
+    eq(await tracker.track(activeTab('https://example.com/b', { title: 'B' })), true);
+    failSet = false;
+    await vi.advanceTimersByTimeAsync(RECENT_WORK_WRITE_RETRY_MS);
+    eq(attempts, 2);
+    same(urls(backing.data[RECENT_WORK_ENTRIES_KEY]), [
+      'https://example.com/b',
+      'https://example.com/a',
+    ]);
+  });
+  it('stops automatic retries after the limit and persists on the next flush', async () => {
+    vi.useFakeTimers();
+    const backing = createFakeStorage({ [RECENT_WORK_ENABLED_KEY]: true });
+    let failSet = true;
+    let attempts = 0;
+    const storage = {
+      get: (keys) => backing.get(keys),
+      set: async (values) => {
+        attempts += 1;
         if (failSet) throw new Error('quota exceeded');
         return backing.set(values);
       },
     };
     const tracker = createRecentWorkTracker({ storage, now: () => NOW });
-    eq(await tracker.track(activeTab('https://example.com/page')), false);
-    failGet = false;
-    failSet = true;
-    eq(await tracker.track(activeTab('https://example.com/page')), false);
+    eq(await tracker.track(activeTab('https://example.com/a')), true);
+    await vi.advanceTimersByTimeAsync(RECENT_WORK_WRITE_COALESCE_MS);
+    for (let index = 1; index < MAX_RECENT_WORK_WRITE_RETRIES; index += 1) {
+      await vi.advanceTimersByTimeAsync(RECENT_WORK_WRITE_RETRY_MS);
+    }
+    eq(attempts, MAX_RECENT_WORK_WRITE_RETRIES);
+    await vi.advanceTimersByTimeAsync(RECENT_WORK_WRITE_RETRY_MS * 4);
+    eq(attempts, MAX_RECENT_WORK_WRITE_RETRIES);
     failSet = false;
-    eq(await tracker.track(activeTab('https://example.com/page')), true);
+    await tracker.flush();
+    eq(attempts, MAX_RECENT_WORK_WRITE_RETRIES + 1);
+    same(urls(backing.data[RECENT_WORK_ENTRIES_KEY]), ['https://example.com/a']);
+  });
+  it('serializes concurrent visits and flush waits for queued visits before writing', async () => {
+    vi.useFakeTimers();
+    const { backing, counts, storage } = countingStorage({
+      [RECENT_WORK_ENABLED_KEY]: true,
+      [RECENT_WORK_ENTRIES_KEY]: [],
+    });
+    let clock = NOW;
+    const tracker = createRecentWorkTracker({ storage, now: () => (clock += 1_000) });
+    const results = await Promise.all([
+      tracker.track(activeTab('https://example.com/one', { title: 'One' })),
+      tracker.track(activeTab('https://example.com/two', { title: 'Two' })),
+      tracker.flush(),
+    ]);
+    same(results, [true, true, undefined]);
+    eq(counts.sets, 1);
+    same(urls(backing.data[RECENT_WORK_ENTRIES_KEY]), [
+      'https://example.com/two',
+      'https://example.com/one',
+    ]);
+    const [first, duplicate] = await Promise.all([
+      tracker.track(activeTab('https://example.com/three', { title: 'Three' })),
+      tracker.track(activeTab('https://example.com/three', { title: 'Three' })),
+    ]);
+    eq(first, true);
+    eq(duplicate, false);
+    await tracker.flush();
+    eq(counts.sets, 2);
+    same(urls(backing.data[RECENT_WORK_ENTRIES_KEY])[0], 'https://example.com/three');
+  });
+  it('flush cancels the coalesce timer and is a no-op when nothing is pending', async () => {
+    vi.useFakeTimers();
+    const { backing, counts, storage } = countingStorage({
+      [RECENT_WORK_ENABLED_KEY]: true,
+      [RECENT_WORK_ENTRIES_KEY]: [],
+    });
+    const tracker = createRecentWorkTracker({ storage, now: () => NOW });
     same(await tracker.flush(), undefined);
+    eq(counts.sets, 0);
+    eq(await tracker.track(activeTab('https://example.com/a')), true);
+    eq(counts.sets, 0);
+    same(await tracker.flush(), undefined);
+    eq(counts.sets, 1);
+    await vi.advanceTimersByTimeAsync(RECENT_WORK_WRITE_COALESCE_MS * 2);
+    eq(counts.sets, 1);
+    same(urls(backing.data[RECENT_WORK_ENTRIES_KEY]), ['https://example.com/a']);
   });
 });
 describe('recent_work tool', () => {

@@ -12,6 +12,7 @@ import * as act from '../act/index.js';
 import { isPageActionName, isPageActionReadOnly } from '../utils/pageActionPolicy.js';
 import { P, appendSyntheticToolTurn, isWebSearchPending } from './RunConstants.js';
 import { withServiceWorkerKeepAlive } from './ServiceWorkerKeepAlive.js';
+import { buildToolCompleteEvent } from './ToolCompleteEvent.js';
 const REFRESH_REQUIRED_MESSAGE =
   'Only one state-changing page action can run from a provider turn. The previous action may ' +
   'have changed the page and returned the current snapshot. Use that snapshotId and its indices ' +
@@ -134,7 +135,7 @@ export class TurnExecutionMethods {
           action: toolCall,
           actionResult: result,
         });
-        this._emitEvent(run.id, { type: 'tool_complete', toolCall, result });
+        this._emitEvent(run.id, buildToolCompleteEvent(toolCall, result));
       }
       if (!(await this.capabilities.runBeforeTurn(run, this, { phase: 'pre_provider' }))) return;
       const tools = run.resilience.wrapUp ? [] : await this._buildTools(run);
@@ -243,7 +244,7 @@ export class TurnExecutionMethods {
           content: pageActionResult(run, result),
         });
         traceAction(run, toolCall, result);
-        this._emitEvent(run.id, { type: 'tool_complete', toolCall, result });
+        this._emitEvent(run.id, buildToolCompleteEvent(toolCall, result));
         continue;
       }
       try {
@@ -264,7 +265,7 @@ export class TurnExecutionMethods {
           (run.pageActions?.enabled && toolOutcome.actOutcomeNotFailure)
         )
           run.toolCallIterations = 0;
-        this._emitEvent(run.id, { type: 'tool_complete', toolCall, result });
+        this._emitEvent(run.id, buildToolCompleteEvent(toolCall, result));
         this._recordLoadedSkill(run, toolCall, result);
         if (run.toolChoiceState?.forcedUserTool === toolCall.function.name)
           run.toolChoiceState.forcedUserToolSatisfied = true;

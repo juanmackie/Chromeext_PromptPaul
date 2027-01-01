@@ -2,6 +2,10 @@
  * @module inlineReasoning */
 const OPEN_TAGS = ['<thinking>', '<think>'];
 const CLOSE_TAGS = ['</thinking>', '</think>'];
+const MAX_TAG_LENGTH = Math.max(
+  ...OPEN_TAGS.map((tag) => tag.length),
+  ...CLOSE_TAGS.map((tag) => tag.length)
+);
 export function createThinkParser() {
   let inThink = false;
   let sawThink = false;
@@ -35,8 +39,8 @@ export function createThinkParser() {
       }
       const tags = inThink ? CLOSE_TAGS : OPEN_TAGS;
       const remainder = buf.slice(lt);
-      const lower = remainder.toLowerCase();
-      const matched = tags.find((tag) => lower.startsWith(tag));
+      const probe = remainder.slice(0, MAX_TAG_LENGTH).toLowerCase();
+      const matched = tags.find((tag) => probe.startsWith(tag));
       if (matched) {
         if (inThink) inThink = false;
         else {
@@ -46,7 +50,7 @@ export function createThinkParser() {
         index = lt + matched.length;
         continue;
       }
-      const isPartial = tags.some((tag) => remainder.length < tag.length && tag.startsWith(lower));
+      const isPartial = tags.some((tag) => remainder.length < tag.length && tag.startsWith(probe));
       if (isPartial) {
         pending = remainder;
         break;

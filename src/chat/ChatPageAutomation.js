@@ -16,9 +16,7 @@ import {
   panelEl,
   qs,
   setDisabled,
-  setHidden,
   setText,
-  setTextHidden,
   strongEl,
 } from './ChatDom.js';
 const KEY = 'pageActionsEnabled';
@@ -64,11 +62,68 @@ let toggleElement = null,
   runActive = false,
   stateVersion = 0;
 const activityCache = new WeakMap(),
-  progressCache = new WeakMap();
+  progressCache = new WeakMap(),
+  progressPartsCache = new WeakMap();
 const scrollIfNearBottom = (area) => {
-  const remaining = area.scrollHeight - area.scrollTop - (area.clientHeight || 0);
-  if (!Number.isFinite(remaining) || remaining <= 40) area.scrollTop = area.scrollHeight;
+  const height = area.scrollHeight;
+  const remaining = height - area.scrollTop - (area.clientHeight || 0);
+  if (!Number.isFinite(remaining)) {
+    area.scrollTop = height;
+    return;
+  }
+  if (remaining > 0 && remaining <= 40) area.scrollTop = height;
 };
+const updateText = (node, text) => {
+  if (!node || node.textContent === text) return false;
+  node.textContent = text;
+  return true;
+};
+const updateHidden = (node, hidden) => {
+  if (!node || node.hidden === Boolean(hidden)) return false;
+  node.hidden = Boolean(hidden);
+  return true;
+};
+const updateTextHidden = (node, text, hidden = !text) => {
+  let changed = updateText(node, text);
+  if (updateHidden(node, hidden)) changed = true;
+  return changed;
+};
+const updateDisabled = (node, disabled) => {
+  if (!node || node.disabled === Boolean(disabled)) return false;
+  node.disabled = Boolean(disabled);
+  return true;
+};
+function createProgressParts(nodes) {
+  return {
+    outcomeBody: null,
+    outcomeText: null,
+    outcomeBodyText: null,
+    outcomeDeclined: null,
+    outcomeDeclinedText: null,
+    continueBtn: null,
+    continueHandler: null,
+    continueRunId: null,
+    stepItems: [],
+    ...nodes,
+  };
+}
+function readProgressParts(card) {
+  const part = (suffix) => qs(card, `.${P}${suffix}`);
+  const steps = part('steps');
+  return createProgressParts({
+    status: part('status'),
+    waiting: part('waiting'),
+    controls: part('controls'),
+    stop: part('stop'),
+    change: part('change-task'),
+    receipt: part('receipt'),
+    outcome: part('outcome'),
+    summary: part('work-summary'),
+    steps,
+    history: qs(card, `.${P}history .page-action-activity-list`),
+    stepItems: steps?.children ? Array.from(steps.children) : [],
+  });
+}
 function showError(card, message) {
   let error = qs(card, `.${A}inline-error`);
   if (!error) {
@@ -163,6 +218,8 @@ export function updatePageTaskProgress(area, event = {}, runId = '', handlers = 
   if (!area) return null;
   const runKey = String(runId || event.runId || '').slice(0, 128);
   let card = getProgress(area, runKey);
+  let parts = card ? progressPartsCache.get(card) : null;
+  let changed = false;
   if (!card) {
     const taskAction = (label, suffix, className, title, handlerName) =>
       btn(
@@ -183,68 +240,75 @@ export function updatePageTaskProgress(area, event = {}, runId = '', handlers = 
       'Stop this task and edit the instruction before sending a corrected task',
       'onChangeTask'
     );
-    const cache = cacheFor(progressCache, area);
+    const status = pEl('', `${P}status`);
+    const waiting = pEl('', `${P}waiting`);
+    const controls = divEl(`${P}controls`, stop, change);
+    const receipt = pEl('', `${P}receipt`);
+    const outcome = divEl(`${P}outcome`);
+    const summary = pEl('', `${P}work-summary`);
+    const steps = el('ol', { className: `${P}steps`, 'aria-label': 'Planner steps' });
+    const history = el('ol', { className: 'page-action-activity-list' });
     card = panelEl(
       'message system-message page-task-progress',
       { pageTaskProgress: 'true', pageActionRunId: runKey },
       { role: 'status', 'aria-live': 'polite' },
       strongEl('Act progress'),
-      pEl('', `${P}status`),
-      pEl('', `${P}waiting`),
-      divEl(`${P}controls`, stop, change),
-      pEl('', `${P}receipt`),
-      divEl(`${P}outcome`),
-      pEl('', `${P}work-summary`),
-      el('ol', { className: `${P}steps`, 'aria-label': 'Planner steps' }),
-      detailsEl(
-        'Activity details',
-        `${P}history`,
-        null,
-        el('ol', { className: 'page-action-activity-list' })
-      )
+      status,
+      waiting,
+      controls,
+      receipt,
+      outcome,
+      summary,
+      steps,
+      detailsEl('Activity details', `${P}history`, null, history)
     );
+    parts = createProgressParts({
+      status,
+      waiting,
+      controls,
+      stop,
+      change,
+      receipt,
+      outcome,
+      summary,
+      steps,
+      history,
+    });
+    progressPartsCache.set(card, parts);
+    const cache = cacheFor(progressCache, area);
     rememberCard(cache, runKey, card);
     area.appendChild(card);
+    changed = true;
+  } else if (!parts) {
+    parts = readProgressParts(card);
+    progressPartsCache.set(card, parts);
   }
-  const part = (suffix) => qs(card, `.${P}${suffix}`);
-  const status = part('status'),
-    waiting = part('waiting'),
-    controls = part('controls');
-  const stop = part('stop'),
-    change = part('change-task'),
-    receipt = part('receipt');
-  const outcome = part('outcome'),
-    summary = part('work-summary'),
-    steps = part('steps');
-  const history = part('history .page-action-activity-list');
-  const parts = [
+  const { status, waiting, controls, stop, change, receipt, outcome, summary, steps, history } =
+    parts;
+  const lines = [
     `Current: ${String(event.title || event.currentStep || event.currentAction || '').replace(/^page_/, '') || 'Inspecting page'}`,
   ];
   if (event.target?.label)
-    parts.push(event.target.origin ? `Target: ${event.target.label}` : `On: ${event.target.label}`);
-  setText(status, parts.join(' · '));
-  setTextHidden(
-    waiting,
-    event.waiting ? `⏳ ${WAITING[event.waiting] || event.waiting}` : '',
-    !event.waiting
-  );
+    lines.push(event.target.origin ? `Target: ${event.target.label}` : `On: ${event.target.label}`);
+  if (updateText(status, lines.join(' · '))) changed = true;
+  const waitingText = event.waiting ? `⏳ ${WAITING[event.waiting] || event.waiting}` : '';
+  if (updateTextHidden(waiting, waitingText, !event.waiting)) changed = true;
   card._handlers = handlers || {};
   const canStop = typeof card._handlers.onStop === 'function';
   const canChange = typeof card._handlers.onChangeTask === 'function';
   const live = isLiveRunStatus(event.status) && (canStop || canChange);
-  setHidden(controls, !live);
-  setDisabled(stop, !live || !canStop);
-  setDisabled(change, !live || !canChange);
+  if (updateHidden(controls, !live)) changed = true;
+  if (updateDisabled(stop, !live || !canStop)) changed = true;
+  if (updateDisabled(change, !live || !canChange)) changed = true;
   const disposition = formatPlainLanguageDisposition(event.receipt?.disposition);
   let receiptText = '';
   if (disposition)
     receiptText = `Last action (${String(event.receipt.actionName || 'page action').replace(/^page_/, '')}): ${disposition}`;
   else if (event.taskComplete)
     receiptText = event.hasPlanner ? 'All planner steps resolved.' : 'Task complete.';
-  setTextHidden(receipt, receiptText);
+  if (updateTextHidden(receipt, receiptText)) changed = true;
   if (outcome && event.outcome && typeof event.outcome === 'object') {
     const computed = selectActRecoveryOutcome(event.outcome);
-    outcome.textContent = '';
     const actStatus = event.actOutcome?.status;
     const reason = REASONS[event.actOutcome?.reason];
     const resultLine =
@@ -253,7 +317,7 @@ export function updatePageTaskProgress(area, event = {}, runId = '', handlers = 
         : event.errand === true && !isLiveRunStatus(event.status)
           ? `Errand result: ${String(event.status || 'finished').slice(0, 24)}.`
           : '';
-    const lines = [
+    const bodyText = [
       resultLine,
       computed.hasVerifiedWork
         ? `Verified work: ${computed.verifiedCount} step${computed.verifiedCount === 1 ? '' : 's'} confirmed.`
@@ -262,44 +326,95 @@ export function updatePageTaskProgress(area, event = {}, runId = '', handlers = 
         ? `Unresolved: ${computed.unresolved.join(', ')}.`
         : 'Unresolved: none.',
       `Next: ${computed.recoveryMessage}`,
-    ].filter(Boolean);
-    outcome.appendChild(
-      el(
-        'p',
-        { className: `${P}outcome-body` },
-        strongEl('Outcome — '),
-        document.createTextNode(lines.join(' '))
-      )
-    );
-    const declined =
-      qs(outcome, `.${P}outcome-declined`) ||
-      outcome.appendChild(pEl('', `${P}outcome-declined`, { role: 'status' }));
-    setTextHidden(
-      declined,
-      event.outcome.declined
-        ? 'Declined: the user denied the last requested action. The task is changing approach instead of repeating it.'
-        : '',
-      !event.outcome.declined
-    );
-    if (event.outcome.hasMission && typeof handlers.onResumeMission === 'function') {
-      const cont = actionBtn(
-        'Continue task',
-        'bs-primary',
-        async () => {
-          setDisabled(cont, true);
-          try {
-            await handlers.onResumeMission(String(event.runId || '').slice(0, 128));
-          } catch (_) {
-            setDisabled(cont, false);
-          }
-        },
-        { title: 'Continue this task in a new run. The page is inspected fresh before any action.' }
-      );
-      outcome.appendChild(cont);
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const declinedText = event.outcome.declined
+      ? 'Declined: the user denied the last requested action. The task is changing approach instead of repeating it.'
+      : '';
+    const resumeHandler =
+      event.outcome.hasMission && typeof handlers.onResumeMission === 'function'
+        ? handlers.onResumeMission
+        : null;
+    const missionRunId = resumeHandler ? String(event.runId || '').slice(0, 128) : '';
+    if (!parts.outcomeBody && outcome.childElementCount > 0) {
+      outcome.textContent = '';
+      parts.outcomeDeclined = null;
+      parts.outcomeDeclinedText = null;
+      parts.continueBtn = null;
+      parts.continueHandler = null;
+      parts.continueRunId = null;
+      changed = true;
     }
-    setHidden(outcome, false);
-  } else if (outcome && outcome.childElementCount === 0) setHidden(outcome, true);
+    if (!parts.outcomeBody || bodyText !== parts.outcomeBodyText) {
+      if (!parts.outcomeBody) {
+        const textNode = document.createTextNode(bodyText);
+        parts.outcomeBody = el(
+          'p',
+          { className: `${P}outcome-body` },
+          strongEl('Outcome — '),
+          textNode
+        );
+        parts.outcomeText = textNode;
+        outcome.appendChild(parts.outcomeBody);
+      } else {
+        parts.outcomeText.textContent = bodyText;
+      }
+      parts.outcomeBodyText = bodyText;
+      changed = true;
+    }
+    if (!parts.outcomeDeclined || declinedText !== parts.outcomeDeclinedText) {
+      if (!parts.outcomeDeclined) {
+        parts.outcomeDeclined = pEl('', `${P}outcome-declined`, { role: 'status' });
+        outcome.appendChild(parts.outcomeDeclined);
+        changed = true;
+      }
+      if (updateTextHidden(parts.outcomeDeclined, declinedText, !declinedText)) changed = true;
+      parts.outcomeDeclinedText = declinedText;
+    }
+    if (resumeHandler) {
+      if (
+        !parts.continueBtn ||
+        parts.continueHandler !== resumeHandler ||
+        parts.continueRunId !== missionRunId
+      ) {
+        if (parts.continueBtn) outcome.removeChild(parts.continueBtn);
+        const resumeHandlers = handlers;
+        const cont = actionBtn(
+          'Continue task',
+          'bs-primary',
+          async () => {
+            setDisabled(cont, true);
+            try {
+              await resumeHandlers.onResumeMission(missionRunId);
+            } catch (_) {
+              setDisabled(cont, false);
+            }
+          },
+          {
+            title:
+              'Continue this task in a new run. The page is inspected fresh before any action.',
+          }
+        );
+        parts.continueBtn = cont;
+        parts.continueHandler = resumeHandler;
+        parts.continueRunId = missionRunId;
+        outcome.appendChild(cont);
+        changed = true;
+      }
+    } else if (parts.continueBtn) {
+      outcome.removeChild(parts.continueBtn);
+      parts.continueBtn = null;
+      parts.continueHandler = null;
+      parts.continueRunId = null;
+      changed = true;
+    }
+    if (updateHidden(outcome, false)) changed = true;
+  } else if (outcome && outcome.childElementCount === 0) {
+    if (updateHidden(outcome, true)) changed = true;
+  }
   if (summary) {
+    let summaryText = '';
     if (event.hasPlanner && Array.isArray(event.steps) && event.steps.length > 0) {
       const compact = (list, limit = 3) => {
         const labels = list.map((s) => String(s.label || '').trim()).filter(Boolean);
@@ -315,35 +430,59 @@ export function updatePageTaskProgress(area, event = {}, runId = '', handlers = 
         `Remaining ${remaining.length ? `${remaining.length}: ${compact(remaining)}` : 'none'}`,
       ];
       if (blocked.length) items.push(`Blocked/skipped ${blocked.length}: ${compact(blocked)}`);
-      setTextHidden(summary, items.join(' · ').slice(0, 500), false);
-    } else setTextHidden(summary, '', true);
+      summaryText = items.join(' · ').slice(0, 500);
+    }
+    if (updateTextHidden(summary, summaryText, !summaryText)) changed = true;
   }
   if (steps && history) {
-    steps.textContent = '';
-    if (event.hasPlanner && Array.isArray(event.steps)) {
-      steps.hidden = false;
-      for (const s of event.steps.slice(0, 12)) {
-        const marker = STEP_MARKERS[s.status] || STEP_MARKERS.pending;
-        steps.appendChild(
-          liEl(`${marker} ${String(s.label || '').slice(0, 220)}`, {
-            stepStatus: s.status || 'pending',
-          })
-        );
+    const showSteps = Boolean(event.hasPlanner && Array.isArray(event.steps));
+    const stepList = showSteps ? event.steps.slice(0, 12) : [];
+    const items = parts.stepItems;
+    for (let i = 0; i < stepList.length; i += 1) {
+      const step = stepList[i] || {};
+      const stepStatus = step.status || 'pending';
+      const text = `${STEP_MARKERS[step.status] || STEP_MARKERS.pending} ${String(step.label || '').slice(0, 220)}`;
+      const item = items[i];
+      if (!item) {
+        const created = liEl(text, { stepStatus });
+        steps.appendChild(created);
+        items[i] = created;
+        changed = true;
+      } else {
+        if (updateText(item, text)) changed = true;
+        if (item.dataset.stepStatus !== stepStatus) {
+          item.dataset.stepStatus = stepStatus;
+          changed = true;
+        }
       }
-    } else steps.hidden = true;
+    }
+    while (items.length > stepList.length) {
+      const stale = items.pop();
+      if (stale?.parentElement === steps) {
+        steps.removeChild(stale);
+        changed = true;
+      }
+    }
+    if (steps.hidden !== !showSteps) {
+      steps.hidden = !showSteps;
+      changed = true;
+    }
     if (event.currentAction || event.currentStep) {
       const target = event.target?.label ? ` on ${event.target.label}` : '';
       const disp = formatPlainLanguageDisposition(event.receipt?.disposition);
-      history.appendChild(
-        liEl(
-          `${String(event.currentAction || event.currentStep || 'progress').replace(/^page_/, '')}${target}${disp ? ` - ${disp}` : ''}`,
-          { activityKey: `task-progress:${String(event.sequence || 'update')}` }
-        )
-      );
-      while (history.children.length > 12) history.removeChild(history.firstElementChild);
+      const text = `${String(event.currentAction || event.currentStep || 'progress').replace(/^page_/, '')}${target}${disp ? ` - ${disp}` : ''}`;
+      const key = `task-progress:${String(event.sequence || 'update')}`;
+      const last = history.children[history.children.length - 1] || null;
+      if (last && last.dataset.activityKey === key) {
+        if (updateText(last, text)) changed = true;
+      } else {
+        history.appendChild(liEl(text, { activityKey: key }));
+        while (history.children.length > 12) history.removeChild(history.firstElementChild);
+        changed = true;
+      }
     }
   }
-  scrollIfNearBottom(area);
+  if (changed) scrollIfNearBottom(area);
   return card;
 }
 /** Render/update one compact activity card for the current page-action run. */

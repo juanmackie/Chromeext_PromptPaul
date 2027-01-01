@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Act snapshot huge DOM</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script>
+      let html = '';
+      for (let i = 0; i < 5560; i += 1) {
+        html +=
+          '<section class="s"><div class="row"><div class="c1"><p>Text ' +
+          i +
+          ' <span>inline</span></p></div><div class="c2"><span>a</span><span>b</span></div>' +
+          '<div class="c3"><button>Btn ' +
+          i +
+          '</button><a href="#x' +
+          i +
+          '">Link ' +
+          i +
+          '</a></div></div></section>';
+      }
+      document.getElementById('app').innerHTML = html;
+    </script>
+  </body>
+</html>

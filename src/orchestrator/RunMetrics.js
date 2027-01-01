@@ -16,6 +16,8 @@ import { RUN_STATES } from '../utils/runState.js';
 const toCount = (v) => Math.max(0, Math.floor(Number(v) || 0));
 const toMs = (v) => Math.max(0, Math.round(Number(v) || 0));
 const asList = (v) => (Array.isArray(v) ? v : []);
+const OUTPUT_SAFETY_FIRST_CHECK_CHARS = 512;
+const OUTPUT_SAFETY_CHECK_INTERVAL_CHARS = 4_096;
 export class RunMetricsMethods {
   _getWebSearchMetadata(run) {
     if (!run?.webSearch?.enabled) return null;
@@ -102,16 +104,37 @@ export class RunMetricsMethods {
     );
   }
   _hasRecoverableToolMarkup(text) {
+    let fenceStarts;
+    const nonWhitespace = /\S/g;
     for (const match of text.matchAll(/<tool_call>([\s\S]{0,4000}?)<\/tool_call>/gi)) {
-      if (this._isInsideFencedCode(text, match.index)) continue;
-      if (!text.slice(match.index + match[0].length).trim()) return true;
+      fenceStarts ??= this._fenceTokenStarts(text);
+      if (fenceStarts.length && this._isInsideFencedCode(text, match.index, fenceStarts)) continue;
+      nonWhitespace.lastIndex = match.index + match[0].length;
+      if (!nonWhitespace.test(text)) return true;
       if (this._toolMarkupPayloadIsCall(match[1])) return true;
     }
     return false;
   }
-  _isInsideFencedCode(text, index) {
-    const fences = text.slice(0, index).match(/^[ \t]*(?:`{3,}|~{3,})/gm);
-    return Boolean(fences && fences.length % 2 === 1);
+  _fenceTokenStarts(text) {
+    const fenceRe = /^[ \t]*(`{3,}|~{3,})/gm;
+    const starts = [];
+    let match;
+    while ((match = fenceRe.exec(text)) !== null)
+      starts.push(match.index + match[0].length - match[1].length);
+    return starts;
+  }
+  _isInsideFencedCode(text, index, fenceStarts = this._fenceTokenStarts(text)) {
+    const raw = Number(index);
+    const end = Number.isFinite(raw) ? Math.trunc(raw) : raw > 0 ? text.length : 0;
+    const prefixLength = end < 0 ? Math.max(0, text.length + end) : Math.min(text.length, end);
+    let lo = 0;
+    let hi = fenceStarts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (fenceStarts[mid] + 3 <= prefixLength) lo = mid + 1;
+      else hi = mid;
+    }
+    return (lo & 1) === 1;
   }
   _toolMarkupPayloadIsCall(payload) {
     const text = String(payload || '').trim();
@@ -188,8 +211,10 @@ export class RunMetricsMethods {
   }
   _checkOutputSafety(run, force = false) {
     const outputLength = run.accumulatedText.length;
-    if (!force && (outputLength < 120 || outputLength - (run.outputSafetyCheckLength || 0) < 512))
-      return;
+    const checkedLength = run.outputSafetyCheckLength || 0;
+    const minGrowth =
+      checkedLength === 0 ? OUTPUT_SAFETY_FIRST_CHECK_CHARS : OUTPUT_SAFETY_CHECK_INTERVAL_CHARS;
+    if (!force && (outputLength < 120 || outputLength - checkedLength < minGrowth)) return;
     run.outputSafetyCheckLength = outputLength;
     const repetition = rr.detectRepeatedOutput(run.accumulatedText);
     if (!repetition) return;

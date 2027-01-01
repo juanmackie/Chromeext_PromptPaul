@@ -20,8 +20,11 @@ import {
   createRecentWorkTracker,
   isRecentWorkEnabled,
   loadRecentWork,
+  RECENT_WORK_ENABLED_KEY,
+  RECENT_WORK_ENTRIES_KEY,
 } from './src/context/index.js';
 import { createExtractionService, createSearchService } from './src/background/extraction.js';
+import { createCapabilityFlagCache } from './src/background/capabilityFlagCache.js';
 import { createNotchService } from './src/background/notch.js';
 import { createActNotificationController } from './src/background/actNotifications.js';
 import { createMenuController } from './src/background/contextMenus.js';
@@ -80,10 +83,8 @@ const notchService = createNotchService({
 const actNotificationController = createActNotificationController({ chrome, logger: console });
 const menuController = createMenuController({ executeTabContentExtraction });
 const pageActionExecutor = createPageActionExecutor({ getRunOrchestrator: () => runOrchestrator });
-const searchService = createSearchService({
-  ensurePageActionContentScript,
-  executeTabContentExtraction,
-});
+const searchService = createSearchService({ executeTabContentExtraction });
+const capabilityFlagCache = createCapabilityFlagCache();
 pageTabController.ensureTabReady = ensurePageActionContentScript;
 runOrchestrator = new RunOrchestrator(skillManager, {
   codexAuthProvider: (profileId) => codexAuthManager.getValidAuth(profileId),
@@ -100,15 +101,20 @@ runOrchestrator = new RunOrchestrator(skillManager, {
   userToolExecutor: (tool, args) =>
     callUserDefinedEndpoint(tool.endpointUrl, args, tool.httpMethod),
   ...searchService,
+  webSearchStatusProvider: capabilityFlagCache.webSearchStatusProvider(() =>
+    searchService.webSearchStatusProvider()
+  ),
   pageScreenshotCapture: captureRunPageScreenshot,
   pageActionStrictModeProvider,
   pageActionAvailabilityProvider,
   pageActionDocumentProvider,
   pageActionExecutor,
-  memoryStore: getDefaultMemoryStore(),
+  memoryStore: capabilityFlagCache.wrapMemoryStore(getDefaultMemoryStore()),
   pageActionSitePolicyProvider,
   recentWorkLoader: () => loadRecentWork(chrome.storage.local),
-  recentWorkEnabledProvider: () => isRecentWorkEnabled(chrome.storage.local),
+  recentWorkEnabledProvider: capabilityFlagCache.recentWorkEnabledProvider(() =>
+    isRecentWorkEnabled(chrome.storage.local)
+  ),
   pageTabExecutor: (runId, actionName, args, options = {}) =>
     pageTabController.execute(runId, actionName, { ...args, signal: options.signal }),
   pageTabRunRegistrar: (runId, sourceTabId, options = {}) => {
@@ -158,11 +164,27 @@ const { queueMenuRebuild, handleContextMenuClick } = menuController;
 const { syncDynamicNotchScript, handleNotchTabRemoved, invalidateNotchTabInjection } = notchService;
 const { invalidateExtractionDependencies } = extractionService;
 const recentWorkTracker = createRecentWorkTracker({ storage: chrome.storage.local });
+const TAB_VISIT_DEBOUNCE_MS = 150;
+const pendingTabVisitTimers = new Map();
+const clearPendingTabVisit = (tabId) => {
+  const timer = pendingTabVisitTimers.get(tabId);
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  pendingTabVisitTimers.delete(tabId);
+};
 const trackTab = (tabId) =>
   chrome.tabs
     .get(tabId)
     .then((tab) => recentWorkTracker.track(tab))
     .catch(() => {});
+const scheduleTrackTab = (tabId) => {
+  if (pendingTabVisitTimers.has(tabId)) return;
+  const timer = setTimeout(() => {
+    pendingTabVisitTimers.delete(tabId);
+    void trackTab(tabId);
+  }, TAB_VISIT_DEBOUNCE_MS);
+  pendingTabVisitTimers.set(tabId, timer);
+};
 chrome.sidePanel.setOptions({ path: 'chat.html' }).catch((error) => console.error(error));
 chrome.runtime.onInstalled.addListener(async (details) => {
   await queueMenuRebuild('onInstalled');
@@ -180,6 +202,9 @@ chrome.runtime.onStartup.addListener(async () => {
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
+  if (changes[RECENT_WORK_ENABLED_KEY] || changes[RECENT_WORK_ENTRIES_KEY]) {
+    recentWorkTracker.handleStorageChange(changes, area);
+  }
   if (changes.pageActionSitePolicies) {
     const policies = changes.pageActionSitePolicies.newValue || {};
     try {
@@ -208,18 +233,25 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
     typeof changeInfo.url === 'string' ||
     typeof changeInfo.title === 'string'
   )
-    void trackTab(tabId);
+    scheduleTrackTab(tabId);
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
+  clearPendingTabVisit(tabId);
   invalidatePageActionReadiness(tabId);
   handleNotchTabRemoved(tabId);
   invalidateExtractionDependencies(tabId);
+  void recentWorkTracker.flush();
 });
 chrome.tabs.onActivated.addListener(({ tabId }) => {
-  void trackTab(tabId);
+  clearPendingTabVisit(tabId);
+  void trackTab(tabId).then(() => recentWorkTracker.flush());
   chrome.sidePanel
     .setOptions({ tabId, path: 'chat.html', enabled: true })
     .catch((error) => console.error(`Error setting side panel options for tab ${tabId}:`, error));
+});
+// Best-effort flush before worker suspension; Chrome may still terminate a worker without firing it.
+chrome.runtime.onSuspend?.addListener?.(() => {
+  void recentWorkTracker.flush();
 });
 chrome.contextMenus.onClicked.addListener(handleContextMenuClick);
 chrome.action.onClicked.addListener(async (tab) => {

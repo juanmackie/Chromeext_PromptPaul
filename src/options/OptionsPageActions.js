@@ -1,7 +1,7 @@
 /** @fileoverview Options UI for background-owned, bounded Act site policies. @module OptionsPageActions */
 import * as policy from '../utils/pageActionSitePolicies.js';
 import { escapeHtml } from '../utils/domSanitizer.js';
-import { watchLocalStorageChanges } from './OptionsDom.js';
+import { getLocal, watchLocalStorageChanges } from './OptionsDom.js';
 export function setupPageActionSitePolicies({ list, form, originInput, ruleInput, notify }) {
   let revision = 0;
   const showError = (error) => notify(error.message || 'Site policies could not be saved.', true);
@@ -45,7 +45,7 @@ export function setupPageActionSitePolicies({ list, form, originInput, ruleInput
   };
   const refresh = async () => {
     const current = ++revision;
-    const stored = await chrome.storage.local.get([policy.PAGE_ACTION_SITE_POLICY_KEY]);
+    const stored = await getLocal([policy.PAGE_ACTION_SITE_POLICY_KEY]);
     if (current === revision) render(stored[policy.PAGE_ACTION_SITE_POLICY_KEY] || {});
   };
   list.addEventListener('click', (event) => {

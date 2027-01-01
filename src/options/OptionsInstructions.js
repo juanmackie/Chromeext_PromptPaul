@@ -206,23 +206,23 @@ export function setupInstructionHandlers() {
     if (!button) return;
     const id = button.dataset.id;
     if (button.classList.contains('pin-btn')) {
-      dom.getLocal(['pinnedQuickActions']).then((result) => {
-        let list = result.pinnedQuickActions || [];
-        const pinning = !list.includes(id);
-        list = pinning ? [...list, id] : list.filter((item) => item !== id);
-        dom
-          .setLocal({ pinnedQuickActions: list })
-          .then(() => {
-            dom.showStatus(
-              pinning
-                ? 'Instruction pinned to Quick Actions.'
-                : 'Instruction unpinned from Quick Actions.'
-            );
-            pinned = new Set(list);
-            renderInstructions();
-          })
-          .catch((error) => dom.showError(`Could not update pin: ${error.message}`));
-      });
+      let pinning = false;
+      dom
+        .mutateLocal('pinnedQuickActions', (raw) => {
+          const list = Array.isArray(raw) ? raw : [];
+          pinning = !list.includes(id);
+          return pinning ? [...list, id] : list.filter((item) => item !== id);
+        })
+        .then((list) => {
+          dom.showStatus(
+            pinning
+              ? 'Instruction pinned to Quick Actions.'
+              : 'Instruction unpinned from Quick Actions.'
+          );
+          pinned = new Set(list);
+          renderInstructions();
+        })
+        .catch((error) => dom.showError(`Could not update pin: ${error.message}`));
       return;
     }
     const inst = instructions.find((item) => item.id === id);
@@ -230,17 +230,16 @@ export function setupInstructionHandlers() {
       if (inst) fillForm(inst);
     } else if (button.classList.contains('delete-btn')) {
       if (!confirm('Are you sure you want to delete this instruction?')) return;
-      void (async () => {
-        const next = (await dom.loadRecords('instructions')).filter((item) => item.id !== id);
-        dom
-          .setLocal({ instructions: next })
-          .then(() => {
-            dom.showStatus('Instruction deleted.');
-            refreshInstructions();
-            if (dom.byId('instructionId').value === id) clearForm();
-          })
-          .catch((error) => dom.showError(`Instruction could not be deleted: ${error.message}`));
-      })();
+      dom
+        .mutateLocal('instructions', (raw) =>
+          (Array.isArray(raw) ? raw : []).filter((item) => item.id !== id)
+        )
+        .then(() => {
+          dom.showStatus('Instruction deleted.');
+          refreshInstructions();
+          if (dom.byId('instructionId').value === id) clearForm();
+        })
+        .catch((error) => dom.showError(`Instruction could not be deleted: ${error.message}`));
     } else if (button.classList.contains('improve-btn') && inst) void improveInstruction(inst);
   });
   function refreshInstructions() {
@@ -250,7 +249,7 @@ export function setupInstructionHandlers() {
       renderInstructions();
     });
   }
-  saveBtn?.addEventListener('click', async () => {
+  saveBtn?.addEventListener('click', () => {
     const fields = dom.readFormFields(FIELDS);
     const modalities = MODALITIES.filter((name) => fields[modalityField(name)]);
     if (!fields.name || !fields.content)
@@ -260,23 +259,27 @@ export function setupInstructionHandlers() {
         `Instruction name must be ${MAX_NAME} characters or less and content must be ${MAX_CONTENT} characters or less.`
       );
     }
-    const existing = await dom.loadRecords('instructions', MAX_RECORDS, normalizeInstructionRecord);
     const now = new Date().toISOString();
-    const prior = existing.find((inst) => inst.id === fields.id);
-    const saved = normalizeInstructionRecord({
-      ...fields,
-      id: fields.id || createUniqueId('inst'),
-      tool_choice: fields.toolChoice || 'none',
-      modalities,
-      createdAt: prior?.createdAt || now,
-      lastUpdated: now,
-    });
-    if (!saved) return dom.showError('Instruction could not be saved.');
-    const next = fields.id
-      ? existing.map((inst) => (inst.id === fields.id ? saved : inst))
-      : [...existing, saved].slice(0, MAX_RECORDS);
     dom
-      .setLocal({ instructions: next })
+      .mutateRecords(
+        'instructions',
+        { normalize: normalizeInstructionRecord, maxRecords: MAX_RECORDS },
+        (existing) => {
+          const prior = existing.find((inst) => inst.id === fields.id);
+          const saved = normalizeInstructionRecord({
+            ...fields,
+            id: fields.id || createUniqueId('inst'),
+            tool_choice: fields.toolChoice || 'none',
+            modalities,
+            createdAt: prior?.createdAt || now,
+            lastUpdated: now,
+          });
+          if (!saved) throw new Error('Instruction could not be saved.');
+          return fields.id
+            ? existing.map((inst) => (inst.id === fields.id ? saved : inst))
+            : [...existing, saved];
+        }
+      )
       .then(() => {
         dom.showStatus(fields.id ? 'Instruction updated.' : 'Instruction added.');
         refreshInstructions();

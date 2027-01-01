@@ -1,11 +1,19 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
 import {
   createCapabilityRegistry,
   createDefaultRunCapabilities,
 } from '../src/orchestrator/RunCapabilities.js';
 import { ToolRuntimeMethods } from '../src/orchestrator/ToolRuntime.js';
-import { createStubSkillManager, makeToolCall } from './helpers/runOrchestrator.js';
+import * as toolChoiceBuilder from '../src/utils/toolChoiceBuilder.js';
+import * as validation from '../src/utils/validation.js';
+import {
+  createStubSkillManager,
+  makePageSnapshot,
+  makeToolCall,
+} from './helpers/runOrchestrator.js';
+let normalizeToolSpy;
+let formatToolsSpy;
 const toolRuntime = new ToolRuntimeMethods();
 
 const API_CONFIG = { provider: 'api', modelName: 'gpt-4o' };
@@ -837,6 +845,346 @@ describe('RunOrchestrator integration', () => {
         function: { name: 'read_url', arguments: '{not-valid-json' },
       })
     ).rejects.toMatchObject({ code: 'MALFORMED_TOOL_ARGUMENTS' });
+  });
+});
+
+function configuredTool(name, overrides = {}) {
+  return {
+    name,
+    description: `Use ${name}.`,
+    endpointUrl: `https://example.test/${name}`,
+    httpMethod: 'POST',
+    parameters: { type: 'object', properties: { query: { type: 'string' } } },
+    ...overrides,
+  };
+}
+function resetToolBuildSpies() {
+  normalizeToolSpy.mockClear();
+  formatToolsSpy.mockClear();
+}
+function toolBuildSpyCounts() {
+  return [normalizeToolSpy.mock.calls.length, formatToolsSpy.mock.calls.length];
+}
+describe('ToolRuntime user tool caching', () => {
+  beforeEach(() => {
+    normalizeToolSpy = vi.spyOn(validation, 'normalizeToolDefinition');
+    formatToolsSpy = vi.spyOn(toolChoiceBuilder, 'formatToolsForLlm');
+  });
+  afterEach(() => {
+    normalizeToolSpy?.mockRestore();
+    formatToolsSpy?.mockRestore();
+  });
+  it('reuses formatted user tools across turns while refreshing capability flags', async () => {
+    const custom = {
+      id: 'cacheFlag',
+      toolNames: ['custom_lookup'],
+      kind: 'standard',
+      availabilityFlag: 'customLookupAvailable',
+      isAvailable: vi.fn(() => true),
+      getTools: () => [fnTool('custom_lookup')],
+    };
+    const orch = new RunOrchestrator(createStubSkillManager(), { capabilities: [custom] });
+    const run = makeRun({
+      config: {
+        ...API_CONFIG,
+        tool_choice: 'auto',
+        tools: [
+          configuredTool('alpha', {
+            parameters: { type: 'object', properties: { phrase: { type: 'string' } } },
+          }),
+          configuredTool('beta'),
+        ],
+      },
+    });
+    const resetSpy = vi.spyOn(orch.capabilities, 'resetAvailabilityFlags');
+    resetToolBuildSpies();
+    const first = await orch._buildTools(run);
+    expect(first.map((tool) => tool.function?.name)).toEqual(['alpha', 'beta', 'custom_lookup']);
+    expect(first[0].function.parameters).toEqual({
+      type: 'object',
+      properties: { phrase: { type: 'string' } },
+    });
+    expect(toolBuildSpyCounts()).toEqual([2, 1]);
+    resetToolBuildSpies();
+    const second = await orch._buildTools(run);
+    expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+    expect(toolBuildSpyCounts()).toEqual([0, 0]);
+    expect(run.customLookupAvailable).toBe(true);
+    custom.isAvailable.mockReturnValue(false);
+    resetToolBuildSpies();
+    const third = await orch._buildTools(run);
+    expect(third.map((tool) => tool.function?.name)).toEqual(['alpha', 'beta']);
+    expect(run.customLookupAvailable).toBe(false);
+    expect(toolBuildSpyCounts()).toEqual([0, 0]);
+    expect(resetSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('invalidates cached user tools when tools array or configuration changes', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager(), { capabilities: [] });
+    const run = makeRun({
+      config: { ...API_CONFIG, tool_choice: 'auto', tools: [configuredTool('alpha')] },
+    });
+    await orch._buildTools(run);
+    run.config.tools[0].description = 'Updated alpha.';
+    resetToolBuildSpies();
+    const mutated = await orch._buildTools(run);
+    expect(mutated.map((tool) => tool.function?.name)).toEqual(['alpha']);
+    expect(mutated[0].function.description).toBe('Updated alpha.');
+    expect(toolBuildSpyCounts()).toEqual([1, 1]);
+    run.config.tools = [configuredTool('beta')];
+    resetToolBuildSpies();
+    const replaced = await orch._buildTools(run);
+    expect(replaced.map((tool) => tool.function?.name)).toEqual(['beta']);
+    expect(toolBuildSpyCounts()).toEqual([1, 1]);
+    run.config.evalTaskMode = 'mind2web';
+    resetToolBuildSpies();
+    const mind2web = await orch._buildTools(run);
+    expect(mind2web).toEqual([]);
+    expect(toolBuildSpyCounts()).toEqual([1, 0]);
+    delete run.config.evalTaskMode;
+    resetToolBuildSpies();
+    const restored = await orch._buildTools(run);
+    expect(restored.map((tool) => tool.function?.name)).toEqual(['beta']);
+    expect(toolBuildSpyCounts()).toEqual([1, 1]);
+    run.config = { ...run.config, tools: [configuredTool('gamma')] };
+    resetToolBuildSpies();
+    const configReplaced = await orch._buildTools(run);
+    expect(configReplaced.map((tool) => tool.function?.name)).toEqual(['gamma']);
+    expect(toolBuildSpyCounts()).toEqual([1, 1]);
+  });
+
+  it('detects in-place nested parameter mutations between turns', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager(), { capabilities: [] });
+    const run = makeRun({
+      config: { ...API_CONFIG, tool_choice: 'auto', tools: [configuredTool('alpha')] },
+    });
+    await orch._buildTools(run);
+    run.config.tools[0].parameters.properties.query.type = 'number';
+    run.config.tools[0].parameters.properties.extra = { type: 'boolean' };
+    resetToolBuildSpies();
+    const second = await orch._buildTools(run);
+    expect(second[0].function.parameters.properties).toEqual({
+      query: { type: 'number' },
+      extra: { type: 'boolean' },
+    });
+    expect(toolBuildSpyCounts()).toEqual([1, 1]);
+  });
+  it('returns fresh user tool objects so caller mutation cannot poison later turns', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager(), { capabilities: [] });
+    const run = makeRun({
+      config: { ...API_CONFIG, tool_choice: 'auto', tools: [configuredTool('alpha')] },
+    });
+    const first = await orch._buildTools(run);
+    first[0].function.description = 'POISONED';
+    first[0].function.parameters.properties.query.type = 'number';
+    resetToolBuildSpies();
+    const second = await orch._buildTools(run);
+    expect(second[0].function.description).toBe('Use alpha.');
+    expect(second[0].function.parameters.properties.query.type).toBe('string');
+    expect(toolBuildSpyCounts()).toEqual([0, 0]);
+  });
+  it('keeps reserved-name filtering aligned across cached turns and capability changes', async () => {
+    const reservedCapability = {
+      id: 'reservedNote',
+      toolNames: ['custom_note'],
+      kind: 'standard',
+      isAvailable: () => true,
+      getTools: () => [fnTool('custom_note')],
+    };
+    const orch = new RunOrchestrator(createStubSkillManager(), {
+      capabilities: [reservedCapability],
+    });
+    const run = makeRun({
+      config: {
+        ...API_CONFIG,
+        tool_choice: 'auto',
+        tools: [
+          configuredTool('custom_note'),
+          configuredTool('kept'),
+          configuredTool('page_click'),
+        ],
+      },
+    });
+    resetToolBuildSpies();
+    const first = await orch._buildTools(run);
+    expect(first.map((tool) => tool.function?.name)).toEqual(['kept', 'custom_note']);
+    expect(first.find((tool) => tool.function.name === 'custom_note').function.description).toBe(
+      'Custom test tool.'
+    );
+    resetToolBuildSpies();
+    const second = await orch._buildTools(run);
+    expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+    expect(toolBuildSpyCounts()).toEqual([0, 0]);
+    orch.capabilities = createCapabilityRegistry([]);
+    resetToolBuildSpies();
+    const third = await orch._buildTools(run);
+    expect(third.map((tool) => tool.function?.name)).toEqual(['custom_note', 'kept']);
+    expect(third.find((tool) => tool.function.name === 'custom_note').function.description).toBe(
+      'Use custom_note.'
+    );
+    expect(toolBuildSpyCounts()).toEqual([3, 1]);
+  });
+
+  it('keeps cached and fresh branch outputs identical across modes and dynamic state', async () => {
+    const makeBranchOrch = () => new RunOrchestrator(createStubSkillManager(), {});
+    const cloneRun = (run) => ({
+      ...run,
+      config: { ...run.config },
+      pageActions: { ...run.pageActions },
+      webSearch: run.webSearch ? { ...run.webSearch } : run.webSearch,
+      toolChoiceState: run.toolChoiceState ? { ...run.toolChoiceState } : run.toolChoiceState,
+      loadedSkills: run.loadedSkills ? new Set(run.loadedSkills) : run.loadedSkills,
+    });
+    const cachedAgainstFresh = async (state, mutate) => {
+      const run = makeRun(state);
+      const orch = makeBranchOrch();
+      await orch._buildTools(run);
+      if (mutate) mutate(run);
+      const cached = await orch._buildTools(run);
+      const fresh = await makeBranchOrch()._buildTools(cloneRun(run));
+      expect(JSON.stringify(cached)).toBe(JSON.stringify(fresh));
+      return cached;
+    };
+    const mind2web = await cachedAgainstFresh({
+      config: {
+        ...API_CONFIG,
+        tool_choice: 'auto',
+        evalTaskMode: 'mind2web',
+        tools: [configuredTool('alpha')],
+      },
+      pageActions: { enabled: true, snapshot: makePageSnapshot() },
+    });
+    expect(mind2web.map((tool) => tool.function?.name)).toEqual([
+      'page_click',
+      'page_input',
+      'page_select',
+    ]);
+    const actTools = await cachedAgainstFresh({
+      config: { ...API_CONFIG, tool_choice: 'auto', tools: [configuredTool('alpha')] },
+      pageActions: { enabled: true, snapshot: makePageSnapshot() },
+    });
+    expect(actTools.map((tool) => tool.function?.name)).toEqual(
+      expect.arrayContaining(['alpha', 'page_get_state', 'page_click'])
+    );
+    expect(actTools.map((tool) => tool.function?.name)).not.toContain('page_webmcp_tools');
+    const webMcpTools = await cachedAgainstFresh(
+      {
+        config: { ...API_CONFIG, tool_choice: 'auto', tools: [configuredTool('alpha')] },
+        pageActions: { enabled: true, snapshot: makePageSnapshot() },
+      },
+      (run) => {
+        run.pageActions.snapshot = { ...makePageSnapshot(), webMcpAvailable: true };
+      }
+    );
+    expect(webMcpTools.map((tool) => tool.function?.name)).toEqual(
+      expect.arrayContaining(['alpha', 'page_webmcp_tools', 'page_webmcp_call'])
+    );
+    const inspection = await cachedAgainstFresh({
+      config: { ...API_CONFIG, tool_choice: 'auto', tools: [configuredTool('alpha')] },
+      pageActions: { enabled: true },
+    });
+    expect(inspection.map((tool) => tool.function?.name)).toEqual(['page_get_state']);
+    const blocked = await cachedAgainstFresh({
+      config: { ...API_CONFIG, tool_choice: 'auto', tools: [configuredTool('alpha')] },
+      pageActions: { enabled: true, siteBlocked: true },
+    });
+    expect(blocked).toEqual([]);
+    const grounded = await cachedAgainstFresh({
+      config: { ...API_CONFIG, tool_choice: 'auto', tools: [configuredTool('alpha')] },
+      webSearch: { enabled: true, attempts: 0, outcome: 'idle' },
+    });
+    expect(grounded.map((tool) => tool.function?.name)).toEqual(['alpha', 'web_search']);
+    const groundingOnly = await cachedAgainstFresh({
+      config: { ...API_CONFIG, tool_choice: 'none', tools: [configuredTool('alpha')] },
+      webSearch: { enabled: true, attempts: 0, outcome: 'idle' },
+    });
+    expect(groundingOnly.map((tool) => tool.function?.name)).toEqual(['web_search']);
+    const forced = await cachedAgainstFresh({
+      config: { ...API_CONFIG, tool_choice: 'alpha', tools: [configuredTool('alpha')] },
+      webSearch: { enabled: true, attempts: 0, outcome: 'idle' },
+      toolChoiceState: {
+        original: 'alpha',
+        forcedUserTool: 'alpha',
+        forcedUserToolSatisfied: false,
+      },
+    });
+    expect(forced.map((tool) => tool.function?.name)).toEqual(['alpha']);
+    const searched = await cachedAgainstFresh({
+      config: { ...API_CONFIG, tool_choice: 'auto', tools: [configuredTool('alpha')] },
+      webSearch: { enabled: true, attempts: 1, outcome: 'succeeded' },
+    });
+    expect(searched.map((tool) => tool.function?.name)).toEqual(['alpha']);
+  });
+
+  it('does not share cached user tools between runs', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager(), { capabilities: [] });
+    const runA = makeRun({
+      id: 'run-a',
+      config: { ...API_CONFIG, tools: [configuredTool('alpha')] },
+    });
+    const runB = makeRun({
+      id: 'run-b',
+      config: { ...API_CONFIG, tools: [configuredTool('beta')] },
+    });
+    const runSameId = makeRun({
+      id: 'run-a',
+      config: { ...API_CONFIG, tools: [configuredTool('gamma')] },
+    });
+    expect((await orch._buildTools(runA)).map((tool) => tool.function?.name)).toEqual(['alpha']);
+    expect((await orch._buildTools(runB)).map((tool) => tool.function?.name)).toEqual(['beta']);
+    expect((await orch._buildTools(runSameId)).map((tool) => tool.function?.name)).toEqual([
+      'gamma',
+    ]);
+    const againA = await orch._buildTools(runA);
+    expect(againA.map((tool) => tool.function?.name)).toEqual(['alpha']);
+    expect(againA[0].function.description).toBe('Use alpha.');
+    expect((await orch._buildTools(runB)).map((tool) => tool.function?.name)).toEqual(['beta']);
+  });
+
+  it('handles empty and malformed user tools without caching invalid entries', async () => {
+    const orch = new RunOrchestrator(createStubSkillManager(), { capabilities: [] });
+    const malformed = [
+      null,
+      'not-a-tool',
+      { name: 'bad name', description: 'Bad name', endpointUrl: 'https://example.test/bad' },
+      configuredTool('bad-url', { endpointUrl: 'javascript:alert(1)' }),
+      configuredTool('bad-json', { parameters: '{oops' }),
+      configuredTool('page_click'),
+      configuredTool('valid'),
+    ];
+    const run = makeRun({ id: 'malformed', config: { ...API_CONFIG, tools: malformed } });
+    resetToolBuildSpies();
+    const first = await orch._buildTools(run);
+    expect(first.map((tool) => tool.function?.name)).toEqual(['valid']);
+    expect(toolBuildSpyCounts()).toEqual([7, 1]);
+    resetToolBuildSpies();
+    const second = await orch._buildTools(run);
+    expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+    expect(toolBuildSpyCounts()).toEqual([0, 0]);
+    run.config.tools = [];
+    resetToolBuildSpies();
+    expect(await orch._buildTools(run)).toEqual([]);
+    expect(toolBuildSpyCounts()).toEqual([0, 1]);
+    resetToolBuildSpies();
+    expect(await orch._buildTools(run)).toEqual([]);
+    expect(toolBuildSpyCounts()).toEqual([0, 0]);
+    const malformedContainer = makeRun({
+      id: 'container',
+      config: { ...API_CONFIG, tools: 'not-an-array' },
+    });
+    resetToolBuildSpies();
+    expect(await orch._buildTools(malformedContainer)).toEqual([]);
+    expect(toolBuildSpyCounts()).toEqual([0, 1]);
+    resetToolBuildSpies();
+    expect(await orch._buildTools(malformedContainer)).toEqual([]);
+    expect(toolBuildSpyCounts()).toEqual([0, 0]);
+    const noTools = makeRun({ id: 'no-tools', config: { ...API_CONFIG } });
+    resetToolBuildSpies();
+    expect(await orch._buildTools(noTools)).toEqual([]);
+    expect(toolBuildSpyCounts()).toEqual([0, 1]);
+    resetToolBuildSpies();
+    expect(await orch._buildTools(noTools)).toEqual([]);
+    expect(toolBuildSpyCounts()).toEqual([0, 0]);
   });
 });
 

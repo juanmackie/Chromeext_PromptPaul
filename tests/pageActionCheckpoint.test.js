@@ -10,6 +10,8 @@ import {
   GENERIC_ACT_CONTINUATION_INSTRUCTION as GENERIC,
   getPageActionCheckpoint,
   listPageActionCheckpoints,
+  PAGE_ACTION_CHECKPOINT_INDEX_KEY as INDEX_KEY,
+  PAGE_ACTION_CHECKPOINT_RECORD_KEY_PREFIX as RECORD_PREFIX,
   PAGE_ACTION_CHECKPOINT_STORAGE_KEY as KEY,
   PAGE_ACTION_CHECKPOINT_TTL_MS as TTL,
   REDACTED_TASK_DETAIL as REDACTED,
@@ -34,6 +36,7 @@ const entry = (key, status, evidenceVersion = 1, extra = {}) => ({
 });
 const paused = (runId, extra = {}) => ({ runId, status: 'paused', ...extra });
 const saveP = (runId, extra = {}) => save(paused(runId, extra));
+const recordKey = (runId) => `${RECORD_PREFIX}${runId}`;
 afterEach(() => {
   reset();
   delete globalThis.chrome;
@@ -47,11 +50,19 @@ function freezeNow(start) {
 function installStorage(storageData = {}, { listeners } = {}) {
   const local = {
     get: vi.fn((keys, callback) => {
-      const key = Array.isArray(keys) ? keys[0] : keys;
-      callback({ [key]: structuredClone(storageData[key] || []) });
+      const requested = Array.isArray(keys) ? keys : [keys];
+      const result = {};
+      for (const key of requested) {
+        if (Object.hasOwn(storageData, key)) result[key] = structuredClone(storageData[key]);
+      }
+      callback(result);
     }),
     set: vi.fn((value, callback) => {
       Object.assign(storageData, structuredClone(value));
+      callback();
+    }),
+    remove: vi.fn((keys, callback) => {
+      for (const key of Array.isArray(keys) ? keys : [keys]) delete storageData[key];
       callback();
     }),
   };
@@ -106,7 +117,9 @@ describe('pageActionCheckpoint', () => {
     await save({ runId: 'run-cache', status: 'uncertain_delivery' });
     await clear('run-cache');
     eqAll(local.get.mock.calls.length, 3, local.set.mock.calls.length, 3);
-    expect(storageData.promptPaulActCheckpointsV1).toEqual([]);
+    expect(storageData[KEY]).toBeUndefined();
+    expect(storageData[INDEX_KEY].runs).toEqual([]);
+    expect(storageData[recordKey('run-cache')]).toBeUndefined();
   });
   it('preserves an unnotified cross-context write during local save and clear', async () => {
     const storageData = {};
@@ -117,23 +130,23 @@ describe('pageActionCheckpoint', () => {
     storageData[KEY] = [{ runId: 'other-context', status: 'in_flight', savedAt }];
     await saveP('local-run', { savedAt });
     eq(
-      storageData[KEY].map((record) => record.runId)
+      (await list())
+        .map((record) => record.runId)
         .sort()
         .join(','),
       'local-run,other-context'
     );
-    storageData[KEY] = [
-      ...storageData[KEY],
-      { runId: 'other-context-2', status: 'in_flight', savedAt },
-    ];
+    expect(storageData[KEY]).toBeUndefined();
+    storageData[KEY] = [{ runId: 'other-context-2', status: 'in_flight', savedAt }];
     await clear('local-run');
     eq(
-      storageData[KEY].map((record) => record.runId)
+      (await list())
+        .map((record) => record.runId)
         .sort()
         .join(','),
       'other-context,other-context-2'
     );
-    eq(local.get.mock.calls.length, 3);
+    eq(local.get.mock.calls.length, 4);
   });
   it('serializes checkpoint writes through Web Locks across extension contexts', async () => {
     let tail = Promise.resolve();
@@ -451,7 +464,9 @@ describe('pageActionCheckpoint', () => {
       await saveP('run-expired', { savedAt: start });
       clock.set(start + TTL + 1_000);
       await saveP('run-next', { savedAt: start + TTL + 1_000 });
-      expect(storageData[KEY].map((record) => record.runId)).toEqual(['run-next']);
+      expect(storageData[INDEX_KEY].runs.map((entry) => entry.runId)).toEqual(['run-next']);
+      expect(storageData[recordKey('run-expired')]).toBeUndefined();
+      expect(storageData[recordKey('run-next')]).toBeDefined();
       expect((await list()).map((record) => record.runId)).toEqual(['run-next']);
     } finally {
       clock.restore();
@@ -474,7 +489,7 @@ describe('pageActionCheckpoint', () => {
     await saveP('run-attempts', {
       planner: plan([g('Step one', 'in_progress', { attemptCount: 3 })]),
     });
-    const stored = storageData[KEY][0].planner.subGoals[0];
+    const stored = storageData[recordKey('run-attempts')].planner.subGoals[0];
     match(stored, { attempts: 3 });
     expect(stored).not.toHaveProperty('attemptCount');
     eq((await ck('run-attempts')).planner.subGoals[0].attempts, 3);
@@ -554,6 +569,374 @@ describe('pageActionCheckpoint', () => {
   it('treats a legacy redaction placeholder as redacted', async () => {
     await saveP('run-legacy', { instruction: REDACTED });
     eq((await ck('run-legacy')).instruction, GENERIC);
+  });
+  it('writes only the changed record key and index during save', async () => {
+    const storageData = {};
+    const local = installStorage(storageData);
+    reset();
+    await saveP('run-one', { savedAt: Date.now() });
+    expect(local.get.mock.calls[0][0]).toEqual([
+      KEY,
+      INDEX_KEY,
+      'promptPaulActCheckpointsV2Cleanup',
+    ]);
+    expect(Object.keys(local.set.mock.calls[0][0]).sort()).toEqual(
+      [INDEX_KEY, recordKey('run-one')].sort()
+    );
+    expect(local.remove.mock.calls.length).toBe(0);
+    local.get.mockClear();
+    local.set.mockClear();
+    local.remove.mockClear();
+    await saveP('run-two', { savedAt: Date.now() });
+    eqAll(local.get.mock.calls.length, 1, local.set.mock.calls.length, 1);
+    expect(local.get.mock.calls[0][0]).toEqual([
+      KEY,
+      INDEX_KEY,
+      'promptPaulActCheckpointsV2Cleanup',
+    ]);
+    expect(Object.keys(local.set.mock.calls[0][0]).sort()).toEqual(
+      [INDEX_KEY, recordKey('run-two')].sort()
+    );
+    expect(local.remove.mock.calls.length).toBe(0);
+    expect((await list()).map((record) => record.runId)).toEqual(['run-one', 'run-two']);
+  });
+  it('reads, clears, and resumes records stored under V2 per-run keys', async () => {
+    const storageData = {};
+    installStorage(storageData);
+    reset();
+    const savedAt = Date.now();
+    await saveP('run-v2-resume', {
+      instruction: 'Continue from storage',
+      savedAt,
+      planner: plan([g('Step', 'in_progress')]),
+    });
+    eq((await ck('run-v2-resume')).runId, 'run-v2-resume');
+    expect((await list()).map((record) => record.runId)).toEqual(['run-v2-resume']);
+    const { id, run } = await resume(await ck('run-v2-resume'));
+    match(run.pageActions.planner, { active: true });
+    eq(await ck('run-v2-resume'), null);
+    match(await ck(id), { runId: id, status: 'in_flight' });
+    await clear(id);
+    eq(await ck(id), null);
+    expect(await list()).toEqual([]);
+  });
+  it('migrates and reads legacy V1 records alongside V2 records without losing either', async () => {
+    const storageData = {};
+    installStorage(storageData);
+    reset();
+    const savedAt = Date.now();
+    storageData[KEY] = [
+      paused('legacy-expired', { savedAt: savedAt - TTL - 1_000 }),
+      paused('legacy-a', { savedAt, instruction: 'Legacy A' }),
+      paused('v2-b', { savedAt, instruction: 'Legacy duplicate' }),
+    ];
+    storageData[INDEX_KEY] = { version: 2, runs: [{ runId: 'v2-b', savedAt }] };
+    storageData[recordKey('v2-b')] = paused('v2-b', { savedAt, instruction: 'V2 B' });
+    const listed = await list();
+    expect(listed.map((record) => record.runId)).toEqual(['legacy-a', 'v2-b']);
+    eqAll(listed[0].instruction, 'Legacy A', listed[1].instruction, 'V2 B');
+    eq((await ck('legacy-a')).instruction, 'Legacy A');
+    await saveP('v2-c', { savedAt });
+    expect(storageData[KEY]).toBeUndefined();
+    expect(storageData[INDEX_KEY].runs.map((entry) => entry.runId)).toEqual([
+      'legacy-a',
+      'v2-b',
+      'v2-c',
+    ]);
+    expect(storageData[recordKey('legacy-a')]).toBeDefined();
+    eq(storageData[recordKey('v2-b')].instruction, 'V2 B');
+    expect((await list()).map((record) => record.runId)).toEqual(['legacy-a', 'v2-b', 'v2-c']);
+  });
+  it('clears a legacy V1 record and preserves mixed V2 records', async () => {
+    const storageData = {};
+    installStorage(storageData);
+    reset();
+    const savedAt = Date.now();
+    storageData[KEY] = [paused('legacy-clear', { savedAt }), paused('legacy-keep', { savedAt })];
+    storageData[INDEX_KEY] = { version: 2, runs: [{ runId: 'v2-keep', savedAt }] };
+    storageData[recordKey('v2-keep')] = paused('v2-keep', { savedAt });
+    await clear('legacy-clear');
+    expect(storageData[KEY]).toBeUndefined();
+    eq(await ck('legacy-clear'), null);
+    expect((await list()).map((record) => record.runId).sort()).toEqual(['legacy-keep', 'v2-keep']);
+  });
+  it('caps V2 storage at eight records and removes evicted per-run keys', async () => {
+    const storageData = {};
+    installStorage(storageData);
+    reset();
+    const savedAt = Date.now();
+    for (let index = 0; index < 12; index += 1)
+      await save({ runId: `cap-${index}`, status: 'in_flight', savedAt: savedAt + index });
+    expect(storageData[INDEX_KEY].runs.map((entry) => entry.runId)).toEqual([
+      'cap-4',
+      'cap-5',
+      'cap-6',
+      'cap-7',
+      'cap-8',
+      'cap-9',
+      'cap-10',
+      'cap-11',
+    ]);
+    for (let index = 0; index < 4; index += 1)
+      expect(storageData[recordKey(`cap-${index}`)]).toBeUndefined();
+    for (let index = 4; index < 12; index += 1)
+      expect(storageData[recordKey(`cap-${index}`)]).toBeDefined();
+    expect((await list()).map((record) => record.runId)).toEqual([
+      'cap-4',
+      'cap-5',
+      'cap-6',
+      'cap-7',
+      'cap-8',
+      'cap-9',
+      'cap-10',
+      'cap-11',
+    ]);
+  });
+  it('preserves an unnotified V2 write from another context during local save and clear', async () => {
+    const storageData = {};
+    installStorage(storageData);
+    reset();
+    const savedAt = Date.now();
+    await saveP('local-v2', { savedAt });
+    expect((await list()).map((record) => record.runId)).toEqual(['local-v2']);
+    storageData[recordKey('remote-v2')] = paused('remote-v2', { savedAt });
+    storageData[INDEX_KEY] = {
+      version: 2,
+      runs: [
+        { runId: 'local-v2', savedAt },
+        { runId: 'remote-v2', savedAt },
+      ],
+    };
+    await saveP('local-v2-next', { savedAt });
+    eq(
+      (await list())
+        .map((record) => record.runId)
+        .sort()
+        .join(','),
+      'local-v2,local-v2-next,remote-v2'
+    );
+    storageData[recordKey('remote-v2-clear')] = paused('remote-v2-clear', { savedAt });
+    storageData[INDEX_KEY].runs.push({ runId: 'remote-v2-clear', savedAt });
+    await clear('local-v2');
+    eq(
+      (await list())
+        .map((record) => record.runId)
+        .sort()
+        .join(','),
+      'local-v2-next,remote-v2,remote-v2-clear'
+    );
+    expect(storageData[recordKey('local-v2')]).toBeUndefined();
+  });
+  it('invalidates the mission cache on V2 index or record changes and ignores unrelated keys', async () => {
+    const storageData = {};
+    const listeners = new Set();
+    const local = installStorage(storageData, { listeners });
+    reset();
+    const savedAt = Date.now();
+    await saveP('run-cache-v2', { savedAt });
+    expect((await list()).map((record) => record.runId)).toEqual(['run-cache-v2']);
+    const readsBefore = local.get.mock.calls.length;
+    storageData[recordKey('run-cache-v2-other')] = paused('run-cache-v2-other', { savedAt });
+    storageData[INDEX_KEY] = {
+      version: 2,
+      runs: [
+        { runId: 'run-cache-v2', savedAt },
+        { runId: 'run-cache-v2-other', savedAt },
+      ],
+    };
+    for (const listener of listeners)
+      listener(
+        {
+          [recordKey('run-cache-v2-other')]: {
+            newValue: storageData[recordKey('run-cache-v2-other')],
+          },
+        },
+        'local'
+      );
+    expect((await list()).map((record) => record.runId)).toEqual([
+      'run-cache-v2',
+      'run-cache-v2-other',
+    ]);
+    expect(local.get.mock.calls.length).toBeGreaterThan(readsBefore);
+    const readsAfter = local.get.mock.calls.length;
+    storageData[recordKey('run-cache-v2-ignored')] = paused('run-cache-v2-ignored', { savedAt });
+    for (const listener of listeners)
+      listener(
+        {
+          [recordKey('run-cache-v2-ignored')]: {
+            newValue: storageData[recordKey('run-cache-v2-ignored')],
+          },
+        },
+        'session'
+      );
+    await list();
+    eq(local.get.mock.calls.length, readsAfter);
+    for (const listener of listeners) listener({ [INDEX_KEY]: { newValue: undefined } }, 'local');
+    await list();
+    expect(local.get.mock.calls.length).toBeGreaterThan(readsAfter);
+  });
+  it('propagates quota failures without dropping existing V2 or legacy records', async () => {
+    const storageData = {};
+    const local = installStorage(storageData);
+    reset();
+    const savedAt = Date.now();
+    await saveP('stored-v2', { savedAt });
+    storageData[KEY] = [paused('legacy-retained', { savedAt })];
+    local.set.mockImplementationOnce(() => {
+      throw new Error('QUOTA_BYTES quota exceeded');
+    });
+    await expect(saveP('over-quota', { savedAt })).rejects.toThrow('QUOTA_BYTES quota exceeded');
+    eq(storageData[KEY].length, 1);
+    expect(storageData[recordKey('over-quota')]).toBeUndefined();
+    reset();
+    expect((await list()).map((record) => record.runId).sort()).toEqual([
+      'legacy-retained',
+      'stored-v2',
+    ]);
+  });
+  it('retries cleanup of removed record keys on the next write', async () => {
+    const storageData = {};
+    const local = installStorage(storageData);
+    reset();
+    const savedAt = Date.now();
+    await saveP('clear-remove-fail', { savedAt });
+    local.remove.mockImplementationOnce(() => {
+      throw new Error('remove failed');
+    });
+    await clear('clear-remove-fail');
+    eq(await ck('clear-remove-fail'), null);
+    expect(storageData[recordKey('clear-remove-fail')]).toBeDefined();
+    await saveP('next-record', { savedAt });
+    expect(storageData[recordKey('clear-remove-fail')]).toBeUndefined();
+  });
+  it('retries cleanup after a restart using the stored cleanup tombstone', async () => {
+    const storageData = {};
+    const local = installStorage(storageData);
+    reset();
+    const savedAt = Date.now();
+    await saveP('restart-clean', { savedAt });
+    local.remove.mockImplementationOnce(() => {
+      throw new Error('remove failed');
+    });
+    await clear('restart-clean');
+    expect(storageData[recordKey('restart-clean')]).toBeDefined();
+    expect(storageData.promptPaulActCheckpointsV2Cleanup?.keys).toContain(
+      recordKey('restart-clean')
+    );
+    reset();
+    await saveP('after-restart', { savedAt });
+    expect(storageData[recordKey('restart-clean')]).toBeUndefined();
+    expect(storageData.promptPaulActCheckpointsV2Cleanup).toBeUndefined();
+  });
+  it('ignores malformed cleanup tombstones and removes stale or empty tombstones', async () => {
+    const storageData = { apiKey: 'keep-me' };
+    const local = installStorage(storageData);
+    reset();
+    storageData.promptPaulActCheckpointsV2Cleanup = {
+      version: 1,
+      keys: ['apiKey', 'promptPaulActCheckpointsV2:run-clean'],
+    };
+    await saveP('run-clean', { savedAt: Date.now() });
+    eq(storageData.apiKey, 'keep-me');
+    expect(storageData.promptPaulActCheckpointsV2Cleanup).toBeUndefined();
+    storageData.promptPaulActCheckpointsV2Cleanup = { version: 1, keys: [] };
+    await saveP('run-clean-two', { savedAt: Date.now() });
+    expect(storageData.promptPaulActCheckpointsV2Cleanup).toBeUndefined();
+    expect(local.remove).toHaveBeenCalled();
+  });
+  it('does not cache a failed read and propagates storage errors', async () => {
+    const storageData = {};
+    const local = installStorage(storageData);
+    reset();
+    local.get.mockImplementationOnce(() => {
+      throw new Error('storage read failed');
+    });
+    await expect(list()).rejects.toThrow('storage read failed');
+    await saveP('after-read-failure', { savedAt: Date.now() });
+    eq((await ck('after-read-failure')).runId, 'after-read-failure');
+  });
+  it('keeps secrets out of every stored V2 key and index', async () => {
+    const storageData = {};
+    installStorage(storageData);
+    reset();
+    await saveP('run-v2-secret', {
+      instruction: 'Connect with password=hunter2',
+      planner: plan([g('Use sk-test-1234567890abcdef', 'in_progress')]),
+    });
+    const raw = JSON.stringify(storageData);
+    expect(raw).not.toMatch(/hunter2|sk-test/i);
+    const checkpoint = await ck('run-v2-secret');
+    eqAll(checkpoint.instruction, GENERIC, checkpoint.planner.subGoals[0].description, REDACTED);
+  });
+  it('registers the storage change listener for save-only contexts', async () => {
+    const listeners = new Set();
+    const storageData = {};
+    installStorage(storageData, { listeners });
+    reset();
+    await saveP('local-first');
+    eq(listeners.size, 1);
+    const savedAt = Date.now();
+    storageData[INDEX_KEY] = {
+      version: 2,
+      runs: [
+        { runId: 'local-first', savedAt },
+        { runId: 'remote-run', savedAt },
+      ],
+    };
+    storageData[recordKey('remote-run')] = {
+      ...paused('remote-run', { savedAt }),
+      instruction: 'Remote task',
+      goals: [],
+    };
+    for (const listener of listeners)
+      listener(
+        {
+          [INDEX_KEY]: { newValue: storageData[INDEX_KEY] },
+          [recordKey('remote-run')]: { newValue: storageData[recordKey('remote-run')] },
+        },
+        'local'
+      );
+    const names = (await list()).map((record) => record.runId).sort();
+    expect(names).toEqual(['local-first', 'remote-run']);
+  });
+  it('migrates a legacy record even when a stale index entry lacks its V2 record key', async () => {
+    const storageData = {};
+    installStorage(storageData);
+    reset();
+    const savedAt = Date.now();
+    storageData[KEY] = [
+      { runId: 'X', status: 'paused', savedAt, instruction: 'Legacy X', goals: [] },
+    ];
+    storageData[INDEX_KEY] = { version: 2, runs: [{ runId: 'X', savedAt }] };
+    await saveP('Y');
+    const names = (await list()).map((record) => record.runId).sort();
+    expect(names).toEqual(['X', 'Y']);
+    expect(storageData[KEY]).toBeUndefined();
+    expect(storageData[recordKey('X')]).toBeDefined();
+  });
+  it('ignores corrupt tail index entries instead of displacing valid runs', async () => {
+    const storageData = {};
+    installStorage(storageData);
+    reset();
+    const savedAt = Date.now();
+    const runs = Array.from({ length: 8 }, (_, index) => ({
+      runId: `valid-${index}`,
+      savedAt,
+    }));
+    storageData[INDEX_KEY] = {
+      version: 2,
+      runs: [...runs, { runId: '', savedAt: 'bad' }, { runId: 'bad', savedAt: -1 }, null],
+    };
+    for (const entry of runs)
+      storageData[recordKey(entry.runId)] = {
+        ...paused(entry.runId, { savedAt }),
+        instruction: `Task ${entry.runId}`,
+        goals: [],
+      };
+    const names = (await list()).map((record) => record.runId).sort();
+    eq(names.length, 8);
+    expect(names).toContain('valid-0');
+    expect(names).toContain('valid-7');
   });
 });
 const deepNames = (tools, expected) =>

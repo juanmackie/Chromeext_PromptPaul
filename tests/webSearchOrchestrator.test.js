@@ -124,10 +124,18 @@ describe('web search budget and errors', () => {
   });
   it('executes one provider request for parallel web_search calls', async () => {
     let braveCalls = 0;
+    const longSnippet = 'Grounding evidence '.repeat(400);
     const orch = makeOrch({
       braveSearchExecutor: async (query) => {
         braveCalls += 1;
-        return braveResult(query);
+        return braveResult(query, [
+          {
+            id: 'src-1',
+            title: 'Weather',
+            url: 'https://example.com',
+            snippets: [longSnippet],
+          },
+        ]);
       },
     });
     const events = [];
@@ -143,6 +151,7 @@ describe('web search budget and errors', () => {
     eq(braveCalls, 1);
     const completions = events.filter((event) => event.type === 'tool_complete');
     eq(completions[0].result.result.sources.length, 1);
+    eq(completions[0].result.result.sources[0].snippets[0], longSnippet);
     eq(completions[1].result.result.error, 'WEB_SEARCH_ALREADY_USED');
   });
   it('emits an error event when grounding is on but no key is configured', async () => {

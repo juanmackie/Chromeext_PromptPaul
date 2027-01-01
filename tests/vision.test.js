@@ -25,8 +25,51 @@ const captureReturning = (value) => vi.fn().mockResolvedValue(value);
 const pageCapture = () => captureReturning({ dataUrl: SMALL_PNG, url: PAGE_URL });
 const toolNames = async (orch, run) =>
   (await orch._buildTools(run)).map((tool) => tool.function.name);
+const seededBytes = (length, seed) => {
+  const bytes = new Uint8Array(length);
+  let state = seed >>> 0;
+  for (let index = 0; index < length; index += 1) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    bytes[index] = state >>> 24;
+  }
+  return bytes;
+};
+const legacyBase64 = (bytes) => {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+};
+const stubEncodeGlobals = (bytes, { fail = false } = {}) => {
+  const close = vi.fn();
+  const bitmap = { width: 1_280, height: 720, close };
+  const btoaSpy = vi.spyOn(globalThis, 'btoa');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({ blob: async () => ({}) }))
+  );
+  vi.stubGlobal(
+    'createImageBitmap',
+    vi.fn(async () => bitmap)
+  );
+  class FakeOffscreenCanvas {
+    constructor(width, height) {
+      this.width = width;
+      this.height = height;
+    }
+    getContext() {
+      return { drawImage: vi.fn() };
+    }
+    convertToBlob() {
+      if (fail) return Promise.reject(new Error('JPEG encoding failed'));
+      return Promise.resolve({ arrayBuffer: async () => bytes.buffer });
+    }
+  }
+  vi.stubGlobal('OffscreenCanvas', FakeOffscreenCanvas);
+  return { btoaSpy, close };
+};
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 it('takes no arguments and states when to look', () => {
   const tool = getLookAtPageTool();
@@ -179,6 +222,49 @@ it('keeps an image that already fits and rejects anything malformed', async () =
   await expect(boundScreenshot('https://example.test/page.png')).resolves.toBeNull();
   await expect(boundScreenshot('data:text/plain;base64,abc')).resolves.toBeNull();
   await expect(boundScreenshot(undefined)).resolves.toBeNull();
+});
+describe('base64 encoding of captured JPEG bytes', () => {
+  const cases = [
+    ['empty bytes', new Uint8Array(0)],
+    ['a single byte', new Uint8Array([0xff])],
+    ['all byte values', new Uint8Array(Array.from({ length: 256 }, (_, index) => index))],
+    ['an exact 8192-byte chunk', seededBytes(8192, 0x13579bdf)],
+    ['one byte past a chunk boundary', seededBytes(8193, 0x2468ace0)],
+    ['multiple chunks', seededBytes(20_000, 0xabcdef01)],
+    ['150KB of random bytes', seededBytes(150 * 1024, 0x5a5a5a5a)],
+    ['1MB of random bytes', seededBytes(1024 * 1024, 0x31415926)],
+    ['more than 1MB of random bytes', seededBytes(1024 * 1024 + 3, 0x16180339)],
+  ];
+  it.each(cases)('matches the previous per-byte encoder for %s', async (_name, bytes) => {
+    const expectedBase64 = legacyBase64(bytes);
+    const { btoaSpy, close } = stubEncodeGlobals(bytes);
+    const result = await boundScreenshot(SMALL_PNG);
+    const fits = expectedBase64.length > 0 && expectedBase64.length <= VISION_CAPS.maxBase64Chars;
+    eq(result, fits ? `data:image/jpeg;base64,${expectedBase64}` : null);
+    const outputs = btoaSpy.mock.results.map((entry) => entry.value);
+    eq(outputs.length, fits ? 1 : 4);
+    for (const output of outputs) eq(output, expectedBase64);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+  it('builds large strings in bounded chunks rather than per byte', async () => {
+    const bytes = seededBytes(100_000, 0x27182818);
+    const fromCharCodeSpy = vi.spyOn(String, 'fromCharCode');
+    stubEncodeGlobals(bytes);
+    await expect(boundScreenshot(SMALL_PNG)).resolves.toMatch(/^data:image\/jpeg;base64,/);
+    const chunkSizes = fromCharCodeSpy.mock.calls.map((args) => args.length);
+    expect(chunkSizes.length).toBeGreaterThan(0);
+    expect(chunkSizes.length).toBeLessThanOrEqual(32);
+    expect(Math.max(...chunkSizes)).toBeLessThanOrEqual(8192);
+    eq(
+      chunkSizes.reduce((total, size) => total + size, 0),
+      bytes.length
+    );
+  });
+  it('closes the bitmap and returns null when JPEG encoding fails', async () => {
+    const { close } = stubEncodeGlobals(new Uint8Array([1, 2, 3]), { fail: true });
+    await expect(boundScreenshot(SMALL_PNG)).resolves.toBeNull();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
 });
 describe('RunOrchestrator wiring', () => {
   const makeOrchestrator = (options = {}) =>

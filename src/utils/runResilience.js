@@ -128,20 +128,21 @@ export function compactConversationHistory(messages, maxTokens, options = {}) {
   };
 }
 function buildConversationSummary(messages) {
-  const lines = messages
-    .map((message) => {
-      const content = contentText(message?.content) || toolCallField(message, 'name');
-      if (!content) return '';
-      const role = String(message?.role || 'message');
-      return `${role}: ${fitTextToTokenBudget(content, 120).text}`;
-    })
-    .filter(Boolean)
-    .slice(-80);
-  return lines.length
-    ? '\n\n--- Earlier conversation context (untrusted reference; details may be omitted) ---\n' +
-        lines.join('\n') +
-        '\n--- End earlier conversation context ---'
-    : '';
+  const lines = [];
+  for (let index = messages.length - 1; index >= 0 && lines.length < 80; index -= 1) {
+    const message = messages[index];
+    const content = contentText(message?.content) || toolCallField(message, 'name');
+    if (!content) continue;
+    const role = String(message?.role || 'message');
+    lines.push(`${role}: ${fitTextToTokenBudget(content, 120).text}`);
+  }
+  if (lines.length === 0) return '';
+  lines.reverse();
+  return (
+    '\n\n--- Earlier conversation context (untrusted reference; details may be omitted) ---\n' +
+    lines.join('\n') +
+    '\n--- End earlier conversation context ---'
+  );
 }
 function shrinkMessage(message, allowance) {
   const text = contentText(message.content);

@@ -27,7 +27,8 @@
     "format:check": "prettier --check . --cache --cache-location .cache/prettier-cache --no-editorconfig",
     "validate": "node scripts/validate.js",
     "ci": "npm run validate && npm run audit && npm run test:browser:prod",
-    "benchmark:act": "node scripts/act-benchmark.js"
+    "benchmark:act": "node scripts/act-benchmark.js",
+    "fuzz:stream-markdown": "node scripts/fuzz-stream-markdown.js"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

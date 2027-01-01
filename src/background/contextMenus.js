@@ -46,18 +46,40 @@ async function createAllMenus(instructions = []) {
 const trackMenuInstruction = (instruction, tools, source) =>
   trackConfiguredInstructionUsage({ instruction, tools, source }).catch(() => {});
 export function createMenuController({ executeTabContentExtraction }) {
-  let menuRebuildQueue = Promise.resolve();
+  let activeRebuild = null;
+  let dirty = false;
+  let latestReason = 'unknown';
   const rebuildUnifiedMenus = async () => {
     const { instructions } = await chrome.storage.local.get(['instructions']);
     await removeAllMenus();
     await createAllMenus(instructions);
   };
-  const queueMenuRebuild = async (reason = 'unknown') => {
-    menuRebuildQueue = menuRebuildQueue
-      .then(() => rebuildUnifiedMenus())
-      .then(() => console.log(`Menu rebuilt: ${reason}`))
-      .catch((err) => console.error(`Menu rebuild failed (${reason}):`, err));
-    return menuRebuildQueue;
+  const rebuildMenus = async (initialReason) => {
+    let reason = initialReason;
+    try {
+      for (;;) {
+        dirty = false;
+        try {
+          await rebuildUnifiedMenus();
+          console.log(`Menu rebuilt: ${reason}`);
+        } catch (err) {
+          console.error(`Menu rebuild failed (${reason}):`, err);
+        }
+        if (!dirty) return;
+        reason = latestReason;
+      }
+    } finally {
+      activeRebuild = null;
+    }
+  };
+  const queueMenuRebuild = (reason = 'unknown') => {
+    latestReason = reason;
+    if (activeRebuild) {
+      dirty = true;
+      return activeRebuild;
+    }
+    activeRebuild = rebuildMenus(reason);
+    return activeRebuild;
   };
   const handleContextMenuClick = async (info, tab) => {
     if (!info || typeof info !== 'object' || !tab || !Number.isInteger(tab.id) || tab.id < 0) {

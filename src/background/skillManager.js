@@ -32,25 +32,48 @@ class SkillManager {
     this.skills = new Map();
     this.initialized = false;
     this.initPromise = null;
+    this.revision = 0;
     this._metadataCache = null;
     this._cacheExpiry = 0;
     this._reloadLock = null;
+    this._reloadQueued = false;
     this._builtInSkillNames = new Set();
+    this._customSkillParseCache = new Map();
   }
   async init() {
     if (this.initialized) return;
     return (this.initPromise ||= (async () => {
-      await this.loadSkills();
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area === 'local' && changes.customSkills) this.loadSkills();
       });
+      await this.loadSkills();
       this.initialized = true;
     })());
   }
   loadSkills() {
-    return (this._reloadLock ||= this._doLoadSkills().finally(() => {
-      this._reloadLock = null;
-    }));
+    if (this._reloadLock) {
+      this._reloadQueued = true;
+      return this._reloadLock;
+    }
+    this._reloadLock = (async () => {
+      try {
+        do {
+          this._reloadQueued = false;
+          await this._doLoadSkills();
+        } while (this._reloadQueued);
+      } finally {
+        this._reloadLock = null;
+      }
+    })();
+    return this._reloadLock;
+  }
+  async whenSettled() {
+    if (this.initPromise) await this.initPromise.catch(() => {});
+    while (this._reloadLock) {
+      const pending = this._reloadLock;
+      await pending.catch(() => {});
+      if (this._reloadLock === pending) break;
+    }
   }
   async _doLoadSkills() {
     const skills = new Map();
@@ -62,6 +85,7 @@ class SkillManager {
     this.skills = skills;
     this._builtInSkillNames = builtInNames;
     this._invalidateCache();
+    this.revision += 1;
     console.log('SkillManager: Loaded skills:', Array.from(this.skills.keys()));
   }
   async _loadBuiltInSkillsInto(targetMap, nameSet) {
@@ -92,6 +116,7 @@ class SkillManager {
   async _loadCustomSkillsInto(targetMap) {
     try {
       const result = await chrome.storage.local.get(['customSkills']);
+      const referencedSkillMd = new Set();
       for (const skill of result.customSkills || [])
         try {
           const skillMd = typeof skill.skillMd === 'string' ? skill.skillMd : null;
@@ -99,18 +124,45 @@ class SkillManager {
             console.warn(`Custom skill '${skill.name}' is not in canonical SKILL.md format.`);
             continue;
           }
-          const parsed = parseEntry(skillMd, skill.name, 'Custom skill');
-          if (!parsed) continue;
-          addParsedSkill(targetMap, parsed, skillMd, {
+          referencedSkillMd.add(skillMd);
+          const cached = this._customSkillParse(skillMd, skill.name);
+          if (!cached) continue;
+          addParsedSkill(targetMap, cached.parsed, skillMd, {
             type: 'custom',
             lastUpdated: skill.lastUpdated,
+            procedure: cached.procedure,
           });
         } catch (e) {
           console.error(`Failed to load custom skill '${skill.name}':`, e);
         }
+      this._pruneCustomSkillParseCache(referencedSkillMd);
     } catch (e) {
       console.error('Failed to load custom skills:', e);
     }
+  }
+  /** Parses each distinct custom SKILL.md once and caches the parse with the Act procedure that
+   * origin lookups reuse, so neither is repeated per call. Only valid skills are cached, so a
+   * malformed or edited skill is re-parsed from its new markdown, and disabled skills skip the
+   * procedure parse that lookups never need. */
+  _customSkillParse(skillMd, name) {
+    const cached = this._customSkillParseCache.get(skillMd);
+    if (cached) return cached;
+    const parsed = parseEntry(skillMd, name, 'Custom skill');
+    if (!parsed) return null;
+    const entry = {
+      parsed,
+      procedure:
+        parsed.metadata['user-invocable'] === false
+          ? null
+          : parseActProcedureFromMarkdown(parsed.instructions),
+    };
+    this._customSkillParseCache.set(skillMd, entry);
+    return entry;
+  }
+  // Keeps the parse cache bounded by the SKILL.md content still present in storage.
+  _pruneCustomSkillParseCache(referencedSkillMd) {
+    for (const key of this._customSkillParseCache.keys())
+      if (!referencedSkillMd.has(key)) this._customSkillParseCache.delete(key);
   }
   async saveCustomSkill(skillMd) {
     const parsed = parseSkillMarkdown(typeof skillMd === 'string' ? skillMd : '');
@@ -135,6 +187,9 @@ class SkillManager {
   }
   hasSkill = (name) => this.skills.has(name);
   getSkillNames = () => Array.from(this.skills.keys());
+  // Monotonic catalog revision: increments once per completed skill reload so a UI can tell a
+  // response that predates a reload (unchanged revision) from a fresh one.
+  getSkillsRevision = () => this.revision;
   getSkillsList() {
     const now = Date.now();
     if (this._metadataCache && now < this._cacheExpiry) return this._metadataCache;
@@ -206,9 +261,9 @@ class SkillManager {
     for (const skill of this.skills.values()) {
       if (skill.type !== 'custom' || !skill.parsed?.valid) continue;
       if (skill.parsed.metadata['user-invocable'] === false) continue;
-      const parsed = parseActProcedureFromMarkdown(skill.parsed.instructions);
-      if (!parsed?.ok || parsed.procedure.origin !== expected) continue;
-      const steps = parsed.procedure.steps || [];
+      const procedure = skill.procedure;
+      if (!procedure?.ok || procedure.procedure.origin !== expected) continue;
+      const steps = procedure.procedure.steps || [];
       matches.push({
         name: skill.parsed.metadata.name,
         description: String(skill.parsed.metadata.description || '').slice(0, 140),

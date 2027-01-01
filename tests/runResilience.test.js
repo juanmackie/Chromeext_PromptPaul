@@ -7,7 +7,9 @@ import {
   redactProviderErrorMessage,
 } from '../src/utils/runResilience.js';
 import { getRetryDelay } from '../src/utils/retryBackoff.js';
+import { estimateTextTokens, fitTextToTokenBudget } from '../src/utils/contextBudget.js';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
+import { RunMetricsMethods } from '../src/orchestrator/RunMetrics.js';
 import {
   createStubSkillManager,
   makePageSnapshot,
@@ -22,6 +24,138 @@ vi.mock('../src/utils/retryBackoff.js', async (importOriginal) => {
   return { ...actual, waitForRetry: async () => {} };
 });
 const skillManager = createStubSkillManager();
+const referenceContentText = (content) => {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((part) => (typeof part === 'string' ? part : String(part?.text || part?.content || '')))
+    .filter(Boolean)
+    .join('\n');
+};
+const referenceToolCallField = (message, field) => {
+  if (!Array.isArray(message?.tool_calls)) return '';
+  return message.tool_calls.map((toolCall) => toolCall?.function?.[field] || '').join(' ');
+};
+const referenceMessageTokens = (message) =>
+  estimateTextTokens(
+    `${message?.role || ''}: ${referenceContentText(message?.content)} ${referenceToolCallField(message, 'name')} ${referenceToolCallField(message, 'arguments')}`
+  );
+const referenceSummary = (messages) => {
+  const lines = messages
+    .map((message) => {
+      const content =
+        referenceContentText(message?.content) || referenceToolCallField(message, 'name');
+      if (!content) return '';
+      const role = String(message?.role || 'message');
+      return `${role}: ${fitTextToTokenBudget(content, 120).text}`;
+    })
+    .filter(Boolean)
+    .slice(-80);
+  return lines.length
+    ? '\n\n--- Earlier conversation context (untrusted reference; details may be omitted) ---\n' +
+        lines.join('\n') +
+        '\n--- End earlier conversation context ---'
+    : '';
+};
+const referenceShrinkMessage = (message, allowance) => {
+  const text = referenceContentText(message.content);
+  const fitted = text
+    ? fitTextToTokenBudget(text, allowance).text || '[Message content omitted.]'
+    : null;
+  let bounded = fitted === null ? message : { ...message, content: fitted };
+  if (Array.isArray(message.tool_calls)) {
+    const toolCalls = message.tool_calls.map((toolCall) => ({
+      ...toolCall,
+      function: toolCall.function ? { ...toolCall.function, arguments: '{}' } : toolCall.function,
+    }));
+    bounded = { ...bounded, tool_calls: toolCalls };
+  }
+  return bounded;
+};
+const referenceRemoveOldestTailTurn = (messages) => {
+  const removed = messages.splice(1, 1);
+  const assistant = removed[0];
+  const toolIds = new Set(
+    assistant?.role === 'assistant'
+      ? (assistant.tool_calls || []).map((toolCall) => toolCall?.id).filter(Boolean)
+      : []
+  );
+  for (let index = messages.length - 1; index >= 1; index -= 1) {
+    if (messages[index]?.role === 'tool' && toolIds.has(messages[index].tool_call_id)) {
+      removed.push(messages.splice(index, 1)[0]);
+    }
+  }
+  return removed.reduce((sum, message) => sum + referenceMessageTokens(message), 0);
+};
+const referenceBoundMessages = (messages, budget) => {
+  const result = messages.map((message) => ({ ...message }));
+  let used = result.reduce((sum, message) => sum + referenceMessageTokens(message), 0);
+  while (result.length > 2 && used > budget) used -= referenceRemoveOldestTailTurn(result);
+  for (let index = 0; index < result.length && used > budget; index += 1) {
+    const message = result[index];
+    const current = referenceMessageTokens(message);
+    const allowance = Math.max(1, Math.floor((budget - (used - current)) * 0.9));
+    const bounded = referenceShrinkMessage(message, allowance);
+    if (bounded !== message) {
+      result[index] = bounded;
+      used += referenceMessageTokens(bounded) - current;
+    }
+  }
+  while (result.length > 1 && used > budget) used -= referenceRemoveOldestTailTurn(result);
+  return result;
+};
+const referenceCompactConversationHistory = (messages, maxTokens, options = {}) => {
+  const source = Array.isArray(messages) ? messages : [];
+  const budget = Math.max(1, Math.floor(Number(maxTokens) || 0));
+  const total = source.reduce((sum, message) => sum + referenceMessageTokens(message), 0);
+  if (total <= budget) return { messages: source, compacted: false, droppedMessages: 0 };
+  if (source.length <= 2) {
+    return {
+      messages: referenceBoundMessages(source, budget),
+      compacted: true,
+      droppedMessages: 0,
+    };
+  }
+  const tailCount = Math.max(4, Math.floor(Number(options.tailMessages) || 12));
+  let tailStart = Math.max(1, source.length - tailCount);
+  while (tailStart > 1 && source[tailStart]?.role === 'tool') tailStart -= 1;
+  const head = { ...source[0] };
+  const summary = fitTextToTokenBudget(
+    referenceSummary(source.slice(1, tailStart)),
+    Math.max(32, Math.floor(budget * 0.2))
+  ).text;
+  if (summary) {
+    if (typeof head.content === 'string') head.content = `${head.content}${summary}`;
+    else if (Array.isArray(head.content)) {
+      head.content = [...head.content, { type: 'text', text: summary }];
+    } else head.content = summary.trim();
+  }
+  const bounded = referenceBoundMessages([head, ...source.slice(tailStart)], budget);
+  return {
+    messages: bounded,
+    compacted: true,
+    droppedMessages: Math.max(0, source.length - bounded.length),
+  };
+};
+const streamOutput = (host, run, text, chunkSize = 512) => {
+  for (let index = 0; index < text.length; index += chunkSize)
+    host._emitReadableAnswer(run, text.slice(index, index + chunkSize));
+};
+const makeSafetyHost = () => {
+  const host = new RunMetricsMethods();
+  host._emitEvent = () => {};
+  return host;
+};
+const variedOutput = (length) => {
+  const lines = [];
+  let total = 0;
+  for (let index = 0; total < length; index += 1) {
+    const line = `Record ${index}: metric ${index * 7919} value ${index ** 3} status ok.`;
+    lines.push(line);
+    total += line.length + 1;
+  }
+  return lines.join('\n').slice(0, length);
+};
 it('keeps reasoning models above the normal request timeout floor', () => {
   expect(getProviderTimeoutMs('o3-mini', 120_000)).toBe(300_000);
   expect(getProviderTimeoutMs('claude-sonnet-4-5', 120_000)).toBe(180_000);
@@ -60,6 +194,105 @@ it('compacts the middle while retaining the first and recent turns', () => {
   expect(result.messages[0].content).toContain('Original objective');
   expect(result.messages[0].content).toContain('Earlier conversation context');
   expect(result.messages.at(-1).content).toBe('Latest question');
+});
+it('matches the prior compaction output for mixed sizes, tool turns, and tight budgets', () => {
+  const messages = [{ role: 'system', content: 'System prompt' }];
+  for (let index = 0; index < 140; index += 1) {
+    if (index === 1) {
+      messages.push({ role: 'user', content: `Page content:\n${'x'.repeat(20_000)}` });
+    } else if (index % 5 === 0) {
+      messages.push({
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          {
+            id: `call_${index}`,
+            type: 'function',
+            function: { name: 'read_url', arguments: '{"url":"https://example.com"}' },
+          },
+        ],
+      });
+    } else if (index % 5 === 1) {
+      messages.push({
+        role: 'tool',
+        tool_call_id: `call_${index - 1}`,
+        content: `tool output ${index}: ${'lorem ipsum '.repeat(index % 3 === 0 ? 400 : 40)}`,
+      });
+    } else if (index % 5 === 2) {
+      messages.push({
+        role: 'assistant',
+        content: `answer ${index} ${'汉字かな 한글 sentence. '.repeat(15)}`,
+      });
+    } else if (index % 11 === 0) {
+      messages.push({ role: 'user', content: '' });
+    } else {
+      messages.push({ role: 'user', content: `question ${index} ${'q'.repeat(100 + index)}` });
+    }
+  }
+  messages.push({ role: 'user', content: 'Latest question' });
+  const totalTokens = messages.reduce((sum, message) => sum + referenceMessageTokens(message), 0);
+  const budgets = [1, 120, 2_000, 12_000, 49_000, totalTokens - 1, totalTokens, totalTokens + 1];
+  for (const budget of budgets) {
+    expect(compactConversationHistory(messages, budget)).toEqual(
+      referenceCompactConversationHistory(messages, budget)
+    );
+  }
+  expect(compactConversationHistory(messages, 12_000, { tailMessages: 4 })).toEqual(
+    referenceCompactConversationHistory(messages, 12_000, { tailMessages: 4 })
+  );
+});
+it('retains the first objective and whole recent tool turns while compacting', () => {
+  const messages = [
+    { role: 'system', content: 'Original objective' },
+    ...Array.from({ length: 6 }, (_, index) => ({
+      role: index % 2 ? 'assistant' : 'user',
+      content: `Older turn ${index} ${'x'.repeat(3_000)}`,
+    })),
+    {
+      role: 'assistant',
+      content: null,
+      tool_calls: [{ id: 'call_recent', type: 'function', function: { name: 'read_url' } }],
+    },
+    { role: 'tool', tool_call_id: 'call_recent', content: 'recent tool result' },
+    ...Array.from({ length: 10 }, (_, index) => ({
+      role: 'user',
+      content: `Recent turn ${index}`,
+    })),
+    { role: 'user', content: 'Latest question' },
+  ];
+  const result = compactConversationHistory(messages, 4_000);
+  expect(result).toEqual(referenceCompactConversationHistory(messages, 4_000));
+  expect(result.compacted).toBe(true);
+  expect(result.messages[0].content).toContain('Original objective');
+  expect(result.messages[0].content).toContain('Earlier conversation context');
+  expect(result.messages.at(-1).content).toBe('Latest question');
+  const retainedTool = result.messages.find(
+    (message) => message.role === 'tool' && message.tool_call_id === 'call_recent'
+  );
+  expect(retainedTool?.content).toBe('recent tool result');
+});
+it('caps the earlier-context summary at the 80 most recent non-empty lines', () => {
+  const messages = [
+    { role: 'system', content: 'System prompt' },
+    ...Array.from({ length: 150 }, (_, index) => ({
+      role: index % 2 ? 'assistant' : 'user',
+      content: `turn ${index} ${'x'.repeat(2_000)}`,
+    })),
+    ...Array.from({ length: 12 }, (_, index) => ({ role: 'user', content: `recent ${index}` })),
+  ];
+  const result = compactConversationHistory(messages, 60_000);
+  expect(result).toEqual(referenceCompactConversationHistory(messages, 60_000));
+  const headContent = result.messages[0].content;
+  const summaryLines = headContent
+    .split(
+      '--- Earlier conversation context (untrusted reference; details may be omitted) ---\n'
+    )[1]
+    .split('\n--- End earlier conversation context ---')[0]
+    .split('\n');
+  expect(summaryLines).toHaveLength(80);
+  expect(summaryLines[0]).toMatch(/^user: turn 70 /u);
+  expect(summaryLines.at(-1)).toMatch(/^assistant: turn 149 /u);
+  expect(headContent).not.toContain('turn 69 ');
 });
 it('detects a long exact repetition but ignores varied, low-diversity, and partial repeats', () => {
   const fragment = 'This is a repeated provider fragment that is long enough to detect. ';
@@ -125,6 +358,40 @@ it('returns exact repetition counts for repeats and rejects near-repeats', () =>
   expect(detectRepeatedOutput(offset + fragment.repeat(5))).toMatchObject({
     repetitions: 5,
   });
+});
+it('rejects a long stream whose output repeats early', () => {
+  const fragment = 'This is a repeated provider fragment that is long enough to detect. ';
+  const host = makeSafetyHost();
+  const run = { id: 'early-repeat', accumulatedText: '', outputSafetyCheckLength: 0 };
+  expect(() => streamOutput(host, run, fragment.repeat(120))).toThrowError(
+    expect.objectContaining({ code: 'REPETITIVE_OUTPUT' })
+  );
+});
+it('accepts long varied output without triggering output safety', () => {
+  const host = makeSafetyHost();
+  const run = { id: 'varied-output', accumulatedText: '', outputSafetyCheckLength: 0 };
+  const text = variedOutput(60_000);
+  expect(() => streamOutput(host, run, text)).not.toThrow();
+  expect(run.accumulatedText).toBe(text);
+  expect(run.outputSafetyCheckLength).toBeGreaterThanOrEqual(32_768);
+});
+it('runs a forced full output safety check when incremental checks are throttled', () => {
+  const fragment = 'This is a repeated provider fragment that is long enough to detect. ';
+  const host = makeSafetyHost();
+  const run = {
+    id: 'forced-check',
+    accumulatedText: fragment.repeat(8),
+    outputSafetyCheckLength: fragment.repeat(8).length,
+  };
+  expect(() => host._checkOutputSafety(run)).not.toThrow();
+  let error;
+  try {
+    host._checkOutputSafety(run, true);
+  } catch (caught) {
+    error = caught;
+  }
+  expect(error).toMatchObject({ code: 'REPETITIVE_OUTPUT', message: expect.any(String) });
+  expect(error?.repetition).toMatchObject({ repetitions: 8 });
 });
 it('redacts credential-shaped provider details', () => {
   eq(redactProviderErrorMessage('Invalid api_key=secret-value'), 'Invalid api_key=[redacted]');

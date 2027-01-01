@@ -111,12 +111,40 @@ describe('background capability message handlers', () => {
     });
   });
   it('returns built-in skill listings only to extension pages', () => {
-    const skillManager = { getSkillsList: vi.fn(), getSlashCommands: vi.fn() };
+    const skillManager = {
+      getSkillsList: vi.fn(),
+      getSlashCommands: vi.fn(),
+      getSkillsRevision: vi.fn(() => 3),
+    };
     const deps = pageDeps({ rejectUnauthorizedMessage: vi.fn(), skillManager });
     eq(handleSkillMessage({ action: 'getSkills' }, {}, deps), true);
     expect(skillManager.getSkillsList).toHaveBeenCalledOnce();
     expect(skillManager.getSlashCommands).toHaveBeenCalledOnce();
-    responded(deps, { skills: undefined, slashCommands: undefined });
+    responded(deps, { skills: undefined, slashCommands: undefined, revision: 3 });
+  });
+  it('awaits pending skill reloads before answering getSkills', async () => {
+    let releaseReload;
+    const whenSettled = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          releaseReload = () => {
+            resolve();
+          };
+        })
+    );
+    const skillManager = {
+      whenSettled,
+      getSkillsList: vi.fn(() => ['fresh-skill']),
+      getSlashCommands: vi.fn(() => []),
+    };
+    const deps = pageDeps({ rejectUnauthorizedMessage: vi.fn(), skillManager });
+    eq(handleSkillMessage({ action: 'getSkills' }, {}, deps), true);
+    expect(deps.sendResponse).not.toHaveBeenCalled();
+    releaseReload();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(whenSettled).toHaveBeenCalledOnce();
+    responded(deps, { skills: ['fresh-skill'], slashCommands: [] });
   });
   it('saves a workflow skill for extension pages and refuses other senders', async () => {
     const skillManager = {
@@ -333,6 +361,71 @@ describe('background capability message handlers', () => {
   });
   it('returns null when a message belongs to a different capability', () => {
     eq(handleRunMessage({ action: 'not-owned' }, {}, {}), null);
+  });
+  it('reads only the requested run journal key for an inactive run', async () => {
+    const journal = { runId: 'run-1', status: 'complete', events: [] };
+    const sessionGet = vi.fn(async ([key]) =>
+      key === 'run-journals:run-1' ? { [key]: journal } : {}
+    );
+    const deps = runDependencies({
+      chrome: { storage: { session: { get: sessionGet } } },
+      runOrchestrator: { getRun: vi.fn(() => null), getRunJournal: vi.fn() },
+    });
+    eq(await accepted(handleRunMessage, { action: 'getRunJournal', runId: 'run-1' }, deps), true);
+    responded(deps, { success: true, journal, active: false });
+    expect(sessionGet.mock.calls).toEqual([[['run-journals:run-1']]]);
+  });
+  it('falls back to the legacy journal map when the per-run key is absent', async () => {
+    const legacyJournal = { runId: 'older-run', status: 'complete', events: [] };
+    const sessionGet = vi.fn(async ([key]) => {
+      if (key === 'promptPaulRunJournalsV1') return { [key]: { 'older-run': legacyJournal } };
+      return {};
+    });
+    const deps = runDependencies({
+      chrome: { storage: { session: { get: sessionGet } } },
+      runOrchestrator: { getRun: vi.fn(() => null), getRunJournal: vi.fn() },
+    });
+    eq(
+      await accepted(handleRunMessage, { action: 'getRunJournal', runId: 'older-run' }, deps),
+      true
+    );
+    responded(deps, { success: true, journal: legacyJournal, active: false });
+    expect(sessionGet.mock.calls).toEqual([
+      [['run-journals:older-run']],
+      [['promptPaulRunJournalsV1']],
+    ]);
+  });
+  it('returns the live snapshot for an active run without reading session storage', async () => {
+    const activeRun = { id: 'run-live', ownerToken: 'owner-1' };
+    const liveJournal = { runId: 'run-live', status: 'running', events: [] };
+    const sessionGet = vi.fn(async () => ({}));
+    const deps = runDependencies({
+      chrome: { storage: { session: { get: sessionGet } } },
+      runOrchestrator: {
+        getRun: vi.fn((runId) => (runId === 'run-live' ? activeRun : null)),
+        getRunJournal: vi.fn(() => liveJournal),
+      },
+    });
+    eq(
+      await accepted(handleRunMessage, { action: 'getRunJournal', runId: 'run-live' }, deps),
+      true
+    );
+    responded(deps, {
+      success: true,
+      journal: liveJournal,
+      active: true,
+      ownerToken: 'owner-1',
+    });
+    expect(sessionGet).not.toHaveBeenCalled();
+  });
+  it('returns a null journal for a missing run', async () => {
+    const sessionGet = vi.fn(async () => ({}));
+    const deps = runDependencies({
+      chrome: { storage: { session: { get: sessionGet } } },
+      runOrchestrator: { getRun: vi.fn(() => null), getRunJournal: vi.fn() },
+    });
+    eq(await accepted(handleRunMessage, { action: 'getRunJournal', runId: 'missing' }, deps), true);
+    responded(deps, { success: true, journal: null, active: false });
   });
   it('keeps provider account messages behind the extension-page boundary', () => {
     const setHermesCredential = vi.fn();

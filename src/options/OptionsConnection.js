@@ -342,7 +342,7 @@ async function saveOptions(e) {
   const saveButton = dom.byId('save');
   saveButton.disabled = true;
   try {
-    let profiles = await getStoredProfiles();
+    let profiles = (await getStoredProfiles()).map((entry) => ({ ...entry }));
     let profile = routing.findProfile(profiles, selectedProfileId);
     const effectiveStoredApiKey =
       provider === 'hermes' || pendingClearApiKey ? '' : profile?.apiKey || '';

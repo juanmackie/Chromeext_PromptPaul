@@ -27,6 +27,9 @@
   const MAX_INDEXED_LABELS = 32;
   const MAX_SEARCH_SOURCE_CHARS = 120_000;
   const MAX_WAIT_MS = 10_000;
+  const WAIT_POLL_MS = 250;
+  const WAIT_RECHECK_MIN_MS = 50;
+  const WAIT_RECHECK_SLOW_MS = 16;
   const MAX_BATCH_ACTIONS = 6;
   const REGION_SIZE = 32;
   const MAX_REGIONS = 12;
@@ -40,6 +43,9 @@
   const SETTLE_MAX_MS = 1_000;
   const SETTLE_BUSY_MAX_MS = 3_000;
   const sessions = new Map();
+  // A missed background clear (service-worker death, unresponsive tab) must not keep
+  // page-action state for the document's lifetime, so retained runs stay bounded.
+  const MAX_SESSIONS = 16;
   let snapshotCounter = 0;
   let activeSnapshotCache = null;
   function sanitizeUrl(value) {
@@ -65,12 +71,53 @@
     }
     return (hash >>> 0).toString(16).padStart(8, '0');
   }
+  function isCollapsibleWhitespace(code) {
+    if (code <= 0x20) return code === 0x20 || (code >= 0x09 && code <= 0x0d);
+    if (code < 0xa0) return false;
+    return (
+      code === 0xa0 ||
+      code === 0x1680 ||
+      (code >= 0x2000 && code <= 0x200a) ||
+      code === 0x2028 ||
+      code === 0x2029 ||
+      code === 0x202f ||
+      code === 0x205f ||
+      code === 0x3000 ||
+      code === 0xfeff
+    );
+  }
   function capText(value, maxLength = MAX_TEXT_CHARS) {
-    return String(value || '')
-      .replace(/\u0000/gu, '') // eslint-disable-line no-control-regex
-      .replace(/\s+/gu, ' ')
-      .trim()
-      .slice(0, maxLength);
+    const text = String(value || '');
+    if (typeof maxLength !== 'number' || Number.isNaN(maxLength) || maxLength < 0) {
+      return text
+        .replace(/\u0000/gu, '') // eslint-disable-line no-control-regex
+        .replace(/\s+/gu, ' ')
+        .trim()
+        .slice(0, maxLength);
+    }
+    const limit = Math.trunc(maxLength);
+    if (limit === 0) return '';
+    const parts = [];
+    let outLength = 0;
+    let pendingSpace = false;
+    for (let index = 0; index < text.length; index += 1) {
+      const code = text.charCodeAt(index);
+      if (code === 0) continue;
+      if (isCollapsibleWhitespace(code)) {
+        if (outLength > 0) pendingSpace = true;
+        continue;
+      }
+      if (pendingSpace) {
+        if (outLength >= limit) break;
+        parts.push(' ');
+        outLength += 1;
+        pendingSpace = false;
+      }
+      if (outLength >= limit) break;
+      parts.push(text[index]);
+      outLength += 1;
+    }
+    return parts.join('');
   }
   function getAttributeValue(element, name, max = MAX_ATTRIBUTE_CHARS) {
     return capText(element.getAttribute(name) || '', max);
@@ -120,8 +167,19 @@
       )
     );
   }
+  const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
   const IGNORE_SELECTOR =
     '[data-page-agent-ignore], [data-browser-use-ignore], [aria-hidden="true"], [inert], [hidden]';
+  function matchesIgnoredSelf(element) {
+    if (element.namespaceURI !== HTML_NAMESPACE) return element.matches(IGNORE_SELECTOR);
+    return (
+      element.hasAttribute('hidden') ||
+      element.hasAttribute('inert') ||
+      element.hasAttribute('data-page-agent-ignore') ||
+      element.hasAttribute('data-browser-use-ignore') ||
+      element.getAttribute('aria-hidden') === 'true'
+    );
+  }
   function isIgnored(element) {
     if (!element || element.nodeType !== Node.ELEMENT_NODE) return true;
     const cache = activeSnapshotCache?.ignored;
@@ -129,7 +187,7 @@
       const cached = cache.get(element);
       if (cached !== undefined) return cached;
       const parent = element.parentElement || element.getRootNode?.()?.host || null;
-      const ignored = element.matches(IGNORE_SELECTOR) || (parent ? isIgnored(parent) : false);
+      const ignored = matchesIgnoredSelf(element) || (parent ? isIgnored(parent) : false);
       cache.set(element, ignored);
       return ignored;
     }
@@ -138,8 +196,23 @@
   function getSnapshotRect(element) {
     const cache = activeSnapshotCache?.rect;
     if (!cache) return element.getBoundingClientRect();
-    if (!cache.has(element)) cache.set(element, element.getBoundingClientRect());
-    return cache.get(element);
+    let rect = cache.get(element);
+    if (rect === undefined) {
+      rect = element.getBoundingClientRect();
+      cache.set(element, rect);
+    }
+    return rect;
+  }
+  function computeVisibleState(element) {
+    const subject = element.tagName === 'OPTION' ? element.closest('select') : element;
+    if (subject && typeof subject.checkVisibility === 'function') {
+      if (!subject.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    } else if (subject) {
+      const style = window.getComputedStyle(subject);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+    }
+    const rect = getSnapshotRect(element);
+    return rect.width > 0 || rect.height > 0 || element.tagName === 'OPTION';
   }
   function isVisible(element) {
     if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
@@ -148,27 +221,25 @@
       const cached = cache.get(element);
       if (cached !== undefined) return cached;
     }
-    let result;
-    if (isIgnored(element)) result = false;
-    else {
-      const subject = element.tagName === 'OPTION' ? element.closest('select') : element;
-      if (subject && typeof subject.checkVisibility === 'function') {
-        if (!subject.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
-          result = false;
-      } else if (subject) {
-        const style = window.getComputedStyle(subject);
-        if (style.display === 'none' || style.visibility === 'hidden') result = false;
-      }
-      if (result === undefined) {
-        const rect = getSnapshotRect(element);
-        result = rect.width > 0 || rect.height > 0 || element.tagName === 'OPTION';
-      }
+    const result = isIgnored(element) ? false : computeVisibleState(element);
+    if (cache) cache.set(element, result);
+    return result;
+  }
+  // Callers already established the element is not inside an ignored subtree.
+  function isVisibleUnignored(element) {
+    if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
+    const cache = activeSnapshotCache?.visible;
+    if (cache) {
+      const cached = cache.get(element);
+      if (cached !== undefined) return cached;
     }
+    const result = computeVisibleState(element);
     if (cache) cache.set(element, result);
     return result;
   }
   const DIALOG_SELECTOR = 'dialog[open], [role="dialog"], [aria-modal="true"]';
   const POPUP_SELECTOR = 'dialog[open], [role="dialog"], [role="menu"]';
+  const shadowRootsByDocument = new WeakMap();
   const RESULT_CONTAINER_SELECTOR =
     'li, article, [role="listitem"], .arxiv-result, .search-result, .result-item';
   const INTERACTIVE_ROLES =
@@ -180,6 +251,16 @@
     ...INTERACTIVE_ROLES.map((role) => `[role="${role}"]`),
     '[tabindex]:not([tabindex="-1"])',
   ].join(', ');
+  const CONTROL_TAG_NAMES = new Set([
+    'A',
+    'BUTTON',
+    'INPUT',
+    'SELECT',
+    'TEXTAREA',
+    'OPTION',
+    'SUMMARY',
+  ]);
+  const INTERACTIVE_ROLE_SET = new Set(INTERACTIVE_ROLES);
   const NON_TEXT_INPUT_TYPES =
     'checkbox radio button submit reset image file hidden password'.split(' ');
   const OUTLINE_CONTEXT_SELECTOR = [
@@ -187,17 +268,139 @@
     '[aria-modal="true"], [role="list"], [role="row"], [role="region"], [role="banner"]',
     '[role="navigation"]',
   ].join(', ');
+  const OUTLINE_CONTEXT_TAGS = new Set(
+    'main header footer nav aside form ul ol tr dialog'.split(' ')
+  );
+  const OUTLINE_CONTEXT_ROLES = new Set([
+    'dialog',
+    'list',
+    'row',
+    'region',
+    'banner',
+    'navigation',
+  ]);
+  const OUTLINE_HEADING_SELECTOR = 'h1, h2, h3, h4, h5, h6, [role="heading"]';
+  const OUTLINE_SKIPPED_INPUT_SELECTOR =
+    'input, textarea, select, option, [contenteditable="true"]';
+  function matchesControlSelector(element) {
+    if (
+      element.namespaceURI !== HTML_NAMESPACE ||
+      (element.ownerDocument?.contentType && element.ownerDocument.contentType !== 'text/html')
+    )
+      return element.matches(CONTROL_SELECTOR);
+    if (CONTROL_TAG_NAMES.has(element.tagName)) return true;
+    if (element.getAttribute('contenteditable') === 'true') return true;
+    const role = element.getAttribute('role');
+    if (role !== null && INTERACTIVE_ROLE_SET.has(role)) return true;
+    const tabindex = element.getAttribute('tabindex');
+    return tabindex !== null && tabindex !== '-1';
+  }
+  function matchesOutlineContext(node, tag) {
+    if (node.namespaceURI !== HTML_NAMESPACE) return node.matches(OUTLINE_CONTEXT_SELECTOR);
+    if (OUTLINE_CONTEXT_TAGS.has(tag)) return true;
+    const role = node.getAttribute('role');
+    if (role !== null && OUTLINE_CONTEXT_ROLES.has(role)) return true;
+    return node.getAttribute('aria-modal') === 'true';
+  }
+  function isOutlineHeading(node, tag) {
+    if (node.namespaceURI !== HTML_NAMESPACE) return node.matches(OUTLINE_HEADING_SELECTOR);
+    if (isOutlineHeadingTag(tag)) return true;
+    return node.getAttribute('role') === 'heading';
+  }
+  function isOutlineSkippedInput(node, tag) {
+    if (node.namespaceURI !== HTML_NAMESPACE) return node.matches(OUTLINE_SKIPPED_INPUT_SELECTOR);
+    return (
+      tag === 'input' ||
+      tag === 'textarea' ||
+      tag === 'select' ||
+      tag === 'option' ||
+      node.getAttribute('contenteditable') === 'true'
+    );
+  }
+  const NOTICE_SELECTOR = '[role], [aria-live]';
   function isControl(element) {
     if (!element || (!isVisible(element) && !getLabelProxy(element))) return false;
-    return element.matches(CONTROL_SELECTOR);
+    return matchesControlSelector(element);
+  }
+  function hasDialogCandidate(root) {
+    const pending = [root];
+    if (root?.shadowRoot) pending.push(root.shadowRoot);
+    while (pending.length) {
+      const current = pending.pop();
+      if (!current) continue;
+      if (current.nodeType === Node.ELEMENT_NODE && current.matches(DIALOG_SELECTOR)) return true;
+      if (typeof current.querySelector === 'function' && current.querySelector(DIALOG_SELECTOR))
+        return true;
+      if (typeof current.querySelector !== 'function') continue;
+      const walker = document.createTreeWalker(current, NodeFilter.SHOW_ELEMENT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.shadowRoot) pending.push(node.shadowRoot);
+      }
+    }
+    return false;
+  }
+  function getBodyDescendantElements() {
+    const cache = activeSnapshotCache;
+    if (cache && cache.bodyDescendants !== undefined) return cache.bodyDescendants;
+    const body = document.body;
+    const elements =
+      body && typeof body.getElementsByTagName === 'function'
+        ? body.getElementsByTagName('*')
+        : null;
+    if (cache) cache.bodyDescendants = elements;
+    return elements;
+  }
+  function hasShadowOrSlotComposition() {
+    const cache = activeSnapshotCache;
+    if (cache && cache.shadowComposition !== undefined) return cache.shadowComposition;
+    let result = false;
+    const body = document.body;
+    if (body) {
+      if (body.shadowRoot || body.tagName === 'SLOT') result = true;
+      else {
+        const elements = getBodyDescendantElements();
+        if (!elements) result = true;
+        else {
+          const length = elements.length;
+          for (let index = 0; index < length; index += 1) {
+            const element = elements[index];
+            if (element.shadowRoot || element.tagName === 'SLOT') {
+              result = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (cache) cache.shadowComposition = result;
+    return result;
   }
   function findModal() {
     if (activeSnapshotCache?.modalComputed) return activeSnapshotCache.modal;
     let modal;
-    for (const node of walkPageActionNodes(document.body, { prune: true })) {
-      if (node.nodeType === Node.ELEMENT_NODE && node.matches(DIALOG_SELECTOR) && isVisible(node)) {
-        modal = node;
-        break;
+    const body = document.body;
+    if (body && hasDialogCandidate(body)) {
+      if (hasShadowOrSlotComposition()) {
+        for (const node of walkPageActionNodes(body, { prune: true })) {
+          if (
+            node.nodeType === Node.ELEMENT_NODE &&
+            node.matches(DIALOG_SELECTOR) &&
+            isVisible(node)
+          ) {
+            modal = node;
+            break;
+          }
+        }
+      } else {
+        if (!isIgnored(body) && body.matches(DIALOG_SELECTOR) && isVisible(body)) modal = body;
+        if (!modal && typeof body.querySelectorAll === 'function') {
+          for (const node of body.querySelectorAll(DIALOG_SELECTOR)) {
+            if (!isIgnored(node) && isVisible(node)) {
+              modal = node;
+              break;
+            }
+          }
+        }
       }
     }
     if (activeSnapshotCache) {
@@ -209,6 +412,71 @@
   function isPopup(node) {
     return node.nodeType === Node.ELEMENT_NODE && node.matches(POPUP_SELECTOR) && isVisible(node);
   }
+  // Cache open shadow roots from DOM walks so popup checks stay native and bounded.
+  function rememberShadowRoot(shadowRoot) {
+    if (!shadowRoot?.host?.isConnected) return;
+    let roots = shadowRootsByDocument.get(document);
+    if (!roots) {
+      roots = new Set();
+      shadowRootsByDocument.set(document, roots);
+    }
+    roots.add(shadowRoot);
+  }
+  function refreshShadowRootCache() {
+    const roots = new Set();
+    const body = document.body;
+    if (body) {
+      if (body.shadowRoot) roots.add(body.shadowRoot);
+      if (typeof body.querySelectorAll === 'function') {
+        for (const element of body.querySelectorAll('*')) {
+          if (element.shadowRoot) roots.add(element.shadowRoot);
+        }
+      }
+    }
+    shadowRootsByDocument.set(document, roots);
+  }
+  function* popupScopes() {
+    const body = document.body;
+    if (!body) return;
+    yield body;
+    const roots = shadowRootsByDocument.get(document);
+    if (!roots) return;
+    for (const shadowRoot of [...roots]) {
+      if (
+        !shadowRoot?.host?.isConnected ||
+        !findAncestor(shadowRoot.host, (node) => node === body)
+      ) {
+        roots.delete(shadowRoot);
+        continue;
+      }
+      yield shadowRoot;
+    }
+  }
+  function collectVisiblePopups() {
+    const popups = new Set();
+    const body = document.body;
+    if (!body) return popups;
+    if (isPopup(body)) popups.add(body);
+    for (const scope of popupScopes()) {
+      if (typeof scope.querySelectorAll !== 'function') continue;
+      for (const node of scope.querySelectorAll(POPUP_SELECTOR)) {
+        if (isPopup(node)) popups.add(node);
+      }
+    }
+    return popups;
+  }
+  function hasNewVisiblePopup(beforePopups) {
+    const body = document.body;
+    if (!body) return false;
+    if (!beforePopups.has(body) && isPopup(body)) return true;
+    for (const scope of popupScopes()) {
+      if (typeof scope.querySelectorAll !== 'function') continue;
+      for (const node of scope.querySelectorAll(POPUP_SELECTOR)) {
+        if (!beforePopups.has(node) && isPopup(node)) return true;
+      }
+    }
+    return false;
+  }
   function getResultContainer(element) {
     return element?.closest?.(RESULT_CONTAINER_SELECTOR) || null;
   }
@@ -216,17 +484,44 @@
     const omitted = keys instanceof Set ? keys : new Set(keys);
     return Object.fromEntries(Object.entries(record).filter(([key]) => !omitted.has(key)));
   }
+  function isOptionTag(tagName) {
+    return (
+      tagName.length === 6 &&
+      (tagName.charCodeAt(0) | 32) === 111 &&
+      (tagName.charCodeAt(1) | 32) === 112 &&
+      (tagName.charCodeAt(2) | 32) === 116 &&
+      (tagName.charCodeAt(3) | 32) === 105 &&
+      (tagName.charCodeAt(4) | 32) === 111 &&
+      (tagName.charCodeAt(5) | 32) === 110
+    );
+  }
   function isInInspectionBand(element) {
-    if (!element || element.tagName.toLowerCase() === 'option') return true;
+    if (!element || isOptionTag(element.tagName)) return true;
     const cache = activeSnapshotCache?.band;
     if (cache) {
       const cached = cache.get(element);
       if (cached !== undefined) return cached;
     }
-    const rect = getSnapshotRect(getLabelProxy(element) || element);
+    let rectTarget = element;
+    if (element.tagName === 'INPUT') {
+      const type = element.type;
+      if (type === 'checkbox' || type === 'radio') rectTarget = getLabelProxy(element) || element;
+    }
+    const rect = getSnapshotRect(rectTarget);
     const margin = VIEWPORT_MARGIN;
-    const viewportHeight = Math.max(window.innerHeight || 1, 1);
-    const viewportWidth = Math.max(window.innerWidth || 1, 1);
+    let viewportHeight;
+    let viewportWidth;
+    if (activeSnapshotCache) {
+      if (activeSnapshotCache.viewportHeight === undefined) {
+        activeSnapshotCache.viewportHeight = Math.max(window.innerHeight || 1, 1);
+        activeSnapshotCache.viewportWidth = Math.max(window.innerWidth || 1, 1);
+      }
+      viewportHeight = activeSnapshotCache.viewportHeight;
+      viewportWidth = activeSnapshotCache.viewportWidth;
+    } else {
+      viewportHeight = Math.max(window.innerHeight || 1, 1);
+      viewportWidth = Math.max(window.innerWidth || 1, 1);
+    }
     let result =
       rect.bottom >= -margin &&
       rect.top <= viewportHeight + margin &&
@@ -305,11 +600,46 @@
       )
     );
   }
-  function redactText(value) {
-    return String(value || '')
+  function applyRedaction(text) {
+    return text
       .replace(/\b(?:\d[ -]*?){13,19}\b/gu, '[REDACTED_NUMBER]')
       .replace(/\b\d{3}[- ]?\d{2}[- ]?\d{4}\b/gu, '[REDACTED_ID]')
       .replace(/\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}\b/giu, '[REDACTED_TOKEN]');
+  }
+  function isRedactionSafeBoundary(code) {
+    if (code >= 0xd800 && code <= 0xdfff) return false;
+    if (code <= 0x7f) {
+      const isLetter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+      const isDigit = code >= 48 && code <= 57;
+      if (isLetter || isDigit || code === 95) return false;
+      if (code === 32 || (code >= 9 && code <= 13)) return false;
+      if (code === 46 || code === 126 || code === 43 || code === 47 || code === 61 || code === 45)
+        return false;
+      return true;
+    }
+    return !isCollapsibleWhitespace(code);
+  }
+  function findSafeRedactionSliceEnd(raw, fromIndex) {
+    for (let index = Math.max(0, fromIndex - 1); index < raw.length; index += 1) {
+      if (isRedactionSafeBoundary(raw.charCodeAt(index))) return index + 1;
+    }
+    return raw.length;
+  }
+  function redactText(value, maxLength = Infinity) {
+    const raw = String(value || '');
+    const bounded = Number.isFinite(maxLength) && maxLength >= 0;
+    if (!bounded) return applyRedaction(raw);
+    const limit = Math.floor(maxLength);
+    if (limit === 0) return '';
+    if (raw.length <= 16_384) return applyRedaction(raw).slice(0, limit);
+    if (!/[0-9]|bearer|basic/i.test(raw)) return raw.slice(0, limit);
+    let end = Math.max(1, Math.min(raw.length, Math.max(4096, limit * 8)));
+    for (;;) {
+      const sliceEnd = end >= raw.length ? raw.length : findSafeRedactionSliceEnd(raw, end);
+      const candidate = applyRedaction(raw.slice(0, sliceEnd));
+      if (sliceEnd >= raw.length || candidate.length >= limit) return candidate.slice(0, limit);
+      end = Math.min(raw.length, Math.max(sliceEnd + 1, end * 2));
+    }
   }
   function* walkPageActionNodes(root = document.body, { prune = false } = {}) {
     if (!root) return;
@@ -333,10 +663,14 @@
         for (let index = childNodes.length - 1; index >= 0; index -= 1)
           pending.push(childNodes[index]);
       }
-      if (node.shadowRoot?.childNodes) {
-        const shadowChildren = node.shadowRoot.childNodes;
-        for (let index = shadowChildren.length - 1; index >= 0; index -= 1)
-          pending.push(shadowChildren[index]);
+      const shadowRoot = node.shadowRoot;
+      if (shadowRoot) {
+        rememberShadowRoot(shadowRoot);
+        if (shadowRoot.childNodes) {
+          const shadowChildren = shadowRoot.childNodes;
+          for (let index = shadowChildren.length - 1; index >= 0; index -= 1)
+            pending.push(shadowChildren[index]);
+        }
       }
       if (node.tagName === 'SLOT') {
         const assigned = node.assignedNodes({ flatten: true });
@@ -347,6 +681,13 @@
   const BUSY_SELECTOR = '[aria-busy="true"], [role="progressbar"]';
   const OUTLINE_IGNORED_SELECTOR =
     'script, style, noscript, img, picture, video, audio, iframe, svg, canvas, object, embed';
+  const OUTLINE_IGNORED_TAGS = new Set(
+    'script style noscript img picture video audio iframe svg canvas object embed'.split(' ')
+  );
+  function isOutlineIgnoredElement(node, tag) {
+    if (node.namespaceURI !== HTML_NAMESPACE) return node.matches(OUTLINE_IGNORED_SELECTOR);
+    return OUTLINE_IGNORED_TAGS.has(tag);
+  }
   const RECORD_STRING_KEYS = 'role name label title placeholder type formMethod href target'.split(
     ' '
   );
@@ -357,7 +698,10 @@
     if (!root || typeof root.querySelectorAll !== 'function') return;
     for (const element of root.querySelectorAll('*')) {
       if (++scanState.scanned > maxScanned) break;
-      if (element.shadowRoot) yield element.shadowRoot;
+      if (element.shadowRoot) {
+        rememberShadowRoot(element.shadowRoot);
+        yield element.shadowRoot;
+      }
     }
   }
   function collectRoots(root = document) {
@@ -413,11 +757,14 @@
     else if (element.isContentEditable) value = element.innerText ?? element.textContent;
     else if (element.hasAttribute('aria-valuetext') || element.hasAttribute('aria-valuenow'))
       value = element.getAttribute('aria-valuetext') ?? element.getAttribute('aria-valuenow');
-    return value === undefined
-      ? undefined
-      : redactText(value)
-          .replace(/\u0000/gu, '') // eslint-disable-line no-control-regex
-          .slice(0, MAX_VALUE_CHARS);
+    if (value === undefined) return undefined;
+    const rawValue = String(value || '');
+    const redacted = rawValue.includes('\u0000')
+      ? redactText(rawValue)
+      : redactText(rawValue, MAX_VALUE_CHARS);
+    return redacted
+      .replace(/\u0000/gu, '') // eslint-disable-line no-control-regex
+      .slice(0, MAX_VALUE_CHARS);
   }
   function buildTextFromRoot(root, maxChars) {
     if (!root || maxChars <= 0) return '';
@@ -433,7 +780,7 @@
         continue;
       const remaining = maxChars - text.length;
       if (remaining <= 0) break;
-      text += ` ${redactText(String(node.textContent || '')).slice(0, remaining)}`;
+      text += ` ${redactText(String(node.textContent || ''), remaining).slice(0, remaining)}`;
     }
     return text.trim().slice(0, maxChars);
   }
@@ -455,6 +802,14 @@
     }
     return text.trim().slice(0, MAX_SEARCH_SOURCE_CHARS);
   }
+  function isOutlineHeadingTag(tagName) {
+    return (
+      tagName.length === 2 &&
+      (tagName.charCodeAt(0) | 32) === 104 &&
+      tagName.charCodeAt(1) >= 49 &&
+      tagName.charCodeAt(1) <= 54
+    );
+  }
   function buildOutline(records) {
     const byElement = new Map(records.map((record) => [record.ref, record]));
     const modal = findModal();
@@ -466,15 +821,22 @@
       lines.push(line.slice(0, MAX_OUTLINE_CHARS - chars));
       chars += line.length + 1;
     };
-    const visible = (node) => isVisible(node) && isInInspectionBand(node);
+    const visible = (node) => isInInspectionBand(node) && isVisibleUnignored(node);
+    const visitText = (node, depth) => {
+      const text = node.textContent;
+      if (!text || !/\S/.test(text)) return;
+      if (node.parentElement && visible(node.parentElement))
+        appendLine(capText(redactText(text), 640), depth);
+    };
     const visit = (node, depth, background) => {
       if (chars >= MAX_OUTLINE_CHARS || (background && node === modal)) return;
       if (node.nodeType === Node.TEXT_NODE) {
-        if (node.parentElement && visible(node.parentElement))
-          appendLine(capText(redactText(node.textContent), 640), depth);
+        visitText(node, depth);
         return;
       }
-      if (!isElementNode(node) || isIgnored(node) || node.matches(OUTLINE_IGNORED_SELECTOR)) return;
+      if (!isElementNode(node) || isIgnored(node)) return;
+      const tag = node.tagName.toLowerCase();
+      if (isOutlineIgnoredElement(node, tag)) return;
       const record = byElement.get(node);
       if (record) {
         appendLine(formatRecord(record), depth);
@@ -484,34 +846,183 @@
         }
         return;
       }
-      if (node.matches('input, textarea, select, option, [contenteditable="true"]')) return;
-      const tag = node.tagName.toLowerCase();
-      if (/^h[1-6]$/.test(tag) || node.getAttribute('role') === 'heading') {
+      if (isOutlineSkippedInput(node, tag)) return;
+      if (isOutlineHeading(node, tag)) {
         if (visible(node)) {
-          const level = node.getAttribute('aria-level') || tag.slice(1);
+          const level = node.getAttribute('aria-level') || node.tagName.toLowerCase().slice(1);
           appendLine(`heading ${level}: ${capText(redactText(node.textContent))}`, depth);
         }
         return;
       }
-      if (node.matches(OUTLINE_CONTEXT_SELECTOR) && visible(node)) {
+      if (matchesOutlineContext(node, tag) && visible(node)) {
         const label = capText(
           node.getAttribute('aria-label') || node.getAttribute('name') || '',
           120
         );
-        const role = node.getAttribute('role') || tag;
+        const role = node.getAttribute('role') || node.tagName.toLowerCase();
         appendLine(role + (label ? ` ${JSON.stringify(redactText(label))}` : ''), depth);
         depth += 1;
       }
-      const children = node.shadowRoot
-        ? [...node.shadowRoot.childNodes, ...node.childNodes]
-        : [...node.childNodes];
-      for (const child of children) visit(child, depth, background);
+      const shadowRoot = node.shadowRoot;
+      if (shadowRoot) {
+        for (let child = shadowRoot.firstChild; child; child = child.nextSibling) {
+          if (chars >= MAX_OUTLINE_CHARS) return;
+          if (child.nodeType === Node.TEXT_NODE) visitText(child, depth);
+          else visit(child, depth, background);
+        }
+      }
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        if (chars >= MAX_OUTLINE_CHARS) return;
+        if (child.nodeType === Node.TEXT_NODE) visitText(child, depth);
+        else visit(child, depth, background);
+      }
     };
     if (modal) {
       visit(modal, 0, false);
       appendLine('background', 0);
     }
     if (document.body) visit(document.body, modal ? 1 : 0, true);
+    return lines.join('\n').slice(0, MAX_OUTLINE_CHARS);
+  }
+  function createOutlinePlan(records) {
+    const recordOrder = new WeakMap();
+    for (let index = 0; index < records.length; index += 1)
+      recordOrder.set(records[index].ref, index);
+    const recordLines = records.map((record) => formatRecord(record));
+    const modal = findModal();
+    const visible = (node) => isInInspectionBand(node) && isVisible(node);
+    let modalEntry = null;
+    const buildEntry = (node, captureModal) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const parent = node.parentElement;
+        if (!parent || !visible(parent)) return null;
+        return capText(redactText(node.textContent), 640) || null;
+      }
+      if (!isElementNode(node) || isIgnored(node)) return null;
+      const tag = node.tagName.toLowerCase();
+      if (isOutlineIgnoredElement(node, tag)) return null;
+      // Record entries keep non-record fallback lines/children: when the payload
+      // count excludes a record, rendering falls back to normal outline traversal.
+      const order = recordOrder.get(node);
+      const recordIndex = order === undefined ? -1 : order;
+      const isModal = node === modal;
+      if (isOutlineSkippedInput(node, tag)) {
+        const entry = {
+          recordIndex,
+          line: undefined,
+          stop: true,
+          depthDelta: 0,
+          children: null,
+          modal: isModal,
+        };
+        if (captureModal && isModal) modalEntry = entry;
+        return entry;
+      }
+      if (isOutlineHeading(node, tag)) {
+        let line;
+        if (visible(node)) {
+          const level = node.getAttribute('aria-level') || tag.slice(1);
+          line = `heading ${level}: ${capText(redactText(node.textContent))}`;
+        }
+        const entry = {
+          recordIndex,
+          line,
+          stop: true,
+          depthDelta: 0,
+          children: null,
+          modal: isModal,
+        };
+        if (captureModal && isModal) modalEntry = entry;
+        return entry;
+      }
+      let line;
+      let depthDelta = 0;
+      if (matchesOutlineContext(node, tag) && visible(node)) {
+        const label = capText(
+          node.getAttribute('aria-label') || node.getAttribute('name') || '',
+          120
+        );
+        const role = node.getAttribute('role') || tag;
+        line = role + (label ? ` ${JSON.stringify(redactText(label))}` : '');
+        depthDelta = 1;
+      }
+      const children = [];
+      if (node.shadowRoot?.childNodes) {
+        const shadowChildren = node.shadowRoot.childNodes;
+        for (let index = 0; index < shadowChildren.length; index += 1) {
+          const child = buildEntry(shadowChildren[index], captureModal);
+          if (child !== null) children.push(child);
+        }
+      }
+      const childNodes = node.childNodes;
+      if (childNodes) {
+        for (let index = 0; index < childNodes.length; index += 1) {
+          const child = buildEntry(childNodes[index], captureModal);
+          if (child !== null) children.push(child);
+        }
+      }
+      if (recordIndex < 0 && line === undefined && children.length === 0) return null;
+      const entry = {
+        recordIndex,
+        line,
+        stop: false,
+        depthDelta,
+        children,
+        modal: isModal,
+      };
+      if (captureModal && isModal) modalEntry = entry;
+      return entry;
+    };
+    const root = document.body ? buildEntry(document.body, true) : null;
+    let rootModalEntry = modalEntry;
+    if (modal && !rootModalEntry) rootModalEntry = buildEntry(modal, false);
+    return {
+      root,
+      modalEntry: rootModalEntry,
+      hasModal: Boolean(modal),
+      records,
+      recordOrder,
+      recordLines,
+    };
+  }
+  function renderOutlinePlan(plan, count) {
+    const lines = [];
+    let chars = 0;
+    const appendLine = (text, depth) => {
+      if (!text || chars >= MAX_OUTLINE_CHARS) return;
+      const line = '  '.repeat(Math.min(8, depth)) + text;
+      lines.push(line.slice(0, MAX_OUTLINE_CHARS - chars));
+      chars += line.length + 1;
+    };
+    const visit = (entry, depth, background) => {
+      if (chars >= MAX_OUTLINE_CHARS || !entry) return;
+      if (typeof entry === 'string') {
+        appendLine(entry, depth);
+        return;
+      }
+      if (background && entry.modal) return;
+      if (entry.recordIndex >= 0 && entry.recordIndex < count) {
+        const record = plan.records[entry.recordIndex];
+        appendLine(plan.recordLines[entry.recordIndex], depth);
+        for (const descendant of walkPageActionNodes(record.ref)) {
+          if (descendant === record.ref) continue;
+          const order = plan.recordOrder.get(descendant);
+          if (order !== undefined && order < count) appendLine(plan.recordLines[order], depth + 1);
+        }
+        return;
+      }
+      if (entry.line) appendLine(entry.line, depth);
+      if (entry.stop) return;
+      if (!entry.children) return;
+      const childDepth = depth + entry.depthDelta;
+      for (let index = 0; index < entry.children.length; index += 1)
+        visit(entry.children[index], childDepth, background);
+    };
+    if (plan.hasModal) {
+      if (plan.modalEntry) visit(plan.modalEntry, 0, false);
+      appendLine('background', 0);
+    }
+    if (plan.root) visit(plan.root, plan.hasModal ? 1 : 0, true);
     return lines.join('\n').slice(0, MAX_OUTLINE_CHARS);
   }
   function getFingerprint(element, label, text, type, link, invalid) {
@@ -797,7 +1308,7 @@
       .trim()
       .slice(0, 160);
     if (!message) return '';
-    return sensitive ? redactText(message).slice(0, 160) : message;
+    return sensitive ? redactText(message, 160).slice(0, 160) : message;
   }
   function isInvalid(element) {
     if (element.getAttribute('aria-invalid') === 'true') return true;
@@ -998,13 +1509,14 @@
     return records.slice(start, start + REGION_SIZE);
   }
   function isScrollContainerElement(element) {
-    if (!isElementNode(element) || isIgnored(element) || !isVisible(element)) return false;
+    if (!isElementNode(element) || isIgnored(element)) return false;
     if (element === document.documentElement || element === document.body) return false;
     if (
       element.scrollHeight <= element.clientHeight + 80 &&
       element.scrollWidth <= element.clientWidth + 80
     )
       return false;
+    if (!isVisible(element)) return false;
     return !hasAncestor(element, 'nav, [role="navigation"], [aria-hidden="true"]');
   }
   function formatScrollContainers(elements, session = null) {
@@ -1034,53 +1546,100 @@
     }
     return formatScrollContainers(candidates, session);
   }
-  function collectSnapshotDom(session) {
+  function considerSnapshotControl(node, session, records, optionsPerSelect, state) {
+    if (records.length >= MAX_ELEMENTS) {
+      state.overflow += 1;
+      return;
+    }
+    if (!isInInspectionBand(node)) return;
+    if (!isVisibleUnignored(node) && !getLabelProxy(node)) return;
+    let allow = true;
+    if (node.tagName === 'OPTION') {
+      const owner = node.closest('select');
+      const offered = optionsPerSelect.get(owner) || 0;
+      if (offered >= MAX_OPTIONS_PER_SELECT) allow = false;
+      else optionsPerSelect.set(owner, offered + 1);
+    }
+    if (allow) records.push(getElementRecord(node, getElementId(session, node)));
+  }
+  function considerSnapshotNotice(node, notices, seenNotices) {
+    const role = String(node.getAttribute('role') || '').toLowerCase();
+    const live = String(node.getAttribute('aria-live') || '').toLowerCase();
+    if (live === 'off') return;
+    const kind =
+      role === 'alert' || live === 'assertive'
+        ? 'alert'
+        : ['status', 'log'].includes(role) || live === 'polite'
+          ? 'status'
+          : '';
+    if (!kind) return;
+    const text = capText(redactText(node.textContent || ''), 200);
+    const key = `${kind}:${text}`;
+    if (text && !seenNotices.has(key)) {
+      seenNotices.add(key);
+      notices.push({ kind, text });
+    }
+  }
+  function collectSnapshotDomWalk(session) {
     const records = [];
     const scrollCandidates = [];
     const notices = [];
     const seenNotices = new Set();
     const optionsPerSelect = new Map();
-    let overflow = 0;
+    const state = { overflow: 0 };
     for (const node of walkPageActionNodes(document.body, { prune: true })) {
       if (!isElementNode(node)) continue;
       const visible = isVisible(node);
-      if (node.matches(CONTROL_SELECTOR)) {
-        if (records.length >= MAX_ELEMENTS) overflow += 1;
-        else if (isControl(node) && isInInspectionBand(node)) {
-          let allow = true;
-          if (node.tagName === 'OPTION') {
-            const owner = node.closest('select');
-            const offered = optionsPerSelect.get(owner) || 0;
-            if (offered >= MAX_OPTIONS_PER_SELECT) allow = false;
-            else optionsPerSelect.set(owner, offered + 1);
-          }
-          if (allow) records.push(getElementRecord(node, getElementId(session, node)));
-        }
-      }
-      if (visible && notices.length < 8) {
-        const role = String(node.getAttribute('role') || '').toLowerCase();
-        const live = String(node.getAttribute('aria-live') || '').toLowerCase();
-        if (live !== 'off') {
-          const kind =
-            role === 'alert' || live === 'assertive'
-              ? 'alert'
-              : ['status', 'log'].includes(role) || live === 'polite'
-                ? 'status'
-                : '';
-          if (kind) {
-            const text = capText(redactText(node.textContent || ''), 200);
-            const key = `${kind}:${text}`;
-            if (text && !seenNotices.has(key)) {
-              seenNotices.add(key);
-              notices.push({ kind, text });
-            }
-          }
-        }
-      }
+      if (matchesControlSelector(node))
+        considerSnapshotControl(node, session, records, optionsPerSelect, state);
+      if (visible && notices.length < 8) considerSnapshotNotice(node, notices, seenNotices);
       if (visible && node !== document.documentElement && node !== document.body) {
         if (isScrollContainerElement(node)) scrollCandidates.push(node);
       }
     }
+    return {
+      records,
+      overflow: state.overflow,
+      scrollContainers: formatScrollContainers(scrollCandidates, session),
+      formNotices: notices,
+    };
+  }
+  function collectSnapshotDomQuery(session) {
+    const body = document.body;
+    if (!body) return createSnapshotDomResult([], 0, [], [], session);
+    if (body.shadowRoot || body.tagName === 'SLOT') return null;
+    const descendants = getBodyDescendantElements();
+    if (!descendants) return null;
+    const records = [];
+    const scrollCandidates = [];
+    const notices = [];
+    const seenNotices = new Set();
+    const optionsPerSelect = new Map();
+    const state = { overflow: 0 };
+    const length = descendants.length;
+    for (let index = 0; index < length; index += 1) {
+      const node = descendants[index];
+      if (node.shadowRoot || node.tagName === 'SLOT') return null;
+      if (node.scrollHeight <= node.clientHeight + 80 && node.scrollWidth <= node.clientWidth + 80)
+        continue;
+      if (isScrollContainerElement(node)) scrollCandidates.push(node);
+    }
+    if (!isIgnored(body) && body.matches(CONTROL_SELECTOR))
+      considerSnapshotControl(body, session, records, optionsPerSelect, state);
+    for (const node of body.querySelectorAll(CONTROL_SELECTOR)) {
+      if (isIgnored(node)) continue;
+      considerSnapshotControl(node, session, records, optionsPerSelect, state);
+    }
+    if (isVisible(body)) considerSnapshotNotice(body, notices, seenNotices);
+    for (const node of body.querySelectorAll(NOTICE_SELECTOR)) {
+      if (notices.length >= 8) break;
+      if (!isVisible(node)) continue;
+      considerSnapshotNotice(node, notices, seenNotices);
+    }
+    if (activeSnapshotCache) activeSnapshotCache.shadowComposition = false;
+    return createSnapshotDomResult(records, state.overflow, scrollCandidates, notices, session);
+  }
+  function createSnapshotDomResult(records, overflow, scrollCandidates, notices, session) {
     return {
       records,
       overflow,
@@ -1088,6 +1647,15 @@
       formNotices: notices,
     };
   }
+  function collectSnapshotDom(session) {
+    if (typeof document.body?.querySelectorAll !== 'function')
+      return collectSnapshotDomWalk(session);
+    const result = collectSnapshotDomQuery(session);
+    if (result) return result;
+    if (activeSnapshotCache) activeSnapshotCache.shadowComposition = true;
+    return collectSnapshotDomWalk(session);
+  }
+
   function createSnapshot(session, options = {}) {
     const previousSnapshotCache = activeSnapshotCache;
     activeSnapshotCache = {
@@ -1097,6 +1665,11 @@
       band: new WeakMap(),
       modalComputed: false,
       modal: undefined,
+      shadowComposition: undefined,
+      outlineSpecialSets: undefined,
+      bodyDescendants: undefined,
+      viewportHeight: undefined,
+      viewportWidth: undefined,
     };
     try {
       return buildSnapshot(session, options);
@@ -1194,10 +1767,13 @@
       MAX_OUTLINE_CHARS - (formNoticeLines ? formNoticeLines.length + 1 : 0)
     );
     const omittedElementKeys = new Set(['ref', 'fingerprint', 'linkHref', 'resultContext']);
+    let outlinePlan = null;
     const buildPayloadForCount = (count) => {
       boundedRecords =
         count === scopedRecords.length ? scopedRecords : scopedRecords.slice(0, count);
-      const outline = buildOutline(boundedRecords).slice(0, outlineBudget);
+      const outline = (
+        outlinePlan ? renderOutlinePlan(outlinePlan, count) : buildOutline(boundedRecords)
+      ).slice(0, outlineBudget);
       content = formNoticeLines ? `${outline}\n${formNoticeLines}` : outline;
       elements = boundedRecords.map((record) => omitRecordKeys(record, omittedElementKeys));
       const omitted =
@@ -1232,6 +1808,7 @@
       return TEXT_ENCODER.encode(JSON.stringify(payload)).length;
     };
     if (buildPayloadForCount(scopedRecords.length) > MAX_PAYLOAD_BYTES) {
+      outlinePlan = createOutlinePlan(scopedRecords);
       let low = 0;
       let high = scopedRecords.length - 1;
       let best = 0;
@@ -1245,6 +1822,7 @@
         }
       }
       buildPayloadForCount(best);
+      outlinePlan = null;
     }
     session.snapshotId = snapshotId;
     const focused = getFocusedElement();
@@ -1546,6 +2124,8 @@
     let deadlineMs = SETTLE_MAX_MS;
     let reason = 'quiet';
     let pendingResource = false;
+    let skippedHiddenFast = false;
+    let baselineWaitRan = false;
     let resourceObserver = null;
     const elapsed = () => Math.round(performance.now() - startedAt);
     const deadlineResult = () => ({
@@ -1576,10 +2156,27 @@
     try {
       for (;;) {
         const remaining = Math.max(1, deadlineMs - elapsed());
-        const quiet = await waitForDomQuiet({
-          quietMs: DOM_QUIET_MS,
-          maxWaitMs: Math.min(DOM_QUIET_MAX_MS, remaining),
-        });
+        // Hidden tabs clamp setTimeout to about one second, so waitForDomQuiet's
+        // 120ms quiet window cannot measure quiet there and makes every settled
+        // action pay the clamp. Skip that window only when a hidden tab has no
+        // observed resource entry and no newly busy element; either one keeps
+        // the baseline wait loop. Visible tabs keep the 120ms quiet window and
+        // double rAF. Async DOM or resource effects that start after this check
+        // are not observed here, so the skip is reported as hidden_fast and Act
+        // requires a fresh page_get_state before the next mutation instead of
+        // reusing the returned snapshot.
+        const hiddenFast =
+          document.visibilityState === 'hidden' &&
+          !pendingResource &&
+          !collectBusyElements().some((element) => !busyBefore.has(element));
+        if (hiddenFast) skippedHiddenFast = true;
+        const quiet = hiddenFast
+          ? { mutated: false, waitedMs: 0, capped: false }
+          : await waitForDomQuiet({
+              quietMs: DOM_QUIET_MS,
+              maxWaitMs: Math.min(DOM_QUIET_MAX_MS, remaining),
+            });
+        if (!hiddenFast) baselineWaitRan = true;
         if (pendingResource) {
           pendingResource = false;
           deadlineMs = Math.max(deadlineMs, SETTLE_BUSY_MAX_MS);
@@ -1587,7 +2184,9 @@
           if (elapsed() < deadlineMs) continue;
           return deadlineResult();
         }
-        if (collectBusyElements().some((element) => !busyBefore.has(element))) {
+        // The hiddenFast check already scanned busy elements this iteration;
+        // only rescan after a measured quiet wait.
+        if (!hiddenFast && collectBusyElements().some((element) => !busyBefore.has(element))) {
           deadlineMs = Math.max(deadlineMs, SETTLE_BUSY_MAX_MS);
           if (reason === 'quiet') reason = 'busy';
           if (elapsed() < deadlineMs) continue;
@@ -1615,7 +2214,12 @@
           frameId = requestAnimationFrame(finish);
         });
       });
-      return { waitedMs: Math.min(SETTLE_BUSY_MAX_MS, elapsed()), reason };
+      const skipped = skippedHiddenFast && !baselineWaitRan;
+      return {
+        waitedMs: Math.min(SETTLE_BUSY_MAX_MS, elapsed()),
+        reason: skipped ? 'hidden_fast' : reason,
+        ...(skipped ? { skipped: true } : {}),
+      };
     } finally {
       resourceObserver?.disconnect();
     }
@@ -1658,12 +2262,21 @@
       let observeText = false;
       let dirty = true;
       let timer = null;
+      let deadlineTimer = null;
+      let recheckTimer = null;
+      let deadline = Infinity;
+      let lastRecheckAt = -Infinity;
+      let lastComputeMs = 0;
       let finished = false;
       const finish = (satisfied) => {
         if (finished) return;
         finished = true;
         if (timer !== null) clearTimeout(timer);
         timer = null;
+        if (deadlineTimer !== null) clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+        if (recheckTimer !== null) clearTimeout(recheckTimer);
+        recheckTimer = null;
         if (observer) {
           observer.disconnect();
           observer = null;
@@ -1681,12 +2294,51 @@
           ),
         });
       };
+      const computeTracked = () => {
+        const computeStartedAt = performance.now();
+        const satisfied = computeMatches();
+        lastComputeMs = performance.now() - computeStartedAt;
+        return satisfied;
+      };
+      const matches = (forceCheck = false) => {
+        if (observeText && !forceCheck) {
+          if (!dirty) return false;
+          dirty = false;
+        } else if (observeText) {
+          dirty = false;
+        }
+        return computeTracked();
+      };
+      const runRecheck = () => {
+        recheckTimer = null;
+        if (finished || !dirty) return;
+        if (lastComputeMs > WAIT_RECHECK_SLOW_MS) return;
+        const now = performance.now();
+        const elapsed = now - lastRecheckAt;
+        // Scale the cooldown with scan cost so a ~10-15ms scan cannot run 20x/s.
+        const cooldown = Math.max(WAIT_RECHECK_MIN_MS, lastComputeMs * 4);
+        if (elapsed < cooldown) {
+          if (recheckTimer === null) {
+            recheckTimer = setTimeout(runRecheck, cooldown - elapsed);
+          }
+          return;
+        }
+        lastRecheckAt = now;
+        if (matches()) return finish(true);
+        if (performance.now() >= deadline) return finish(false);
+      };
+      const onMutation = () => {
+        if (finished) return;
+        dirty = true;
+        // Expensive full-page scans keep the original 250ms poll cadence instead of
+        // adding an immediate scan per mutation on huge DOMs.
+        if (lastComputeMs > WAIT_RECHECK_SLOW_MS || recheckTimer !== null) return;
+        runRecheck();
+      };
       let pollCount = 0;
       if (observePageText && typeof MutationObserver === 'function' && document.documentElement) {
         try {
-          observer = new MutationObserver(() => {
-            dirty = true;
-          });
+          observer = new MutationObserver(onMutation);
           const observerOptions = {
             childList: true,
             subtree: true,
@@ -1710,31 +2362,34 @@
           observeText = false;
         }
       }
-      const matches = (forceCheck = false) => {
-        if (observeText && !forceCheck) {
-          if (!dirty) return false;
-          dirty = false;
-        } else if (observeText) {
-          dirty = false;
-        }
-        return computeMatches();
-      };
       const initiallySatisfied = matches(true);
       if (initiallySatisfied || timeoutMs === 0) return finish(initiallySatisfied);
-      const deadline = performance.now() + timeoutMs;
+      deadline = performance.now() + timeoutMs;
+      const finishAtDeadline = () => {
+        if (finished) return;
+        if (!observeText || dirty) {
+          if (matches(true)) return finish(true);
+        }
+        finish(false);
+      };
       const poll = () => {
         timer = null;
         if (finished) return;
         pollCount += 1;
+        if (performance.now() >= deadline) return finishAtDeadline();
         if (matches(pollCount % 4 === 0)) return finish(true);
         if (performance.now() >= deadline) return finish(false);
-        timer = setTimeout(poll, 250);
+        const remaining = deadline - performance.now();
+        timer = setTimeout(poll, Math.max(1, Math.min(WAIT_POLL_MS, remaining)));
       };
-      timer = setTimeout(poll, 250);
+      deadlineTimer = setTimeout(finishAtDeadline, timeoutMs);
+      timer = setTimeout(poll, WAIT_POLL_MS);
     });
   }
   function getLabelProxy(element) {
-    if (element?.tagName !== 'INPUT' || !['checkbox', 'radio'].includes(element.type)) return null;
+    if (element?.tagName !== 'INPUT') return null;
+    const type = element.type;
+    if (type !== 'checkbox' && type !== 'radio') return null;
     if (isVisible(element) || isIgnored(element)) return null;
     return [...(element.labels || [])].find((label) => isVisible(label)) || null;
   }
@@ -2189,13 +2844,7 @@
       const ariaChanged = ARIA_STATE_ATTRS.some(
         (name, index) => element.getAttribute(name) !== beforeAria[index]
       );
-      let popupAppeared = false;
-      for (const node of walkPageActionNodes()) {
-        if (isPopup(node) && !beforePopups.has(node)) {
-          popupAppeared = true;
-          break;
-        }
-      }
+      const popupAppeared = !ariaChanged && hasNewVisiblePopup(beforePopups);
       const kind =
         (ariaChanged && 'aria_state_changed') ||
         (popupAppeared && 'popup_appeared') ||
@@ -2255,10 +2904,13 @@
       typeof record.checked === 'boolean' || record.checked === 'mixed' ? record.checked : null;
     const beforeFocus = getFocusedElement();
     const beforeAria = ARIA_STATE_ATTRS.map((name) => record.ref.getAttribute(name));
-    const beforePopups = new Set();
-    for (const node of walkPageActionNodes()) {
-      if (isPopup(node)) beforePopups.add(node);
-    }
+    const beforePopups =
+      action === 'page_click'
+        ? (() => {
+            refreshShadowRootCache();
+            return collectVisiblePopups();
+          })()
+        : null;
     const owningDialog =
       action === 'page_click'
         ? findAncestor(
@@ -2489,6 +3141,68 @@
       navigated: output === null,
     };
   }
+  function createPageActionSession(runId) {
+    const now = Date.now();
+    return {
+      runId,
+      records: [],
+      elementIds: new WeakMap(),
+      nextElementId: 0,
+      snapshotId: '',
+      actions: 0,
+      highlighted: null,
+      fingerprints: new Set(),
+      fingerprint: '',
+      pending: 0,
+      createdAt: now,
+      lastUsedAt: now,
+    };
+  }
+  function releaseSessionRefs(session) {
+    clearHighlight(session);
+    for (const record of Array.isArray(session.records) ? session.records : [])
+      if (record && typeof record === 'object') record.ref = null;
+    if (session.focusedRecord && typeof session.focusedRecord === 'object')
+      session.focusedRecord.ref = null;
+    session.records = [];
+    session.focusedRecord = null;
+    session.fingerprints?.clear();
+    session.elementIds = new WeakMap();
+    session.snapshotId = '';
+    session.fingerprint = '';
+    session.routeId = '';
+  }
+  function dropSession(runId, session) {
+    if (!session) return;
+    sessions.delete(runId);
+    // An in-flight action still holds its own record refs; GC releases them when it settles.
+    if (session.pending > 0) {
+      clearHighlight(session);
+      return;
+    }
+    releaseSessionRefs(session);
+  }
+  function trimSessions(keepRunId) {
+    while (sessions.size > MAX_SESSIONS) {
+      let idleRunId = '';
+      for (const [runId, session] of sessions) {
+        if (runId === keepRunId) continue;
+        if (session.pending === 0) {
+          idleRunId = runId;
+          break;
+        }
+      }
+      // Never evict a session with an action in flight: it still holds live refs.
+      if (!idleRunId) return;
+      dropSession(idleRunId, sessions.get(idleRunId));
+    }
+  }
+  function touchSession(runId, session) {
+    session.lastUsedAt = Date.now();
+    if (sessions.get(runId) !== session) return;
+    sessions.delete(runId);
+    sessions.set(runId, session);
+  }
   async function executePageAction(request, countAction = true) {
     const blockedOrigins = request.blockedOrigins;
     if (Array.isArray(blockedOrigins) && blockedOrigins.slice(0, 200).includes(location.origin))
@@ -2501,19 +3215,20 @@
     if (!sessionKey) throw new Error('A runId is required for page actions.');
     let session = sessions.get(sessionKey);
     if (!session) {
-      session = {
-        runId: sessionKey,
-        records: [],
-        elementIds: new WeakMap(),
-        nextElementId: 0,
-        snapshotId: '',
-        actions: 0,
-        highlighted: null,
-        fingerprints: new Set(),
-        fingerprint: '',
-      };
+      session = createPageActionSession(sessionKey);
       sessions.set(sessionKey, session);
+      trimSessions(sessionKey);
     }
+    touchSession(sessionKey, session);
+    session.pending += 1;
+    try {
+      return await runPageActionForSession(session, request, countAction);
+    } finally {
+      session.pending = Math.max(0, session.pending - 1);
+      session.lastUsedAt = Date.now();
+    }
+  }
+  async function runPageActionForSession(session, request, countAction) {
     const action = String(request.pageAction || '');
     if (action === 'page_batch') return runBatch(session, request);
     if (countAction) {
@@ -2538,10 +3253,8 @@
     return runTarget(session, request, action, settleContext);
   }
   function clearSession(runId) {
-    const session = sessions.get(String(runId || ''));
-    if (!session) return;
-    clearHighlight(session);
-    sessions.delete(String(runId || ''));
+    const key = String(runId || '');
+    dropSession(key, sessions.get(key));
   }
   const PROCEDURE_CAPTURE_MAX_STEPS = 16;
   const PROCEDURE_CLICK_SELECTOR = [

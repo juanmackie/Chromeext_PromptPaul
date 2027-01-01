@@ -9,7 +9,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CONTENT_SCRIPT_PATH = resolve(ROOT, 'content_script_page_actions.js');
 
 function extractFunction(source, name) {
-  const marker = `function ${name}(`;
+  const marker = source.includes(`function ${name}(`) ? `function ${name}(` : `function* ${name}(`;
   const start = source.indexOf(marker);
   if (start < 0) throw new Error(`Missing function ${name} in content_script_page_actions.js`);
   const bodyStart = source.indexOf('{', start);
@@ -102,5 +102,229 @@ describe('content_script_page_actions.js / pageDom.js drift guard', () => {
     for (const input of inputs) {
       expect(csHelpers.sanitizeUrl(input)).toBe(sanitizePageActionUrl(input));
     }
+  });
+});
+
+function loadPopupHelpers() {
+  const source = readFileSync(CONTENT_SCRIPT_PATH, 'utf8');
+  const constants = ['POPUP_SELECTOR', 'IGNORE_SELECTOR'].map((name) => {
+    const match = source.match(new RegExp(`const ${name}\\s*=\\s*[^;]+;`));
+    if (!match) throw new Error(`Missing ${name} in content_script_page_actions.js`);
+    return match[0];
+  });
+  const cacheMatch = source.match(/const shadowRootsByDocument\s*=\s*new WeakMap\(\);/);
+  if (!cacheMatch)
+    throw new Error('Missing shadowRootsByDocument in content_script_page_actions.js');
+  const functions = [
+    'findAncestor',
+    'hasAncestor',
+    'isIgnored',
+    'getSnapshotRect',
+    'computeVisibleState',
+    'isVisible',
+    'isPopup',
+    'rememberShadowRoot',
+    'refreshShadowRootCache',
+    'popupScopes',
+    'collectVisiblePopups',
+    'hasNewVisiblePopup',
+  ].map((name) => extractFunction(source, name));
+  const sandbox = {
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
+    window: { getComputedStyle: () => ({ display: 'block', visibility: 'visible' }) },
+    document: { body: null },
+  };
+  vm.runInNewContext(
+    `${constants.join('\n')}\n${cacheMatch[0]}\nlet activeSnapshotCache = null;\n` +
+      `${functions.join('\n')}\n` +
+      'globalThis.helpers = { collectVisiblePopups, hasNewVisiblePopup, rememberShadowRoot, refreshShadowRootCache };',
+    sandbox,
+    { filename: 'content_script_page_actions.js', timeout: 1_000 }
+  );
+  return { document: sandbox.document, helpers: sandbox.helpers };
+}
+
+function matchesSimpleSelector(element, selector) {
+  const part = selector.trim();
+  if (!part) return false;
+  if (part === '*') return true;
+  const tagMatch = part.match(/^[a-z][a-z0-9-]*/i);
+  if (tagMatch && element.tagName.toLowerCase() !== tagMatch[0].toLowerCase()) return false;
+  const attrPattern = /\[([^\]=]+)(?:="([^"]*)")?\]/g;
+  let count = 0;
+  let match;
+  while ((match = attrPattern.exec(part))) {
+    count += 1;
+    if (!element.attributes.has(match[1])) return false;
+    if (match[2] !== undefined && element.attributes.get(match[1]) !== match[2]) return false;
+  }
+  return Boolean(tagMatch || count);
+}
+
+function queryDescendants(root, selector) {
+  const found = [];
+  const visit = (node) => {
+    for (const child of node.children || []) {
+      if (child.matches(selector)) found.push(child);
+      visit(child);
+    }
+  };
+  visit(root);
+  return found;
+}
+
+function makeFakeElement(tag, attrs = {}, options = {}) {
+  const element = {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    attributes: new Map(Object.entries(attrs)),
+    children: [],
+    parentElement: options.parentElement || null,
+    root: options.root || null,
+    shadowRoot: null,
+    isConnected: options.isConnected !== false,
+    visible: options.visible !== false,
+    getAttribute(name) {
+      return this.attributes.has(name) ? this.attributes.get(name) : null;
+    },
+    getRootNode() {
+      return this.root;
+    },
+    checkVisibility() {
+      return this.visible;
+    },
+    getBoundingClientRect() {
+      return { left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 };
+    },
+    matches(selectorList) {
+      return String(selectorList)
+        .split(',')
+        .some((selector) => matchesSimpleSelector(this, selector));
+    },
+    querySelectorAll(selector) {
+      return queryDescendants(this, selector);
+    },
+  };
+  return element;
+}
+
+function appendLight(parent, child) {
+  child.parentElement = parent;
+  parent.children.push(child);
+  return child;
+}
+
+function attachFakeShadow(host) {
+  const shadowRoot = {
+    host,
+    children: [],
+    querySelectorAll(selector) {
+      return queryDescendants(this, selector);
+    },
+  };
+  host.shadowRoot = shadowRoot;
+  return shadowRoot;
+}
+
+function appendShadow(shadowRoot, child) {
+  child.parentElement = null;
+  child.root = shadowRoot;
+  shadowRoot.children.push(child);
+  return child;
+}
+
+describe('content_script_page_actions.js popup queries', () => {
+  it('finds visible light-DOM and cached shadow-root popups without scanning hidden or detached roots', () => {
+    const { document, helpers } = loadPopupHelpers();
+    const body = makeFakeElement('body');
+    const bodyDialog = appendLight(body, makeFakeElement('div', { role: 'dialog' }));
+    const hiddenMenu = appendLight(
+      body,
+      makeFakeElement('div', { role: 'menu' }, { visible: false })
+    );
+    const host = appendLight(body, makeFakeElement('div'));
+    const shadowRoot = attachFakeShadow(host);
+    const shadowDialog = appendShadow(shadowRoot, makeFakeElement('dialog', { open: '' }));
+    const detachedHost = appendLight(body, makeFakeElement('div', {}, { isConnected: false }));
+    const detachedRoot = attachFakeShadow(detachedHost);
+    const detachedDialog = appendShadow(detachedRoot, makeFakeElement('div', { role: 'dialog' }));
+    helpers.rememberShadowRoot(shadowRoot);
+    helpers.rememberShadowRoot(detachedRoot);
+    document.body = body;
+
+    const popups = helpers.collectVisiblePopups();
+    expect([...popups]).toEqual(expect.arrayContaining([bodyDialog, shadowDialog]));
+    expect(popups.size).toBe(2);
+    expect(popups.has(hiddenMenu)).toBe(false);
+    expect(popups.has(detachedDialog)).toBe(false);
+  });
+
+  it('detects only newly visible popups across retained, hidden, closed and shadow states', () => {
+    const { document, helpers } = loadPopupHelpers();
+    const body = makeFakeElement('body');
+    const retainedDialog = appendLight(body, makeFakeElement('div', { role: 'dialog' }));
+    const host = appendLight(body, makeFakeElement('div'));
+    const shadowRoot = attachFakeShadow(host);
+    const shadowMenu = appendShadow(
+      shadowRoot,
+      makeFakeElement('div', { role: 'menu' }, { visible: false })
+    );
+    const detachedHost = appendLight(body, makeFakeElement('div', {}, { isConnected: false }));
+    const detachedRoot = attachFakeShadow(detachedHost);
+    helpers.rememberShadowRoot(shadowRoot);
+    helpers.rememberShadowRoot(detachedRoot);
+    document.body = body;
+
+    const before = helpers.collectVisiblePopups();
+    expect(helpers.hasNewVisiblePopup(before)).toBe(false);
+
+    const newMenu = appendLight(body, makeFakeElement('div', { role: 'menu' }));
+    expect(helpers.hasNewVisiblePopup(before)).toBe(true);
+    newMenu.visible = false;
+    expect(helpers.hasNewVisiblePopup(before)).toBe(false);
+    body.children = body.children.filter((child) => child !== newMenu);
+
+    shadowMenu.visible = true;
+    expect(helpers.hasNewVisiblePopup(before)).toBe(true);
+    shadowMenu.visible = false;
+
+    const detachedPopup = appendShadow(detachedRoot, makeFakeElement('div', { role: 'dialog' }));
+    expect(helpers.hasNewVisiblePopup(before)).toBe(false);
+    detachedPopup.visible = false;
+
+    body.children = body.children.filter((child) => child !== retainedDialog);
+    expect(helpers.hasNewVisiblePopup(before)).toBe(false);
+  });
+
+  it('refreshes newly mounted and many shadow roots before popup capture and evicts stale roots', () => {
+    const { document, helpers } = loadPopupHelpers();
+    const body = makeFakeElement('body');
+    document.body = body;
+    helpers.refreshShadowRootCache();
+    // Mount a shadow host after the previous scan, with a pre-existing visible menu.
+    const host = appendLight(body, makeFakeElement('div'));
+    const shadowRoot = attachFakeShadow(host);
+    const retainedMenu = appendShadow(shadowRoot, makeFakeElement('div', { role: 'menu' }));
+    // Cached before set is stale until the click-time refresh.
+    const staleBefore = helpers.collectVisiblePopups();
+    expect(staleBefore.size).toBe(0);
+    helpers.refreshShadowRootCache();
+    const refreshedBefore = helpers.collectVisiblePopups();
+    expect(refreshedBefore.has(retainedMenu)).toBe(true);
+    expect(helpers.hasNewVisiblePopup(refreshedBefore)).toBe(false);
+    // More than 64 live shadow roots are all considered; detached roots are evicted.
+    const many = [];
+    for (let index = 0; index < 70; index += 1) {
+      const nextHost = appendLight(body, makeFakeElement('div'));
+      const nextRoot = attachFakeShadow(nextHost);
+      const popup = appendShadow(nextRoot, makeFakeElement('div', { role: 'dialog' }));
+      many.push({ nextHost, nextRoot, popup });
+    }
+    helpers.refreshShadowRootCache();
+    const popups = helpers.collectVisiblePopups();
+    expect(popups.has(many.at(-1).popup)).toBe(true);
+    expect(popups.size).toBe(71);
+    for (const entry of many) entry.nextHost.isConnected = false;
+    expect([...helpers.collectVisiblePopups()].length).toBe(1);
   });
 });

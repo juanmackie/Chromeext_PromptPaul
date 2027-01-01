@@ -85,7 +85,7 @@ export function setupProfileHandlers({ connection, refreshSetupStatus, hasUnsave
   }
   async function loadOptions() {
     const result = await dom.getLocal(['profiles', 'lastSelectedProfileId']);
-    const profiles = result.profiles || [];
+    const profiles = [...(result.profiles || [])];
     const lastSelectedProfileId = result.lastSelectedProfileId || 'default';
     if (!findProfile(profiles)) {
       const defaultProfile = {
@@ -100,10 +100,11 @@ export function setupProfileHandlers({ connection, refreshSetupStatus, hasUnsave
       };
       const normalized = normalizeProfileRecord(defaultProfile);
       if (normalized.valid) profiles.push(normalized.value);
-      chrome.storage.local.set({ profiles }, () => {
-        if (chrome.runtime.lastError)
-          console.error('Options: Error saving default profile:', chrome.runtime.lastError);
-      });
+      try {
+        await dom.setLocal({ profiles });
+      } catch (error) {
+        console.error('Options: Error saving default profile:', error);
+      }
     }
     populateProfileDropdown(profiles, lastSelectedProfileId);
     connection.loadProfileSettings(lastSelectedProfileId);
@@ -128,7 +129,7 @@ export function setupProfileHandlers({ connection, refreshSetupStatus, hasUnsave
         return;
       }
       const result = await dom.getLocal(['profiles', 'lastSelectedProfileId']);
-      let profiles = result.profiles || [];
+      let profiles = [...(result.profiles || [])];
       const currentProfileId =
         profileSelect.dataset.cloneFromProfileId || result.lastSelectedProfileId || 'default';
       const currentProfile = findProfile(profiles, currentProfileId) || findProfile(profiles) || {};
@@ -222,7 +223,7 @@ export function setupProfileHandlers({ connection, refreshSetupStatus, hasUnsave
     if (selectedProfileId === 'add_new_profile')
       return dom.showError('Please select a profile to delete.');
     const result = await dom.getLocal(['profiles']);
-    const profiles = result.profiles || [];
+    const profiles = [...(result.profiles || [])];
     const profileToDelete = findProfile(profiles, selectedProfileId);
     const profileName = profileToDelete ? profileToDelete.name : 'the selected profile';
     const confirmed = await dom.showConfirmModal(
@@ -234,21 +235,18 @@ export function setupProfileHandlers({ connection, refreshSetupStatus, hasUnsave
     const updatedProfiles = profiles.filter((p) => p.id !== selectedProfileId);
     chrome.runtime.sendMessage(
       { action: 'hermesProfileDeleted', profileId: selectedProfileId },
-      () => {
-        chrome.storage.local.set(
-          { profiles: updatedProfiles, lastSelectedProfileId: 'default' },
-          () => {
-            if (chrome.runtime.lastError) {
-              console.error('Error deleting profile:', chrome.runtime.lastError);
-              return dom.showError('Error deleting profile: ' + chrome.runtime.lastError.message);
-            }
-            dom.showStatus(
-              `Profile "${profileName}" deleted successfully. Switched to Default profile.`,
-              false
-            );
-            loadOptions();
-          }
+      async () => {
+        try {
+          await dom.setLocal({ profiles: updatedProfiles, lastSelectedProfileId: 'default' });
+        } catch (error) {
+          console.error('Error deleting profile:', error);
+          return dom.showError('Error deleting profile: ' + error.message);
+        }
+        dom.showStatus(
+          `Profile "${profileName}" deleted successfully. Switched to Default profile.`,
+          false
         );
+        await loadOptions();
       }
     );
   });

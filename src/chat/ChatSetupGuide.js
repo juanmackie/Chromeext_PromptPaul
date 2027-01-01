@@ -1,6 +1,7 @@
 /** @fileoverview Side-panel guided provider setup: API/Codex/Hermes connection */
 /** @module ChatSetupGuide */
-import { findProfile, isProfileUsable, resolvePreferredProfile } from '../utils/profileRouting.js';
+import { isProfileUsable } from '../utils/profileRouting.js';
+import { profileStore as sharedProfileStore, resolveUsableProfile } from './ProfileStore.js';
 import { actionBtn, btn, cardEl, divEl, pEl, strongEl } from './ChatDom.js';
 export const SETUP_PATHS = Object.freeze([
   {
@@ -192,14 +193,19 @@ const runtimeMessage = (payload) =>
       resolve(fail(error?.message || 'The runtime message failed.'));
     }
   });
+const defaultStorage = () => (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
 export function initChatSetupGuide({
   container = document.getElementById('setup-guide'),
   onSuggestion = null,
-  storage = typeof chrome !== 'undefined' ? chrome.storage?.local : null,
+  storage,
   tabs = typeof chrome !== 'undefined' ? chrome.tabs : null,
   sendMessage = runtimeMessage,
+  profileStore: injectedProfileStore = null,
 } = {}) {
   if (!container) return null;
+  const usesDefaultStorage = storage === undefined;
+  const storageTarget = usesDefaultStorage ? defaultStorage() : storage;
+  const store = injectedProfileStore || (usesDefaultStorage ? sharedProfileStore : null);
   let guideOpen = false;
   let userRevealed = false;
   let usableProfile = null;
@@ -339,16 +345,18 @@ export function initChatSetupGuide({
     if (formatted.ok) requestedNote = '';
     rerender();
   }
+  async function readProfileSnapshot() {
+    if (!store) return readProfiles(storageTarget);
+    try {
+      return await store.getSnapshot();
+    } catch (_) {
+      return { profiles: [], lastSelectedProfileId: 'default' };
+    }
+  }
   async function refresh() {
     const sequence = ++refreshSequence;
-    const profileResult = await readProfiles(storage);
-    const profiles = Array.isArray(profileResult.profiles) ? profileResult.profiles : [];
-    const selectedProfileId = profileResult.lastSelectedProfileId || 'default';
-    const profile =
-      resolvePreferredProfile({
-        selectedProfile: findProfile(profiles, selectedProfileId),
-        defaultProfile: findProfile(profiles),
-      }) || null;
+    const profileResult = await readProfileSnapshot();
+    const profile = resolveUsableProfile(profileResult);
     const activeTab = await queryActiveTab(tabs);
     if (sequence !== refreshSequence) return;
     const nextProfileId = String(profile?.id || '');
@@ -381,15 +389,26 @@ export function initChatSetupGuide({
       tabSummary: tabSummary ? { ...tabSummary } : null,
     };
   }
-  if (typeof chrome !== 'undefined' && chrome.storage?.onChanged?.addListener)
-    chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'local' && (changes.profiles || changes.lastSelectedProfileId)) void refresh();
-    });
-  if (tabs?.onActivated?.addListener) tabs.onActivated.addListener(() => void refresh());
-  if (tabs?.onUpdated?.addListener)
-    tabs.onUpdated.addListener((_tabId, changeInfo) => {
-      if (changeInfo.status === 'complete' || changeInfo.title) void refresh();
-    });
+  const onTabActivated = () => void refresh();
+  const onTabUpdated = (_tabId, changeInfo) => {
+    if (changeInfo.status === 'complete' || changeInfo.title) void refresh();
+  };
+  const onStorageChanged = (changes, area) => {
+    if (area === 'local' && (changes.profiles || changes.lastSelectedProfileId)) void refresh();
+  };
+  const unsubscribeStore = store ? store.subscribe(() => void refresh()) : null;
+  if (!store && typeof chrome !== 'undefined' && chrome.storage?.onChanged?.addListener)
+    chrome.storage.onChanged.addListener(onStorageChanged);
+  if (tabs?.onActivated?.addListener) tabs.onActivated.addListener(onTabActivated);
+  if (tabs?.onUpdated?.addListener) tabs.onUpdated.addListener(onTabUpdated);
+  function dispose() {
+    refreshSequence += 1;
+    unsubscribeStore?.();
+    if (!store && typeof chrome !== 'undefined' && chrome.storage?.onChanged?.removeListener)
+      chrome.storage.onChanged.removeListener(onStorageChanged);
+    tabs?.onActivated?.removeListener?.(onTabActivated);
+    tabs?.onUpdated?.removeListener?.(onTabUpdated);
+  }
   void refresh();
-  return { refresh, reveal, getState, verify };
+  return { refresh, reveal, getState, verify, dispose };
 }

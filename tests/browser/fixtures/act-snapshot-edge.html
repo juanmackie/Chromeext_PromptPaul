@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Act snapshot edge cases</title>
+    <style>
+      body {
+        margin: 0;
+        font: 14px sans-serif;
+      }
+      .scroll {
+        height: 100px;
+        width: 200px;
+        overflow: auto;
+      }
+      .inline-scroll {
+        display: inline-block;
+        height: 40px;
+        width: 60px;
+        overflow: auto;
+      }
+      .overflow-visible {
+        height: 60px;
+        width: 100px;
+        overflow: visible;
+      }
+      .fixed-in {
+        position: fixed;
+        left: 10px;
+        top: 10px;
+        z-index: 10;
+        background: #fff;
+      }
+      .fixed-off {
+        position: fixed;
+        left: -3000px;
+        top: -3000px;
+      }
+      .sticky-off {
+        position: sticky;
+        top: 0;
+        margin-top: 3000px;
+      }
+      .hidden {
+        display: none;
+      }
+      .invisible {
+        visibility: hidden;
+      }
+      .transparent {
+        opacity: 0;
+      }
+      .spacer {
+        height: 3000px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="fixed-in">
+      <button>Fixed header button</button>
+      <a href="/fixed-link">Fixed link</a>
+    </header>
+    <div class="fixed-off"><button>Fixed offscreen button</button></div>
+    <div class="sticky-off"><button>Sticky offscreen button</button></div>
+    <main aria-label="Main">
+      <h1>Edge Page</h1>
+      <div role="alert">Duplicate notice</div>
+      <div role="status">Second notice</div>
+      <div role="alert">Duplicate notice</div>
+      <div aria-live="polite">Polite notice</div>
+      <div hidden><button>Hidden attr</button></div>
+      <div inert><button>Inert button</button></div>
+      <div aria-hidden="true"><button>Aria hidden button</button></div>
+      <div data-page-agent-ignore><button>Ignored button</button></div>
+      <div class="hidden"><button>Display hidden</button></div>
+      <div class="invisible"><button>Visibility hidden</button></div>
+      <div class="transparent"><button>Transparent hidden</button></div>
+      <div class="scroll" aria-label="Scroller">
+        <p>line 1</p>
+        <p>line 2</p>
+        <p>line 3</p>
+        <p>line 4</p>
+        <p>line 5</p>
+        <p>line 6</p>
+        <p>line 7</p>
+        <p>line 8</p>
+      </div>
+      <nav>
+        <div class="scroll" aria-label="Nav scroller">
+          <p>nav 1</p>
+          <p>nav 2</p>
+          <p>nav 3</p>
+          <p>nav 4</p>
+          <p>nav 5</p>
+          <p>nav 6</p>
+          <p>nav 7</p>
+          <p>nav 8</p>
+        </div>
+      </nav>
+      <div class="inline-scroll" aria-label="Inline block span">
+        <span>row 1</span><span>row 2</span><span>row 3</span><span>row 4</span><span>row 5</span
+        ><span>row 6</span><span>row 7</span><span>row 8</span>
+      </div>
+      <div class="overflow-visible" aria-label="Overflow visible">
+        <div>child 1</div>
+        <div>child 2</div>
+        <div>child 3</div>
+        <div>child 4</div>
+      </div>
+      <div id="host" class="host"></div>
+      <div class="spacer"></div>
+      <section aria-label="Lower section">
+        <button>Below fold button</button>
+        <p>Below fold text</p>
+      </section>
+    </main>
+    <dialog open aria-label="Open dialog">
+      <h2>Dialog heading</h2>
+      <p>Dialog text</p>
+      <button>Dialog confirm</button>
+    </dialog>
+    <button style="position: fixed; left: -3000px; top: -3000px">Fixed offscreen control</button>
+    <button style="position: sticky; top: 0; margin-top: 20000px">Sticky far control</button>
+    <script>
+      const far = document.createElement('button');
+      far.textContent = 'Focused far button';
+      far.style.position = 'absolute';
+      far.style.top = '4000px';
+      far.style.left = '0';
+      far.style.width = '120px';
+      far.style.height = '30px';
+      document.body.appendChild(far);
+      far.focus();
+      const host = document.getElementById('host');
+      const shadow = host.attachShadow({ mode: 'open' });
+      const shadowButton = document.createElement('button');
+      shadowButton.textContent = 'Shadow first button';
+      const paragraph = document.createElement('p');
+      paragraph.textContent = 'Shadow paragraph text';
+      const slot = document.createElement('slot');
+      const lightButton = document.createElement('button');
+      lightButton.textContent = 'Slotted light button';
+      host.appendChild(lightButton);
+      shadow.append(shadowButton, paragraph, slot);
+    </script>
+  </body>
+</html>

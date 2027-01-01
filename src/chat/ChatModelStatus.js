@@ -1,7 +1,10 @@
 /** @fileoverview Renders the current chat mode, model, and reasoning level in the sidebar. */
 /** @module ChatModelStatus */
-import { findProfile, resolvePreferredProfile } from '../utils/profileRouting.js';
+import { profileStore, resolveUsableProfile } from './ProfileStore.js';
+
 let boundElements = null;
+let boundStore = profileStore;
+let unsubscribeStatus = null;
 let effectiveProfileOverride = null;
 const MODE_LABELS = { codex: 'Codex', hermes: 'Hermes', api: 'API' };
 function formatMode(provider) {
@@ -16,11 +19,7 @@ const formatReasoning = (level) =>
     .toLowerCase() || 'Auto';
 const formatModel = (modelName) => String(modelName || '').trim() || 'Not set';
 export function resolveDisplayedProfile(profiles, lastSelectedProfileId) {
-  const list = Array.isArray(profiles) ? profiles : [];
-  return resolvePreferredProfile({
-    selectedProfile: findProfile(list, lastSelectedProfileId),
-    defaultProfile: findProfile(list),
-  });
+  return resolveUsableProfile({ profiles, lastSelectedProfileId });
 }
 function renderProfile(elements, profile) {
   const mode = profile ? formatMode(profile.provider) : ' - ';
@@ -35,15 +34,22 @@ function renderProfile(elements, profile) {
     `Current mode: ${mode}, model: ${model}, reasoning level: ${reasoning}`
   );
 }
+function renderSnapshot(elements, snapshot) {
+  renderProfile(
+    elements,
+    effectiveProfileOverride ||
+      resolveDisplayedProfile(snapshot.profiles, snapshot.lastSelectedProfileId)
+  );
+}
 function refreshStatus(elements) {
-  chrome.storage.local.get(['profiles', 'lastSelectedProfileId'], (result) => {
-    if (chrome.runtime.lastError) return;
-    const profiles = Array.isArray(result.profiles) ? result.profiles : [];
-    renderProfile(
-      elements,
-      effectiveProfileOverride || resolveDisplayedProfile(profiles, result.lastSelectedProfileId)
-    );
-  });
+  if (!elements) return;
+  void boundStore
+    .getSnapshot()
+    .then((snapshot) => {
+      if (boundElements !== elements) return;
+      renderSnapshot(elements, snapshot);
+    })
+    .catch(() => {});
 }
 export function setEffectiveProfile(profile) {
   const next = profile || null;
@@ -58,15 +64,31 @@ export function initChatModelStatus({
   modeElement,
   reasoningElement,
   modelElement,
-}) {
+  store = profileStore,
+} = {}) {
   if (!statusElement || !modeElement || !reasoningElement || !modelElement) return;
-  boundElements = { statusElement, modeElement, reasoningElement, modelElement };
-  const refresh = () => refreshStatus(boundElements);
-  refresh();
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && (changes.profiles || changes.lastSelectedProfileId)) {
-      effectiveProfileOverride = null;
-      refresh();
-    }
+  if (unsubscribeStatus) {
+    unsubscribeStatus();
+    unsubscribeStatus = null;
+  }
+  const elements = { statusElement, modeElement, reasoningElement, modelElement };
+  boundElements = elements;
+  boundStore = store;
+  const unsubscribe = store.subscribe((snapshot) => {
+    effectiveProfileOverride = null;
+    if (boundElements !== elements) return;
+    renderSnapshot(elements, snapshot);
   });
+  unsubscribeStatus = unsubscribe;
+  refreshStatus(elements);
+  return {
+    dispose() {
+      unsubscribe();
+      if (unsubscribeStatus === unsubscribe) unsubscribeStatus = null;
+      if (boundElements === elements) {
+        boundElements = null;
+        boundStore = profileStore;
+      }
+    },
+  };
 }
