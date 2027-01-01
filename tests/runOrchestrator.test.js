@@ -413,11 +413,74 @@ describe('inline reasoning parser', () => {
       '',
       false,
     ],
+    [
+      'splits a mixed-case tag across single-character deltas',
+      '<ThInKiNg>Plan</tHiNkInG>Answer'.split(''),
+      'Answer',
+      'Plan',
+      false,
+    ],
+    [
+      'flushes a trailing partial close tag as reasoning inside a block',
+      ['<thinking>plan', '</thi'],
+      '',
+      'plan</thi',
+      true,
+    ],
+    [
+      'keeps lookalike open and close tags as content',
+      ['<thinkx>answer</thinkx>'],
+      '<thinkx>answer</thinkx>',
+      '',
+      false,
+    ],
+    [
+      'keeps a lookalike tag after a closed reasoning block as content',
+      ['<thinking>plan</thinking><thin>answer'],
+      '<thin>answer',
+      'plan',
+      false,
+    ],
   ])('%s', (_name, deltas, content, reasoning, inThink) => {
     const result = runParser(deltas);
     expect(result.content).toBe(content);
     expect(result.reasoning).toBe(reasoning);
     expect(result.parser.inThink).toBe(inThink);
+  });
+  it('passes a large dense markup chunk through as answer content', () => {
+    const html = '<b>a</b>'.repeat(15000);
+    const result = runParser(['<thinking>plan</thinking>', html]);
+    expect(result.content).toBe(html);
+    expect(result.reasoning).toBe('plan');
+    expect(result.parser.inThink).toBe(false);
+  });
+  it('streams split tags and dense markup through provider chunks', async () => {
+    const orch = testOrch();
+    const events = [];
+    orch._emitEvent = (_runId, event) => events.push(event);
+    const run = {
+      id: 'inline-reasoning-stream',
+      config: {},
+      accumulatedText: '',
+      thinkParser: createThinkParser(),
+    };
+    const html = Array.from(
+      { length: 400 },
+      (_, index) => `<div data-i="${index}">item ${index}</div>`
+    ).join('');
+    for (const content of ['<thi', 'nk>plan</thi', 'nk>', html]) {
+      await orch._processOpenAIChunk(run, {
+        choices: [{ delta: { content }, finish_reason: null }],
+      });
+    }
+    const streamed = (type) =>
+      events
+        .filter((event) => event.type === type)
+        .map((event) => event.data)
+        .join('');
+    expect(streamed('reasoning')).toBe('plan');
+    expect(streamed('content')).toBe(html);
+    expect(run.accumulatedText).toBe(html);
   });
 });
 describe('conversation history persistence', () => {
