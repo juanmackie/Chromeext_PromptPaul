@@ -164,8 +164,19 @@
       )
     );
   }
+  const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
   const IGNORE_SELECTOR =
     '[data-page-agent-ignore], [data-browser-use-ignore], [aria-hidden="true"], [inert], [hidden]';
+  function matchesIgnoredSelf(element) {
+    if (element.namespaceURI !== HTML_NAMESPACE) return element.matches(IGNORE_SELECTOR);
+    return (
+      element.hasAttribute('hidden') ||
+      element.hasAttribute('inert') ||
+      element.hasAttribute('data-page-agent-ignore') ||
+      element.hasAttribute('data-browser-use-ignore') ||
+      element.getAttribute('aria-hidden') === 'true'
+    );
+  }
   function isIgnored(element) {
     if (!element || element.nodeType !== Node.ELEMENT_NODE) return true;
     const cache = activeSnapshotCache?.ignored;
@@ -173,7 +184,7 @@
       const cached = cache.get(element);
       if (cached !== undefined) return cached;
       const parent = element.parentElement || element.getRootNode?.()?.host || null;
-      const ignored = element.matches(IGNORE_SELECTOR) || (parent ? isIgnored(parent) : false);
+      const ignored = matchesIgnoredSelf(element) || (parent ? isIgnored(parent) : false);
       cache.set(element, ignored);
       return ignored;
     }
@@ -225,6 +236,16 @@
     ...INTERACTIVE_ROLES.map((role) => `[role="${role}"]`),
     '[tabindex]:not([tabindex="-1"])',
   ].join(', ');
+  const CONTROL_TAG_NAMES = new Set([
+    'A',
+    'BUTTON',
+    'INPUT',
+    'SELECT',
+    'TEXTAREA',
+    'OPTION',
+    'SUMMARY',
+  ]);
+  const INTERACTIVE_ROLE_SET = new Set(INTERACTIVE_ROLES);
   const NON_TEXT_INPUT_TYPES =
     'checkbox radio button submit reset image file hidden password'.split(' ');
   const OUTLINE_CONTEXT_SELECTOR = [
@@ -232,17 +253,95 @@
     '[aria-modal="true"], [role="list"], [role="row"], [role="region"], [role="banner"]',
     '[role="navigation"]',
   ].join(', ');
+  const OUTLINE_CONTEXT_TAGS = new Set(
+    'main header footer nav aside form ul ol tr dialog'.split(' ')
+  );
+  const OUTLINE_CONTEXT_ROLES = new Set([
+    'dialog',
+    'list',
+    'row',
+    'region',
+    'banner',
+    'navigation',
+  ]);
+  const OUTLINE_HEADING_SELECTOR = 'h1, h2, h3, h4, h5, h6, [role="heading"]';
+  const OUTLINE_SKIPPED_INPUT_SELECTOR =
+    'input, textarea, select, option, [contenteditable="true"]';
+  function matchesControlSelector(element) {
+    if (
+      element.namespaceURI !== HTML_NAMESPACE ||
+      (element.ownerDocument?.contentType && element.ownerDocument.contentType !== 'text/html')
+    )
+      return element.matches(CONTROL_SELECTOR);
+    if (CONTROL_TAG_NAMES.has(element.tagName)) return true;
+    if (element.getAttribute('contenteditable') === 'true') return true;
+    const role = element.getAttribute('role');
+    if (role !== null && INTERACTIVE_ROLE_SET.has(role)) return true;
+    const tabindex = element.getAttribute('tabindex');
+    return tabindex !== null && tabindex !== '-1';
+  }
+  function matchesOutlineContext(node, tag) {
+    if (node.namespaceURI !== HTML_NAMESPACE) return node.matches(OUTLINE_CONTEXT_SELECTOR);
+    if (OUTLINE_CONTEXT_TAGS.has(tag)) return true;
+    const role = node.getAttribute('role');
+    if (role !== null && OUTLINE_CONTEXT_ROLES.has(role)) return true;
+    return node.getAttribute('aria-modal') === 'true';
+  }
+  function isOutlineHeading(node, tag) {
+    if (node.namespaceURI !== HTML_NAMESPACE) return node.matches(OUTLINE_HEADING_SELECTOR);
+    if (
+      tag.length === 2 &&
+      tag.charCodeAt(0) === 104 &&
+      tag.charCodeAt(1) >= 49 &&
+      tag.charCodeAt(1) <= 54
+    )
+      return true;
+    return node.getAttribute('role') === 'heading';
+  }
+  function isOutlineSkippedInput(node, tag) {
+    if (node.namespaceURI !== HTML_NAMESPACE) return node.matches(OUTLINE_SKIPPED_INPUT_SELECTOR);
+    return (
+      tag === 'input' ||
+      tag === 'textarea' ||
+      tag === 'select' ||
+      tag === 'option' ||
+      node.getAttribute('contenteditable') === 'true'
+    );
+  }
   function isControl(element) {
     if (!element || (!isVisible(element) && !getLabelProxy(element))) return false;
-    return element.matches(CONTROL_SELECTOR);
+    return matchesControlSelector(element);
+  }
+  function hasDialogCandidate(root) {
+    const pending = [root];
+    if (root?.shadowRoot) pending.push(root.shadowRoot);
+    while (pending.length) {
+      const current = pending.pop();
+      if (!current) continue;
+      if (current.nodeType === Node.ELEMENT_NODE && current.matches(DIALOG_SELECTOR)) return true;
+      if (typeof current.querySelector === 'function' && current.querySelector(DIALOG_SELECTOR))
+        return true;
+      if (typeof current.querySelector !== 'function') continue;
+      const walker = document.createTreeWalker(current, NodeFilter.SHOW_ELEMENT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.shadowRoot) pending.push(node.shadowRoot);
+      }
+    }
+    return false;
   }
   function findModal() {
     if (activeSnapshotCache?.modalComputed) return activeSnapshotCache.modal;
     let modal;
-    for (const node of walkPageActionNodes(document.body, { prune: true })) {
-      if (node.nodeType === Node.ELEMENT_NODE && node.matches(DIALOG_SELECTOR) && isVisible(node)) {
-        modal = node;
-        break;
+    if (hasDialogCandidate(document.body)) {
+      for (const node of walkPageActionNodes(document.body, { prune: true })) {
+        if (
+          node.nodeType === Node.ELEMENT_NODE &&
+          node.matches(DIALOG_SELECTOR) &&
+          isVisible(node)
+        ) {
+          modal = node;
+          break;
+        }
       }
     }
     if (activeSnapshotCache) {
@@ -496,6 +595,13 @@
   const BUSY_SELECTOR = '[aria-busy="true"], [role="progressbar"]';
   const OUTLINE_IGNORED_SELECTOR =
     'script, style, noscript, img, picture, video, audio, iframe, svg, canvas, object, embed';
+  const OUTLINE_IGNORED_TAGS = new Set(
+    'script style noscript img picture video audio iframe svg canvas object embed'.split(' ')
+  );
+  function isOutlineIgnoredElement(node, tag) {
+    if (node.namespaceURI !== HTML_NAMESPACE) return node.matches(OUTLINE_IGNORED_SELECTOR);
+    return OUTLINE_IGNORED_TAGS.has(tag);
+  }
   const RECORD_STRING_KEYS = 'role name label title placeholder type formMethod href target'.split(
     ' '
   );
@@ -621,7 +727,7 @@
       lines.push(line.slice(0, MAX_OUTLINE_CHARS - chars));
       chars += line.length + 1;
     };
-    const visible = (node) => isVisible(node) && isInInspectionBand(node);
+    const visible = (node) => isInInspectionBand(node) && isVisible(node);
     const visit = (node, depth, background) => {
       if (chars >= MAX_OUTLINE_CHARS || (background && node === modal)) return;
       if (node.nodeType === Node.TEXT_NODE) {
@@ -629,7 +735,9 @@
           appendLine(capText(redactText(node.textContent), 640), depth);
         return;
       }
-      if (!isElementNode(node) || isIgnored(node) || node.matches(OUTLINE_IGNORED_SELECTOR)) return;
+      if (!isElementNode(node) || isIgnored(node)) return;
+      const tag = node.tagName.toLowerCase();
+      if (isOutlineIgnoredElement(node, tag)) return;
       const record = byElement.get(node);
       if (record) {
         appendLine(formatRecord(record), depth);
@@ -639,16 +747,15 @@
         }
         return;
       }
-      if (node.matches('input, textarea, select, option, [contenteditable="true"]')) return;
-      const tag = node.tagName.toLowerCase();
-      if (/^h[1-6]$/.test(tag) || node.getAttribute('role') === 'heading') {
+      if (isOutlineSkippedInput(node, tag)) return;
+      if (isOutlineHeading(node, tag)) {
         if (visible(node)) {
           const level = node.getAttribute('aria-level') || tag.slice(1);
           appendLine(`heading ${level}: ${capText(redactText(node.textContent))}`, depth);
         }
         return;
       }
-      if (node.matches(OUTLINE_CONTEXT_SELECTOR) && visible(node)) {
+      if (matchesOutlineContext(node, tag) && visible(node)) {
         const label = capText(
           node.getAttribute('aria-label') || node.getAttribute('name') || '',
           120
@@ -657,16 +764,163 @@
         appendLine(role + (label ? ` ${JSON.stringify(redactText(label))}` : ''), depth);
         depth += 1;
       }
-      const children = node.shadowRoot
-        ? [...node.shadowRoot.childNodes, ...node.childNodes]
-        : [...node.childNodes];
-      for (const child of children) visit(child, depth, background);
+      if (node.shadowRoot?.childNodes) {
+        const shadowChildren = node.shadowRoot.childNodes;
+        for (let index = 0; index < shadowChildren.length; index += 1)
+          visit(shadowChildren[index], depth, background);
+      }
+      const childNodes = node.childNodes;
+      if (childNodes) {
+        for (let index = 0; index < childNodes.length; index += 1)
+          visit(childNodes[index], depth, background);
+      }
     };
     if (modal) {
       visit(modal, 0, false);
       appendLine('background', 0);
     }
     if (document.body) visit(document.body, modal ? 1 : 0, true);
+    return lines.join('\n').slice(0, MAX_OUTLINE_CHARS);
+  }
+  function createOutlinePlan(records) {
+    const recordOrder = new WeakMap();
+    for (let index = 0; index < records.length; index += 1)
+      recordOrder.set(records[index].ref, index);
+    const recordLines = records.map((record) => formatRecord(record));
+    const modal = findModal();
+    const visible = (node) => isInInspectionBand(node) && isVisible(node);
+    let modalEntry = null;
+    const buildEntry = (node, captureModal) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const parent = node.parentElement;
+        if (!parent || !visible(parent)) return null;
+        return capText(redactText(node.textContent), 640) || null;
+      }
+      if (!isElementNode(node) || isIgnored(node)) return null;
+      const tag = node.tagName.toLowerCase();
+      if (isOutlineIgnoredElement(node, tag)) return null;
+      // Record entries keep non-record fallback lines/children: when the payload
+      // count excludes a record, rendering falls back to normal outline traversal.
+      const order = recordOrder.get(node);
+      const recordIndex = order === undefined ? -1 : order;
+      const isModal = node === modal;
+      if (isOutlineSkippedInput(node, tag)) {
+        const entry = {
+          recordIndex,
+          line: undefined,
+          stop: true,
+          depthDelta: 0,
+          children: null,
+          modal: isModal,
+        };
+        if (captureModal && isModal) modalEntry = entry;
+        return entry;
+      }
+      if (isOutlineHeading(node, tag)) {
+        let line;
+        if (visible(node)) {
+          const level = node.getAttribute('aria-level') || tag.slice(1);
+          line = `heading ${level}: ${capText(redactText(node.textContent))}`;
+        }
+        const entry = {
+          recordIndex,
+          line,
+          stop: true,
+          depthDelta: 0,
+          children: null,
+          modal: isModal,
+        };
+        if (captureModal && isModal) modalEntry = entry;
+        return entry;
+      }
+      let line;
+      let depthDelta = 0;
+      if (matchesOutlineContext(node, tag) && visible(node)) {
+        const label = capText(
+          node.getAttribute('aria-label') || node.getAttribute('name') || '',
+          120
+        );
+        const role = node.getAttribute('role') || tag;
+        line = role + (label ? ` ${JSON.stringify(redactText(label))}` : '');
+        depthDelta = 1;
+      }
+      const children = [];
+      if (node.shadowRoot?.childNodes) {
+        const shadowChildren = node.shadowRoot.childNodes;
+        for (let index = 0; index < shadowChildren.length; index += 1) {
+          const child = buildEntry(shadowChildren[index], captureModal);
+          if (child !== null) children.push(child);
+        }
+      }
+      const childNodes = node.childNodes;
+      if (childNodes) {
+        for (let index = 0; index < childNodes.length; index += 1) {
+          const child = buildEntry(childNodes[index], captureModal);
+          if (child !== null) children.push(child);
+        }
+      }
+      if (recordIndex < 0 && line === undefined && children.length === 0) return null;
+      const entry = {
+        recordIndex,
+        line,
+        stop: false,
+        depthDelta,
+        children,
+        modal: isModal,
+      };
+      if (captureModal && isModal) modalEntry = entry;
+      return entry;
+    };
+    const root = document.body ? buildEntry(document.body, true) : null;
+    let rootModalEntry = modalEntry;
+    if (modal && !rootModalEntry) rootModalEntry = buildEntry(modal, false);
+    return {
+      root,
+      modalEntry: rootModalEntry,
+      hasModal: Boolean(modal),
+      records,
+      recordOrder,
+      recordLines,
+    };
+  }
+  function renderOutlinePlan(plan, count) {
+    const lines = [];
+    let chars = 0;
+    const appendLine = (text, depth) => {
+      if (!text || chars >= MAX_OUTLINE_CHARS) return;
+      const line = '  '.repeat(Math.min(8, depth)) + text;
+      lines.push(line.slice(0, MAX_OUTLINE_CHARS - chars));
+      chars += line.length + 1;
+    };
+    const visit = (entry, depth, background) => {
+      if (chars >= MAX_OUTLINE_CHARS || !entry) return;
+      if (typeof entry === 'string') {
+        appendLine(entry, depth);
+        return;
+      }
+      if (background && entry.modal) return;
+      if (entry.recordIndex >= 0 && entry.recordIndex < count) {
+        const record = plan.records[entry.recordIndex];
+        appendLine(plan.recordLines[entry.recordIndex], depth);
+        for (const descendant of walkPageActionNodes(record.ref)) {
+          if (descendant === record.ref) continue;
+          const order = plan.recordOrder.get(descendant);
+          if (order !== undefined && order < count) appendLine(plan.recordLines[order], depth + 1);
+        }
+        return;
+      }
+      if (entry.line) appendLine(entry.line, depth);
+      if (entry.stop) return;
+      if (!entry.children) return;
+      const childDepth = depth + entry.depthDelta;
+      for (let index = 0; index < entry.children.length; index += 1)
+        visit(entry.children[index], childDepth, background);
+    };
+    if (plan.hasModal) {
+      if (plan.modalEntry) visit(plan.modalEntry, 0, false);
+      appendLine('background', 0);
+    }
+    if (plan.root) visit(plan.root, plan.hasModal ? 1 : 0, true);
     return lines.join('\n').slice(0, MAX_OUTLINE_CHARS);
   }
   function getFingerprint(element, label, text, type, link, invalid) {
@@ -1153,13 +1407,14 @@
     return records.slice(start, start + REGION_SIZE);
   }
   function isScrollContainerElement(element) {
-    if (!isElementNode(element) || isIgnored(element) || !isVisible(element)) return false;
+    if (!isElementNode(element) || isIgnored(element)) return false;
     if (element === document.documentElement || element === document.body) return false;
     if (
       element.scrollHeight <= element.clientHeight + 80 &&
       element.scrollWidth <= element.clientWidth + 80
     )
       return false;
+    if (!isVisible(element)) return false;
     return !hasAncestor(element, 'nav, [role="navigation"], [aria-hidden="true"]');
   }
   function formatScrollContainers(elements, session = null) {
@@ -1198,10 +1453,9 @@
     let overflow = 0;
     for (const node of walkPageActionNodes(document.body, { prune: true })) {
       if (!isElementNode(node)) continue;
-      const visible = isVisible(node);
-      if (node.matches(CONTROL_SELECTOR)) {
+      if (matchesControlSelector(node)) {
         if (records.length >= MAX_ELEMENTS) overflow += 1;
-        else if (isControl(node) && isInInspectionBand(node)) {
+        else if (isInInspectionBand(node) && isControl(node)) {
           let allow = true;
           if (node.tagName === 'OPTION') {
             const owner = node.closest('select');
@@ -1212,27 +1466,31 @@
           if (allow) records.push(getElementRecord(node, getElementId(session, node)));
         }
       }
-      if (visible && notices.length < 8) {
-        const role = String(node.getAttribute('role') || '').toLowerCase();
-        const live = String(node.getAttribute('aria-live') || '').toLowerCase();
-        if (live !== 'off') {
-          const kind =
-            role === 'alert' || live === 'assertive'
-              ? 'alert'
-              : ['status', 'log'].includes(role) || live === 'polite'
-                ? 'status'
-                : '';
-          if (kind) {
-            const text = capText(redactText(node.textContent || ''), 200);
-            const key = `${kind}:${text}`;
-            if (text && !seenNotices.has(key)) {
-              seenNotices.add(key);
-              notices.push({ kind, text });
+      if (notices.length < 8) {
+        const roleAttr = node.getAttribute('role');
+        const liveAttr = node.getAttribute('aria-live');
+        if (roleAttr !== null || liveAttr !== null) {
+          const role = String(roleAttr || '').toLowerCase();
+          const live = String(liveAttr || '').toLowerCase();
+          if (live !== 'off') {
+            const kind =
+              role === 'alert' || live === 'assertive'
+                ? 'alert'
+                : ['status', 'log'].includes(role) || live === 'polite'
+                  ? 'status'
+                  : '';
+            if (kind && isVisible(node)) {
+              const text = capText(redactText(node.textContent || ''), 200);
+              const key = `${kind}:${text}`;
+              if (text && !seenNotices.has(key)) {
+                seenNotices.add(key);
+                notices.push({ kind, text });
+              }
             }
           }
         }
       }
-      if (visible && node !== document.documentElement && node !== document.body) {
+      if (node !== document.documentElement && node !== document.body) {
         if (isScrollContainerElement(node)) scrollCandidates.push(node);
       }
     }
@@ -1349,10 +1607,13 @@
       MAX_OUTLINE_CHARS - (formNoticeLines ? formNoticeLines.length + 1 : 0)
     );
     const omittedElementKeys = new Set(['ref', 'fingerprint', 'linkHref', 'resultContext']);
+    let outlinePlan = null;
     const buildPayloadForCount = (count) => {
       boundedRecords =
         count === scopedRecords.length ? scopedRecords : scopedRecords.slice(0, count);
-      const outline = buildOutline(boundedRecords).slice(0, outlineBudget);
+      const outline = (
+        outlinePlan ? renderOutlinePlan(outlinePlan, count) : buildOutline(boundedRecords)
+      ).slice(0, outlineBudget);
       content = formNoticeLines ? `${outline}\n${formNoticeLines}` : outline;
       elements = boundedRecords.map((record) => omitRecordKeys(record, omittedElementKeys));
       const omitted =
@@ -1387,6 +1648,7 @@
       return TEXT_ENCODER.encode(JSON.stringify(payload)).length;
     };
     if (buildPayloadForCount(scopedRecords.length) > MAX_PAYLOAD_BYTES) {
+      outlinePlan = createOutlinePlan(scopedRecords);
       let low = 0;
       let high = scopedRecords.length - 1;
       let best = 0;
@@ -1400,6 +1662,7 @@
         }
       }
       buildPayloadForCount(best);
+      outlinePlan = null;
     }
     session.snapshotId = snapshotId;
     const focused = getFocusedElement();

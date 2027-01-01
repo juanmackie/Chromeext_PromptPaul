@@ -1105,3 +1105,72 @@ test('refuses a form submit whose action changes during input events', async () 
   expect(result).toMatchObject({ success: false, code: 'PAGE_STATE_STALE', preDispatch: true });
   expect(target.url()).toBe(url);
 });
+test('builds a bounded dense outline with matching omission count and DOM order', async () => {
+  const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=outline-dense');
+  const target = await openTarget(url);
+  await target.bringToFront();
+  const state = await actFor(url, 'outline-dense').state();
+  expect(state.success, JSON.stringify(state)).toBe(true);
+  const snapshot = state.snapshot;
+  const totalControls = 195;
+  expect(snapshot.elements.length).toBeGreaterThan(0);
+  expect(snapshot.elements.length).toBeLessThan(totalControls);
+  const omitted = snapshot.header.match(/At least (\d+) further control\(s\) were not listed\./);
+  expect(omitted, snapshot.header).toBeTruthy();
+  expect(Number(omitted[1])).toBe(totalControls - snapshot.elements.length);
+  expect(snapshot.elements.map((element) => element.index)).toEqual(
+    Array.from({ length: snapshot.elements.length }, (_, index) => index)
+  );
+  const lines = snapshot.content.split('\n');
+  expect(lines[0]).toBe('dialog "Outline modal"');
+  const lineIndex = (pattern) => lines.findIndex((line) => pattern.test(line));
+  const orderedLines = [
+    /^ {2}heading 3: Modal heading$/,
+    /^ {2}Modal body text$/,
+    /^background$/,
+    /^ {2}main$/,
+    /^ {4}heading 2: Dense snapshot section$/,
+    /^ {4}Intro paragraph for outline ordering\.$/,
+    /^ {4}\[0\] <div role="button" label="Outer control"/,
+    /^ {6}\[1\] <button label="Nested one"/,
+    /^ {6}\[2\] <button label="Nested two"/,
+    /^ {4}Shadow paragraph$/,
+    /^ {4}\[3\] <button label="Shadow action"/,
+  ].map(lineIndex);
+  for (const index of orderedLines) expect(index).toBeGreaterThan(-1);
+  expect(orderedLines).toEqual([...orderedLines].sort((left, right) => left - right));
+  const recordIndices = [...snapshot.content.matchAll(/^\s*\[(\d+)\] </gm)].map((match) =>
+    Number(match[1])
+  );
+  expect(recordIndices.length).toBeGreaterThan(0);
+  for (const index of recordIndices) expect(index).toBeLessThan(snapshot.elements.length);
+});
+test('detects a modal attached to a body shadow root', async () => {
+  const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=outline-body-shadow-modal');
+  const target = await openTarget(url);
+  await target.bringToFront();
+  const state = await actFor(url, 'outline-body-shadow-modal').state();
+  expect(state.success, JSON.stringify(state)).toBe(true);
+  const snapshot = state.snapshot;
+  expect(snapshot.content.startsWith('dialog "Body shadow modal"\n')).toBe(true);
+  expect(snapshot.content).toContain('  heading 3: Body shadow heading');
+  expect(snapshot.content).toContain('  Body shadow body text');
+  expect(snapshot.elements.some((element) => element.label === 'Body shadow confirm')).toBe(true);
+});
+test('detects a custom modal inside a shadow root and keeps outline edge predicates', async () => {
+  const url = fixtureUrl(fixtureServer, 'act-benchmark.html?case=outline-shadow-modal');
+  const target = await openTarget(url);
+  await target.bringToFront();
+  const state = await actFor(url, 'outline-shadow-modal').state();
+  expect(state.success, JSON.stringify(state)).toBe(true);
+  const snapshot = state.snapshot;
+  expect(snapshot.content.startsWith('dialog "Shadow modal"\n')).toBe(true);
+  expect(snapshot.content).toContain('  heading 3: Shadow modal heading');
+  expect(snapshot.content).toContain('  Shadow modal body text');
+  expect(snapshot.content).toContain('\nbackground\n  main\n');
+  expect(snapshot.content).toContain('    heading 4: Role heading');
+  expect(snapshot.content).toContain('    Visible outline paragraph');
+  expect(snapshot.content).not.toContain('SVG hidden outline text');
+  expect(snapshot.content.match(/dialog "Shadow modal"/g)).toHaveLength(1);
+  expect(snapshot.elements.some((element) => element.label === 'Shadow modal confirm')).toBe(true);
+});
