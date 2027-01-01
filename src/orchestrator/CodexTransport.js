@@ -193,38 +193,45 @@ export class CodexExecutionMethods {
   _processCodexEvent(run, event) {
     const type = event?.type;
     if (!type) return;
-    const handlers = {
-      'response.output_text.delta': () => {
+    switch (type) {
+      case 'response.output_text.delta': {
         const delta = String(event.delta || '');
         if (delta) this._emitReadableAnswer(run, delta);
-      },
-      'response.reasoning_summary_text.delta': () => this._emitCodexReasoning(run, event),
-      'response.reasoning_text.delta': () => this._emitCodexReasoning(run, event),
-      'response.output_item.added': () => {
+        return;
+      }
+      case 'response.reasoning_summary_text.delta':
+      case 'response.reasoning_text.delta':
+        this._emitCodexReasoning(run, event);
+        return;
+      case 'response.output_item.added':
+      case 'response.output_item.done':
         if (event.item?.type === 'function_call') this._recordCodexToolCall(run, event.item);
-      },
-      'response.output_item.done': () => {
-        if (event.item?.type === 'function_call') this._recordCodexToolCall(run, event.item);
-      },
-      'response.function_call_arguments.delta': () => {
+        return;
+      case 'response.function_call_arguments.delta': {
         const toolCall = this._findCodexToolCall(run, event.item_id);
         if (toolCall) toolCall.function.arguments += String(event.delta || '');
-      },
-      'response.function_call_arguments.done': () => {
+        return;
+      }
+      case 'response.function_call_arguments.done': {
         const toolCall = this._findCodexToolCall(run, event.item_id);
         if (toolCall) toolCall.function.arguments = String(event.arguments || '{}');
-      },
-      'response.completed': () => {
+        return;
+      }
+      case 'response.completed': {
         const response = event.response || {};
         this._recordCompletionUsage(run, response.usage);
         this._recordCompletionReason(run, response.status);
         for (const item of response.output || [])
           if (item?.type === 'function_call') this._recordCodexToolCall(run, item);
-      },
-      error: () => this._throwCodexFailure(event),
-      'response.failed': () => this._throwCodexFailure(event),
-    };
-    handlers[type]?.();
+        return;
+      }
+      case 'error':
+      case 'response.failed':
+        this._throwCodexFailure(event);
+        return;
+      default:
+        return;
+    }
   }
   _emitCodexReasoning(run, event) {
     const delta = String(event.delta || '');
