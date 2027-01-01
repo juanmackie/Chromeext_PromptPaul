@@ -6,10 +6,12 @@ const truncateLabel = (text, maxLength = 80) => {
   const value = String(text || '');
   return value.length > maxLength ? `${value.slice(0, maxLength - 1)}…` : value;
 };
-export function setupMemoryHandlers({ container, loadingManager = null }) {
+export function setupMemoryHandlers({ container, loadingManager = null, storage = null }) {
   const doc = container?.ownerDocument || globalThis.document;
   if (!doc || !container) return;
-  const memoryStore = memory.getDefaultMemoryStore();
+  const memoryStore = storage
+    ? memory.createMemoryStore({ storage })
+    : memory.getDefaultMemoryStore();
   let entries = [];
   let loading = true;
   let loadError = false;

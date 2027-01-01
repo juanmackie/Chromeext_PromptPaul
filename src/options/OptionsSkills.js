@@ -145,9 +145,16 @@ function setupSkillsShImport(onImported) {
         skillMd: fetched.skillMd,
         lastUpdated: new Date().toISOString(),
       };
-      if (index > -1) existing[index] = newSkill;
-      else existing.push(newSkill);
-      await dom.setLocal({ customSkills: existing.slice(0, limits.MAX_IMPORTED_RECORDS) });
+      await dom.mutateRecords(
+        'customSkills',
+        { normalize: normalizeStoredSkill, maxRecords: limits.MAX_IMPORTED_RECORDS },
+        (skills) => {
+          const currentIndex = skills.findIndex((s) => s.name === newSkill.name);
+          return currentIndex > -1
+            ? skills.map((s, i) => (i === currentIndex ? newSkill : s))
+            : [...skills, newSkill];
+        }
+      );
       statusEl.innerHTML =
         '<span class="ext-text-primary">✓ Successfully imported "' +
         escapeHtml(parsed.metadata.name) +
@@ -202,6 +209,7 @@ export function setupSkillHandlers() {
   const clearBtn = dom.byId('clearSkillForm');
   const tableBody = document.querySelector('#skillsTable tbody');
   let builtInPromise = null;
+  let builtInCache = null;
   let customCache = [];
   const loadBuiltInSkills = () =>
     (builtInPromise ||= fetch(chrome.runtime.getURL('skills/skills.json'))
@@ -215,6 +223,7 @@ export function setupSkillHandlers() {
       loadBuiltInSkills(),
       dom.loadRecords('customSkills', limits.MAX_IMPORTED_RECORDS, normalizeStoredSkill),
     ]).then(([builtIn, custom]) => {
+      builtInCache = builtIn;
       customCache = custom;
       tableBody.innerHTML = skillsTableHtml(builtIn, custom);
     });
@@ -249,17 +258,16 @@ export function setupSkillHandlers() {
       });
     } else if (button.classList.contains('delete-skill-btn')) {
       if (!confirm(`Delete skill '${skillName}'?`)) return;
-      void (async () => {
-        const rest = (await dom.loadRecords('customSkills')).filter((s) => s.name !== skillName);
-        dom
-          .setLocal({ customSkills: rest })
-          .then(() => {
-            dom.showStatus('Skill deleted.');
-            loadSkills();
-            clearSkillForm();
-          })
-          .catch((error) => dom.showError(`Skill could not be deleted: ${error.message}`));
-      })();
+      dom
+        .mutateLocal('customSkills', (raw) =>
+          (Array.isArray(raw) ? raw : []).filter((s) => s.name !== skillName)
+        )
+        .then(() => {
+          dom.showStatus('Skill deleted.');
+          loadSkills();
+          clearSkillForm();
+        })
+        .catch((error) => dom.showError(`Skill could not be deleted: ${error.message}`));
     }
   });
   saveBtn?.addEventListener('click', async () => {
@@ -305,27 +313,34 @@ export function setupSkillHandlers() {
       return dom.showError(
         `Generated SKILL.md exceeds ${parser.MAX_SKILL_MARKDOWN_CHARS} characters.`
       );
-    const customSkills = await dom.loadRecords(
-      'customSkills',
-      limits.MAX_IMPORTED_RECORDS,
-      normalizeStoredSkill
-    );
-    const plan = planCustomSkillWrite(
-      customSkills,
-      { name, skillMd, lastUpdated: new Date().toISOString() },
-      { builtInSkills: await loadBuiltInSkills(), maxRecords: limits.MAX_IMPORTED_RECORDS }
-    );
-    if (!plan.ok) return dom.showError(plan.error);
-    dom
-      .setLocal({ customSkills: plan.skills })
-      .then(() => {
-        dom.showStatus(plan.updated ? 'Skill updated.' : 'Skill added.');
-        loadSkills();
-        clearSkillForm();
-      })
-      .catch((error) =>
-        dom.showError(`Skill could not be saved: ${error.message}. Your draft is preserved.`)
+    let updated = false;
+    try {
+      const builtInSkills = builtInCache || (await loadBuiltInSkills());
+      await dom.mutateRecords(
+        'customSkills',
+        { normalize: normalizeStoredSkill, maxRecords: limits.MAX_IMPORTED_RECORDS },
+        (customSkills) => {
+          const plan = planCustomSkillWrite(
+            customSkills,
+            { name, skillMd, lastUpdated: new Date().toISOString() },
+            { builtInSkills, maxRecords: limits.MAX_IMPORTED_RECORDS }
+          );
+          if (!plan.ok) {
+            const error = new Error(plan.error);
+            error.code = plan.code;
+            throw error;
+          }
+          updated = plan.updated;
+          return plan.skills;
+        }
       );
+      dom.showStatus(updated ? 'Skill updated.' : 'Skill added.');
+      loadSkills();
+      clearSkillForm();
+    } catch (error) {
+      if (error?.code) dom.showError(error.message);
+      else dom.showError(`Skill could not be saved: ${error.message}. Your draft is preserved.`);
+    }
   });
   clearBtn?.addEventListener('click', clearSkillForm);
   dom.byId('exportSkills')?.addEventListener('click', () =>

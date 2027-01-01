@@ -5,9 +5,9 @@ import {
   recordDevDiagnostic,
 } from './src/utils/devDiagnostics.js';
 import { initializeOptionsPage } from './src/options/OptionsPage.js';
+import { getLocal, setLocal } from './src/options/OptionsStorage.js';
 import {
   getVoiceInputSettings,
-  setVoiceInputSettings,
   isMicrophonePermissionDenied,
   isMicrophonePermissionDismissed,
 } from './src/chat/ChatVoice.js';
@@ -19,8 +19,9 @@ recordDevDiagnostic('options_loaded', {
 });
 document.addEventListener('DOMContentLoaded', () => {
   initializeOptionsPage({
-    getVoiceInputSettings,
-    setVoiceInputSettings,
+    getVoiceInputSettings: (options = {}) =>
+      getVoiceInputSettings({ ...options, readLocal: getLocal }),
+    setVoiceInputSettings: setLocal,
     isMicrophonePermissionDenied,
     isMicrophonePermissionDismissed,
   });

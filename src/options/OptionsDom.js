@@ -1,6 +1,18 @@
 /** @fileoverview Shared DOM, storage, form, export/import, confirmation, and status helpers for the Options page modules. Safe to import in Node. @module OptionsDom */
 import { MAX_IMPORT_FILE_BYTES, MAX_IMPORTED_RECORDS } from './OptionsLimits.js';
 import { storageGet, storageSet } from '../utils/chromeStorageAccess.js';
+import {
+  getLocal,
+  removeLocal,
+  setLocal,
+  mutateLocal,
+  mutateRecords,
+  flushLocalSaves,
+  preloadLocal,
+  createLocalStorageAdapter,
+  installOptionsFlushListeners,
+  OPTIONS_STARTUP_LOCAL_KEYS,
+} from './OptionsStorage.js';
 export const byId = (id) => document.getElementById(id);
 const toast = (message, type) => {
   if (typeof window !== 'undefined' && typeof window.showToast === 'function')
@@ -46,16 +58,18 @@ export function showConfirmModal(message, title = 'Confirm', confirmText = 'Conf
 export const setChromeStorage = (storageArea, values) => storageSet(storageArea, values);
 export const getChromeStorage = (storageArea, keys) =>
   storageGet(storageArea, keys).catch(() => ({}));
-export const getLocal = (keys) => getChromeStorage(chrome.storage.local, keys);
-export const setLocal = (values) => setChromeStorage(chrome.storage.local, values);
-export const removeLocal = (key) =>
-  new Promise((resolve, reject) =>
-    chrome.storage.local.remove(key, () => {
-      const error = chrome.runtime?.lastError;
-      if (error) reject(new Error(error.message || 'Storage delete failed.'));
-      else resolve();
-    })
-  );
+export {
+  getLocal,
+  setLocal,
+  removeLocal,
+  mutateLocal,
+  mutateRecords,
+  flushLocalSaves,
+  preloadLocal,
+  createLocalStorageAdapter,
+  installOptionsFlushListeners,
+  OPTIONS_STARTUP_LOCAL_KEYS,
+};
 export function watchLocalStorageChanges(keys, onChange) {
   const onChanged = globalThis.chrome?.storage?.onChanged;
   if (typeof onChanged?.addListener !== 'function') return;
@@ -87,21 +101,22 @@ export function importStorageJson(file, config) {
       if (data[recordsKey].length > maxRecords) return showStatus(overflowMessage, true);
       const prepared = config.prepare(data[recordsKey]);
       config.beforeSave?.(prepared);
-      getLocal([config.storageKey]).then((result) => {
-        const existing = Array.isArray(result[config.storageKey])
-          ? result[config.storageKey].slice(0, maxRecords)
-          : [];
-        const next = config.merge(existing, prepared).slice(0, maxRecords);
-        setLocal({ [config.storageKey]: next })
-          .then(() => {
-            showStatus(
-              typeof successMessage === 'function' ? successMessage(prepared) : successMessage,
-              false
-            );
-            config.afterImport?.(next);
-          })
-          .catch((error) => showError(`Import failed: ${error.message}`));
-      });
+      mutateLocal(
+        config.storageKey,
+        (raw) => {
+          const existing = Array.isArray(raw) ? raw.slice(0, maxRecords) : [];
+          return config.merge(existing, prepared).slice(0, maxRecords);
+        },
+        { maxRecords }
+      )
+        .then((next) => {
+          showStatus(
+            typeof successMessage === 'function' ? successMessage(prepared) : successMessage,
+            false
+          );
+          config.afterImport?.(next);
+        })
+        .catch((error) => showError(`Import failed: ${error.message}`));
     },
   });
 }

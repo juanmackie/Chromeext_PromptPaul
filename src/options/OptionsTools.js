@@ -44,41 +44,40 @@ export function setupToolHandlers({ setButtonLoading }) {
     if (!button) return;
     const toolId = button.dataset.id;
     if (button.classList.contains('edit-tool-btn')) {
-      chrome.storage.local.get(['promptPaulTools'], (result) => {
-        if (chrome.runtime.lastError) {
-          console.error('Error loading tool for edit:', chrome.runtime.lastError.message);
-          return dom.showError('Error loading tool data.');
-        }
-        const tool = (result.promptPaulTools || []).find((entry) => entry.id === toolId);
-        if (tool)
-          dom.writeFormFields(FIELDS, {
-            name: tool.name,
-            description: tool.description,
-            parameters: tool.parameters || '',
-            endpointUrl: tool.endpointUrl || '',
-            httpMethod: tool.httpMethod || '',
-            id: tool.id,
-          });
-      });
+      dom
+        .getLocal(['promptPaulTools'])
+        .then((result) => {
+          const tool = (result.promptPaulTools || []).find((entry) => entry.id === toolId);
+          if (tool)
+            dom.writeFormFields(FIELDS, {
+              name: tool.name,
+              description: tool.description,
+              parameters: tool.parameters || '',
+              endpointUrl: tool.endpointUrl || '',
+              httpMethod: tool.httpMethod || '',
+              id: tool.id,
+            });
+        })
+        .catch((error) => {
+          console.error('Error loading tool for edit:', error);
+          dom.showError('Error loading tool data.');
+        });
     } else if (button.classList.contains('delete-tool-btn')) {
       if (!confirm('Are you sure you want to delete this tool?')) return;
-      chrome.storage.local.get(['promptPaulTools'], (result) => {
-        if (chrome.runtime.lastError) {
-          console.error('Error loading tools for delete:', chrome.runtime.lastError.message);
-          return dom.showError('Error loading tool data.');
-        }
-        const tools = (result.promptPaulTools || []).filter((entry) => entry.id !== toolId);
-        chrome.storage.local.set({ promptPaulTools: tools }, () => {
-          if (chrome.runtime.lastError) {
-            console.error('Error deleting tool:', chrome.runtime.lastError.message);
-            return dom.showError('Error deleting tool.');
-          }
+      dom
+        .mutateLocal('promptPaulTools', (raw) =>
+          (Array.isArray(raw) ? raw : []).filter((entry) => entry.id !== toolId)
+        )
+        .then(() => {
           dom.showStatus('Tool deleted.');
           loadTools();
           dom.populateToolDropdown();
           if (dom.byId('toolId').value === toolId) clearToolForm();
+        })
+        .catch((error) => {
+          console.error('Error deleting tool:', error);
+          dom.showError('Error deleting tool.');
         });
-      });
     }
   });
   saveBtn?.addEventListener('click', () => {
@@ -103,30 +102,29 @@ export function setupToolHandlers({ setButtonLoading }) {
       endpointUrl: normalized.value.endpointUrl,
       httpMethod: normalized.value.httpMethod,
     };
-    dom.getLocal(['promptPaulTools']).then((result) => {
-      const tools = result.promptPaulTools || [];
-      const now = new Date().toISOString();
-      const nextTools = fields.id
-        ? tools.map((tool) =>
-            tool.id === fields.id ? { ...tool, ...record, lastUpdated: now } : tool
-          )
-        : [
-            ...tools,
-            { id: createUniqueId('tool'), ...record, createdAt: now, lastUpdated: now },
-          ].slice(0, MAX_IMPORTED_RECORDS);
-      dom
-        .setLocal({ promptPaulTools: nextTools })
-        .then(() => {
-          dom.showStatus(fields.id ? 'Tool updated.' : 'Tool added.');
-          loadTools();
-          dom.populateToolDropdown();
-          clearToolForm();
-        })
-        .catch((error) =>
-          dom.showError(`Tool could not be saved: ${error.message}. Your draft is preserved.`)
-        )
-        .finally(() => setButtonLoading(saveBtn, false));
-    });
+    const now = new Date().toISOString();
+    dom
+      .mutateLocal('promptPaulTools', (raw) => {
+        const tools = Array.isArray(raw) ? raw : [];
+        return fields.id
+          ? tools.map((tool) =>
+              tool.id === fields.id ? { ...tool, ...record, lastUpdated: now } : tool
+            )
+          : [
+              ...tools,
+              { id: createUniqueId('tool'), ...record, createdAt: now, lastUpdated: now },
+            ].slice(0, MAX_IMPORTED_RECORDS);
+      })
+      .then(() => {
+        dom.showStatus(fields.id ? 'Tool updated.' : 'Tool added.');
+        loadTools();
+        dom.populateToolDropdown();
+        clearToolForm();
+      })
+      .catch((error) =>
+        dom.showError(`Tool could not be saved: ${error.message}. Your draft is preserved.`)
+      )
+      .finally(() => setButtonLoading(saveBtn, false));
   });
   clearBtn?.addEventListener('click', clearToolForm);
   dom.byId('exportTools').addEventListener('click', () =>

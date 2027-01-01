@@ -182,6 +182,61 @@ test('refuses a new skill at the cap or against a built-in name, and updates in 
   expect(updated.find((skill) => skill.name === 'seed-0').skillMd).toContain('Updated seed body.');
   expect(updated.some((skill) => skill.name === 'seed-499')).toBe(true);
 });
+test('options startup batches local reads while preserving dirty and setup state', async () => {
+  await seedProfiles();
+  await setStorage(shared.harness, {
+    instructions: [
+      {
+        id: 'batched-inst-1',
+        name: 'Batched instruction',
+        content: 'Loaded through the startup storage batch.',
+        tags: [],
+        tool_choice: 'none',
+        modalities: ['text'],
+      },
+    ],
+    promptPaulTools: [
+      {
+        id: 'batched-tool-1',
+        name: 'batched_tool',
+        description: 'Loaded through the startup storage batch.',
+        parameters: '',
+        endpointUrl: '',
+        httpMethod: 'POST',
+      },
+    ],
+    customSkills: [],
+  });
+  const page = await shared.context.newPage();
+  await page.addInitScript(() => {
+    window.__ppLocalGetCalls = [];
+    const originalGet = chrome.storage.local.get.bind(chrome.storage.local);
+    chrome.storage.local.get = (keys, callback) => {
+      window.__ppLocalGetCalls.push(keys);
+      if (typeof callback === 'function') return originalGet(keys, callback);
+      return originalGet(keys).then((result) => result);
+    };
+  });
+  const url = `chrome-extension://${new URL(shared.harness.url()).hostname}/options.html`;
+  await page.goto(url);
+  await expect(page.locator('#llmEndpoint')).toHaveValue('https://a.example.com/v1');
+  await expect(page.locator('#setup-status-text')).toContainText('Not configured yet');
+  await expect(
+    page.locator('#instructionsTable tbody tr', { hasText: 'Batched instruction' })
+  ).toHaveCount(1);
+  await expect(page.locator('#unsaved-banner')).toBeHidden();
+  const getCalls = await page.evaluate(() => window.__ppLocalGetCalls);
+  expect(getCalls).toHaveLength(1);
+  expect(getCalls[0]).toEqual(
+    expect.arrayContaining(['profiles', 'instructions', 'promptPaulTools', 'customSkills'])
+  );
+  await page.locator('#tab-prompts').click();
+  await page.locator('#instructionContent').fill('Draft change');
+  await expect(page.locator('#unsaved-banner')).toBeVisible();
+  await page.locator('#instructionContent').fill('');
+  await expect(page.locator('#unsaved-banner')).toBeHidden();
+  await page.close();
+});
 test('follows the system theme when System is selected', async () => {
   const options = await openOptions();
   await options.emulateMedia({ colorScheme: 'dark' });
