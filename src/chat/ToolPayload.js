@@ -64,7 +64,11 @@ export function tryParseToolPayload(value) {
     // large valid suffixes are not rejected by the char budget.
     let leftAttempts = 0;
     let leftChars = 0;
-    for (let i = 0; i < normalized.length - 1 && leftAttempts < TOOL_PAYLOAD_MAX_LEFT_ATTEMPTS; i++) {
+    for (
+      let i = 0;
+      i < normalized.length - 1 && leftAttempts < TOOL_PAYLOAD_MAX_LEFT_ATTEMPTS;
+      i++
+    ) {
       const char = normalized[i];
       if (char !== '{' && char !== '[') continue;
       const sliceLength = normalized.length - i;
