@@ -74,6 +74,31 @@ it('matches reference output across unicode whitespace and boundary characters',
   ])
     for (const limit of [0, 1, 5, 160, 320, 640])
       expect(capText(text, limit)).toBe(referenceCapText(text, limit));
+  for (const limit of [-1, 2.5, NaN, '3', Infinity])
+    expect(capText('hello world  1234567890', limit)).toBe(
+      referenceCapText('hello world  1234567890', limit)
+    );
+});
+it('matches reference for composed capText(redactText) callers with whitespace-rich text', () => {
+  const samples = [
+    'word  '.repeat(300),
+    'This field is required.  \n'.repeat(20),
+    '4111 1111 1111 1111   ' + 'tag  '.repeat(200),
+    'Bearer ' + 'A'.repeat(50000) + ' tail  '.repeat(100),
+  ];
+  for (const sample of samples)
+    for (const limit of [160, 320, 640])
+      expect(capText(redactText(sample), limit)).toBe(
+        referenceCapText(referenceRedactText(sample), limit)
+      );
+});
+it('matches full redaction for bounded prefixes across the 16KB cutoff', () => {
+  const base = '4111 1111 1111 1111, text '.repeat(1000);
+  for (const length of [16_383, 16_384, 16_385, 16_386, 20_000]) {
+    const text = base.slice(0, length);
+    for (const limit of [1, 160, 320, 640, 50_000])
+      expect(redactText(text, limit)).toBe(referenceRedactText(text).slice(0, limit));
+  }
 });
 it('matches full redaction for bounded prefixes of large inputs', () => {
   let seed = 7;

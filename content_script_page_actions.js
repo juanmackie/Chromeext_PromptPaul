@@ -82,7 +82,14 @@
   }
   function capText(value, maxLength = MAX_TEXT_CHARS) {
     const text = String(value || '');
-    const limit = Math.max(0, maxLength);
+    if (typeof maxLength !== 'number' || Number.isNaN(maxLength) || maxLength < 0) {
+      return text
+        .replace(/\u0000/gu, '') // eslint-disable-line no-control-regex
+        .replace(/\s+/gu, ' ')
+        .trim()
+        .slice(0, maxLength);
+    }
+    const limit = Math.trunc(maxLength);
     if (limit === 0) return '';
     const parts = [];
     let outLength = 0;
@@ -543,7 +550,7 @@
       if (chars >= MAX_OUTLINE_CHARS || (background && node === modal)) return;
       if (node.nodeType === Node.TEXT_NODE) {
         if (node.parentElement && visible(node.parentElement))
-          appendLine(capText(redactText(node.textContent, 640), 640), depth);
+          appendLine(capText(redactText(node.textContent), 640), depth);
         return;
       }
       if (!isElementNode(node) || isIgnored(node) || node.matches(OUTLINE_IGNORED_SELECTOR)) return;
@@ -561,10 +568,7 @@
       if (/^h[1-6]$/.test(tag) || node.getAttribute('role') === 'heading') {
         if (visible(node)) {
           const level = node.getAttribute('aria-level') || tag.slice(1);
-          appendLine(
-            `heading ${level}: ${capText(redactText(node.textContent, MAX_TEXT_CHARS))}`,
-            depth
-          );
+          appendLine(`heading ${level}: ${capText(redactText(node.textContent))}`, depth);
         }
         return;
       }
@@ -866,7 +870,7 @@
     const message = errorIds
       .map((errorId) => root.getElementById?.(errorId))
       .filter((target) => target && target !== element)
-      .map((target) => capText(redactText(target.textContent || '', 160), 160))
+      .map((target) => capText(redactText(target.textContent || ''), 160))
       .filter(Boolean)
       .join(' ')
       .trim()
@@ -1143,7 +1147,7 @@
                 ? 'status'
                 : '';
           if (kind) {
-            const text = capText(redactText(node.textContent || '', 200), 200);
+            const text = capText(redactText(node.textContent || ''), 200);
             const key = `${kind}:${text}`;
             if (text && !seenNotices.has(key)) {
               seenNotices.add(key);
