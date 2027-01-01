@@ -22,6 +22,7 @@ import {
   loadRecentWork,
 } from './src/context/index.js';
 import { createExtractionService, createSearchService } from './src/background/extraction.js';
+import { createCapabilityFlagCache } from './src/background/capabilityFlagCache.js';
 import { createNotchService } from './src/background/notch.js';
 import { createActNotificationController } from './src/background/actNotifications.js';
 import { createMenuController } from './src/background/contextMenus.js';
@@ -84,6 +85,7 @@ const searchService = createSearchService({
   ensurePageActionContentScript,
   executeTabContentExtraction,
 });
+const capabilityFlagCache = createCapabilityFlagCache();
 pageTabController.ensureTabReady = ensurePageActionContentScript;
 runOrchestrator = new RunOrchestrator(skillManager, {
   codexAuthProvider: (profileId) => codexAuthManager.getValidAuth(profileId),
@@ -100,15 +102,20 @@ runOrchestrator = new RunOrchestrator(skillManager, {
   userToolExecutor: (tool, args) =>
     callUserDefinedEndpoint(tool.endpointUrl, args, tool.httpMethod),
   ...searchService,
+  webSearchStatusProvider: capabilityFlagCache.webSearchStatusProvider(() =>
+    searchService.webSearchStatusProvider()
+  ),
   pageScreenshotCapture: captureRunPageScreenshot,
   pageActionStrictModeProvider,
   pageActionAvailabilityProvider,
   pageActionDocumentProvider,
   pageActionExecutor,
-  memoryStore: getDefaultMemoryStore(),
+  memoryStore: capabilityFlagCache.wrapMemoryStore(getDefaultMemoryStore()),
   pageActionSitePolicyProvider,
   recentWorkLoader: () => loadRecentWork(chrome.storage.local),
-  recentWorkEnabledProvider: () => isRecentWorkEnabled(chrome.storage.local),
+  recentWorkEnabledProvider: capabilityFlagCache.recentWorkEnabledProvider(() =>
+    isRecentWorkEnabled(chrome.storage.local)
+  ),
   pageTabExecutor: (runId, actionName, args, options = {}) =>
     pageTabController.execute(runId, actionName, { ...args, signal: options.signal }),
   pageTabRunRegistrar: (runId, sourceTabId, options = {}) => {
