@@ -12,26 +12,47 @@ export function installMethods(target, source) {
   for (const name of Object.keys(descs))
     if (name !== 'constructor') Object.defineProperty(target.prototype, name, descs[name]);
 }
+const TERMINAL_PROVIDER_TIMING_EVENTS = new Set([
+  'stream_completed',
+  'stream_failed',
+  'request_failed',
+  'request_rejected',
+]);
 export function startProviderTiming(run, provider = null) {
   if (provider) run.completionProvider = provider;
   const providerCallIndex = (run.evalProviderCallCount = (run.evalProviderCallCount || 0) + 1);
+  run.providerTimingStarted = (run.providerTimingStarted || 0) + 1;
   const started = Date.now();
+  let settled = false;
+  const handle = {
+    providerCallIndex,
+    trace: (eventType, extra = {}) => {
+      if (settled) return;
+      const elapsed = Date.now() - started;
+      if (TERMINAL_PROVIDER_TIMING_EVENTS.has(eventType)) {
+        settled = true;
+        if (run.timing) {
+          run.timing.providerMs = (Number(run.timing.providerMs) || 0) + elapsed;
+          run.timing.providerCalls = (Number(run.timing.providerCalls) || 0) + 1;
+        }
+        if (run.activeProviderTiming === handle) run.activeProviderTiming = null;
+      }
+      recordEvalTrace(run.id, {
+        kind: 'provider_timing',
+        eventType,
+        providerCallIndex,
+        durationMs: elapsed,
+        ...extra,
+      });
+    },
+  };
+  run.activeProviderTiming = handle;
   recordEvalTrace(run.id, {
     kind: 'provider_timing',
     eventType: 'request_started',
     providerCallIndex,
   });
-  return {
-    providerCallIndex,
-    trace: (eventType, extra = {}) =>
-      recordEvalTrace(run.id, {
-        kind: 'provider_timing',
-        eventType,
-        providerCallIndex,
-        durationMs: Date.now() - started,
-        ...extra,
-      }),
-  };
+  return handle;
 }
 export async function* streamSseData(response, opts = {}) {
   const { maxBufferBytes, trimLine = false, onFirstChunk } = opts;

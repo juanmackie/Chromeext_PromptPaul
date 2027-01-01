@@ -233,10 +233,16 @@ export class RunMetricsMethods {
   }
   async _withProviderTiming(run, dispatch) {
     const startedAt = Date.now();
+    const beforeStarted = run?.providerTimingStarted || 0;
     try {
       return await dispatch();
     } finally {
-      if (run?.timing) {
+      const active = run?.activeProviderTiming;
+      if (active) {
+        active.trace('stream_failed', {
+          error: 'provider dispatch ended without completion',
+        });
+      } else if ((run?.providerTimingStarted || 0) === beforeStarted && run?.timing) {
         run.timing.providerMs += Date.now() - startedAt;
         run.timing.providerCalls += 1;
       }

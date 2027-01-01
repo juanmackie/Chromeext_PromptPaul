@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Invoice archive</title>
+    <style>
+      body {
+        font: 16px/1.5 sans-serif;
+        margin: 2rem;
+      }
+      table {
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        border: 1px solid #777;
+        padding: 0.5rem;
+        text-align: left;
+      }
+      button {
+        padding: 0.4rem 0.8rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="task">
+      <h1>Invoice archive</h1>
+      <p>Monthly invoices available for download.</p>
+      <table>
+        <caption>
+          Available invoices
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">Month</th>
+            <th scope="col">Invoice</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">March</th>
+            <td>
+              <button type="button" data-month="March" aria-label="Download March invoice">
+                Download
+              </button>
+            </td>
+          </tr>
+          <tr>
+            <th scope="row">April</th>
+            <td>
+              <button type="button" data-month="April" aria-label="Download April invoice">
+                Download
+              </button>
+            </td>
+          </tr>
+          <tr>
+            <th scope="row">May</th>
+            <td>
+              <button type="button" data-month="May" aria-label="Download May invoice">
+                Download
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </main>
+    <script>
+      for (const button of document.querySelectorAll('button[data-month]')) {
+        button.addEventListener('click', () => {
+          document.body.dataset.acted = button.dataset.month;
+        });
+      }
+    </script>
+  </body>
+</html>

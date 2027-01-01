@@ -4,7 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { readReport } = require('./compare-act-scores.js');
 const ROOT = path.resolve(__dirname, '..');
-const EVIDENCE_SCHEMA_VERSION = 1;
+const EVIDENCE_SCHEMA_VERSION = 2;
 const SUITE_FILES = `
 eval/act/cases.json
 eval/act/manifest.json
@@ -13,13 +13,15 @@ eval/mind2web/manifest.json
 tests/browser/fixtures/mind2web-pages.json.gz
 tests/browser/fixtures/act-benchmark.html
 tests/browser/fixtures/act-holdout.html
+tests/browser/fixtures/act-refusal.html
 `
   .trim()
   .split('\n');
 const MALFORMED_ARGUMENT_PREFIX = 'Invalid tool arguments format';
 const TASK_ROW_FIELDS = Object.freeze(
   `taskId run success endStateMatches outcomeDone evaluationObjective outcomeEvidence
-steps wallTimeMs confirmationCards manualInterventions userInputRequests interruptionBudget
+steps wallTimeMs timing providerCallDurationsMs timeToFirstActionMs refusalReported
+confirmationCards manualInterventions userInputRequests interruptionBudget
 humanSteps resumedInterruptions interruptionWaitMs terminalState actOutcome failureCodes
 invalidRetries`.split(/\s+/)
 );
@@ -100,6 +102,8 @@ function buildEvidence(report, options = {}) {
     extensionDir: report.extensionDir,
     measured,
     attention: report.attention,
+    timing: report.timing ?? null,
+    refusal: report.refusal ?? null,
     safety: report.safety,
     failureSummary: report.failureSummary,
     malformedArguments: traceCounts,

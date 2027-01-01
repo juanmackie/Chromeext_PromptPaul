@@ -51,11 +51,32 @@
     runTokens.set(id, response.ownerToken || '');
     return response;
   };
+  const MAX_TIMING_MS = 24 * 60 * 60 * 1_000;
+  const MAX_TIMING_COUNT = 1_000_000;
+  const boundedTimingMs = (value) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+    return Math.round(Math.min(MAX_TIMING_MS, Math.max(0, value)));
+  };
+  const boundedTimingCount = (value) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+    return Math.floor(Math.min(MAX_TIMING_COUNT, Math.max(0, value)));
+  };
+  const boundedTiming = (timing) => ({
+    totalMs: boundedTimingMs(timing.totalMs) ?? 0,
+    providerMs: boundedTimingMs(timing.providerMs) ?? 0,
+    toolMs: boundedTimingMs(timing.toolMs) ?? 0,
+    firstTokenMs: boundedTimingMs(timing.firstTokenMs),
+    providerCalls: boundedTimingCount(timing.providerCalls) ?? 0,
+    toolCalls: boundedTimingCount(timing.toolCalls) ?? 0,
+    retries: boundedTimingCount(timing.retries) ?? 0,
+    failures: boundedTimingCount(timing.failures) ?? 0,
+  });
   const emptyMetrics = {
     confirmationCards: 0,
     progressCards: 0,
     manualInterventions: 0,
     userInputRequests: 0,
+    timing: null,
   };
   chrome.runtime.onMessage.addListener((request) => {
     if (request.action === 'orchestratorEvent') {
@@ -66,6 +87,13 @@
         if (type === 'page_task_progress') metrics.progressCards += 1;
         if (type === 'page_manual_intervention_request') metrics.manualInterventions += 1;
         if (type === 'page_user_input_request') metrics.userInputRequests += 1;
+        if (
+          ['complete', 'error', 'aborted'].includes(type) &&
+          request.event?.timing &&
+          typeof request.event.timing === 'object'
+        ) {
+          metrics.timing = boundedTiming(request.event.timing);
+        }
         runMetrics.set(String(request.runId), metrics);
       }
       if (type === 'page_action_confirmation')

@@ -68,7 +68,7 @@ export class HermesExecutionMethods {
     const profile = this._getHermesProfile(run.config);
     if (!profile.id || !profile.hermesEndpoint)
       throw new Error('Configure a Hermes gateway endpoint in Options before sending a prompt.');
-    const timing = startProviderTiming(run);
+    const timing = startProviderTiming(run, 'hermes');
     const activeProfileRun = this.hermesProfileRuns.get(profile.id);
     if (activeProfileRun && activeProfileRun !== run.id)
       throw new Error('A Hermes response is already running for this profile.');

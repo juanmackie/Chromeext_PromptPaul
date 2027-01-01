@@ -87,7 +87,35 @@ function deriveObservedText(action, actionResult) {
     .join('\n');
   return redactString(text, MAX_OBSERVED_TEXT_CHARS);
 }
+const MAX_TERMINAL_TIMING_MS = 24 * 60 * 60 * 1_000;
+const MAX_TERMINAL_TIMING_COUNT = 1_000_000;
+function boundedTerminalTiming(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const ms = (value) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+    return Math.round(Math.min(MAX_TERMINAL_TIMING_MS, Math.max(0, value)));
+  };
+  const count = (value) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+    return Math.floor(Math.min(MAX_TERMINAL_TIMING_COUNT, Math.max(0, value)));
+  };
+  const firstToken = raw.firstTokenMs;
+  return {
+    totalMs: ms(raw.totalMs),
+    providerMs: ms(raw.providerMs),
+    toolMs: ms(raw.toolMs),
+    firstTokenMs:
+      typeof firstToken === 'number' && Number.isFinite(firstToken)
+        ? Math.round(Math.min(MAX_TERMINAL_TIMING_MS, Math.max(0, firstToken)))
+        : null,
+    providerCalls: count(raw.providerCalls),
+    toolCalls: count(raw.toolCalls),
+    retries: count(raw.retries),
+    failures: count(raw.failures),
+  };
+}
 function buildTerminal(type, content, details) {
+  const timing = boundedTerminalTiming(details.timing);
   return sanitize({
     type: String(type || 'complete').slice(0, 32),
     content,
@@ -95,6 +123,7 @@ function buildTerminal(type, content, details) {
     errorCode: details.errorCode,
     actOutcome: normalizeActOutcome(details.actOutcome),
     actDiagnostics: details.actDiagnostics,
+    ...(timing ? { timing } : {}),
   });
 }
 export function beginEvalTrace(details = {}) {

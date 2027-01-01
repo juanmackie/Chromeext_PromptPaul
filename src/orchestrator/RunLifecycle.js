@@ -521,6 +521,11 @@ export class RunLifecycleMethods {
         }
     }
     run.status = event.type === 'aborted' ? 'stopped' : event.type;
+    const activeProviderTiming = run.activeProviderTiming;
+    if (activeProviderTiming && typeof activeProviderTiming.trace === 'function')
+      activeProviderTiming.trace('stream_failed', {
+        error: 'run terminated before provider completion',
+      });
     event.timing = this._getRunTiming(run);
     for (const key of ['pendingConfirmation', 'pendingUserInput', 'pendingManualIntervention']) {
       const pending = pa?.[key];
@@ -559,6 +564,7 @@ export class RunLifecycleMethods {
       llmResponse: event.content,
       error: event.error,
       errorCode: event.errorCode || null,
+      timing: event.timing,
     });
     recordDevDiagnostic('run_terminated', {
       runId,
