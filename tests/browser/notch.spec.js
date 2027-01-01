@@ -83,6 +83,28 @@ test('shows an isolated quick-action notch, persists its position and dictates',
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(notchHost.locator('.notch-panel')).toBeVisible();
+  const panelPaint = await notchHost.evaluate((element) => {
+    const shadow = element.shadowRoot;
+    const shell = shadow.querySelector('.notch-shell');
+    const rail = shadow.querySelector('.notch-rail');
+    const panel = shadow.querySelector('.notch-panel');
+    return {
+      shellFilter: getComputedStyle(shell).filter,
+      railBackdropFilter: getComputedStyle(rail).backdropFilter,
+      panelBackdropFilter: getComputedStyle(panel).backdropFilter,
+      panelBoxShadow: getComputedStyle(panel).boxShadow,
+    };
+  });
+  expect(panelPaint.shellFilter).toBe('none');
+  expect(panelPaint.railBackdropFilter).toBe('none');
+  expect(panelPaint.panelBackdropFilter).toBe('none');
+  expect(panelPaint.panelBoxShadow).not.toBe('none');
+  const settledClipPath = await notchHost.evaluate((element) => {
+    const panel = element.shadowRoot.querySelector('.notch-panel');
+    for (const animation of panel.getAnimations()) animation.finish();
+    return getComputedStyle(panel).clipPath;
+  });
+  expect(settledClipPath).toContain('-72px');
   await expect(notchHost.locator('.notch-pinned-action')).toHaveCount(4);
   await expect(notchHost.locator('.notch-pinned-action').first()).toContainText(
     'Summarize cleanly'
@@ -174,6 +196,33 @@ test('shows an isolated quick-action notch, persists its position and dictates',
     );
     await expect(target.locator('[data-prompt-paul-act-glow]')).toHaveCount(expected);
     await expect(shell).toHaveAttribute('data-act-running', String(expected === 1));
+    if (expected === 1) {
+      const energy = await notchHost.evaluate((element) => {
+        const shadow = element.shadowRoot;
+        const bar = shadow.querySelector('.notch-energy-bar');
+        if (!bar) return null;
+        const frames = [];
+        for (const sheet of shadow.styleSheets) {
+          for (const rule of sheet.cssRules) {
+            if (rule.type !== CSSRule.KEYFRAMES_RULE || rule.name !== 'notch-energy-flow') {
+              continue;
+            }
+            for (const frame of rule.cssRules) {
+              frames.push({
+                transform: frame.style.transform,
+                backgroundPosition: frame.style.backgroundPosition,
+              });
+            }
+          }
+        }
+        return { animationName: getComputedStyle(bar, '::before').animationName, frames };
+      });
+      expect(energy?.animationName).toBe('notch-energy-flow');
+      expect(energy.frames.length).toBeGreaterThan(0);
+      expect(energy.frames.every((frame) => frame.transform && !frame.backgroundPosition)).toBe(
+        true
+      );
+    }
   }
   await notchHost.locator('[data-notch-action="openActions"]').click();
   await expect(notchHost.locator('.notch-panel')).toBeHidden();

@@ -79,17 +79,18 @@
       --notch-error: light-dark(#b42318, #ffb4ab); position: relative; display: flex;
       flex-direction: column; align-items: center; width: 172px; pointer-events: none;
       color-scheme: dark; font-size: 13px; font-variant-numeric: tabular-nums; line-height: 1.35;
-      filter: drop-shadow(0 14px 26px var(--notch-shadow-soft));
-      transition: width 460ms var(--notch-spring), filter 240ms ease; }
-    .notch-shell::before { position: absolute; inset: 0 10% auto; z-index: 2; height: 2px;
-      border-radius: 0 0 4px 4px; background: var(--notch-energy-gradient); content: ''; }
-    .notch-shell[data-act-running='true']::before {
-      background-size: 220% 100%; animation: notch-energy-flow 2.4s linear infinite; opacity: 0.94;
-    }
+      transition: width 460ms var(--notch-spring); }
+    .notch-energy-bar { position: absolute; inset: 0 10% auto; z-index: 2; height: 2px;
+      overflow: hidden; border-radius: 0 0 4px 4px; pointer-events: none; }
+    .notch-energy-bar::before { position: absolute; inset: 0; border-radius: inherit;
+      background: var(--notch-energy-gradient); content: ''; }
+    .notch-shell[data-act-running='true'] .notch-energy-bar::before {
+      inset: 0 auto 0 0; width: 220%; opacity: 0.94;
+      animation: notch-energy-flow 2.4s linear infinite; }
     .notch-shell[data-theme='light'] { color-scheme: light;
       --notch-energy-gradient: linear-gradient(100deg, #2249e9, #3555ee 54%, #ffca33); }
     .notch-shell[data-expanded='true'] {
-      width: min(390px, calc(100vw - 24px)); filter: drop-shadow(0 22px 42px var(--notch-shadow)); }
+      width: min(390px, calc(100vw - 24px)); }
     .notch-rail {
       pointer-events: auto; display: flex; cursor: grab; touch-action: none; align-items: center;
       justify-content: center; width: 100%; height: 37px; min-height: 37px; padding: 4px 7px;
@@ -97,14 +98,15 @@
       border-radius: 0 0 19px 19px;
       background: var(--notch-energy-soft),
         linear-gradient(180deg, var(--notch-surface-top), var(--notch-surface));
-      box-shadow: inset 0 -1px var(--notch-edge-soft), inset 0 1px rgba(255, 255, 255, 0.08);
-      backdrop-filter: blur(24px) saturate(1.25);
+      box-shadow: inset 0 -1px var(--notch-edge-soft), inset 0 1px rgba(255, 255, 255, 0.08),
+        0 14px 26px var(--notch-shadow-soft);
       transition: height 460ms var(--notch-spring), border-radius 460ms var(--notch-spring),
-        border-color 220ms ease, background-color 220ms ease; }
+        border-color 220ms ease, background-color 220ms ease, box-shadow 240ms ease; }
     .notch-rail:active {
       cursor: grabbing; }
     .notch-shell[data-expanded='true'] .notch-rail { height: 42px; min-height: 42px;
-      border-bottom-color: transparent; border-radius: 0; }
+      border-bottom-color: transparent; border-radius: 0;
+      box-shadow: inset 0 -1px var(--notch-edge-soft), inset 0 1px rgba(255, 255, 255, 0.08); }
     :is(.notch-toggle, .notch-close, .notch-action) {
       appearance: none; border: 0; font: inherit; cursor: pointer; }
     .notch-toggle { display: flex; align-items: center; justify-content: center; width: 100%;
@@ -143,8 +145,8 @@
       border: 1px solid var(--notch-edge); border-top: 0; border-radius: 0 0 24px 24px;
       background: var(--notch-energy-soft),
         linear-gradient(180deg, var(--notch-surface), var(--notch-surface-deep));
-      box-shadow: inset 0 1px rgba(255, 255, 255, 0.035);
-      backdrop-filter: blur(28px) saturate(1.22); }
+      box-shadow: inset 0 1px rgba(255, 255, 255, 0.035),
+        0 22px 42px var(--notch-shadow); }
     :is(.notch-panel, .notch-act-form, .notch-pinned-section, .notch-procedures-section)[hidden] {
       display: none; }
     .notch-panel.notch-collapsing {
@@ -312,9 +314,9 @@
     .notch-shell[data-pinned='true'] .notch-rail {
       border-color: var(--notch-brand-border-soft); }
     @keyframes notch-energy-flow { from {
-        background-position: 0% 50%; }
+        transform: translateX(0); }
       to {
-        background-position: 100% 50%; } }
+        transform: translateX(-54.5455%); } }
     @keyframes notch-signal { 0%, 100% {
         transform: scale(0.9); }
       50% {
@@ -324,7 +326,7 @@
         transform: translateY(-8px) scale(0.97); transform-origin: top center; }
       45% {
         opacity: 1; }
-      to { opacity: 1; clip-path: inset(0 0 0 0 round 0 0 24px 24px);
+      to { opacity: 1; clip-path: inset(-72px round 0 0 24px 24px);
         transform: translateY(0) scale(1); transform-origin: top center; } }
     @keyframes notch-settle { from {
         opacity: 0; transform: translateY(-6px); }
@@ -339,7 +341,7 @@
       .notch-shell[data-placement='bottom'] .notch-panel {
         animation: none; transition: none; }
       :is(.notch-shell, .notch-status, .notch-action, .notch-panel, .notch-rail),
-      .notch-shell::before,
+      .notch-energy-bar::before,
       .notch-panel :is(.notch-header, .notch-site-row, .notch-action) {
         transition: none; animation: none; } }
   
@@ -907,6 +909,7 @@
     shadow.innerHTML = `
       <style>${styleText}</style>
       <div class="notch-shell" data-expanded="false" data-placement="top" data-pinned="false" data-theme="light" data-theme-preference="light">
+        <span class="notch-energy-bar" aria-hidden="true"></span>
         <div class="notch-rail">
           <button class="notch-toggle" type="button" aria-expanded="false" aria-controls="notch-panel" title="Open Prompt Paul notch">
             <span class="notch-toggle-content">
