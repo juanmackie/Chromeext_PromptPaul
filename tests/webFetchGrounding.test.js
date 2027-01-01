@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { extractGroundingPages } from '../src/utils/webFetchGrounding.js';
+import { clampText, extractGroundingPages } from '../src/utils/webFetchGrounding.js';
 import { same } from './helpers/assertions.js';
 it('reads at most three valid result URLs and preserves bounded page content', async () => {
   const requested = [];
@@ -234,5 +234,167 @@ it('stops and reports timeout when the 45s overall cap elapses during a page rea
     ]);
   } finally {
     vi.useRealTimers();
+  }
+});
+const TRUNCATION_MARKER = '\n\n[page content truncated]';
+// Pre-bounded-search implementation kept as a differential oracle for clampText.
+function legacyClampText(text, maxBytes) {
+  const encoder = new TextEncoder();
+  const value = String(text || '').trim();
+  if (!value || maxBytes <= 0) return { text: '', truncated: false };
+  if (encoder.encode(value).byteLength <= maxBytes) return { text: value, truncated: false };
+  const markerBytes = encoder.encode(TRUNCATION_MARKER).byteLength;
+  if (markerBytes >= maxBytes) return { text: '', truncated: true };
+  let low = 0;
+  let high = value.length;
+  let best = '';
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const candidate = value.slice(0, middle);
+    if (encoder.encode(candidate).byteLength <= maxBytes - markerBytes) {
+      best = candidate;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return { text: best.trimEnd() + TRUNCATION_MARKER, truncated: true };
+}
+it('matches the legacy clamp byte-for-byte across encodings and budget edges', () => {
+  const encoder = new TextEncoder();
+  const samples = [
+    '',
+    ' ',
+    '\n\t  ',
+    'plain ascii',
+    '  padded text \n',
+    'x'.repeat(25),
+    'x'.repeat(26),
+    'x'.repeat(27),
+    'x'.repeat(100),
+    'x'.repeat(101),
+    'x'.repeat(200),
+    '漢字テスト',
+    '漢字テスト'.repeat(20),
+    '😀',
+    '🚀🌍😀',
+    '😀'.repeat(40),
+    'A'.repeat(20) + '😀' + 'B'.repeat(20),
+    'lone high \uD83D tail',
+    'lone low \uDE00 tail',
+    'mixed 漢字 😀 ASCII é\t\n '.repeat(20),
+    'é'.repeat(100),
+    'A'.repeat(60_000),
+    '漢字テスト🌍'.repeat(5_000),
+    '😀'.repeat(10_000),
+  ];
+  const mismatches = [];
+  const budgetViolations = [];
+  const budgetBase = [
+    -7,
+    -1,
+    0,
+    1,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40,
+    45,
+    50,
+    64,
+    100,
+    127,
+    128,
+    200,
+    1_000,
+    8_000,
+    NaN,
+    Infinity,
+    100.5,
+    '100',
+    '0',
+    null,
+    undefined,
+    true,
+    false,
+  ];
+  for (const text of samples) {
+    const trimmed = String(text || '').trim();
+    const bytes = encoder.encode(trimmed).byteLength;
+    const budgets = new Set([...budgetBase, bytes - 2, bytes - 1, bytes, bytes + 1, bytes + 2]);
+    for (const maxBytes of budgets) {
+      const expected = legacyClampText(text, maxBytes);
+      const actual = clampText(text, maxBytes);
+      if (actual.text !== expected.text || actual.truncated !== expected.truncated) {
+        mismatches.push({ maxBytes, expected, actual });
+      }
+      if (actual.truncated && typeof maxBytes === 'number' && Number.isFinite(maxBytes)) {
+        const outputBytes = encoder.encode(actual.text).byteLength;
+        if (outputBytes > maxBytes) budgetViolations.push({ maxBytes, outputBytes });
+      }
+    }
+  }
+  for (const text of [null, undefined, 0, false, 42, { toString: () => ' object text ' }]) {
+    for (const maxBytes of [0, 100]) {
+      expect(clampText(text, maxBytes)).toEqual(legacyClampText(text, maxBytes));
+    }
+  }
+  expect(mismatches).toEqual([]);
+  expect(budgetViolations).toEqual([]);
+});
+it('truncates CJK and emoji content within the exact UTF-8 byte budget', () => {
+  expect(clampText('漢字テスト'.repeat(100), 40)).toEqual({
+    text: `漢字テス${TRUNCATION_MARKER}`,
+    truncated: true,
+  });
+  expect(clampText('😀'.repeat(100), 40)).toEqual({
+    text: `${'😀'.repeat(3)}${TRUNCATION_MARKER}`,
+    truncated: true,
+  });
+  expect(new TextEncoder().encode(clampText('x'.repeat(200), 200).text).byteLength).toBe(200);
+});
+it('clamps multi-megabyte pages with bounded encoding work and time', () => {
+  const originalEncode = TextEncoder.prototype.encode;
+  let maxEncodedChars = 0;
+  let totalEncodedChars = 0;
+  const encodeSpy = vi.spyOn(TextEncoder.prototype, 'encode').mockImplementation(function (input) {
+    const chars = typeof input === 'string' ? input.length : (input?.byteLength ?? 0);
+    maxEncodedChars = Math.max(maxEncodedChars, chars);
+    totalEncodedChars += chars;
+    return originalEncode.call(this, input);
+  });
+  try {
+    const pages = [
+      'A'.repeat(5 * 1024 * 1024),
+      '漢字テスト🌍'.repeat(300_000),
+      '😀'.repeat(1_250_000),
+    ];
+    const started = performance.now();
+    const results = pages.map((page) => clampText(page, 8_000));
+    const elapsedMs = performance.now() - started;
+    // Deterministic work bound: encoding never exceeds the page cap, so the old
+    // full-page re-encode cannot regress; the wall-time ceiling stays loose to avoid CI flake.
+    expect(maxEncodedChars).toBeLessThanOrEqual(8_000);
+    expect(totalEncodedChars).toBeLessThanOrEqual(8_000 * 80);
+    expect(elapsedMs).toBeLessThan(250);
+    for (const result of results) {
+      expect(result.truncated).toBe(true);
+      expect(result.text.endsWith(TRUNCATION_MARKER)).toBe(true);
+      expect(new TextEncoder().encode(result.text).byteLength).toBeLessThanOrEqual(8_000);
+    }
+  } finally {
+    encodeSpy.mockRestore();
   }
 });

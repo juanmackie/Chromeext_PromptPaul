@@ -5,19 +5,24 @@ import { combineAbortSignalsWithCleanup } from './searchProvider.js';
 const MAX_EXTRACTED_BYTES = 24_000;
 const TRUNCATION_MARKER = '\n\n[page content truncated]';
 const textEncoder = new TextEncoder();
-function clampText(text, maxBytes) {
+const TRUNCATION_MARKER_BYTES = textEncoder.encode(TRUNCATION_MARKER).byteLength;
+export function clampText(text, maxBytes) {
   const value = String(text || '').trim();
   if (!value || maxBytes <= 0) return { text: '', truncated: false };
-  if (textEncoder.encode(value).byteLength <= maxBytes) return { text: value, truncated: false };
-  const markerBytes = textEncoder.encode(TRUNCATION_MARKER).byteLength;
-  if (markerBytes >= maxBytes) return { text: '', truncated: true };
+  // Every UTF-16 code unit costs at least one UTF-8 byte, so a value longer than
+  // maxBytes cannot fit and any fitting prefix stays within value.slice(0, maxBytes).
+  if (value.length <= maxBytes && textEncoder.encode(value).byteLength <= maxBytes)
+    return { text: value, truncated: false };
+  if (TRUNCATION_MARKER_BYTES >= maxBytes) return { text: '', truncated: true };
+  const limit = maxBytes - TRUNCATION_MARKER_BYTES;
+  const bounded = value.length > maxBytes ? value.slice(0, maxBytes) : value;
   let low = 0;
-  let high = value.length;
+  let high = bounded.length;
   let best = '';
   while (low <= high) {
     const middle = Math.floor((low + high) / 2);
-    const candidate = value.slice(0, middle);
-    if (textEncoder.encode(candidate).byteLength <= maxBytes - markerBytes) {
+    const candidate = bounded.slice(0, middle);
+    if (textEncoder.encode(candidate).byteLength <= limit) {
       best = candidate;
       low = middle + 1;
     } else {
