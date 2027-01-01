@@ -2,8 +2,8 @@
 import { buildHermesTurn } from '../utils/hermesContext.js';
 import { waitForRetry } from '../utils/retryBackoff.js';
 import * as hermes1 from './HermesTransport.js';
-import * as policy from '../utils/pageActionPolicy.js';
 import { startProviderTiming } from './ProviderSupport.js';
+import { buildToolCompleteEvent, isPageToolName } from './ToolCompleteEvent.js';
 const abortError = () => new DOMException('The operation was aborted.', 'AbortError');
 export class HermesExecutionMethods {
   _getHermesProfile(config) {
@@ -56,16 +56,7 @@ export class HermesExecutionMethods {
     } else run.accumulatedText = recovered;
   }
   _isHermesClientToolName(name) {
-    return (
-      [
-        policy.isPageActionName,
-        policy.isPageTabActionName,
-        policy.isPageUserInputActionName,
-        policy.isPageManualInterventionActionName,
-      ].some((check) => check(name)) ||
-      name === 'page_record_note' ||
-      name === 'page_update_plan'
-    );
+    return isPageToolName(name);
   }
   async _executeHermes(run) {
     const t = this.hermesTransport;
@@ -244,15 +235,8 @@ export class HermesExecutionMethods {
       );
     }
     this._emitEvent(run.id, {
-      type: 'tool_complete',
       capability: 'hermes_client',
-      toolCall: eventTool,
-      result: {
-        success: result?.success === true,
-        summary: String(
-          result?.result?.message || result?.result?.error || 'Client tool completed.'
-        ).slice(0, 240),
-      },
+      ...buildToolCompleteEvent(eventTool, result),
     });
   }
   async resolveHermesApproval(runId, approvalId, choice) {

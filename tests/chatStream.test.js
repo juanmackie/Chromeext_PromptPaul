@@ -4,6 +4,7 @@ const marked = createRequire(import.meta.url)('marked');
 vi.mock('../loadingManager.js', () => ({ loadingManager: { showToast: vi.fn() } }));
 import { ChatUI } from '../src/chat/ChatUI.js';
 import { StreamStateManager } from '../src/chat/ChatStream.js';
+import { createStreamEventsController } from '../src/chat/ChatStreamEvents.js';
 import { renderMarkdown } from '../src/utils/domSanitizer.js';
 import { eq, same } from './helpers/assertions.js';
 function makeFakeElement(tagName = 'div') {
@@ -260,6 +261,82 @@ it('protects the active response from transcript trimming', () => {
   ui.trimExcessMessages(response);
   eq(chatArea.children.length, 100);
   expect(chatArea.children).toContain(response);
+});
+it('ignores page-tool tool_complete events while rendering skill and non-page tool outcomes', () => {
+  const messages = [];
+  const previousChrome = global.chrome;
+  let listener = null;
+  global.chrome = {
+    runtime: {
+      onMessage: {
+        addListener: (handler) => {
+          listener = handler;
+        },
+      },
+    },
+  };
+  try {
+    const streamState = new StreamStateManager();
+    streamState.setRunId('run-chat-tools');
+    streamState.setSourceTabId(7);
+    const controller = createStreamEventsController({
+      refs: { chatArea: { querySelector: () => null, querySelectorAll: () => [] } },
+      state: { panelTabId: null },
+      streamState,
+      chatUI: { addMessage: (sender, text) => messages.push({ sender, text }) },
+      clearCurrentMediaData: () => {},
+      recordToolUsed: () => {},
+    });
+    controller.init();
+    const send = (event) =>
+      listener(
+        { action: 'orchestratorEvent', runId: 'run-chat-tools', sourceTabId: 7, event },
+        {},
+        () => {}
+      );
+    send({
+      type: 'tool_complete',
+      sequence: 1,
+      toolCall: { id: 'state-1', function: { name: 'page_get_state', arguments: '{}' } },
+      result: { success: true, actionReceipt: { disposition: 'delivered_verified' } },
+    });
+    send({
+      type: 'tool_complete',
+      sequence: 2,
+      toolCall: { id: 'tab-1', function: { name: 'page_open_tab', arguments: '{}' } },
+      result: { success: true, actionReceipt: { disposition: 'delivered_verified' } },
+    });
+    eq(messages.length, 0);
+    send({
+      type: 'tool_complete',
+      sequence: 3,
+      toolCall: {
+        id: 'read-1',
+        function: { name: 'read_url', arguments: '{"url":"https://example.test"}' },
+      },
+      result: { success: true, result: { url: 'https://example.test', content: 'Page text' } },
+    });
+    eq(messages.at(-1).text, '✅ Tool read_url executed.');
+    const instructions = 'Skill body '.repeat(100);
+    send({
+      type: 'tool_complete',
+      sequence: 4,
+      toolCall: {
+        id: 'skill-1',
+        function: { name: 'skill_view', arguments: '{"name":"humanizer"}' },
+      },
+      result: {
+        success: true,
+        result: { success: true, skill: { name: 'humanizer', instructions } },
+      },
+    });
+    expect(messages.at(-2).text).toContain('Loaded skill: **humanizer**');
+    expect(messages.at(-1).text).toContain('Skill instructions preview:');
+    expect(messages.at(-1).text).toContain(instructions.slice(0, 100));
+  } finally {
+    if (previousChrome === undefined) delete global.chrome;
+    else global.chrome = previousChrome;
+  }
 });
 it('moves the completed response after tool activity', () => {
   const previousDocument = globalThis.document;
