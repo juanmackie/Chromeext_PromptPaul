@@ -145,6 +145,39 @@ it('flushes queued reasoning before starting the next model turn', () => {
     vi.useRealTimers();
   }
 });
+it('re-measures near-bottom for a synchronous reasoning flush after a user scroll-up', async () => {
+  const previousDocument = globalThis.document;
+  const previousDOMParser = globalThis.DOMParser;
+  const previousRaf = globalThis.requestAnimationFrame;
+  useFakeDocument('visible');
+  globalThis.DOMParser = class {};
+  globalThis.requestAnimationFrame = () => 1;
+  try {
+    const state = new StreamStateManager();
+    const reasoningElement = makeFakeElement();
+    state.setReasoningContentElement(reasoningElement);
+    const area = makeChatArea({ scrollHeight: 500, scrollTop: 400, clientHeight: 100 });
+    area.scrollTo = vi.fn(({ top }) => {
+      area.scrollTop = top;
+    });
+    state.setChatAreaRef(area);
+    state.queueRenderReasoning('first');
+    state.flushPendingReasoning();
+    eq(state._stickCache, true);
+    await Promise.resolve();
+    eq(area.scrollTo.mock.calls.length, 1);
+    area.scrollTop = 0;
+    state.queueRenderReasoning('second');
+    state.flushPendingReasoning();
+    await Promise.resolve();
+    eq(area.scrollTo.mock.calls.length, 1);
+    eq(area.scrollTop, 0);
+  } finally {
+    globalThis.document = previousDocument;
+    globalThis.DOMParser = previousDOMParser;
+    globalThis.requestAnimationFrame = previousRaf || (() => 0);
+  }
+});
 it.each([false, true])(
   'renders all accumulated reasoning on finalization after hidden flush (visibility restored: %s)',
   (restoreVisibility) => {

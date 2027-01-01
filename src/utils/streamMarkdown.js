@@ -33,6 +33,8 @@ export function createStreamingMarkdownState() {
     tailElement: null,
     needsFullRender: false,
     unsafeBlockSplit: false,
+    fencePendingLine: '',
+    fenceScanTracked: false,
   };
 }
 export function advanceStreamingMarkdown(state, text) {
@@ -97,11 +99,50 @@ export function advanceStreamingMarkdown(state, text) {
   state.inFence = inFence;
   state.fenceChar = fenceChar;
   state.fenceLength = fenceLength;
+  state.fencePendingLine = '';
+  state.fenceScanTracked = false;
   return {
     committed: input.slice(0, committedIndex),
     tail: remainder,
     inFence,
     fenceClosed,
+  };
+}
+function syncFenceIncrementalState(state, update) {
+  if (!update.inFence) {
+    state.fencePendingLine = '';
+    state.fenceScanTracked = false;
+    return;
+  }
+  const tail = update.tail || '';
+  const lastNewline = tail.lastIndexOf('\n');
+  state.fencePendingLine = lastNewline >= 0 ? tail.slice(lastNewline + 1) : tail;
+  state.fenceScanTracked = true;
+}
+function scanOpenFenceDelta(state, text) {
+  const pending = state.fencePendingLine || '';
+  let linePrefix = pending;
+  let searchFrom = 0;
+  let lastNewline = -1;
+  for (let newline = text.indexOf('\n'); newline >= 0; newline = text.indexOf('\n', searchFrom)) {
+    const segment = text.slice(searchFrom, newline);
+    const line = (linePrefix ? `${linePrefix}${segment}` : segment).replace(/\r$/u, '');
+    const fence = FENCE_LINE_PATTERN.exec(line);
+    if (
+      fence &&
+      fence[2][0] === state.fenceChar &&
+      fence[2].length >= state.fenceLength &&
+      /^\s*$/u.test(fence[3])
+    ) {
+      return { closesFence: true };
+    }
+    searchFrom = newline + 1;
+    linePrefix = '';
+    lastNewline = newline;
+  }
+  return {
+    closesFence: false,
+    nextPending: lastNewline >= 0 ? text.slice(lastNewline + 1) : `${pending}${text}`,
   };
 }
 function rescanAccumulatedText(state, accumulatedText) {
@@ -113,6 +154,8 @@ function rescanAccumulatedText(state, accumulatedText) {
   state.fenceChar = '';
   state.fenceLength = 0;
   state.unsafeBlockSplit = false;
+  state.fencePendingLine = '';
+  state.fenceScanTracked = false;
   return advanceStreamingMarkdown(state, accumulatedText);
 }
 function parseMarkdownFragment({ markdown, renderMarkdown, documentRef, DOMParserCtor }) {
@@ -248,6 +291,7 @@ function renderFullAccumulatedState({
       element.appendChild(tailElement);
       state.tailElement = tailElement;
     }
+    syncFenceIncrementalState(state, update);
     state.needsFullRender = false;
   }
   state.renderedElement = element;
@@ -278,7 +322,31 @@ export function renderStreamingMarkdownDelta(input) {
     renderFullAccumulatedState(input);
     return;
   }
+  // Append the new delta while a fence stays open; closing lines fall through to a full advance.
+  if (
+    state.inFence &&
+    state.fenceScanTracked &&
+    state.renderedElement === element &&
+    state.tailElement?.tagName === 'PRE' &&
+    state.tailElement.parentElement === element &&
+    state.tail === state.renderedTailText
+  ) {
+    const nextText = String(delta ?? '');
+    if (!nextText) {
+      state.tailElement.appendChild(documentRef.createTextNode(''));
+      return;
+    }
+    const scan = scanOpenFenceDelta(state, nextText);
+    if (!scan.closesFence) {
+      state.tail = `${state.tail}${nextText}`;
+      state.fencePendingLine = scan.nextPending;
+      state.renderedTailText = state.tail;
+      state.tailElement.appendChild(documentRef.createTextNode(nextText));
+      return;
+    }
+  }
   const update = advanceStreamingMarkdown(state, delta);
+  syncFenceIncrementalState(state, update);
   if (!state.renderedElement) {
     element.replaceChildren();
     state.renderedElement = element;

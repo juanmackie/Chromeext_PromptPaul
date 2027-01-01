@@ -304,13 +304,7 @@
   }
   function isOutlineHeading(node, tag) {
     if (node.namespaceURI !== HTML_NAMESPACE) return node.matches(OUTLINE_HEADING_SELECTOR);
-    if (
-      tag.length === 2 &&
-      tag.charCodeAt(0) === 104 &&
-      tag.charCodeAt(1) >= 49 &&
-      tag.charCodeAt(1) <= 54
-    )
-      return true;
+    if (isOutlineHeadingTag(tag)) return true;
     return node.getAttribute('role') === 'heading';
   }
   function isOutlineSkippedInput(node, tag) {

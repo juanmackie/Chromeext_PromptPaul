@@ -21,6 +21,10 @@ export class StreamStateManager {
     this._renderQueued = false;
     this._lastRenderAt = 0;
     this._renderTimer = null;
+    this._stickCache = null;
+    this._stickAreaRef = null;
+    this._stickResetScheduled = false;
+    this._scrollScheduled = false;
     this._markdownState = createStreamingMarkdownState();
     this._chatAreaRef = null;
     this.currentReasoningContentElement = null;
@@ -49,6 +53,37 @@ export class StreamStateManager {
   }
   _scrollToBottom() {
     scrollToBottom(this._chatAreaRef);
+  }
+  // Coalesce near-bottom checks and scrolls per frame to avoid a forced layout per flushed delta.
+  _resolveStickToBottom(force = false) {
+    if (force || this._stickAreaRef !== this._chatAreaRef) {
+      this._stickAreaRef = this._chatAreaRef;
+      this._stickCache = null;
+    }
+    if (this._stickCache === null) {
+      this._stickCache = this._isNearBottom();
+      if (!this._stickResetScheduled) {
+        this._stickResetScheduled = true;
+        const reset = () => {
+          this._stickResetScheduled = false;
+          this._stickCache = null;
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(reset);
+        else if (typeof queueMicrotask === 'function') queueMicrotask(reset);
+        else setTimeout(reset, 0);
+      }
+    }
+    return this._stickCache;
+  }
+  _scheduleScrollToBottom() {
+    if (this._scrollScheduled) return;
+    this._scrollScheduled = true;
+    const run = () => {
+      this._scrollScheduled = false;
+      this._scrollToBottom();
+    };
+    if (typeof queueMicrotask === 'function') queueMicrotask(run);
+    else Promise.resolve().then(run);
   }
   queueRenderChunk(delta) {
     this._renderBuffer += delta;
@@ -79,10 +114,10 @@ export class StreamStateManager {
     const delta = this._renderBuffer;
     this._renderBuffer = '';
     this.accumulatedStreamedText += delta;
-    const stick = this._isNearBottom();
+    const stick = this._resolveStickToBottom();
     this._renderMarkdownDelta(element, delta, this._markdownState, this.accumulatedStreamedText);
     this._lastRenderAt = Date.now();
-    if (stick) this._scrollToBottom();
+    if (stick) this._scheduleScrollToBottom();
   }
   reuseRenderedStreamContent(element, body) {
     if (!element || element !== this.currentStreamingContentElement) return false;
@@ -115,7 +150,8 @@ export class StreamStateManager {
     clearTimeout(this._reasoningTimer);
     this._reasoningTimer = null;
     this._reasoningQueued = false;
-    this._flushReasoningRender();
+    // Synchronous flush from a stream event must not reuse a frame-cached scroll decision.
+    this._flushReasoningRender(true);
   }
   finalizeReasoning() {
     this.flushPendingReasoning();
@@ -128,14 +164,14 @@ export class StreamStateManager {
     this._reasoningFinalized = true;
     if (stick) this._scrollToBottom();
   }
-  _flushReasoningRender() {
+  _flushReasoningRender(forceStickDecision = false) {
     this._reasoningQueued = false;
     const element = this.currentReasoningContentElement;
     if (!element || !this._reasoningBuffer) return;
     const delta = this._reasoningBuffer;
     this._reasoningBuffer = '';
     this.accumulatedReasoningText += delta;
-    const stick = this._isNearBottom();
+    const stick = this._resolveStickToBottom(forceStickDecision);
     this._renderMarkdownDelta(
       element,
       delta,
@@ -143,7 +179,7 @@ export class StreamStateManager {
       this.accumulatedReasoningText
     );
     this._lastReasoningRenderAt = Date.now();
-    if (stick) this._scrollToBottom();
+    if (stick) this._scheduleScrollToBottom();
   }
   setReasoningContentElement(element) {
     if (element !== this.currentReasoningContentElement) this._reasoningFinalized = false;
