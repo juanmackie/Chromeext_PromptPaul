@@ -32,6 +32,7 @@ class SkillManager {
     this.skills = new Map();
     this.initialized = false;
     this.initPromise = null;
+    this.revision = 0;
     this._metadataCache = null;
     this._cacheExpiry = 0;
     this._reloadLock = null;
@@ -62,6 +63,7 @@ class SkillManager {
     this.skills = skills;
     this._builtInSkillNames = builtInNames;
     this._invalidateCache();
+    this.revision += 1;
     console.log('SkillManager: Loaded skills:', Array.from(this.skills.keys()));
   }
   async _loadBuiltInSkillsInto(targetMap, nameSet) {
@@ -135,6 +137,9 @@ class SkillManager {
   }
   hasSkill = (name) => this.skills.has(name);
   getSkillNames = () => Array.from(this.skills.keys());
+  // Monotonic catalog revision: increments once per completed skill reload so a UI can tell a
+  // response that predates a reload (unchanged revision) from a fresh one.
+  getSkillsRevision = () => this.revision;
   getSkillsList() {
     const now = Date.now();
     if (this._metadataCache && now < this._cacheExpiry) return this._metadataCache;
