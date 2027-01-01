@@ -239,6 +239,114 @@ test('shows an isolated quick-action notch, persists its position and dictates',
   await expect(notchHost).toHaveCount(0);
   await expect(laterPage.locator(host())).toHaveCount(0);
 });
+test('gates Explain from cheap selection state and only serializes text when sending', async () => {
+  const target = await openPage(shared.context, fixtureUrl(fixtureServer, 'article.html'));
+  await setStorage(shared.harness, { notchEnabled: true });
+  const notchHost = target.locator(host());
+  await expect(notchHost).toHaveCount(1);
+  const targetTabId = (await harnessCall(shared.harness, 'findTab', target.url()))?.id ?? null;
+  expect(targetTabId).not.toBeNull();
+  await shared.harness.evaluate(
+    (tabId) =>
+      chrome.scripting.executeScript({
+        target: { tabId },
+        world: 'ISOLATED',
+        func: () => {
+          self.__notchToStringCalls = 0;
+          const original = window.Selection.prototype.toString;
+          window.Selection.prototype.toString = function patchedToString(...args) {
+            self.__notchToStringCalls += 1;
+            return original.apply(this, args);
+          };
+        },
+      }),
+    targetTabId
+  );
+  const toStringCalls = () =>
+    shared.harness.evaluate(
+      (tabId) =>
+        chrome.scripting
+          .executeScript({
+            target: { tabId },
+            world: 'ISOLATED',
+            func: () => self.__notchToStringCalls,
+          })
+          .then((results) => results?.[0]?.result ?? 0),
+      targetTabId
+    );
+  await notchHost.locator('.notch-toggle').click();
+  const explain = notchHost.locator('[data-notch-action="explainSelection"]');
+  await expect(explain).toBeDisabled();
+  await expect(explain.locator('.notch-action-hint')).toHaveText('Select text to enable');
+  // Simulate a drag selection: 300 growing ranges, each firing selectionchange.
+  const dragState = await shared.harness.evaluate(
+    (tabId) =>
+      chrome.scripting
+        .executeScript({
+          target: { tabId },
+          world: 'ISOLATED',
+          func: () => {
+            const node = document.querySelector('#intro p').firstChild;
+            const total = node.length;
+            const selection = window.getSelection();
+            for (let step = 1; step <= 300; step += 1) {
+              const range = document.createRange();
+              range.setStart(node, 0);
+              range.setEnd(node, Math.max(1, Math.min(total, Math.floor((total * step) / 300))));
+              selection.removeAllRanges();
+              selection.addRange(range);
+              document.dispatchEvent(new Event('selectionchange'));
+            }
+            return {
+              calls: self.__notchToStringCalls,
+              rangeCount: selection.rangeCount,
+              collapsed: selection.isCollapsed,
+            };
+          },
+        })
+        .then((results) => results?.[0]?.result),
+    targetTabId
+  );
+  expect(dragState).toEqual({ calls: 0, rangeCount: 1, collapsed: false });
+  await expect(explain).toBeEnabled();
+  await expect(explain.locator('.notch-action-hint')).toHaveText(
+    'Use the text currently selected on this page'
+  );
+  // Clearing the selection disables it again without reading text.
+  await shared.harness.evaluate(
+    (tabId) =>
+      chrome.scripting.executeScript({
+        target: { tabId },
+        world: 'ISOLATED',
+        func: () => {
+          window.getSelection().removeAllRanges();
+          document.dispatchEvent(new Event('selectionchange'));
+        },
+      }),
+    targetTabId
+  );
+  await expect(explain).toBeDisabled();
+  expect(await toStringCalls()).toBe(0);
+  // Selecting again and sending materializes the text exactly once.
+  await shared.harness.evaluate(
+    (tabId) =>
+      chrome.scripting.executeScript({
+        target: { tabId },
+        world: 'ISOLATED',
+        func: () => {
+          const range = document.createRange();
+          range.selectNodeContents(document.querySelector('#intro p'));
+          window.getSelection().addRange(range);
+          document.dispatchEvent(new Event('selectionchange'));
+        },
+      }),
+    targetTabId
+  );
+  await expect(explain).toBeEnabled();
+  expect(await toStringCalls()).toBe(0);
+  await explain.click();
+  await expect.poll(toStringCalls).toBeGreaterThan(0);
+});
 test('shows Act activity feedback on demand while the notch stays disabled', async () => {
   const targetUrl = fixtureUrl(fixtureServer, 'form.html');
   const target = await openPage(shared.context, targetUrl);

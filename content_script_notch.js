@@ -441,6 +441,13 @@
       .trim()
       .slice(0, MAX_SELECTION_CHARS);
   }
+  // O(1) probe for selectionchange, which fires on every drag step: materializing
+  // selection text here serializes the growing selection and blocks the page.
+  // A whitespace-only selection enables the button and is rejected at send time.
+  function hasPageSelection() {
+    const selection = window.getSelection?.();
+    return Boolean(selection && selection.rangeCount > 0 && !selection.isCollapsed);
+  }
   function removeNotchDragListeners() {
     window.removeEventListener('pointermove', handleNotchDragMove, true);
     window.removeEventListener('pointerup', endNotchDrag, true);
@@ -778,9 +785,9 @@
   function updateSelectionState() {
     const button = shadow?.querySelector('[data-notch-action="explainSelection"]');
     if (!button) return;
-    const hasSelection = Boolean(getSelectedText());
-    button.disabled = !hasSelection;
-    button.querySelector('.notch-action-hint').textContent = hasSelection
+    const selectionAvailable = hasPageSelection();
+    button.disabled = !selectionAvailable;
+    button.querySelector('.notch-action-hint').textContent = selectionAvailable
       ? 'Use the text currently selected on this page'
       : 'Select text to enable';
   }
