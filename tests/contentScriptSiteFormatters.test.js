@@ -13,6 +13,7 @@ vm.runInContext(fmtSrc, context);
 const {
   SITE_EXTRACTOR_CAPS: CAPS,
   clampExtractorText: clamp,
+  clampInlineText: clampInline,
   formatFeedXml: feedMd,
   formatGitHubMetadata: githubMd,
   formatRedditThread: redditMd,
@@ -559,6 +560,202 @@ describe('feed parser', () => {
     );
     expect(bigOut.length).toBeLessThanOrEqual(CAPS.totalChars + 1);
     eq(bigOut.endsWith('… [truncated]') || bigOut.length < CAPS.totalChars, true);
+  });
+});
+describe('feed parser bounded extraction parity', () => {
+  const xmlEntities = {
+    '&lt;': '<',
+    '&gt;': '>',
+    '&quot;': '"',
+    '&#39;': "'",
+    '&apos;': "'",
+    '&amp;': '&',
+  };
+  const referenceXmlTextToPlainText = (raw) => {
+    const text = String(raw || '');
+    const cdata = text.match(/<!\[CDATA\[([\s\S]*?)]]>/);
+    if (cdata) {
+      return String(cdata[1])
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+    const plain = text
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return plain.replace(/&(?:lt|gt|quot|#39|apos|amp);/g, (entity) => xmlEntities[entity]);
+  };
+  const referenceExtractXmlTag = (block, tag) => {
+    const match = block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'i'));
+    return match ? match[1] : '';
+  };
+  const referenceFirstXmlTag = (block, tags) => {
+    for (const tag of tags) {
+      const raw = referenceExtractXmlTag(block, tag);
+      if (raw) return raw;
+    }
+    return '';
+  };
+  const referenceParseFeedXml = (xmlText, caps = {}) => {
+    const limits = { ...CAPS, ...caps };
+    const source = String(xmlText || '');
+    const isRss = /<rss[\s>]/i.test(source);
+    const isAtom = /<feed[\s>]/i.test(source);
+    if (!isRss && !isAtom) return null;
+    const itemTag = isRss ? 'item' : 'entry';
+    const headEnd = source.search(new RegExp(`<${itemTag}[\\s>]`, 'i'));
+    const head = headEnd === -1 ? source : source.slice(0, headEnd);
+    const title = clampInline(
+      referenceXmlTextToPlainText(referenceExtractXmlTag(head, 'title')),
+      limits.itemText
+    );
+    const itemBlocks = source.match(new RegExp(`<${itemTag}[\\s\\S]*?</${itemTag}>`, 'gi')) || [];
+    const items = itemBlocks.slice(0, limits.feedItems).map((block) => {
+      const itemTitle = clampInline(
+        referenceXmlTextToPlainText(referenceExtractXmlTag(block, 'title')),
+        limits.itemText
+      );
+      const hrefMatch = block.match(/<link\b[^>]*\bhref=["']([^"']+)["']/i);
+      const link = hrefMatch
+        ? clampInline(hrefMatch[1], 500)
+        : clampInline(referenceXmlTextToPlainText(referenceExtractXmlTag(block, 'link')), 500);
+      const date = clampInline(
+        referenceXmlTextToPlainText(
+          referenceFirstXmlTag(block, ['pubDate', 'updated', 'published'])
+        ),
+        60
+      );
+      const snippet = clamp(
+        referenceXmlTextToPlainText(
+          referenceFirstXmlTag(block, ['description', 'summary', 'content:encoded', 'content'])
+        ),
+        limits.feedSnippet
+      );
+      return { title: itemTitle, link, date, snippet };
+    });
+    const usable = items.filter((item) => item.title || item.link || item.snippet);
+    if (!usable.length) return null;
+    return { kind: isRss ? 'rss' : 'atom', title, items: usable };
+  };
+  const cdataWithTags = `<rss><channel><title>CDATA &amp; Title</title><item><title><![CDATA[Title <i>tag</i>]]></title><description><![CDATA[<p>Intro <b>bold</b> &amp; more</p><!-- comment <x> --><script>alert(1)</script> tail]]></description></item></channel></rss>`;
+  const hugeDescription = `<p>${'Intro &amp; text '.repeat(5000)}</p>`;
+  const fixtures = {
+    cdataWithTags,
+    hugeDescription: `<rss><channel><title>big</title><item><title>huge</title><description>${hugeDescription}</description></item></channel></rss>`,
+    entityBoundary: `<rss><channel><item><title>t</title><description>${'x'.repeat(284)}&amp;${'y'.repeat(50)}</description></item></channel></rss>`,
+    commentsAndScripts: `<rss><channel><item><title><!-- comment <title>x</title> -->Real</title><description><!-- c --><script>if (a < b) alert('&amp;')</script>Body &lt;ok&gt;<b>bold</b></description></item></channel></rss>`,
+    malformedAndNested: `<rss><channel><title>t &amp broken</title><item><title>Unclosed <b>tag</title><description>Text <p>unclosed &amp; tail</description><item><title>second</title></item></channel></rss>`,
+    missingTags: `<rss><channel><item><description>Only description</description></item><item><link>https://example.com/x</link></item><item><title>Only title</title></item></channel></rss>`,
+    malformedCdata: `<rss><channel><item><description>before <![CDATA[not closed <p>tag</p> &amp; after</description></item></channel></rss>`,
+    doubleCdata: `<rss><channel><item><description><![CDATA[first]]> mid <![CDATA[second]]></description></item></channel></rss>`,
+    whitespaceTrap: `<rss><channel><title>${' '.repeat(4000)}title after whitespace</title><item><description>${' '.repeat(4000)}${'<b>x</b>'.repeat(100)}${'x'.repeat(1000)}</description></item></channel></rss>`,
+    nulTrap: `<rss><channel><title>${'\u0000'.repeat(500)}title</title><item><description>${'\u0000'.repeat(300)}a ${'\u0000'} b${'x'.repeat(1000)}</description></item></channel></rss>`,
+    cjkEmoji: `<rss><channel><title>${'漢字🌍テスト'.repeat(80)}</title><item><title>${'😀漢字'.repeat(200)}</title><description>${'<p>' + '日本語のテキスト🌍'.repeat(2000) + '</p>'}</description></item></channel></rss>`,
+    nestedAngles: `<rss><channel><item><title>a<<>b>>c</title><description>x <> y <b>bold</b> &amp; z</description></item></channel></rss>`,
+    unclosedTagStart: `<rss><channel><item><title>t</title><description><div ${'a'.repeat(3000)} no close &amp; text ${'x'.repeat(500)}</description></item></channel></rss>`,
+    twentyFiveItems: `<rss><channel><title>t</title>${Array.from({ length: 25 }, (_, i) => `<item><title>t${i}</title><description>${'d'.repeat(500)}</description></item>`).join('')}</channel></rss>`,
+  };
+  const capSets = [
+    {},
+    { itemText: 40, feedSnippet: 40, feedItems: 3 },
+    { itemText: 13, feedSnippet: 13, feedItems: 1 },
+    { itemText: 0, feedSnippet: 0 },
+    { feedItems: 0 },
+    { feedItems: 2.9 },
+    { feedItems: NaN },
+    { feedItems: undefined, feedSnippet: undefined },
+  ];
+  it('matches the full-string reference implementation on adversarial fixtures', () => {
+    for (const [name, xml] of Object.entries(fixtures)) {
+      for (const caps of capSets) {
+        const actual = parseFeed(xml, caps);
+        const expected = referenceParseFeedXml(xml, caps);
+        if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+          throw new Error(`feed parity mismatch: ${name} ${JSON.stringify(caps)}`);
+        }
+      }
+    }
+  });
+  it('produces exact clamped snippets across entity and tag boundaries', () => {
+    const entity = parseFeed(fixtures.entityBoundary);
+    eq(entity.items[0].snippet, `${'x'.repeat(284)}&yy… [truncated]`);
+    const cdata = parseFeed(cdataWithTags);
+    eq(cdata.items[0].snippet, 'Intro bold &amp; more --> alert(1) tail');
+    eq(cdata.items[0].title, 'Title tag');
+    const comments = parseFeed(fixtures.commentsAndScripts);
+    eq(comments.items[0].snippet, 'if (a Body <ok> bold');
+    const nested = parseFeed(fixtures.nestedAngles);
+    eq(nested.items[0].title, 'a b>>c');
+    eq(nested.items[0].snippet, 'x <> y bold & z');
+  });
+  it('stops item parsing at the configured cap', () => {
+    const doc = fixtures.twentyFiveItems;
+    const defaultFeed = parseFeed(doc);
+    eq(defaultFeed.items.length, CAPS.feedItems);
+    eq(defaultFeed.items[0].title, 't0');
+    eq(defaultFeed.items[19].title, 't19');
+    same(
+      parseFeed(doc, { feedItems: 3 }).items.map((item) => item.title),
+      ['t0', 't1', 't2']
+    );
+    eq(parseFeed(doc, { feedItems: 0 }), null);
+  });
+  it('matches the reference across deterministic generated feeds', () => {
+    let seed = 0x2f6e2b1;
+    const rnd = () => {
+      seed = (seed * 1103515245 + 12345) >>> 0;
+      return seed / 0x100000000;
+    };
+    const tags = ['title', 'link', 'pubDate', 'updated', 'published', 'description', 'summary'];
+    const pieces = [
+      'Hello world',
+      '&amp;',
+      '&lt;b&gt;',
+      '<![CDATA[<p>cdata &amp; <b>x</b></p>]]>',
+      '<!-- comment <x> -->',
+      '<script>a < b</script>',
+      '<p>tag</p>',
+      '\u0000',
+      '  \n\t ',
+      '漢字🌍',
+      'a'.repeat(350),
+      '<<>',
+      '&bogus;',
+    ];
+    const randText = () => {
+      let out = '';
+      const count = 1 + Math.floor(rnd() * 5);
+      for (let i = 0; i < count; i++) out += pieces[Math.floor(rnd() * pieces.length)];
+      return out;
+    };
+    for (let f = 0; f < 150; f++) {
+      const isAtom = rnd() < 0.4;
+      const itemTag = isAtom ? 'entry' : 'item';
+      let body = '';
+      const count = Math.floor(rnd() * 12);
+      for (let i = 0; i < count; i++) {
+        let item = `<${itemTag}>`;
+        for (const tag of tags) {
+          if (rnd() < 0.5) item += `<${tag}>${randText()}</${tag}>`;
+        }
+        if (rnd() < 0.15) item += '<broken';
+        if (rnd() < 0.85) item += `</${itemTag}>`;
+        body += item;
+      }
+      const xml = isAtom
+        ? `<feed><title>${randText()}</title>${body}</feed>`
+        : `<rss version="2.0"><channel><title>${randText()}</title>${body}</channel></rss>`;
+      const caps =
+        rnd() < 0.5
+          ? {}
+          : {
+              itemText: 20 + Math.floor(rnd() * 400),
+              feedSnippet: 1 + Math.floor(rnd() * 350),
+              feedItems: Math.floor(rnd() * 15),
+            };
+      same(parseFeed(xml, caps), referenceParseFeedXml(xml, caps));
+    }
   });
 });
 describe('optional notch script initialization', () => {
