@@ -77,32 +77,12 @@ const snapshotFocusSignature = (snapshot) => {
     focused.type || '',
   ]);
 };
-const SNAPSHOT_STATE_ELEMENT_KEYS = Object.freeze([
-  'index',
-  'tag',
-  'role',
-  'label',
-  'name',
-  'title',
-  'placeholder',
-  'text',
-  'href',
-  'target',
-  'frameOrigin',
-  'disabled',
-  'checked',
-  'expanded',
-  'haspopup',
-  'selected',
-  'pressed',
-  'current',
-  'editable',
-  'invalid',
-  'sensitive',
-  'value',
-]);
 const snapshotStateKeyCache = new WeakMap();
+// The mutation variant ignores focus and scroll exactly like ActPageSignals' targeted-mutation
+// state view; its serialized signature is therefore constant.
+const EMPTY_SCROLL_STATE_SIGNATURE = '{"x":null,"y":null,"containers":[]}';
 const matchesSnapshotStateSignature = (cached, snapshot) =>
+  Boolean(cached) &&
   cached.fingerprint === snapshot.fingerprint &&
   cached.routeId === snapshot.routeId &&
   cached.url === snapshot.url &&
@@ -114,6 +94,103 @@ const matchesSnapshotStateSignature = (cached, snapshot) =>
   cached.focusedElement === snapshot.focusedElement &&
   Object.is(cached.scrollX, snapshot.scroll?.x) &&
   Object.is(cached.scrollY, snapshot.scroll?.y);
+const matchesSnapshotMutationStateSignature = (cached, snapshot) =>
+  Boolean(cached) &&
+  cached.fingerprint === snapshot.fingerprint &&
+  cached.routeId === snapshot.routeId &&
+  cached.url === snapshot.url &&
+  cached.elements === snapshot.elements &&
+  cached.elementsLength === snapshot.elements?.length &&
+  cached.formNotices === snapshot.formNotices &&
+  cached.formNoticesLength === snapshot.formNotices?.length;
+/**
+ * Serializes the bounded element fields as the row array the state fingerprint hashes.
+ * @param {Array} elements
+ * @returns {string}
+ */
+function serializeSnapshotStateElements(elements) {
+  const rows = new Array(elements.length);
+  for (let index = 0; index < elements.length; index += 1) {
+    if (!(index in elements)) continue;
+    const element = elements[index];
+    rows[index] = [
+      element?.index ?? null,
+      element?.tag ?? null,
+      element?.role ?? null,
+      element?.label ?? null,
+      element?.name ?? null,
+      element?.title ?? null,
+      element?.placeholder ?? null,
+      element?.text ?? null,
+      element?.href ?? null,
+      element?.target ?? null,
+      element?.frameOrigin ?? null,
+      element?.disabled ?? null,
+      element?.checked ?? null,
+      element?.expanded ?? null,
+      element?.haspopup ?? null,
+      element?.selected ?? null,
+      element?.pressed ?? null,
+      element?.current ?? null,
+      element?.editable ?? null,
+      element?.invalid ?? null,
+      element?.sensitive ?? null,
+      element?.value ?? null,
+    ];
+  }
+  return JSON.stringify(rows);
+}
+function ensureSnapshotStateSerialization(entry, snapshot) {
+  if (matchesSnapshotMutationStateSignature(entry, snapshot)) return entry;
+  const elements = Array.isArray(snapshot.elements) ? snapshot.elements : [];
+  const target = entry || {};
+  target.key = undefined;
+  target.scrollContainers = undefined;
+  target.focusedElement = undefined;
+  target.scrollX = undefined;
+  target.scrollY = undefined;
+  target.fingerprint = snapshot.fingerprint;
+  target.routeId = snapshot.routeId;
+  target.url = snapshot.url;
+  target.elements = snapshot.elements;
+  target.elementsLength = snapshot.elements?.length;
+  target.formNotices = snapshot.formNotices;
+  target.formNoticesLength = snapshot.formNotices?.length;
+  target.elementsJson = serializeSnapshotStateElements(elements);
+  target.formNoticesJson = JSON.stringify(snapshot.formNotices || []);
+  if (!entry) snapshotStateKeyCache.set(snapshot, target);
+  return target;
+}
+function buildSnapshotStateJson(snapshot, scrollSignature, focusSignature, entry) {
+  const formNoticesPart =
+    entry.formNoticesJson === undefined ? '' : `,"formNotices":${entry.formNoticesJson}`;
+  return (
+    `{"fingerprint":${JSON.stringify(String(snapshot.fingerprint || ''))}` +
+    `,"url":${JSON.stringify(String(snapshot.url || ''))}` +
+    `,"routeId":${JSON.stringify(String(snapshot.routeId || ''))}` +
+    `,"scroll":${JSON.stringify(scrollSignature)}` +
+    `,"focus":${JSON.stringify(focusSignature)}` +
+    `,"elements":${entry.elementsJson}` +
+    `${formNoticesPart}}`
+  );
+}
+function recomputeSnapshotStateKey(snapshot, entry) {
+  const serialized = ensureSnapshotStateSerialization(entry, snapshot);
+  const key = pageStateHash(
+    buildSnapshotStateJson(
+      snapshot,
+      snapshotScrollSignature(snapshot),
+      snapshotFocusSignature(snapshot),
+      serialized
+    )
+  );
+  serialized.key = key;
+  serialized.scrollContainers = snapshot.scrollContainers;
+  serialized.focusedElement = snapshot.focusedElement;
+  serialized.scrollX = snapshot.scroll?.x;
+  serialized.scrollY = snapshot.scroll?.y;
+  return key;
+}
 /**
  * Stable bounded identity for the complete semantic page state, including
  * controls merged from frames. A constant top-frame fingerprint cannot hide
@@ -124,35 +201,29 @@ const matchesSnapshotStateSignature = (cached, snapshot) =>
 export function makeActSnapshotStateKey(snapshot) {
   if (!snapshot || typeof snapshot !== 'object') return '';
   const cached = snapshotStateKeyCache.get(snapshot);
-  if (cached && matchesSnapshotStateSignature(cached, snapshot)) return cached.key;
-  const key = pageStateHash(
-    JSON.stringify({
-      fingerprint: String(snapshot.fingerprint || ''),
-      url: String(snapshot.url || ''),
-      routeId: String(snapshot.routeId || ''),
-      scroll: snapshotScrollSignature(snapshot),
-      focus: snapshotFocusSignature(snapshot),
-      elements: (Array.isArray(snapshot.elements) ? snapshot.elements : []).map((element) =>
-        SNAPSHOT_STATE_ELEMENT_KEYS.map((key) => element?.[key] ?? null)
-      ),
-      formNotices: snapshot.formNotices || [],
-    })
-  );
-  snapshotStateKeyCache.set(snapshot, {
-    key,
-    fingerprint: snapshot.fingerprint,
-    routeId: snapshot.routeId,
-    url: snapshot.url,
-    elements: snapshot.elements,
-    elementsLength: snapshot.elements?.length,
-    formNotices: snapshot.formNotices,
-    formNoticesLength: snapshot.formNotices?.length,
-    scrollContainers: snapshot.scrollContainers,
-    focusedElement: snapshot.focusedElement,
-    scrollX: snapshot.scroll?.x,
-    scrollY: snapshot.scroll?.y,
-  });
-  return key;
+  if (cached && cached.key !== undefined && matchesSnapshotStateSignature(cached, snapshot))
+    return cached.key;
+  return recomputeSnapshotStateKey(snapshot, cached);
+}
+/**
+ * State key with focusedElement, scroll, and scrollContainers ignored, matching the
+ * targeted-mutation page view. Recomputed from current element content on every call so
+ * in-place snapshot mutation is reflected.
+ * @param {object|null} snapshot
+ * @returns {string}
+ */
+export function makeActSnapshotMutationStateKey(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return '';
+  // Recompute from current element content every call so in-place mutation of a stored
+  // snapshot stays observable, matching the previous ActPageSignals behavior that built a
+  // fresh targeted view on each step. Caching here would return a stale key because the
+  // shared serialization is keyed by element-array identity and length only.
+  const elements = Array.isArray(snapshot.elements) ? snapshot.elements : [];
+  const entry = {
+    elementsJson: serializeSnapshotStateElements(elements),
+    formNoticesJson: JSON.stringify(snapshot.formNotices || []),
+  };
+  return pageStateHash(buildSnapshotStateJson(snapshot, EMPTY_SCROLL_STATE_SIGNATURE, '', entry));
 }
 export const markActVisited = (memory, kind, identity) => {
   const value = `${kind}:${String(identity || '').slice(0, 32)}`;
