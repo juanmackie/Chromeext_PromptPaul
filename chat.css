@@ -818,6 +818,10 @@ body {
   border: 1px solid var(--ext-border);
   box-shadow: var(--ext-shadow-sm);
 }
+.stream-md-tail-plain {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .llm-message pre {
   background-color: var(--ext-muted);
   color: var(--ext-muted-foreground);
