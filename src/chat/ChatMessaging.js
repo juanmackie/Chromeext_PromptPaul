@@ -49,7 +49,7 @@ export async function resolveSkillInput(message) {
       type: 'skills',
       skillsModule,
       availableSkills,
-      slashCommands: skillsResp.slashCommands || [],
+      slashCommands: skillsResp?.slashCommands || [],
       skillName: null,
       body: message,
     };
