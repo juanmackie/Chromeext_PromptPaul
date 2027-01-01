@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   appendBoundedSseBuffer,
+  createBoundedSseBuffer,
   MAX_PROVIDER_ERROR_BYTES,
   readBoundedResponseText,
   truncateUtf8,
@@ -9,6 +10,33 @@ it('rejects an unterminated SSE buffer over the configured byte cap', () => {
   expect(() => appendBoundedSseBuffer('', '12345', 4)).toThrow(
     'Provider response event is too large.'
   );
+});
+const drainSse = (buffer, chunk) => {
+  buffer.append(chunk);
+  const lines = [];
+  for (let line; (line = buffer.nextLine()) !== null;) lines.push(line);
+  return lines;
+};
+it('enforces the incremental SSE byte cap at exact multi-byte boundaries', () => {
+  const buffer = createBoundedSseBuffer(5);
+  expect(drainSse(buffer, 'é')).toEqual([]); // 2 bytes
+  expect(drainSse(buffer, 'é')).toEqual([]); // 4 bytes (cap - 1)
+  expect(drainSse(buffer, 'a')).toEqual([]); // 5 bytes (at cap)
+  expect(() => drainSse(buffer, 'b')).toThrow(
+    expect.objectContaining({
+      message: 'Provider response event is too large.',
+      code: 'PROVIDER_RESPONSE_TOO_LARGE',
+    })
+  );
+  const replacement = createBoundedSseBuffer(3);
+  expect(drainSse(replacement, '\ufffd')).toEqual([]); // replacement encodes as 3 bytes
+  expect(() => drainSse(replacement, 'a')).toThrow('Provider response event is too large.');
+});
+it('counts only the pending line after completing a line releases its bytes', () => {
+  const buffer = createBoundedSseBuffer(6);
+  expect(drainSse(buffer, 'ééa\n')).toEqual(['ééa']); // 6 bytes at cap
+  expect(drainSse(buffer, 'bbbb')).toEqual([]); // completed line bytes no longer count
+  expect(buffer.remaining()).toBe('bbbb');
 });
 it('cancels an oversized response body before retaining it', async () => {
   let cancelled = false;
