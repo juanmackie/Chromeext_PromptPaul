@@ -3,6 +3,9 @@
 import { isSafePublicHttpUrl } from './mediaFetch.js';
 import { combineAbortSignalsWithCleanup } from './searchProvider.js';
 const MAX_EXTRACTED_BYTES = 24_000;
+const MAX_GROUNDING_PAGES = 3;
+const PAGE_READ_TIMEOUT_MS = 15_000;
+const OVERALL_TIMEOUT_MS = 45_000;
 const TRUNCATION_MARKER = '\n\n[page content truncated]';
 const textEncoder = new TextEncoder();
 const TRUNCATION_MARKER_BYTES = textEncoder.encode(TRUNCATION_MARKER).byteLength;
@@ -34,7 +37,7 @@ export function clampText(text, maxBytes) {
 const abortError = () => new DOMException('The run was aborted.', 'AbortError');
 function readPageWithTimeout(readPage, url, signal) {
   const pageController = new AbortController();
-  const pageTimeout = setTimeout(() => pageController.abort(), 15_000);
+  const pageTimeout = setTimeout(() => pageController.abort(), PAGE_READ_TIMEOUT_MS);
   const { signal: combinedSignal, cleanup } = combineAbortSignalsWithCleanup(
     signal,
     pageController.signal
@@ -48,7 +51,13 @@ function readPageWithTimeout(readPage, url, signal) {
     if (combinedSignal.aborted) onAbort();
     else combinedSignal.addEventListener('abort', onAbort, { once: true });
   });
-  return Promise.race([readPage(url, { signal: combinedSignal }), aborted]).finally(() => {
+  let pagePromise;
+  try {
+    pagePromise = Promise.resolve(readPage(url, { signal: combinedSignal }));
+  } catch (error) {
+    pagePromise = Promise.reject(error);
+  }
+  return Promise.race([pagePromise, aborted]).finally(() => {
     clearTimeout(pageTimeout);
     combinedSignal.removeEventListener('abort', onAbort);
     cleanup();
@@ -76,48 +85,77 @@ export async function extractGroundingPages(sources, readPage, options = {}) {
     if (candidates.length >= 5) break;
   }
   const overallController = new AbortController();
-  const overallTimeout = setTimeout(() => overallController.abort(), 45_000);
+  const overallTimeout = setTimeout(() => overallController.abort(), OVERALL_TIMEOUT_MS);
   const onRunAbort = () => overallController.abort();
   options.signal?.addEventListener('abort', onRunAbort);
   const pages = [];
   const outcomes = [];
   let usedBytes = 0;
+  const settled = new Array(candidates.length);
+  const maxConcurrent = Math.min(MAX_GROUNDING_PAGES, candidates.length);
+  let nextToStart = 0;
+  let active = 0;
+  const startCandidate = (index) => {
+    const { url } = candidates[index];
+    nextToStart = index + 1;
+    active += 1;
+    settled[index] = readPageWithTimeout(readPage, url, overallController.signal)
+      .then(
+        (page) => ({ page }),
+        (error) => ({ error })
+      )
+      .finally(() => {
+        active -= 1;
+      });
+  };
+  // Keep only as many reads in flight as the result still needs, so three healthy
+  // pages never read a fourth candidate, while a failure/empty/budget miss frees a slot.
+  const fillPool = (processed, pageCount) => {
+    const needed = MAX_GROUNDING_PAGES - pageCount;
+    while (
+      active < maxConcurrent &&
+      nextToStart < processed + needed &&
+      nextToStart < candidates.length
+    ) {
+      startCandidate(nextToStart);
+    }
+  };
   try {
-    for (const { source, url } of candidates) {
-      if (pages.length >= 3) break;
+    fillPool(0, 0);
+    for (let index = 0; index < candidates.length; index += 1) {
+      if (index >= nextToStart) break;
+      const { source, url } = candidates[index];
+      const outcome = await settled[index];
       if (options.signal?.aborted) throw abortError();
-      if (overallController.signal.aborted) {
-        outcomes.push({ url, status: 'timeout' });
-        break;
-      }
-      let page;
-      try {
-        page = await readPageWithTimeout(readPage, url, overallController.signal);
-      } catch (err) {
-        if (options.signal?.aborted) throw abortError();
+      if (outcome.error) {
+        const err = outcome.error;
         if (overallController.signal.aborted) {
           outcomes.push({ url, status: 'timeout' });
           break;
         }
         if (err?.name === 'AbortError') throw err;
         outcomes.push({ url, status: 'failed', error: err?.message });
+        fillPool(index + 1, pages.length);
         continue;
       }
-      if (options.signal?.aborted) throw abortError();
+      const page = outcome.page;
       const content = String(page?.content || '').trim();
       const finalUrl = isSafePublicHttpUrl(page?.url) ? String(page.url).trim() : url;
       if (!content) {
         outcomes.push({ url, status: 'empty' });
+        fillPool(index + 1, pages.length);
         continue;
       }
       const remainingBytes = maxBytes - usedBytes;
       if (remainingBytes <= 0) {
         outcomes.push({ url, status: 'budget_exhausted' });
+        fillPool(index + 1, pages.length);
         continue;
       }
       const { text: markdown, truncated } = clampText(content, Math.min(8_000, remainingBytes));
       if (!markdown) {
         outcomes.push({ url, status: 'budget_exhausted' });
+        fillPool(index + 1, pages.length);
         continue;
       }
       pages.push({
@@ -130,10 +168,13 @@ export async function extractGroundingPages(sources, readPage, options = {}) {
       });
       usedBytes += textEncoder.encode(markdown).byteLength;
       outcomes.push({ url, status: 'success' });
+      if (pages.length >= MAX_GROUNDING_PAGES) break;
+      fillPool(index + 1, pages.length);
     }
   } finally {
     clearTimeout(overallTimeout);
     options.signal?.removeEventListener('abort', onRunAbort);
+    if (!overallController.signal.aborted) overallController.abort();
   }
   return { pages, outcomes };
 }
