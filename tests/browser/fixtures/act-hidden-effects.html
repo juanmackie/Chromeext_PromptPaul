@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Hidden tab settlement effects fixture</title>
+  </head>
+  <body>
+    <label for="notes">Notes</label>
+    <input id="notes" />
+    <button id="instant-click" type="button">Instant hidden click</button>
+    <button id="busy-start" type="button">Start hidden work</button>
+    <button id="delayed-effect" type="button" aria-label="Schedule delayed effect">
+      Schedule delayed effect
+    </button>
+    <button id="resource-start" type="button" aria-label="Start hidden resource">
+      Start hidden resource
+    </button>
+    <div id="effects"></div>
+    <div style="height: 4000px">Scrollable content</div>
+    <script>
+      const mark = (name, value) => {
+        document.body.dataset[name] = value;
+      };
+      document.querySelector('#instant-click').addEventListener('click', () => {
+        const button = document.querySelector('#instant-click');
+        button.textContent = 'Instant click recorded';
+        mark('instantClicked', 'true');
+      });
+      document.querySelector('#busy-start').addEventListener('click', () => {
+        const busy = document.createElement('div');
+        busy.id = 'hidden-busy';
+        busy.setAttribute('role', 'progressbar');
+        busy.setAttribute('aria-busy', 'true');
+        busy.textContent = 'Working';
+        document.body.append(busy);
+        setTimeout(() => {
+          busy.remove();
+          mark('busyDone', 'true');
+        }, 900);
+      });
+      document.querySelector('#delayed-effect').addEventListener('click', () => {
+        setTimeout(() => {
+          const late = document.createElement('button');
+          late.id = 'late-action';
+          late.type = 'button';
+          late.textContent = 'Late action';
+          document.querySelector('#effects').append(late);
+          mark('delayedDone', 'true');
+        }, 50);
+      });
+      document.querySelector('#resource-start').addEventListener('click', () => {
+        fetch(`/act-hidden-effects.html?hidden-resource=${Date.now()}`)
+          .then((response) => response.text())
+          .then(() => {
+            const finished = document.createElement('button');
+            finished.id = 'resource-done';
+            finished.type = 'button';
+            finished.textContent = 'Resource finished';
+            document.querySelector('#effects').append(finished);
+            mark('resourceDone', 'true');
+          });
+      });
+    </script>
+  </body>
+</html>

@@ -401,8 +401,15 @@ export const updatePageActionLoopState = (run, params) => {
     pa.occludedTargetKey = '';
     pa.occludedRepeatCount = 0;
     pa.reverifiedAfterUnverified = false;
+    // A skipped settle (hidden tab fast path) did not observe quiet, so its
+    // returned snapshot cannot authorize the next mutation without inspection.
+    const settleSkipped =
+      result?.settle?.skipped === true || receipt?.evidence?.settleSkipped === true;
     const fresh =
-      receipt?.disposition === 'delivered_unverified' && normalizedSnapshot && !navigationObserved;
+      receipt?.disposition === 'delivered_unverified' &&
+      normalizedSnapshot &&
+      !navigationObserved &&
+      !settleSkipped;
     pa.freshActionSnapshotAfterUnverified = Boolean(fresh);
     if (actionHash === pa.lastActionHash) pa.repeatedActionCount += 1;
     else Object.assign(pa, { lastActionHash: actionHash, repeatedActionCount: 1 });

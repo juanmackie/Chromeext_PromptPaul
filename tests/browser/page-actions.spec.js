@@ -382,24 +382,186 @@ test('settles input and scroll in a hidden tab without quarantining its bridge',
       );
       expect(input.success, JSON.stringify(input)).toBe(true);
       expect(input.actionReceipt.disposition).toBe('delivered_verified');
+      expect(input.settle?.reason).toBe('hidden_fast');
+      expect(input.settle?.skipped).toBe(true);
+      expect(input.settle?.waitedMs).toBeLessThan(250);
       expect(await inspectTarget()).toMatchObject({
         value: 'Background note',
         visibility: 'hidden',
       });
+      const directScroll = await direct('page_scroll', { direction: 'down', pages: 0.5 });
+      expect(directScroll.success, JSON.stringify(directScroll)).toBe(true);
+      expect(directScroll.settle?.reason).toBe('hidden_fast');
+      expect(directScroll.settle?.skipped).toBe(true);
+      expect(directScroll.settle?.waitedMs).toBeLessThan(250);
       const started = await harnessCall(harnessPage, 'startRun', targetUrl);
       const runId = started.runId;
       expect(runId, JSON.stringify(started)).toBeTruthy();
       const runTool = pageToolRunner(harnessPage, runId);
-      await runTool('hidden-state', 'page_get_state');
+      const hiddenState = await runTool('hidden-state', 'page_get_state');
+      expect(hiddenState.result?.snapshot, JSON.stringify(hiddenState)).toBeTruthy();
+      const hiddenNotes = elementByLabel(hiddenState.result.snapshot, 'Notes');
+      const hiddenInput = await runTool.input(
+        'hidden-input',
+        hiddenState.result.snapshot,
+        hiddenNotes,
+        'Run note'
+      );
+      expect(hiddenInput.success, JSON.stringify(hiddenInput)).toBe(true);
+      expect(hiddenInput.result?.settle?.reason).toBe('hidden_fast');
+      expect(hiddenInput.result?.settle?.skipped).toBe(true);
+      expect(hiddenInput.result?.settle?.waitedMs).toBeLessThan(250);
       const scroll = await runTool('hidden-scroll', 'page_scroll', {
         direction: 'down',
         pages: 0.5,
       });
       expect(scroll.success, JSON.stringify(scroll)).toBe(true);
+      expect(scroll.result?.settle?.reason).toBe('hidden_fast');
+      expect(scroll.result?.settle?.skipped).toBe(true);
+      expect(scroll.result?.settle?.waitedMs).toBeLessThan(250);
       expect((await inspectTarget()).scrollY).toBeGreaterThan(0);
       expect((await inspectTarget()).visibility).toBe('hidden');
       const fresh = await runTool('after-hidden-scroll', 'page_get_state');
       expect(fresh.result?.snapshot, JSON.stringify(fresh)).toBeTruthy();
+    }
+  );
+});
+test('keeps hidden busy waits and requires fresh inspection after hidden-fast effects', async () => {
+  test.setTimeout(90_000);
+  const targetUrl = fixtureUrl(fixtureServer, 'act-hidden-effects.html');
+  await withIsolatedBrowser(
+    'prompt-paul-hidden-effects-',
+    { realVisibility: true },
+    async (context) => {
+      const harnessPage = await openHarness(context);
+      const targetTabId = await harnessPage.evaluate(async (url) => {
+        const [tab] = await chrome.tabs.query({ url: location.href });
+        await chrome.tabs.update(tab.id, { active: true });
+        await chrome.windows.update(tab.windowId, { focused: true });
+        return (await chrome.tabs.create({ url, active: false, windowId: tab.windowId })).id;
+      }, targetUrl);
+      await expect
+        .poll(() =>
+          harnessPage.evaluate(async (id) => (await chrome.tabs.get(id)).status, targetTabId)
+        )
+        .toBe('complete');
+      const inspectTarget = () =>
+        harnessPage.evaluate(async (id) => {
+          const [state] = await chrome.scripting.executeScript({
+            target: { tabId: id },
+            func: () => ({
+              visibility: document.visibilityState,
+              instantClicked: document.body.dataset.instantClicked || '',
+              notesValue: document.querySelector('#notes').value,
+              lateAction: Boolean(document.querySelector('#late-action')),
+              busy: Boolean(document.querySelector('#hidden-busy')),
+              busyDone: document.body.dataset.busyDone || '',
+              delayedDone: document.body.dataset.delayedDone || '',
+              resourceDone: document.body.dataset.resourceDone || '',
+              resourceFinished: Boolean(document.querySelector('#resource-done')),
+            }),
+          });
+          return state.result;
+        }, targetTabId);
+      const direct = (action, args = {}) =>
+        runDirectPageAction(harnessPage, targetUrl, 'hidden-effects', action, args);
+      expect((await inspectTarget()).visibility).toBe('hidden');
+      const state = await direct('page_get_state');
+      expect(state.success, JSON.stringify(state)).toBe(true);
+      const instant = elementByLabel(state.snapshot, 'Instant hidden click');
+      const instantClick = await direct('page_click', targetArgs(state.snapshot, instant));
+      expect(instantClick.success, JSON.stringify(instantClick)).toBe(true);
+      expect(instantClick.settle).toMatchObject({ reason: 'hidden_fast', skipped: true });
+      expect(instantClick.settle?.waitedMs).toBeLessThan(250);
+      expect(await inspectTarget()).toMatchObject({ instantClicked: 'true' });
+      const started = await harnessCall(harnessPage, 'startRun', targetUrl);
+      const runId = started.runId;
+      expect(runId, JSON.stringify(started)).toBeTruthy();
+      const runTool = pageToolRunner(harnessPage, runId);
+      const hiddenState = await runTool('hidden-effects-state', 'page_get_state');
+      const delayedButton = elementByLabel(hiddenState.result.snapshot, 'Schedule delayed effect');
+      const delayedClick = await runTool.click(
+        'hidden-delayed-click',
+        hiddenState.result.snapshot,
+        delayedButton
+      );
+      expect(delayedClick.success, JSON.stringify(delayedClick)).toBe(true);
+      expect(delayedClick.result?.settle).toMatchObject({ reason: 'hidden_fast', skipped: true });
+      expect(delayedClick.result?.settle?.waitedMs).toBeLessThan(250);
+      expect(delayedClick.result?.actionReceipt).toEqual({
+        disposition: 'delivered_unverified',
+        evidence: { kind: 'action_dispatched', settleSkipped: true },
+      });
+      const staleNotes = elementByLabel(delayedClick.result.snapshot, 'Notes');
+      const blockedInput = await runTool.input(
+        'hidden-stale-input',
+        delayedClick.result.snapshot,
+        staleNotes,
+        'Must not dispatch'
+      );
+      expect(blockedInput.result?.error, JSON.stringify(blockedInput)).toBe(
+        'PAGE_ACTION_INSPECTION_REQUIRED'
+      );
+      expect(blockedInput.result?.actionReceipt).toEqual({
+        disposition: 'not_delivered',
+        evidence: { kind: 'inspection_required' },
+      });
+      await expect
+        .poll(async () => (await inspectTarget()).delayedDone, { timeout: 5_000 })
+        .toBe('true');
+      expect(await inspectTarget()).toMatchObject({ notesValue: '', lateAction: true });
+      const inspected = await runTool('hidden-after-delay', 'page_get_state');
+      expect(elementByLabel(inspected.result.snapshot, 'Late action').index).toBeGreaterThanOrEqual(
+        0
+      );
+      const stale = await runTool.click(
+        'hidden-delayed-stale',
+        hiddenState.result.snapshot,
+        delayedButton
+      );
+      expect(stale.result?.error, JSON.stringify(stale)).toBe('PAGE_STATE_STALE');
+      expect(stale.result?.actionReceipt).toEqual({
+        disposition: 'not_delivered',
+        evidence: { kind: 'stale_snapshot' },
+      });
+      expect(stale.result?.snapshot, JSON.stringify(stale)).toBeTruthy();
+      expect(elementByLabel(stale.result.snapshot, 'Late action').index).toBeGreaterThanOrEqual(0);
+      const busyButton = elementByLabel(stale.result.snapshot, 'Start hidden work');
+      const busyClick = await runTool.click('hidden-busy-click', stale.result.snapshot, busyButton);
+      expect(busyClick.success, JSON.stringify(busyClick)).toBe(true);
+      expect(busyClick.result?.settle?.reason).toBe('busy');
+      expect(busyClick.result?.settle?.skipped).toBeUndefined();
+      expect(busyClick.result?.settle?.waitedMs).toBeGreaterThanOrEqual(700);
+      expect(await inspectTarget()).toMatchObject({ busy: false, busyDone: 'true' });
+      const resourceButton = elementByLabel(busyClick.result.snapshot, 'Start hidden resource');
+      const resourceClick = await runTool.click(
+        'hidden-resource-click',
+        busyClick.result.snapshot,
+        resourceButton
+      );
+      expect(resourceClick.success, JSON.stringify(resourceClick)).toBe(true);
+      expect(resourceClick.result?.settle).toMatchObject({ reason: 'hidden_fast', skipped: true });
+      expect(resourceClick.result?.settle?.waitedMs).toBeLessThan(250);
+      expect(resourceClick.result?.actionReceipt).toEqual({
+        disposition: 'delivered_unverified',
+        evidence: { kind: 'action_dispatched', settleSkipped: true },
+      });
+      const resourceBlocked = await runTool.click(
+        'hidden-resource-blocked',
+        resourceClick.result.snapshot,
+        resourceButton
+      );
+      expect(resourceBlocked.result?.error, JSON.stringify(resourceBlocked)).toBe(
+        'PAGE_ACTION_INSPECTION_REQUIRED'
+      );
+      await expect
+        .poll(async () => (await inspectTarget()).resourceDone, { timeout: 5_000 })
+        .toBe('true');
+      expect(await inspectTarget()).toMatchObject({ notesValue: '', resourceFinished: true });
+      const finalState = await runTool('hidden-after-resource', 'page_get_state');
+      expect(
+        elementByLabel(finalState.result.snapshot, 'Resource finished').index
+      ).toBeGreaterThanOrEqual(0);
     }
   );
 });
