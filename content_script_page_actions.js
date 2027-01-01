@@ -193,8 +193,23 @@
   function getSnapshotRect(element) {
     const cache = activeSnapshotCache?.rect;
     if (!cache) return element.getBoundingClientRect();
-    if (!cache.has(element)) cache.set(element, element.getBoundingClientRect());
-    return cache.get(element);
+    let rect = cache.get(element);
+    if (rect === undefined) {
+      rect = element.getBoundingClientRect();
+      cache.set(element, rect);
+    }
+    return rect;
+  }
+  function computeVisibleState(element) {
+    const subject = element.tagName === 'OPTION' ? element.closest('select') : element;
+    if (subject && typeof subject.checkVisibility === 'function') {
+      if (!subject.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    } else if (subject) {
+      const style = window.getComputedStyle(subject);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+    }
+    const rect = getSnapshotRect(element);
+    return rect.width > 0 || rect.height > 0 || element.tagName === 'OPTION';
   }
   function isVisible(element) {
     if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
@@ -203,22 +218,19 @@
       const cached = cache.get(element);
       if (cached !== undefined) return cached;
     }
-    let result;
-    if (isIgnored(element)) result = false;
-    else {
-      const subject = element.tagName === 'OPTION' ? element.closest('select') : element;
-      if (subject && typeof subject.checkVisibility === 'function') {
-        if (!subject.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
-          result = false;
-      } else if (subject) {
-        const style = window.getComputedStyle(subject);
-        if (style.display === 'none' || style.visibility === 'hidden') result = false;
-      }
-      if (result === undefined) {
-        const rect = getSnapshotRect(element);
-        result = rect.width > 0 || rect.height > 0 || element.tagName === 'OPTION';
-      }
+    const result = isIgnored(element) ? false : computeVisibleState(element);
+    if (cache) cache.set(element, result);
+    return result;
+  }
+  // Callers already established the element is not inside an ignored subtree.
+  function isVisibleUnignored(element) {
+    if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
+    const cache = activeSnapshotCache?.visible;
+    if (cache) {
+      const cached = cache.get(element);
+      if (cached !== undefined) return cached;
     }
+    const result = computeVisibleState(element);
     if (cache) cache.set(element, result);
     return result;
   }
@@ -308,6 +320,7 @@
       node.getAttribute('contenteditable') === 'true'
     );
   }
+  const NOTICE_SELECTOR = '[role], [aria-live]';
   function isControl(element) {
     if (!element || (!isVisible(element) && !getLabelProxy(element))) return false;
     return matchesControlSelector(element);
@@ -329,18 +342,67 @@
     }
     return false;
   }
+  function getBodyDescendantElements() {
+    const cache = activeSnapshotCache;
+    if (cache && cache.bodyDescendants !== undefined) return cache.bodyDescendants;
+    const body = document.body;
+    const elements =
+      body && typeof body.getElementsByTagName === 'function'
+        ? body.getElementsByTagName('*')
+        : null;
+    if (cache) cache.bodyDescendants = elements;
+    return elements;
+  }
+  function hasShadowOrSlotComposition() {
+    const cache = activeSnapshotCache;
+    if (cache && cache.shadowComposition !== undefined) return cache.shadowComposition;
+    let result = false;
+    const body = document.body;
+    if (body) {
+      if (body.shadowRoot || body.tagName === 'SLOT') result = true;
+      else {
+        const elements = getBodyDescendantElements();
+        if (!elements) result = true;
+        else {
+          const length = elements.length;
+          for (let index = 0; index < length; index += 1) {
+            const element = elements[index];
+            if (element.shadowRoot || element.tagName === 'SLOT') {
+              result = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (cache) cache.shadowComposition = result;
+    return result;
+  }
   function findModal() {
     if (activeSnapshotCache?.modalComputed) return activeSnapshotCache.modal;
     let modal;
-    if (hasDialogCandidate(document.body)) {
-      for (const node of walkPageActionNodes(document.body, { prune: true })) {
-        if (
-          node.nodeType === Node.ELEMENT_NODE &&
-          node.matches(DIALOG_SELECTOR) &&
-          isVisible(node)
-        ) {
-          modal = node;
-          break;
+    const body = document.body;
+    if (body && hasDialogCandidate(body)) {
+      if (hasShadowOrSlotComposition()) {
+        for (const node of walkPageActionNodes(body, { prune: true })) {
+          if (
+            node.nodeType === Node.ELEMENT_NODE &&
+            node.matches(DIALOG_SELECTOR) &&
+            isVisible(node)
+          ) {
+            modal = node;
+            break;
+          }
+        }
+      } else {
+        if (!isIgnored(body) && body.matches(DIALOG_SELECTOR) && isVisible(body)) modal = body;
+        if (!modal && typeof body.querySelectorAll === 'function') {
+          for (const node of body.querySelectorAll(DIALOG_SELECTOR)) {
+            if (!isIgnored(node) && isVisible(node)) {
+              modal = node;
+              break;
+            }
+          }
         }
       }
     }
@@ -425,17 +487,44 @@
     const omitted = keys instanceof Set ? keys : new Set(keys);
     return Object.fromEntries(Object.entries(record).filter(([key]) => !omitted.has(key)));
   }
+  function isOptionTag(tagName) {
+    return (
+      tagName.length === 6 &&
+      (tagName.charCodeAt(0) | 32) === 111 &&
+      (tagName.charCodeAt(1) | 32) === 112 &&
+      (tagName.charCodeAt(2) | 32) === 116 &&
+      (tagName.charCodeAt(3) | 32) === 105 &&
+      (tagName.charCodeAt(4) | 32) === 111 &&
+      (tagName.charCodeAt(5) | 32) === 110
+    );
+  }
   function isInInspectionBand(element) {
-    if (!element || element.tagName.toLowerCase() === 'option') return true;
+    if (!element || isOptionTag(element.tagName)) return true;
     const cache = activeSnapshotCache?.band;
     if (cache) {
       const cached = cache.get(element);
       if (cached !== undefined) return cached;
     }
-    const rect = getSnapshotRect(getLabelProxy(element) || element);
+    let rectTarget = element;
+    if (element.tagName === 'INPUT') {
+      const type = element.type;
+      if (type === 'checkbox' || type === 'radio') rectTarget = getLabelProxy(element) || element;
+    }
+    const rect = getSnapshotRect(rectTarget);
     const margin = VIEWPORT_MARGIN;
-    const viewportHeight = Math.max(window.innerHeight || 1, 1);
-    const viewportWidth = Math.max(window.innerWidth || 1, 1);
+    let viewportHeight;
+    let viewportWidth;
+    if (activeSnapshotCache) {
+      if (activeSnapshotCache.viewportHeight === undefined) {
+        activeSnapshotCache.viewportHeight = Math.max(window.innerHeight || 1, 1);
+        activeSnapshotCache.viewportWidth = Math.max(window.innerWidth || 1, 1);
+      }
+      viewportHeight = activeSnapshotCache.viewportHeight;
+      viewportWidth = activeSnapshotCache.viewportWidth;
+    } else {
+      viewportHeight = Math.max(window.innerHeight || 1, 1);
+      viewportWidth = Math.max(window.innerWidth || 1, 1);
+    }
     let result =
       rect.bottom >= -margin &&
       rect.top <= viewportHeight + margin &&
@@ -716,6 +805,14 @@
     }
     return text.trim().slice(0, MAX_SEARCH_SOURCE_CHARS);
   }
+  function isOutlineHeadingTag(tagName) {
+    return (
+      tagName.length === 2 &&
+      (tagName.charCodeAt(0) | 32) === 104 &&
+      tagName.charCodeAt(1) >= 49 &&
+      tagName.charCodeAt(1) <= 54
+    );
+  }
   function buildOutline(records) {
     const byElement = new Map(records.map((record) => [record.ref, record]));
     const modal = findModal();
@@ -727,12 +824,17 @@
       lines.push(line.slice(0, MAX_OUTLINE_CHARS - chars));
       chars += line.length + 1;
     };
-    const visible = (node) => isInInspectionBand(node) && isVisible(node);
+    const visible = (node) => isInInspectionBand(node) && isVisibleUnignored(node);
+    const visitText = (node, depth) => {
+      const text = node.textContent;
+      if (!text || !/\S/.test(text)) return;
+      if (node.parentElement && visible(node.parentElement))
+        appendLine(capText(redactText(text), 640), depth);
+    };
     const visit = (node, depth, background) => {
       if (chars >= MAX_OUTLINE_CHARS || (background && node === modal)) return;
       if (node.nodeType === Node.TEXT_NODE) {
-        if (node.parentElement && visible(node.parentElement))
-          appendLine(capText(redactText(node.textContent), 640), depth);
+        visitText(node, depth);
         return;
       }
       if (!isElementNode(node) || isIgnored(node)) return;
@@ -750,7 +852,7 @@
       if (isOutlineSkippedInput(node, tag)) return;
       if (isOutlineHeading(node, tag)) {
         if (visible(node)) {
-          const level = node.getAttribute('aria-level') || tag.slice(1);
+          const level = node.getAttribute('aria-level') || node.tagName.toLowerCase().slice(1);
           appendLine(`heading ${level}: ${capText(redactText(node.textContent))}`, depth);
         }
         return;
@@ -760,19 +862,22 @@
           node.getAttribute('aria-label') || node.getAttribute('name') || '',
           120
         );
-        const role = node.getAttribute('role') || tag;
+        const role = node.getAttribute('role') || node.tagName.toLowerCase();
         appendLine(role + (label ? ` ${JSON.stringify(redactText(label))}` : ''), depth);
         depth += 1;
       }
-      if (node.shadowRoot?.childNodes) {
-        const shadowChildren = node.shadowRoot.childNodes;
-        for (let index = 0; index < shadowChildren.length; index += 1)
-          visit(shadowChildren[index], depth, background);
+      const shadowRoot = node.shadowRoot;
+      if (shadowRoot) {
+        for (let child = shadowRoot.firstChild; child; child = child.nextSibling) {
+          if (chars >= MAX_OUTLINE_CHARS) return;
+          if (child.nodeType === Node.TEXT_NODE) visitText(child, depth);
+          else visit(child, depth, background);
+        }
       }
-      const childNodes = node.childNodes;
-      if (childNodes) {
-        for (let index = 0; index < childNodes.length; index += 1)
-          visit(childNodes[index], depth, background);
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        if (chars >= MAX_OUTLINE_CHARS) return;
+        if (child.nodeType === Node.TEXT_NODE) visitText(child, depth);
+        else visit(child, depth, background);
       }
     };
     if (modal) {
@@ -1444,56 +1549,100 @@
     }
     return formatScrollContainers(candidates, session);
   }
-  function collectSnapshotDom(session) {
+  function considerSnapshotControl(node, session, records, optionsPerSelect, state) {
+    if (records.length >= MAX_ELEMENTS) {
+      state.overflow += 1;
+      return;
+    }
+    if (!isInInspectionBand(node)) return;
+    if (!isVisibleUnignored(node) && !getLabelProxy(node)) return;
+    let allow = true;
+    if (node.tagName === 'OPTION') {
+      const owner = node.closest('select');
+      const offered = optionsPerSelect.get(owner) || 0;
+      if (offered >= MAX_OPTIONS_PER_SELECT) allow = false;
+      else optionsPerSelect.set(owner, offered + 1);
+    }
+    if (allow) records.push(getElementRecord(node, getElementId(session, node)));
+  }
+  function considerSnapshotNotice(node, notices, seenNotices) {
+    const role = String(node.getAttribute('role') || '').toLowerCase();
+    const live = String(node.getAttribute('aria-live') || '').toLowerCase();
+    if (live === 'off') return;
+    const kind =
+      role === 'alert' || live === 'assertive'
+        ? 'alert'
+        : ['status', 'log'].includes(role) || live === 'polite'
+          ? 'status'
+          : '';
+    if (!kind) return;
+    const text = capText(redactText(node.textContent || ''), 200);
+    const key = `${kind}:${text}`;
+    if (text && !seenNotices.has(key)) {
+      seenNotices.add(key);
+      notices.push({ kind, text });
+    }
+  }
+  function collectSnapshotDomWalk(session) {
     const records = [];
     const scrollCandidates = [];
     const notices = [];
     const seenNotices = new Set();
     const optionsPerSelect = new Map();
-    let overflow = 0;
+    const state = { overflow: 0 };
     for (const node of walkPageActionNodes(document.body, { prune: true })) {
       if (!isElementNode(node)) continue;
-      if (matchesControlSelector(node)) {
-        if (records.length >= MAX_ELEMENTS) overflow += 1;
-        else if (isInInspectionBand(node) && isControl(node)) {
-          let allow = true;
-          if (node.tagName === 'OPTION') {
-            const owner = node.closest('select');
-            const offered = optionsPerSelect.get(owner) || 0;
-            if (offered >= MAX_OPTIONS_PER_SELECT) allow = false;
-            else optionsPerSelect.set(owner, offered + 1);
-          }
-          if (allow) records.push(getElementRecord(node, getElementId(session, node)));
-        }
-      }
-      if (notices.length < 8) {
-        const roleAttr = node.getAttribute('role');
-        const liveAttr = node.getAttribute('aria-live');
-        if (roleAttr !== null || liveAttr !== null) {
-          const role = String(roleAttr || '').toLowerCase();
-          const live = String(liveAttr || '').toLowerCase();
-          if (live !== 'off') {
-            const kind =
-              role === 'alert' || live === 'assertive'
-                ? 'alert'
-                : ['status', 'log'].includes(role) || live === 'polite'
-                  ? 'status'
-                  : '';
-            if (kind && isVisible(node)) {
-              const text = capText(redactText(node.textContent || ''), 200);
-              const key = `${kind}:${text}`;
-              if (text && !seenNotices.has(key)) {
-                seenNotices.add(key);
-                notices.push({ kind, text });
-              }
-            }
-          }
-        }
-      }
-      if (node !== document.documentElement && node !== document.body) {
+      const visible = isVisible(node);
+      if (matchesControlSelector(node))
+        considerSnapshotControl(node, session, records, optionsPerSelect, state);
+      if (visible && notices.length < 8) considerSnapshotNotice(node, notices, seenNotices);
+      if (visible && node !== document.documentElement && node !== document.body) {
         if (isScrollContainerElement(node)) scrollCandidates.push(node);
       }
     }
+    return {
+      records,
+      overflow: state.overflow,
+      scrollContainers: formatScrollContainers(scrollCandidates, session),
+      formNotices: notices,
+    };
+  }
+  function collectSnapshotDomQuery(session) {
+    const body = document.body;
+    if (!body) return createSnapshotDomResult([], 0, [], [], session);
+    if (body.shadowRoot || body.tagName === 'SLOT') return null;
+    const descendants = getBodyDescendantElements();
+    if (!descendants) return null;
+    const records = [];
+    const scrollCandidates = [];
+    const notices = [];
+    const seenNotices = new Set();
+    const optionsPerSelect = new Map();
+    const state = { overflow: 0 };
+    const length = descendants.length;
+    for (let index = 0; index < length; index += 1) {
+      const node = descendants[index];
+      if (node.shadowRoot || node.tagName === 'SLOT') return null;
+      if (node.scrollHeight <= node.clientHeight + 80 && node.scrollWidth <= node.clientWidth + 80)
+        continue;
+      if (isScrollContainerElement(node)) scrollCandidates.push(node);
+    }
+    if (!isIgnored(body) && body.matches(CONTROL_SELECTOR))
+      considerSnapshotControl(body, session, records, optionsPerSelect, state);
+    for (const node of body.querySelectorAll(CONTROL_SELECTOR)) {
+      if (isIgnored(node)) continue;
+      considerSnapshotControl(node, session, records, optionsPerSelect, state);
+    }
+    if (isVisible(body)) considerSnapshotNotice(body, notices, seenNotices);
+    for (const node of body.querySelectorAll(NOTICE_SELECTOR)) {
+      if (notices.length >= 8) break;
+      if (!isVisible(node)) continue;
+      considerSnapshotNotice(node, notices, seenNotices);
+    }
+    if (activeSnapshotCache) activeSnapshotCache.shadowComposition = false;
+    return createSnapshotDomResult(records, state.overflow, scrollCandidates, notices, session);
+  }
+  function createSnapshotDomResult(records, overflow, scrollCandidates, notices, session) {
     return {
       records,
       overflow,
@@ -1501,6 +1650,15 @@
       formNotices: notices,
     };
   }
+  function collectSnapshotDom(session) {
+    if (typeof document.body?.querySelectorAll !== 'function')
+      return collectSnapshotDomWalk(session);
+    const result = collectSnapshotDomQuery(session);
+    if (result) return result;
+    if (activeSnapshotCache) activeSnapshotCache.shadowComposition = true;
+    return collectSnapshotDomWalk(session);
+  }
+
   function createSnapshot(session, options = {}) {
     const previousSnapshotCache = activeSnapshotCache;
     activeSnapshotCache = {
@@ -1510,6 +1668,11 @@
       band: new WeakMap(),
       modalComputed: false,
       modal: undefined,
+      shadowComposition: undefined,
+      outlineSpecialSets: undefined,
+      bodyDescendants: undefined,
+      viewportHeight: undefined,
+      viewportWidth: undefined,
     };
     try {
       return buildSnapshot(session, options);
@@ -2178,7 +2341,9 @@
     });
   }
   function getLabelProxy(element) {
-    if (element?.tagName !== 'INPUT' || !['checkbox', 'radio'].includes(element.type)) return null;
+    if (element?.tagName !== 'INPUT') return null;
+    const type = element.type;
+    if (type !== 'checkbox' && type !== 'radio') return null;
     if (isVisible(element) || isIgnored(element)) return null;
     return [...(element.labels || [])].find((label) => isVisible(label)) || null;
   }

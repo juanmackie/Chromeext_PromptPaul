@@ -120,6 +120,7 @@ function loadPopupHelpers() {
     'hasAncestor',
     'isIgnored',
     'getSnapshotRect',
+    'computeVisibleState',
     'isVisible',
     'isPopup',
     'rememberShadowRoot',
