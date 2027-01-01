@@ -12,6 +12,19 @@ function capValue(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
+const entrySignals = new WeakMap();
+function signalsFor(entry) {
+  let signals = entrySignals.get(entry);
+  if (!signals) {
+    const time = Date.parse(entry.updatedAt || entry.createdAt);
+    signals = {
+      recency: Number.isFinite(time) ? time : 0,
+      words: entry.text.toLowerCase().match(/[a-z0-9][a-z0-9_-]{1,}/gu) || [],
+    };
+    entrySignals.set(entry, signals);
+  }
+  return signals;
+}
 export function selectMemoryForInstruction(entries, instruction, caps = MEMORY_CAPS) {
   const maxEntries = capValue(caps?.maxSelectedEntries, MEMORY_CAPS.maxSelectedEntries);
   const maxChars = capValue(caps?.maxSelectedChars, MEMORY_CAPS.maxSelectedChars);
@@ -24,11 +37,10 @@ export function selectMemoryForInstruction(entries, instruction, caps = MEMORY_C
     : [];
   const ranked = normalized
     .map((entry, order) => {
-      const time = Date.parse(entry.updatedAt || entry.createdAt);
-      const entryWords = entry.text.toLowerCase().match(/[a-z0-9][a-z0-9_-]{1,}/gu) || [];
+      const { recency, words } = signalsFor(entry);
       let relevance = 0;
       for (const term of terms) {
-        const matched = entryWords.some(
+        const matched = words.some(
           (word) =>
             word === term ||
             (term.length >= 4 &&
@@ -40,7 +52,7 @@ export function selectMemoryForInstruction(entries, instruction, caps = MEMORY_C
           if (relevance >= 10) break;
         }
       }
-      return { entry, recency: Number.isFinite(time) ? time : 0, order, relevance };
+      return { entry, recency, order, relevance };
     })
     .sort(
       (left, right) =>

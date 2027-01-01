@@ -5,6 +5,7 @@ import {
   MEMORY_CAPS as CAPS,
   MEMORY_ENABLED_KEY as ENABLED_KEY,
   MEMORY_ENTRIES_KEY as ENTRIES_KEY,
+  invalidateStoredMemoryEntriesCache,
   memoryDedupeKey,
   normalizeMemoryId,
   normalizeMemoryTimestamp,
@@ -12,6 +13,18 @@ import {
   validateMemoryText,
 } from '../utils/memoryEntries.js';
 const MEMORY_LOCK_NAME = 'promptPaulMemoryStore';
+const watchedStorageChangeSources = new WeakSet();
+function watchStorageChangeInvalidation() {
+  const onChanged = globalThis.chrome?.storage?.onChanged;
+  if (!onChanged || typeof onChanged.addListener !== 'function') return;
+  if (watchedStorageChangeSources.has(onChanged)) return;
+  watchedStorageChangeSources.add(onChanged);
+  onChanged.addListener((changes, area) => {
+    if (area && area !== 'local') return;
+    if (!changes) return;
+    if (changes[ENTRIES_KEY] || changes[ENABLED_KEY]) invalidateStoredMemoryEntriesCache();
+  });
+}
 function resolveStorage(storage) {
   if (storage && typeof storage.get === 'function' && typeof storage.set === 'function') {
     return storage;
@@ -31,6 +44,7 @@ const notFound = () => ({
   message: 'That saved entry was not found.',
 });
 export function createMemoryStore({ storage = null, now = () => new Date().toISOString() } = {}) {
+  watchStorageChangeInvalidation();
   let queue = Promise.resolve();
   const enqueue = (operation) => {
     const pending = queue.then(operation, operation);
@@ -59,6 +73,7 @@ export function createMemoryStore({ storage = null, now = () => new Date().toISO
   };
   const writeEntries = async (entries) => {
     await resolveStorage(storage).set({ [ENTRIES_KEY]: entries });
+    invalidateStoredMemoryEntriesCache();
   };
   const timestamp = () => normalizeMemoryTimestamp(now(), new Date().toISOString());
   return {
@@ -155,6 +170,7 @@ export function createMemoryStore({ storage = null, now = () => new Date().toISO
       return withStorage(async () => {
         const value = enabled !== false;
         await resolveStorage(storage).set({ [ENABLED_KEY]: value });
+        invalidateStoredMemoryEntriesCache();
         return { ok: true, enabled: value };
       });
     },
