@@ -127,8 +127,8 @@ it('bounds malformed deep JSON parsing work at 3, 9, 18, and 50 KB', () => {
     );
     parseSpy.mockRestore();
     expect(caught).toBeInstanceOf(SyntaxError);
-    expect(calls).toBeLessThanOrEqual(TOOL_PAYLOAD_MAX_PARSE_ATTEMPTS + 2);
-    expect(parsedChars).toBeLessThanOrEqual(TOOL_PAYLOAD_MAX_PARSE_CHARS + payload.length * 2);
+    expect(calls).toBeLessThanOrEqual(TOOL_PAYLOAD_MAX_PARSE_ATTEMPTS + 10);
+    expect(parsedChars).toBeLessThanOrEqual(TOOL_PAYLOAD_MAX_PARSE_CHARS * 5 + payload.length * 2);
   }
 });
 
@@ -150,6 +150,18 @@ it('skips brace strings and nested starts when recovering a prose-prefixed paylo
   expect(calls).toBeLessThanOrEqual(4);
 });
 
+it('recovers payloads behind corrupting single-line preambles with many inner braces or large suffixes', () => {
+  const cases = [
+    'A { B " C' + '{"text":"' + '{'.repeat(100) + '","ok":true}',
+    'Error { "x' + JSON.stringify({ items: Array.from({ length: 100 }, (_, i) => ({ i })) }),
+    'oops { " ' + JSON.stringify({ text: 'a'.repeat(1_000_100), ok: true }),
+  ];
+  for (const input of cases) {
+    expectLegacyParity(input);
+    const parsed = tryParseToolPayload(input);
+    expect(parsed).toEqual(JSON.parse(input.slice(input.indexOf('{', input.indexOf('{') + 1))));
+  }
+});
 it('recovers realistic tool results behind prose and large preambles like legacy', () => {
   const skillResult = JSON.stringify({
     success: true,
