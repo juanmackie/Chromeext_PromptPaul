@@ -72,6 +72,30 @@
     return extractVideoMetadata();
   }
   // --- 3a. YOUTUBE CONFIG HELPERS ---
+  const YOUTUBE_SCRIPT_SCAN_LIMITS = Object.freeze({
+    maxScripts: 200,
+    maxChars: 8_000_000,
+  });
+  // Wait only when inline YouTube markers suggest hydration may still deliver a player response.
+  const YOUTUBE_PLAYER_WAIT_MS = 300;
+  const YOUTUBE_PLAYER_POLL_MS = 100;
+  const YOUTUBE_INNERTUBE_TIMEOUT_MS = 1_500;
+  function forEachYouTubeScript(selector, callback) {
+    let scannedScripts = 0;
+    let scannedChars = 0;
+    for (const script of document.querySelectorAll(selector)) {
+      if (scannedScripts >= YOUTUBE_SCRIPT_SCAN_LIMITS.maxScripts) break;
+      const text = script.textContent;
+      if (!text) continue;
+      scannedScripts += 1;
+      if (scannedChars + text.length > YOUTUBE_SCRIPT_SCAN_LIMITS.maxChars) {
+        if (scannedChars >= YOUTUBE_SCRIPT_SCAN_LIMITS.maxChars) break;
+        continue;
+      }
+      scannedChars += text.length;
+      if (callback(text) === true) break;
+    }
+  }
   function getYouTubeConfig(key) {
     if (typeof window.ytcfg === 'function') return window.ytcfg(key);
     if (window.ytcfg?.data_?.[key] !== undefined) return window.ytcfg.data_[key];
@@ -81,9 +105,7 @@
   function extractYouTubeConfigFromScripts() {
     let apiKey = null;
     let contextStr = null;
-    for (const script of document.querySelectorAll('script:not([src])')) {
-      const text = script.textContent;
-      if (!text) continue;
+    forEachYouTubeScript('script:not([src])', (text) => {
       if (!apiKey && text.includes('INNERTUBE_API_KEY')) {
         const match = text.match(/INNERTUBE_API_KEY["']?\s*[,=]\s*["']([^"']+)["']/);
         if (match) apiKey = match[1];
@@ -96,8 +118,8 @@
           } catch (_) {} // eslint-disable-line no-empty
         }
       }
-      if (apiKey && contextStr) break;
-    }
+      return Boolean(apiKey && contextStr);
+    });
     return apiKey && contextStr ? { apiKey, context: contextStr } : null;
   }
   async function fetchPlayerFromInnerTube(videoId) {
@@ -109,49 +131,137 @@
       apiKey = fallback.apiKey;
       context = fallback.context;
     }
-    const response = await fetch(
-      `https://www.youtube.com/youtubei/v1/player?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ context, videoId }),
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timeoutId = controller
+      ? setTimeout(() => controller.abort(), YOUTUBE_INNERTUBE_TIMEOUT_MS)
+      : null;
+    try {
+      const response = await fetch(
+        `https://www.youtube.com/youtubei/v1/player?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ context, videoId }),
+          ...(controller ? { signal: controller.signal } : {}),
+        }
+      );
+      if (!response?.ok) return null;
+      try {
+        return await response.json();
+      } catch {
+        return null;
       }
-    );
-    return response.ok ? await response.json() : null;
+    } catch {
+      return null;
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
+  }
+  function parsePlayerResponseFromScript(text) {
+    const match =
+      text.match(/ytInitialPlayerResponse\s*=\s*({.+?});/) ||
+      text.match(/var\s+ytInitialPlayerResponse\s*=\s*({.+?});/);
+    if (!match?.[1]) return null;
+    try {
+      return JSON.parse(match[1]);
+    } catch {
+      return null;
+    }
+  }
+  function scanYouTubePlayerScripts() {
+    const scan = { playerResponse: null, hasMarker: false };
+    forEachYouTubeScript('script', (text) => {
+      if (text.includes('ytInitialPlayerResponse')) {
+        scan.hasMarker = true;
+        const playerResponse = parsePlayerResponseFromScript(text);
+        if (playerResponse) {
+          scan.playerResponse = playerResponse;
+          return true;
+        }
+      }
+      if (text.includes('ytInitialData') || text.includes('INNERTUBE')) scan.hasMarker = true;
+      return false;
+    });
+    return scan;
+  }
+  function findPlayerResponseInScripts() {
+    return scanYouTubePlayerScripts().playerResponse;
+  }
+  async function pollForPlayerResponse() {
+    return new Promise((resolve) => {
+      let settled = false;
+      let observer = null;
+      let pollTimer = null;
+      let timeoutTimer = null;
+      const finish = (playerResponse) => {
+        if (settled) return;
+        settled = true;
+        if (observer) observer.disconnect();
+        if (pollTimer) clearInterval(pollTimer);
+        if (timeoutTimer) clearTimeout(timeoutTimer);
+        resolve(playerResponse || null);
+      };
+      if (window.ytInitialPlayerResponse) {
+        finish(window.ytInitialPlayerResponse);
+        return;
+      }
+      if (typeof MutationObserver === 'function' && document.documentElement) {
+        observer = new MutationObserver((records) => {
+          if (settled) return;
+          if (window.ytInitialPlayerResponse) {
+            finish(window.ytInitialPlayerResponse);
+            return;
+          }
+          for (const record of records) {
+            for (const node of record.addedNodes || []) {
+              if (!node) continue;
+              const scripts =
+                node.tagName === 'SCRIPT'
+                  ? [node]
+                  : typeof node.querySelectorAll === 'function'
+                    ? node.querySelectorAll('script')
+                    : [];
+              for (const script of scripts) {
+                const text = script.textContent || '';
+                if (!text || text.length > YOUTUBE_SCRIPT_SCAN_LIMITS.maxChars) continue;
+                const playerResponse = parsePlayerResponseFromScript(text);
+                if (playerResponse) {
+                  finish(playerResponse);
+                  return;
+                }
+              }
+            }
+          }
+        });
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+      }
+      pollTimer = setInterval(() => {
+        if (settled) return;
+        if (window.ytInitialPlayerResponse) {
+          finish(window.ytInitialPlayerResponse);
+          return;
+        }
+        const scriptResult = findPlayerResponseInScripts();
+        if (scriptResult) finish(scriptResult);
+      }, YOUTUBE_PLAYER_POLL_MS);
+      timeoutTimer = setTimeout(() => {
+        if (settled) return;
+        const playerResponse = window.ytInitialPlayerResponse || findPlayerResponseInScripts();
+        finish(playerResponse);
+      }, YOUTUBE_PLAYER_WAIT_MS);
+      if (window.ytInitialPlayerResponse) finish(window.ytInitialPlayerResponse);
+    });
   }
   async function getYouTubePlayerResponse() {
     if (window.ytInitialPlayerResponse) return window.ytInitialPlayerResponse;
-    const scriptResult = findPlayerResponseInScripts();
-    if (scriptResult) return scriptResult;
-    const polled = await pollForPlayerResponse();
-    if (polled) return polled;
+    const scriptScan = scanYouTubePlayerScripts();
+    if (scriptScan.playerResponse) return scriptScan.playerResponse;
+    if (scriptScan.hasMarker) {
+      const polled = await pollForPlayerResponse();
+      if (polled) return polled;
+    }
     const videoId = getYouTubeVideoId();
     return videoId ? await fetchPlayerFromInnerTube(videoId) : null;
-  }
-  async function pollForPlayerResponse() {
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      if (window.ytInitialPlayerResponse) return window.ytInitialPlayerResponse;
-      if (attempt === 5) {
-        const scriptResult = findPlayerResponseInScripts();
-        if (scriptResult) return scriptResult;
-      }
-    }
-    return null;
-  }
-  function findPlayerResponseInScripts() {
-    for (const script of document.querySelectorAll('script')) {
-      const text = script.textContent;
-      if (!text || !text.includes('ytInitialPlayerResponse')) continue;
-      const match =
-        text.match(/ytInitialPlayerResponse\s*=\s*({.+?});/) ||
-        text.match(/var\s+ytInitialPlayerResponse\s*=\s*({.+?});/);
-      if (!match?.[1]) continue;
-      try {
-        return JSON.parse(match[1]);
-      } catch {} // eslint-disable-line no-empty
-    }
-    return null;
   }
   async function extractYouTubeTranscript() {
     try {
