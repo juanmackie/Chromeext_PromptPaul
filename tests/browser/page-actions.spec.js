@@ -816,6 +816,273 @@ test('a denied high-risk click leaves its dialog visible and undispatched', asyn
   expect(await target.locator('[data-dialog-id="own"]').isVisible()).toBe(true);
   expect(await target.evaluate(() => window.__dialogDismissClicks)).toBe(0);
 });
+test('verifies page_click popup appearance while retained, closed and detached popups stay unverified', async () => {
+  const url = fixtureUrl(fixtureServer, 'links.html');
+  const target = await openTarget(url);
+  await target.evaluate(() => {
+    const root = document.createElement('section');
+    root.id = 'popup-probe';
+    root.innerHTML = `
+      <button id="keep-popup" type="button">Keep popup open</button>
+      <button id="open-menu" type="button">Open popup menu</button>
+      <button id="close-menu" type="button">Close popup menu</button>
+      <button id="detach-menu" type="button">Detach popup menu</button>
+      <div id="retained-menu" role="menu" aria-label="Retained menu" style="min-height:8px;border:1px solid #000;padding:4px">Retained menu</div>
+      <div id="closable-menu" role="menu" aria-label="Closable menu" style="min-height:8px;border:1px solid #000;padding:4px"></div>
+      <div id="new-menu" role="menu" aria-label="New menu" style="min-height:8px;border:1px solid #000;padding:4px" hidden>New menu</div>
+    `;
+    document.querySelector('main').append(root);
+    const newMenu = document.getElementById('new-menu');
+    const closableMenu = document.getElementById('closable-menu');
+    document.getElementById('open-menu').addEventListener('click', () => {
+      newMenu.hidden = false;
+    });
+    document.getElementById('close-menu').addEventListener('click', () => {
+      closableMenu.hidden = true;
+    });
+    document.getElementById('detach-menu').addEventListener('click', () => {
+      newMenu.remove();
+    });
+  });
+  const popupAct = actFor(url, 'popup-light');
+  const state = await popupAct('page_get_state');
+  const keepResult = await popupAct.click(
+    state.snapshot,
+    elementByLabel(state.snapshot, 'Keep popup open')
+  );
+  expect(keepResult.success, JSON.stringify(keepResult)).toBe(true);
+  expect(keepResult.actionReceipt).toEqual({
+    disposition: 'delivered_unverified',
+    evidence: { kind: 'action_dispatched' },
+  });
+  const closeResult = await popupAct.click(
+    keepResult.snapshot,
+    elementByLabel(keepResult.snapshot, 'Close popup menu')
+  );
+  expect(closeResult.actionReceipt).toEqual({
+    disposition: 'delivered_unverified',
+    evidence: { kind: 'action_dispatched' },
+  });
+  const openResult = await popupAct.click(
+    closeResult.snapshot,
+    elementByLabel(closeResult.snapshot, 'Open popup menu')
+  );
+  expect(openResult.actionReceipt).toEqual({
+    disposition: 'delivered_verified',
+    evidence: { kind: 'popup_appeared' },
+  });
+  await expect(target.locator('#new-menu')).toBeVisible();
+  const detachResult = await popupAct.click(
+    openResult.snapshot,
+    elementByLabel(openResult.snapshot, 'Detach popup menu')
+  );
+  expect(detachResult.actionReceipt).toEqual({
+    disposition: 'delivered_verified',
+    evidence: { kind: 'page_content_changed' },
+  });
+  await expect(target.locator('#new-menu')).toHaveCount(0);
+});
+test('keeps stale and occluded page_click failures unchanged while popups are visible', async () => {
+  const url = fixtureUrl(fixtureServer, 'dynamic-page.html');
+  const target = await openTarget(url);
+  await target.evaluate(() => {
+    const menu = document.createElement('div');
+    menu.id = 'external-popup';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'External popup');
+    menu.style.cssText = 'min-height:8px;border:1px solid #000;padding:4px';
+    menu.textContent = 'External popup';
+    document.body.append(menu);
+  });
+  const popupAct = actFor(url, 'popup-stale');
+  const state = await popupAct('page_get_state');
+  const control = elementByLabel(state.snapshot, 'Run dynamic action');
+  await target.evaluate(() => window.replaceDynamicTarget());
+  const stale = await popupAct.click(state.snapshot, control);
+  expect(stale).toMatchObject({ success: false, code: 'PAGE_STATE_STALE', preDispatch: true });
+  expect(stale.actionReceipt).toBeUndefined();
+  const refreshed = await popupAct('page_get_state');
+  const current = elementByLabel(refreshed.snapshot, 'Run dynamic action');
+  await target.evaluate(() => window.coverDynamicTarget());
+  const covered = await popupAct.click(refreshed.snapshot, current);
+  expect(covered).toMatchObject({
+    success: false,
+    code: 'PAGE_ACTION_TARGET_OCCLUDED',
+    preDispatch: true,
+    occluder: { tag: 'div' },
+  });
+  expect(covered.actionReceipt).toBeUndefined();
+  await expect(target.locator('#status')).toHaveText('Idle');
+});
+test('detects and dismisses shadow-root popups on page_click', async () => {
+  const url = fixtureUrl(fixtureServer, 'links.html');
+  const target = await openTarget(url);
+  await target.evaluate(() => {
+    const host = document.createElement('div');
+    host.id = 'shadow-popup-host';
+    document.body.append(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.textContent = 'Open shadow dialog';
+    const noop = document.createElement('button');
+    noop.type = 'button';
+    noop.textContent = 'Noop shadow action';
+    const dialog = document.createElement('section');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-label', 'Shadow notice');
+    dialog.style.cssText = 'min-height:8px;border:1px solid #000;padding:4px';
+    dialog.hidden = true;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = 'Close shadow dialog';
+    close.addEventListener('click', () => {
+      dialog.hidden = true;
+    });
+    dialog.append(close);
+    open.addEventListener('click', () => {
+      dialog.hidden = false;
+    });
+    shadow.append(open, noop, dialog);
+    const lazyHost = document.createElement('div');
+    lazyHost.id = 'lazy-shadow-host';
+    document.body.append(lazyHost);
+    const lazyOpen = document.createElement('button');
+    lazyOpen.type = 'button';
+    lazyOpen.textContent = 'Open lazy shadow dialog';
+    lazyOpen.addEventListener('click', () => {
+      const lazyShadow = lazyHost.attachShadow({ mode: 'open' });
+      const lazyDialog = document.createElement('section');
+      lazyDialog.setAttribute('role', 'dialog');
+      lazyDialog.setAttribute('aria-label', 'Lazy shadow dialog');
+      lazyDialog.style.cssText = 'min-height:8px;border:1px solid #000;padding:4px';
+      lazyDialog.textContent = 'Lazy shadow dialog';
+      lazyShadow.append(lazyDialog);
+    });
+    document.body.append(lazyOpen);
+  });
+  const shadowAct = actFor(url, 'shadow-popup');
+  const state = await shadowAct('page_get_state');
+  const opened = await shadowAct.click(
+    state.snapshot,
+    elementByLabel(state.snapshot, 'Open shadow dialog')
+  );
+  expect(opened.actionReceipt).toEqual({
+    disposition: 'delivered_verified',
+    evidence: { kind: 'popup_appeared' },
+  });
+  const retained = await shadowAct.click(
+    opened.snapshot,
+    elementByLabel(opened.snapshot, 'Noop shadow action')
+  );
+  expect(retained.actionReceipt).toEqual({
+    disposition: 'delivered_unverified',
+    evidence: { kind: 'action_dispatched' },
+  });
+  const closed = await shadowAct.click(
+    retained.snapshot,
+    elementByLabel(retained.snapshot, 'Close shadow dialog')
+  );
+  expect(closed.actionReceipt).toEqual({
+    disposition: 'delivered_verified',
+    evidence: { kind: 'dialog_dismissed', changed: true },
+  });
+  const lazyOpened = await shadowAct.click(
+    closed.snapshot,
+    elementByLabel(closed.snapshot, 'Open lazy shadow dialog')
+  );
+  expect(lazyOpened.actionReceipt).toEqual({
+    disposition: 'delivered_verified',
+    evidence: { kind: 'popup_appeared' },
+  });
+});
+test('queries popups only for page_click actions', async () => {
+  const url = fixtureUrl(fixtureServer, 'form.html');
+  await openTarget(url);
+  await call('ping', url);
+  const tab = await call('findTab', url);
+  expect(tab?.id).toBeTruthy();
+  const installProbe = () =>
+    shared.harness.evaluate(async (tabId) => {
+      const [{ result }] = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          const popupSelector = 'dialog[open], [role="dialog"], [role="menu"]';
+          window.__ppPopupQueryCount = 0;
+          window.__ppPopupQueryRestore = [];
+          for (const proto of [Element.prototype, ShadowRoot.prototype, Document.prototype]) {
+            const original = proto.querySelectorAll;
+            if (typeof original !== 'function') continue;
+            window.__ppPopupQueryRestore.push([proto, original]);
+            proto.querySelectorAll = function (selector, ...rest) {
+              if (selector === popupSelector) window.__ppPopupQueryCount += 1;
+              return original.call(this, selector, ...rest);
+            };
+          }
+          return true;
+        },
+      });
+      return result;
+    }, tab.id);
+  const resetProbe = () =>
+    shared.harness.evaluate(async (tabId) => {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          window.__ppPopupQueryCount = 0;
+        },
+      });
+    }, tab.id);
+  const readProbe = () =>
+    shared.harness.evaluate(async (tabId) => {
+      const [{ result }] = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => window.__ppPopupQueryCount,
+      });
+      return result;
+    }, tab.id);
+  const restoreProbe = () =>
+    shared.harness.evaluate(async (tabId) => {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          for (const [proto, original] of window.__ppPopupQueryRestore || []) {
+            proto.querySelectorAll = original;
+          }
+          window.__ppPopupQueryRestore = [];
+        },
+      });
+    }, tab.id);
+  const formAct = actFor(url, 'popup-scan-count');
+  try {
+    expect(await installProbe()).toBe(true);
+    await resetProbe();
+    const state = await formAct('page_get_state');
+    expect(state.success, JSON.stringify(state)).toBe(true);
+    expect(await readProbe()).toBe(0);
+    await resetProbe();
+    const input = await formAct.input(
+      state.snapshot,
+      elementByLabel(state.snapshot, 'Subject'),
+      'hello'
+    );
+    expect(input.success, JSON.stringify(input)).toBe(true);
+    expect(await readProbe()).toBe(0);
+    await resetProbe();
+    const scroll = await formAct('page_scroll', { direction: 'down', pages: 1 });
+    expect(scroll.success, JSON.stringify(scroll)).toBe(true);
+    expect(await readProbe()).toBe(0);
+    await resetProbe();
+    const clicked = await formAct.click(
+      scroll.snapshot,
+      elementByLabel(scroll.snapshot, 'Save draft')
+    );
+    expect(clicked.success, JSON.stringify(clicked)).toBe(true);
+    expect(await readProbe()).toBe(2);
+  } finally {
+    await restoreProbe().catch(() => {});
+  }
+});
 test('refuses a link whose live destination changes during pointer events', async () => {
   const url = fixtureUrl(fixtureServer, 'mutating-link.html');
   const target = await openTarget(url);
