@@ -76,8 +76,8 @@ function makeContainer(blocks, extraText = '') {
     prose.textContent = extraText;
     container.appendChild(prose);
   }
-  for (const { className = '', text = '', highlighted = false } of blocks) {
-    const pre = new ChatCodeElement('pre');
+  for (const { className = '', preClassName = '', text = '', highlighted = false } of blocks) {
+    const pre = new ChatCodeElement('pre', preClassName);
     const code = new ChatCodeElement('code', className);
     code.textContent = text;
     if (highlighted) code.dataset.highlighted = 'yes';
@@ -282,13 +282,67 @@ describe('postProcessRenderedContent highlighting budget', () => {
     expect(container.children[0].textContent).toBe('Surrounding answer text');
   });
 
-  it('keeps existing highlight behavior for normal unlabelled blocks', () => {
+  it('skips highlight auto-detection for unlabelled blocks but keeps copy wrappers', () => {
     const highlightElement = highlightElementSpy();
     globalThis.hljs = { highlightElement };
-    const container = makeContainer([{ text: 'auto detected code' }]);
+    const container = makeContainer([
+      { className: '', text: 'auto detected code' },
+      { className: 'hljs', text: 'already auto detected' },
+    ]);
     postProcessRenderedContent(container);
-    expect(highlightElement).toHaveBeenCalledTimes(1);
-    expect(highlightElement.mock.calls[0][0].textContent).toBe('auto detected code');
+    expect(highlightElement).not.toHaveBeenCalled();
+    expect(wrappersOf(container)).toHaveLength(2);
+    expect(copyLabels(container)).toEqual(['Copy', 'Copy']);
+    expect(highlightedCodeBlocks(container).map((block) => block.dataset.highlighted)).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('highlights blocks with an explicit language class and keeps that class', () => {
+    const highlightElement = highlightElementSpy();
+    globalThis.hljs = { highlightElement };
+    const container = makeContainer([
+      { className: 'language-js', text: 'const a = 1;' },
+      { className: 'extra lang-python', text: 'def f(): pass' },
+      { preClassName: 'language-bash', text: 'echo hi' },
+    ]);
+    postProcessRenderedContent(container);
+    expect(highlightElement.mock.calls.map(([block]) => block.className)).toEqual([
+      'language-js hljs',
+      'extra lang-python hljs',
+      'hljs',
+    ]);
+    expect(wrappersOf(container).map((wrapper) => wrapper.children[0].className)).toEqual([
+      '',
+      '',
+      'language-bash',
+    ]);
+    expect(wrappersOf(container)).toHaveLength(3);
+  });
+
+  it('skips punctuation-only language labels and still highlights real language tokens', () => {
+    const highlightElement = highlightElementSpy();
+    globalThis.hljs = { highlightElement };
+    const container = makeContainer([
+      { className: 'language--', text: 'a' },
+      { className: 'language-{', text: 'b' },
+      { className: 'language-c++', text: 'int main() {}' },
+      { className: 'Language-JS', text: 'const c = 2;' },
+    ]);
+    postProcessRenderedContent(container);
+    expect(highlightElement.mock.calls.map(([block]) => block.className)).toEqual([
+      'language-c++ hljs',
+      'Language-JS hljs',
+    ]);
+    expect(wrappersOf(container)).toHaveLength(4);
+  });
+
+  it('keeps wrapping labeled blocks when highlight.js is unavailable', () => {
+    delete globalThis.hljs;
+    const container = makeContainer([{ className: 'language-js', text: 'const x = 1;' }]);
+    expect(() => postProcessRenderedContent(container)).not.toThrow();
+    expect(highlightedCodeBlocks(container)[0].className).toBe('language-js');
     expect(wrappersOf(container)).toHaveLength(1);
   });
 

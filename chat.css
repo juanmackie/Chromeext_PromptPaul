@@ -852,6 +852,11 @@ body {
   color: inherit;
   font-size: inherit;
 }
+.llm-message pre code:not(.hljs) {
+  display: block;
+  overflow-x: auto;
+  padding: 1em;
+}
 button {
   background-color: var(--ext-primary);
   color: var(--ext-primary-foreground);

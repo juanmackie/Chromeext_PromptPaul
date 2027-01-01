@@ -79,6 +79,13 @@ export function attachCopyListeners(
     }
   });
 }
+const EXPLICIT_LANGUAGE_CLASS = /(?:^|\s)(?:language|lang)-[\w-]*\w/i;
+function hasExplicitLanguage(codeBlock) {
+  const classNames = [codeBlock.className, codeBlock.parentElement?.className];
+  return classNames.some(
+    (className) => typeof className === 'string' && EXPLICIT_LANGUAGE_CLASS.test(className)
+  );
+}
 export function postProcessRenderedContent(container) {
   if (!container) return;
   let remainingHighlightChars = MAX_HIGHLIGHT_MESSAGE_CHARS;
@@ -86,7 +93,8 @@ export function postProcessRenderedContent(container) {
     if (
       typeof hljs !== 'undefined' &&
       !codeBlock.dataset.highlighted &&
-      codeBlock.dataset.highlightSkipped !== 'yes'
+      codeBlock.dataset.highlightSkipped !== 'yes' &&
+      hasExplicitLanguage(codeBlock)
     ) {
       const codeChars = codeBlock.textContent.length;
       if (codeChars <= MAX_HIGHLIGHT_BLOCK_CHARS && codeChars <= remainingHighlightChars) {
