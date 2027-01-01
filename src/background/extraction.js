@@ -109,6 +109,20 @@ export function createExtractionService({ injectScripts }) {
   return { executeTabContentExtraction, invalidateExtractionDependencies };
 }
 const DEFAULT_SEARCH_PROVIDER = 'exa';
+const TEMP_TAB_LOAD_TIMEOUT_MS = 15_000;
+const TEMP_TAB_LOAD_POLL_MS = 100;
+// Temporary search tabs need only extraction: wait for the document to load
+// instead of injecting the page-action bundle.
+const waitForTemporaryTabLoad = async (tabId, signal) => {
+  const deadline = Date.now() + TEMP_TAB_LOAD_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (signal?.aborted) throw new DOMException('The run was aborted.', 'AbortError');
+    const tab = await chrome.tabs.get(tabId);
+    if (tab?.status !== 'loading') return tab;
+    await new Promise((resolve) => setTimeout(resolve, TEMP_TAB_LOAD_POLL_MS));
+  }
+  throw new Error('The search result page did not finish loading in time.');
+};
 const removeTemporarySearchTab = (tabId) =>
   new Promise((resolve) => {
     if (!Number.isInteger(tabId)) {
@@ -121,10 +135,7 @@ const removeTemporarySearchTab = (tabId) =>
       resolve();
     }
   });
-export function createSearchService({
-  ensurePageActionContentScript,
-  executeTabContentExtraction,
-}) {
+export function createSearchService({ executeTabContentExtraction }) {
   const readKey = async (key) => (await chrome.storage.local.get([key]))[key] || '';
   const getSearchProvider = async () => {
     const { searchProvider } = await chrome.storage.local.get(['searchProvider']);
@@ -154,8 +165,7 @@ export function createSearchService({
       const tab = await chrome.tabs.create({ url, active: false });
       tabId = Number.isInteger(tab?.id) ? tab.id : null;
       if (tabId === null) return null;
-      await ensurePageActionContentScript(tabId, signal);
-      const current = await chrome.tabs.get(tabId);
+      const current = await waitForTemporaryTabLoad(tabId, signal);
       if (!isSafePublicHttpUrl(current?.url)) return null;
       const extracted = await executeTabContentExtraction(tabId);
       if (!extracted?.success || typeof extracted.content !== 'string') return null;

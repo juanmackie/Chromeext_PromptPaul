@@ -67,13 +67,6 @@ const verifyPageActionConnection = async (tabId, signal) => {
   await waitForRetry(0, { ...PING_RETRY, signal });
   return (await pingPageActionContentScript(tabId)).connected;
 };
-const injectPageActionFrameScripts = async (tabId) =>
-  !(
-    await executeScript({
-      target: { tabId, allFrames: true },
-      files: ['content_script_page_actions.js'],
-    })
-  ).error;
 const injectPageActionFrameScriptsInFrames = async (tabId, frames) => {
   const results = await Promise.all(
     frames.map(async (frame) => {
@@ -101,7 +94,6 @@ const injectPageActionContentScript = async (tabId) => {
     throw codedError('Content script injection did not complete in time.', INJECTION_FAILED);
   if (outcome.error)
     throw codedError(outcome.error.message || 'Content script injection failed.', INJECTION_FAILED);
-  await injectPageActionFrameScripts(tabId);
 };
 export async function ensurePageActionContentScript(tabId, signal) {
   const numericTabId = Number(tabId);
@@ -120,10 +112,8 @@ export async function ensurePageActionContentScript(tabId, signal) {
     }
     const url = String(tab?.url || tab?.pendingUrl || '').trim();
     if (url && getCurrentPageSupport(url).available) {
-      if (await verifyPageActionConnection(numericTabId, signal)) {
-        await injectPageActionFrameScripts(numericTabId);
-        return true;
-      }
+      // Child frames receive the page-action runtime on demand when PageFrameCoordinator inspects them.
+      if (await verifyPageActionConnection(numericTabId, signal)) return true;
       if (!injected && tab.status !== 'loading') {
         await injectPageActionContentScript(numericTabId);
         injected = true;
