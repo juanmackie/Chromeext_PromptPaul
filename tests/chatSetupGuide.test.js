@@ -8,6 +8,7 @@ import {
   normalizeTabSummary,
   providerLabel,
 } from '../src/chat/ChatSetupGuide.js';
+import { createProfileStore } from '../src/chat/ProfileStore.js';
 import { eq, match } from './helpers/assertions.js';
 it('offers API, Codex, and Hermes paths with setup actions', () => {
   expect(SETUP_PATHS.map((path) => path.provider)).toEqual(['api', 'codex', 'hermes']);
@@ -149,9 +150,12 @@ function makeStorage(initial) {
       addListener(listener) {
         state.listener = listener;
       },
+      removeListener(listener) {
+        if (state.listener === listener) state.listener = null;
+      },
     },
-    emitChange() {
-      state.listener?.({ profiles: {} }, 'local');
+    emitChange(changes = { profiles: {} }) {
+      state.listener?.(changes, 'local');
     },
   };
 }
@@ -162,6 +166,37 @@ const makeTabs = () => ({
   onActivated: { addListener() {} },
   onUpdated: { addListener() {} },
 });
+function makeEventTabs() {
+  const activated = new Set();
+  const updated = new Set();
+  return {
+    query(_query, callback) {
+      callback([{ url: 'https://example.test/page', title: 'Example page' }]);
+    },
+    onActivated: {
+      addListener(listener) {
+        activated.add(listener);
+      },
+      removeListener(listener) {
+        activated.delete(listener);
+      },
+    },
+    onUpdated: {
+      addListener(listener) {
+        updated.add(listener);
+      },
+      removeListener(listener) {
+        updated.delete(listener);
+      },
+    },
+    activate() {
+      for (const listener of [...activated]) listener();
+    },
+    update(changeInfo) {
+      for (const listener of [...updated]) listener(1, changeInfo);
+    },
+  };
+}
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const verifiedResponse = (modelName = 'fixture-model-one') => ({
   success: true,
@@ -241,6 +276,76 @@ describe('setup verification ordering', () => {
     holder.resolve(verifiedResponse());
     await pending;
     expect(guide.getState().verification).toEqual({ profileId: '', state: 'idle', message: '' });
+  });
+  it('reads profiles once and refreshes from the shared store on edits and tab changes', async () => {
+    const storage = makeStorage({
+      profiles: [
+        setupProfile,
+        { ...setupProfile, id: 'profile-2', name: 'Second', modelName: 'fixture-model-two' },
+      ],
+      lastSelectedProfileId: setupProfile.id,
+    });
+    const originalGet = storage.get.bind(storage);
+    let getCalls = 0;
+    storage.get = (keys, callback) => {
+      getCalls += 1;
+      originalGet(keys, callback);
+    };
+    const tabs = makeEventTabs();
+    const baseQuery = tabs.query;
+    let tabQueries = 0;
+    tabs.query = (query, callback) => {
+      tabQueries += 1;
+      baseQuery(query, callback);
+    };
+    const profileStore = createProfileStore({
+      getStorage: () => storage,
+      getOnChanged: () => storage.onChanged,
+    });
+    const guide = initChatSetupGuide({
+      container: makeElement(),
+      tabs,
+      storage,
+      sendMessage: async () => verifiedResponse(),
+      profileStore,
+    });
+    await flush();
+    expect(getCalls).toBe(1);
+    expect(guide.getState().profile).toMatchObject({ modelName: 'fixture-model-one' });
+
+    storage.state.data.lastSelectedProfileId = 'profile-2';
+    storage.emitChange({
+      lastSelectedProfileId: { oldValue: setupProfile.id, newValue: 'profile-2' },
+    });
+    await flush();
+    expect(getCalls).toBe(1);
+    expect(guide.getState().profile).toMatchObject({ modelName: 'fixture-model-two' });
+
+    const previousProfiles = storage.state.data.profiles;
+    storage.state.data.profiles = [
+      previousProfiles[0],
+      { ...previousProfiles[1], modelName: 'fixture-model-edited' },
+    ];
+    storage.emitChange({
+      profiles: { oldValue: previousProfiles, newValue: storage.state.data.profiles },
+    });
+    await flush();
+    expect(getCalls).toBe(1);
+    expect(guide.getState().profile).toMatchObject({ modelName: 'fixture-model-edited' });
+
+    tabs.activate();
+    tabs.update({ status: 'complete' });
+    tabs.update({ title: 'Updated title' });
+    await flush();
+    expect(getCalls).toBe(1);
+    expect(guide.getState().tabSummary).toMatchObject({ host: 'example.test' });
+
+    guide.dispose();
+    const queriesAfterDispose = tabQueries;
+    tabs.activate();
+    tabs.update({ status: 'complete' });
+    await flush();
+    expect(tabQueries).toBe(queriesAfterDispose);
   });
   it('keeps a finished result across unrelated refreshes and shows the current one', async () => {
     const storage = makeStorage({
