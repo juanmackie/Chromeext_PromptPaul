@@ -713,6 +713,12 @@ body {
   min-width: 0;
   box-shadow: var(--ext-shadow);
 }
+/* Skip layout and paint for older offscreen history; keep the newest messages
+   and the active streaming response fully rendered so scrollHeight stays stable. */
+#chat-area > .message:not([data-streaming]):not(:nth-last-child(-n + 3)) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
 .llm-message {
   background: var(--ext-gradient-ai-soft), var(--ext-card);
   color: var(--ext-card-foreground);
