@@ -20,28 +20,9 @@ import {
   dispatchPageUserInput,
 } from './ChatPageAutomation.js';
 import { renderMarkdownInto } from './ChatDom.js';
+import { tryParseToolPayload } from './ToolPayload.js';
 const PAGE_ACTIVITY_TOOL_NAMES = new Set([...PAGE_ACTION_NAMES, ...PAGE_TAB_ACTION_NAMES]);
 const isSkillLoaderTool = (toolName) => toolName === 'skill_view';
-function tryParseToolPayload(value) {
-  if (value == null || value === '') return {};
-  if (typeof value === 'object') return value;
-  const normalized = String(value).trim();
-  if (!normalized) return {};
-  try {
-    return JSON.parse(normalized);
-  } catch (error) {
-    for (let i = normalized.length - 1; i >= 0; i--) {
-      const char = normalized[i];
-      if (char !== '{' && char !== '[') continue;
-      try {
-        return JSON.parse(normalized.slice(i));
-      } catch {
-        /* ignore */
-      }
-    }
-    throw error;
-  }
-}
 async function runApprovalAction(runId, action, payload, sourceTabId, unavailable, warn, toast) {
   try {
     return await requestRunAction(runId, action, payload, sourceTabId, unavailable);
