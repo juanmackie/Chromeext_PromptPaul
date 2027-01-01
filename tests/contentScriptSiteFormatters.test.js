@@ -87,19 +87,25 @@ describe('shipped extraction wiring', () => {
       querySelectorAll: (selector) => (selector === 'shreddit-comment' ? comments : []),
     };
   }
-  function withRuntime(document) {
+  function withAdapterRuntime(document, window = { location: { hostname: 'feed.example.test' } }) {
     const start = uniSrc.indexOf('  // --- 4b-2. SITE ADAPTERS');
-    const end = uniSrc.indexOf('  // --- 5. MAIN ROUTER');
+    const end = uniSrc.indexOf('  async function getUnifiedContent');
     if (start < 0 || end < 0) {
       throw new Error('The site-adapter section moved; update this slice in the test.');
     }
-    const context = vm.createContext({ document });
+    const context = vm.createContext({ document, window, console });
     vm.runInContext(fmtSrc, context);
     vm.runInContext(
-      `${uniSrc.slice(start, end)}\nglobalThis.collectRedditThread = collectRedditThread;`,
+      `${uniSrc.slice(start, end)}\n` +
+        'globalThis.collectRedditThread = collectRedditThread;\n' +
+        'globalThis.getFeedDocumentXml = getFeedDocumentXml;\n' +
+        'globalThis.extractPlatformAdapter = extractPlatformAdapter;',
       context
     );
-    return context.collectRedditThread;
+    return context;
+  }
+  function withRuntime(document) {
+    return withAdapterRuntime(document).collectRedditThread;
   }
   it('collects a Reddit thread and renders it through the shared formatter', () => {
     const collect = withRuntime(redditDoc());
@@ -119,6 +125,272 @@ describe('shipped extraction wiring', () => {
   it('fails open when the page has no shreddit-post element', () => {
     const collect = withRuntime({ querySelector: () => null, querySelectorAll: () => [] });
     eq(collect({ subreddit: null }), null);
+  });
+  const DEFAULT_SIGNALS = {
+    adapterMatched: false,
+    hasCanvas: false,
+    hasVideo: false,
+    hasDenseInteractiveUi: false,
+    textLength: 1500,
+    imageCount: 0,
+    platform: null,
+    codeBlockCount: 0,
+    tableCount: 0,
+    listItemCount: 0,
+    headingCount: 0,
+    paragraphCount: 0,
+    linkCount: 0,
+    isCodeHeavy: false,
+    isTableHeavy: false,
+    isListHeavy: false,
+    isArticleLike: true,
+  };
+  function withUnifiedRuntime({ document, window, stubs = {} }) {
+    const start = uniSrc.indexOf('  function normalizeExtractionText');
+    const end = uniSrc.indexOf('  async function captureVideoFrame');
+    if (start < 0 || end < 0) {
+      throw new Error('The extraction router moved; update this slice in the test.');
+    }
+    const context = vm.createContext({
+      document,
+      window: window || {
+        location: { href: 'http://feed.example.test/feed', hostname: 'feed.example.test' },
+      },
+      console: { log: () => {}, warn: () => {} },
+      detectPlatform: () => null,
+      collectPageSignals: () => ({ ...DEFAULT_SIGNALS }),
+      determineReadStrategy: () => 'dom',
+      devTrace: () => {},
+      isVideoSite: () => false,
+      extractVideo: async () => null,
+      extractReadability: () => null,
+      extractFallback: () => null,
+      ...stubs,
+    });
+    vm.runInContext(fmtSrc, context);
+    vm.runInContext(
+      `${uniSrc.slice(start, end)}\nglobalThis.getUnifiedContent = getUnifiedContent;`,
+      context
+    );
+    return context;
+  }
+  function buildRss(kb = 0) {
+    const head =
+      '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>' +
+      '<title>Big Feed</title><link>https://feed.example.test/</link>' +
+      '<description>Feed</description>';
+    const item = (i) =>
+      `<item><title>Item ${i}</title><link>https://news.example.test/item-${i}</link>` +
+      `<pubDate>Mon, 01 Jan 2024 10:00:00 GMT</pubDate>` +
+      `<description>${'word '.repeat(100)} snippet ${i}</description></item>`;
+    const items = Array.from({ length: 20 }, (_, i) => item(i)).join('');
+    let xml = `${head}${items}</channel></rss>`;
+    if (kb) {
+      const pad = `<item><title>Big pad</title><description>${'z'.repeat(
+        Math.max(0, kb * 1024 - xml.length)
+      )}</description></item>`;
+      xml = xml.replace('</channel>', `${pad}</channel>`);
+    }
+    return xml;
+  }
+  function chromePreDoc(xml, contentType = 'text/plain') {
+    const pre = { nodeName: 'PRE', textContent: xml, children: [] };
+    return {
+      contentType,
+      title: '',
+      documentElement: { nodeName: 'HTML' },
+      querySelector: () => null,
+      body: { children: [pre], firstElementChild: pre, innerText: xml },
+    };
+  }
+  function directXmlDoc(contentType, rootName, markup) {
+    return {
+      contentType,
+      title: '',
+      documentElement: { nodeName: rootName, outerHTML: markup },
+      querySelector: () => null,
+      body: { children: [], firstElementChild: null, innerText: '' },
+    };
+  }
+  function xmlViewerDoc(xml, contentType = 'text/xml') {
+    const viewerRoot = {
+      nodeName: xml.trimStart().startsWith('<feed') ? 'feed' : 'rss',
+      outerHTML: xml,
+    };
+    return {
+      contentType,
+      title: '',
+      documentElement: { nodeName: 'html' },
+      querySelector: (selector) =>
+        selector === '#webkit-xml-viewer-source-xml' ? { firstElementChild: viewerRoot } : null,
+      body: {
+        children: [{}, {}, {}],
+        firstElementChild: { nodeName: 'DIV' },
+        innerText: `This XML file does not appear to have any style information associated with it.${xml}${xml}`,
+      },
+    };
+  }
+  it('detects Chrome XML viewer pre feeds at small, 400KB, and 4MB sizes with capped output', () => {
+    for (const kb of [0, 400, 4096]) {
+      const xml = buildRss(kb);
+      const context = withAdapterRuntime(chromePreDoc(xml));
+      eq(context.getFeedDocumentXml(), xml);
+      const adapter = context.extractPlatformAdapter(null);
+      expect(adapter).toMatchObject({
+        type: 'adapter-feed',
+        title: '',
+        siteName: 'feed.example.test',
+      });
+      contains(adapter.data, '## Feed: Big Feed');
+      contains(adapter.data, '### Item 19');
+      eq(adapter.data.includes('Big pad'), false);
+      eq(adapter.data.split('\n').filter((line) => line.startsWith('### ')).length, CAPS.feedItems);
+      expect(adapter.data.length).toBeLessThanOrEqual(CAPS.totalChars + 1);
+    }
+  });
+  it('detects real XML rss/atom documents and Chrome XML viewer source XML without duplication', () => {
+    const rssDoc =
+      '<rss version="2.0"><channel><title>Direct</title><item><title>One</title><description>Body</description></item></channel></rss>';
+    const atomDoc =
+      '<feed xmlns="http://www.w3.org/2005/Atom"><title>Atom</title><entry><title>Entry</title><link href="https://example.org/a"/></entry></feed>';
+    const rssContext = withAdapterRuntime(directXmlDoc('application/rss+xml', 'rss', rssDoc));
+    eq(rssContext.getFeedDocumentXml(), rssDoc);
+    contains(rssContext.extractPlatformAdapter(null).data, '## Feed: Direct');
+    const atomContext = withAdapterRuntime(directXmlDoc('application/atom+xml', 'feed', atomDoc));
+    eq(atomContext.getFeedDocumentXml(), atomDoc);
+    contains(atomContext.extractPlatformAdapter(null).data, '## Feed: Atom');
+    const viewerContext = withAdapterRuntime(xmlViewerDoc(rssDoc));
+    eq(viewerContext.getFeedDocumentXml(), rssDoc);
+    const viewerOut = viewerContext.extractPlatformAdapter(null).data;
+    contains(viewerOut, '## Feed: Direct');
+    eq(viewerOut.split('Body').length - 1, 1);
+  });
+  it('rejects feed text inside pre elements served as XHTML or generic XML', () => {
+    const xml = buildRss(0);
+    for (const contentType of ['application/xhtml+xml', 'text/xml', 'application/xml'])
+      eq(withAdapterRuntime(chromePreDoc(xml, contentType)).getFeedDocumentXml(), '');
+  });
+  it('rejects HTML pages with pre or code feed text, malformed XML, and feeds without items', () => {
+    const xml = buildRss(0);
+    const htmlPre = chromePreDoc(xml, 'text/html');
+    eq(withAdapterRuntime(htmlPre).getFeedDocumentXml(), '');
+    const htmlPreContext = withAdapterRuntime(htmlPre);
+    eq(htmlPreContext.extractPlatformAdapter(null), null);
+    const codePre = {
+      contentType: 'text/plain',
+      title: '',
+      documentElement: { nodeName: 'HTML' },
+      querySelector: () => null,
+      body: {
+        children: [{ nodeName: 'PRE', textContent: xml, children: [{ nodeName: 'CODE' }] }],
+        firstElementChild: { nodeName: 'PRE', textContent: xml, children: [{ nodeName: 'CODE' }] },
+        innerText: xml,
+      },
+    };
+    eq(withAdapterRuntime(codePre).getFeedDocumentXml(), '');
+    const multiBody = {
+      contentType: 'text/plain',
+      title: '',
+      documentElement: { nodeName: 'HTML' },
+      querySelector: () => null,
+      body: {
+        children: [{ nodeName: 'H1' }, { nodeName: 'PRE' }],
+        firstElementChild: { nodeName: 'H1' },
+        innerText: xml,
+      },
+    };
+    eq(withAdapterRuntime(multiBody).getFeedDocumentXml(), '');
+    for (const malformed of [
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>x</title><item><title>i</title></channel></rss>',
+      '<?xml version="1.0"?><rss version="2.0"><channel><item><title>i</title></item></channel>',
+      '<?xml version="1.0"?><feed><entry><title>e</title></feed>',
+    ]) {
+      const context = withAdapterRuntime(chromePreDoc(malformed));
+      eq(context.getFeedDocumentXml(), '');
+      eq(context.extractPlatformAdapter(null), null);
+    }
+    const noItems =
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>Empty</title></channel></rss>';
+    const noItemsContext = withAdapterRuntime(chromePreDoc(noItems));
+    eq(noItemsContext.getFeedDocumentXml(), noItems);
+    eq(noItemsContext.extractPlatformAdapter(null), null);
+  });
+  it('returns adapter-feed early without running Readability or fallback on feed pages', async () => {
+    const xml = buildRss(400);
+    const calls = { readability: 0, fallback: 0 };
+    const traces = [];
+    const context = withUnifiedRuntime({
+      document: chromePreDoc(xml),
+      stubs: {
+        extractReadability: () => {
+          calls.readability += 1;
+          return {
+            type: 'readability-markdown',
+            title: '',
+            siteName: '',
+            data: 'readable '.repeat(300),
+          };
+        },
+        extractFallback: () => {
+          calls.fallback += 1;
+          return {
+            type: 'fallback-markdown',
+            title: '',
+            siteName: '',
+            data: 'fallback '.repeat(300),
+          };
+        },
+        devTrace: (event, data) => {
+          if (event === 'content_extraction_completed') traces.push(data);
+        },
+      },
+    });
+    const result = await context.getUnifiedContent();
+    expect(calls).toEqual({ readability: 0, fallback: 0 });
+    expect(result).toMatchObject({
+      type: 'adapter-feed',
+      title: '',
+      siteName: 'feed.example.test',
+      platform: null,
+      platformInfo: null,
+      readStrategy: 'dom',
+      extractionSource: 'adapter',
+      extractionReason: 'Structured platform adapter preserved thread or feed context.',
+    });
+    contains(result.data, '## Feed: Big Feed');
+    expect(result.data.length).toBeLessThanOrEqual(CAPS.totalChars + 1);
+    eq(result.data.includes('Big pad'), false);
+    eq(traces.length, 1);
+    eq(traces[0].source, 'adapter');
+    eq(traces[0].contentChars, result.data.length);
+  });
+  it('keeps Readability and fallback selection unchanged on HTML pages that mention rss', async () => {
+    const body = 'Article body '.repeat(250);
+    const calls = { readability: 0, fallback: 0 };
+    const context = withUnifiedRuntime({
+      document: chromePreDoc(buildRss(0), 'text/html'),
+      stubs: {
+        collectPageSignals: () => ({
+          ...DEFAULT_SIGNALS,
+          isArticleLike: true,
+          textLength: body.length,
+        }),
+        extractReadability: () => {
+          calls.readability += 1;
+          return { type: 'readability-markdown', title: 'Article', siteName: '', data: body };
+        },
+        extractFallback: () => {
+          calls.fallback += 1;
+          return { type: 'fallback-markdown', title: 'Article', siteName: '', data: body };
+        },
+      },
+    });
+    const result = await context.getUnifiedContent();
+    eq(calls.readability, 1);
+    eq(calls.fallback, 1);
+    eq(result.extractionSource, 'readability');
+    eq(result.type, 'readability-markdown');
+    eq(result.data, body);
   });
 });
 it('clamps long text with an explicit truncation marker', () => {
