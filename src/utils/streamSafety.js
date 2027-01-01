@@ -4,14 +4,71 @@ const MAX_SSE_BUFFER_BYTES = 512 * 1024;
 export const MAX_PROVIDER_ERROR_BYTES = 64 * 1024;
 const textEncoder = new TextEncoder();
 const fatalTextDecoder = new TextDecoder('utf-8', { fatal: true });
+const sseEventTooLarge = () =>
+  Object.assign(new Error('Provider response event is too large.'), {
+    code: 'PROVIDER_RESPONSE_TOO_LARGE',
+  });
+const utf8ByteLength = (value) => (value ? textEncoder.encode(value).byteLength : 0);
 export function appendBoundedSseBuffer(current, chunk, maxBytes = MAX_SSE_BUFFER_BYTES) {
   const next = `${current || ''}${chunk || ''}`;
-  if (textEncoder.encode(next).byteLength > maxBytes) {
-    const error = new Error('Provider response event is too large.');
-    error.code = 'PROVIDER_RESPONSE_TOO_LARGE';
-    throw error;
-  }
+  if (utf8ByteLength(next) > maxBytes) throw sseEventTooLarge();
   return next;
+}
+/**
+ * Incremental bounded SSE line buffer: each appended chunk is scanned once and only
+ * newly decoded text is UTF-8 encoded for the cap check. Unterminated line text is
+ * carried as a separate fragment so growth never re-flattens or re-scans the whole
+ * pending buffer. The cap applies to pending plus chunk bytes, as with
+ * appendBoundedSseBuffer.
+ *
+ * Chunks must be well-formed UTF-16 (for example TextDecoder output); splitting a
+ * surrogate pair across append() calls over-counts the cap by one byte pair. Use
+ * append() once per chunk, drain with nextLine() until it returns null, and call
+ * remaining() only at EOF; a later append() discards undrained lines.
+ */
+export function createBoundedSseBuffer(maxBytes = MAX_SSE_BUFFER_BYTES) {
+  let pending = '';
+  let pendingBytes = 0;
+  let chunkText = null;
+  let chunkBytes = 0;
+  let cursor = 0;
+  return {
+    append(chunk) {
+      const text = chunk || '';
+      const addedBytes = utf8ByteLength(text);
+      if (pendingBytes + addedBytes > maxBytes) throw sseEventTooLarge();
+      chunkText = text || null;
+      chunkBytes = addedBytes;
+      cursor = 0;
+    },
+    nextLine() {
+      if (chunkText === null) return null;
+      const newline = chunkText.indexOf('\n', cursor);
+      if (newline >= 0) {
+        const segment = chunkText.slice(cursor, newline);
+        const line = pending ? pending + segment : segment;
+        pending = '';
+        pendingBytes = 0;
+        cursor = newline + 1;
+        return line;
+      }
+      if (cursor === 0) {
+        pending += chunkText;
+        pendingBytes += chunkBytes;
+      } else {
+        pending = chunkText.slice(cursor);
+        pendingBytes = utf8ByteLength(pending);
+      }
+      chunkText = null;
+      return null;
+    },
+    remaining() {
+      const rest = pending;
+      pending = '';
+      pendingBytes = 0;
+      return rest;
+    },
+  };
 }
 export function truncateUtf8(value, maxBytes) {
   const text = String(value || '');

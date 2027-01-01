@@ -1,5 +1,5 @@
 /** @fileoverview Hermes Agent API transport with bounded SSE handling. @module HermesTransport */
-import { appendBoundedSseBuffer, readBoundedResponseText } from '../utils/streamSafety.js';
+import { createBoundedSseBuffer, readBoundedResponseText } from '../utils/streamSafety.js';
 import { createTimeoutSignal, redactProviderErrorMessage } from '../utils/runResilience.js';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 const MAX_EVENT_BYTES = 512 * 1024;
@@ -402,7 +402,7 @@ export class HermesTransport {
     if (!res.body?.getReader) throw new Error('Hermes did not return a readable event stream.');
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
-    let buffer = '';
+    const buffer = createBoundedSseBuffer(MAX_EVENT_BYTES * 2);
     let dataLines = [];
     let dataBytes = 0;
     const flush = async () => {
@@ -421,20 +421,15 @@ export class HermesTransport {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      buffer = appendBoundedSseBuffer(
-        buffer,
-        decoder.decode(value, { stream: true }),
-        MAX_EVENT_BYTES * 2
-      );
-      let nl;
-      while ((nl = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, nl).replace(/\r$/, '');
-        buffer = buffer.slice(nl + 1);
-        if (!line) await flush();
-        else if (line.startsWith('data:')) pushData(line);
+      buffer.append(decoder.decode(value, { stream: true }));
+      for (let line; (line = buffer.nextLine()) !== null;) {
+        const trimmed = line.replace(/\r$/, '');
+        if (!trimmed) await flush();
+        else if (trimmed.startsWith('data:')) pushData(trimmed);
       }
     }
-    if (buffer.trim().startsWith('data:')) pushData(buffer.trim());
+    const rest = buffer.remaining();
+    if (rest.trim().startsWith('data:')) pushData(rest.trim());
     await flush();
   }
   async stopRun(profile, runId, { sessionKey = '' } = {}) {

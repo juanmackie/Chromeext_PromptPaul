@@ -1303,4 +1303,48 @@ describe('Anthropic provider resilience', () => {
     for await (const data of streamSseData(response)) lines.push(data);
     expect(lines).toEqual(['{"text":"x\ufffd']);
   });
+  it('streams a large single-line SSE event across chunk boundaries unchanged', async () => {
+    const payload = JSON.stringify({ text: 'x'.repeat(100 * 1024) });
+    const bytes = new TextEncoder().encode(`data: ${payload}\ndata: [DONE]\n`);
+    const chunks = [];
+    for (let offset = 0; offset < bytes.length; offset += 1024)
+      chunks.push(bytes.slice(offset, offset + 1024));
+    let index = 0;
+    const response = {
+      body: {
+        getReader: () => ({
+          read: async () =>
+            index < chunks.length ? { done: false, value: chunks[index++] } : { done: true },
+        }),
+      },
+    };
+    const lines = [];
+    for await (const data of streamSseData(response)) lines.push(data);
+    expect(lines).toEqual([payload, '[DONE]']);
+  });
+  it('enforces the SSE byte cap across split UTF-8 chunks at the exact boundary', async () => {
+    const bytes = new TextEncoder().encode('data: éé'); // 10 UTF-8 bytes
+    const secondEAcute = bytes.lastIndexOf(0xc3);
+    const chunks = [bytes.slice(0, secondEAcute + 1), bytes.slice(secondEAcute + 1)];
+    const collect = async (maxBufferBytes) => {
+      let index = 0;
+      const response = {
+        body: {
+          getReader: () => ({
+            read: async () =>
+              index < chunks.length ? { done: false, value: chunks[index++] } : { done: true },
+          }),
+        },
+      };
+      const lines = [];
+      for await (const data of streamSseData(response, { maxBufferBytes })) lines.push(data);
+      return lines;
+    };
+    await expect(collect(11)).resolves.toEqual(['éé']); // pending bytes = cap - 1
+    await expect(collect(10)).resolves.toEqual(['éé']); // pending bytes = cap
+    await expect(collect(9)).rejects.toMatchObject({
+      message: 'Provider response event is too large.',
+      code: 'PROVIDER_RESPONSE_TOO_LARGE',
+    });
+  });
 });
