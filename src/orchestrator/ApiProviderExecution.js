@@ -21,14 +21,36 @@ function isOpenRouterEndpoint(endpoint) {
 const THINKING_BUDGET_TOKENS = 2048;
 const FINAL_OUTPUT_TOKENS = 6144;
 const DATA_URL_SHAPE = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i;
+// Keyed by content-part object so cached image blocks are bounded by live history. The source URL
+// is re-checked on every hit because a history part can be mutated in place between turns.
+const imageBlockCache = new WeakMap();
+// Cached blocks stay private so callers can never mutate them across builds.
+function cloneImageBlock(block) {
+  if (!block) return null;
+  return {
+    type: 'image',
+    source: {
+      type: 'base64',
+      media_type: block.source.media_type,
+      data: block.source.data,
+    },
+  };
+}
 function toAnthropicBlock(part) {
   if (!part || typeof part !== 'object') return null;
   if (part.type === 'text' && typeof part.text === 'string')
     return { type: 'text', text: part.text };
   if (part.type === 'image_url') {
-    const match = String(part.image_url?.url || '').match(DATA_URL_SHAPE);
-    if (!match) return null;
-    return { type: 'image', source: { type: 'base64', media_type: match[1], data: match[2] } };
+    const url = String(part.image_url?.url || '');
+    const cached = imageBlockCache.get(part);
+    if (cached && cached.type === 'image_url' && cached.url === url)
+      return cloneImageBlock(cached.block);
+    const match = url.match(DATA_URL_SHAPE);
+    const block = match
+      ? { type: 'image', source: { type: 'base64', media_type: match[1], data: match[2] } }
+      : null;
+    imageBlockCache.set(part, { type: 'image_url', url, block });
+    return cloneImageBlock(block);
   }
   return null;
 }
