@@ -31,10 +31,22 @@ const call = (method, ...args) => harnessCall(shared.harness, method, ...args);
 const resolve = (url, runId, approved = true, approveAll = false, overrides) =>
   resolveConfirmation(shared.harness, url, runId, approved, approveAll, overrides);
 const toolResult = (runId, toolId) => getToolResult(shared.harness, runId, toolId);
-const checkpointsWithStatus = async (chat, statuses) =>
-  ((await getStorage(chat, 'promptPaulActCheckpointsV1')).promptPaulActCheckpointsV1 || []).filter(
-    (entry) => statuses.includes(entry.status)
-  ).length;
+const checkpointsWithStatus = async (chat, statuses) => {
+  const local = await getStorage(chat, null);
+  const legacy = Array.isArray(local.promptPaulActCheckpointsV1)
+    ? local.promptPaulActCheckpointsV1
+    : [];
+  const indexRuns = Array.isArray(local.promptPaulActCheckpointsV2?.runs)
+    ? local.promptPaulActCheckpointsV2.runs
+    : [];
+  const byId = new Map();
+  for (const record of legacy) if (record?.runId) byId.set(record.runId, record);
+  for (const entry of indexRuns) {
+    const record = local[`promptPaulActCheckpointsV2:${entry.runId}`];
+    if (record) byId.set(entry.runId, record);
+  }
+  return [...byId.values()].filter((entry) => statuses.includes(entry.status)).length;
+};
 const activeRunPointer = async (chat) =>
   (await getStorage(chat, 'promptPaulActiveRunV1', 'session')).promptPaulActiveRunV1 ?? null;
 async function startInspectedRun(targetUrl, { planner = false } = {}) {
