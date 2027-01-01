@@ -47,6 +47,77 @@ const SKILL_LOADER_TOOLS = [
   ),
 ];
 const inspectionOnly = (tools) => tools.filter((tool) => tool.function?.name === 'page_get_state');
+
+function sameNameSet(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const value of b) if (!a.has(value)) return false;
+  return true;
+}
+
+function snapshotRawTool(tool) {
+  if (!tool || typeof tool !== 'object' || Array.isArray(tool)) return tool;
+  // Object `parameters` need content comparison to catch in-place nested mutation. String
+  // parameters (the common normalized form) compare by value with the reference check below.
+  let parametersJson = null;
+  if (tool.parameters && typeof tool.parameters === 'object') {
+    try {
+      parametersJson = JSON.stringify(tool.parameters);
+    } catch (_) {
+      parametersJson = undefined;
+    }
+  }
+  return [
+    tool,
+    tool.name,
+    tool.description,
+    tool.parameters,
+    tool.endpointUrl,
+    tool.httpMethod,
+    parametersJson,
+  ];
+}
+
+function rawToolsUnchanged(tools, snapshots) {
+  if (!Array.isArray(snapshots) || snapshots.length !== tools.length) return false;
+  for (let i = 0; i < tools.length; i += 1) {
+    const tool = tools[i];
+    const snapshot = snapshots[i];
+    if (snapshot === tool) continue;
+    if (
+      !Array.isArray(snapshot) ||
+      !tool ||
+      typeof tool !== 'object' ||
+      Array.isArray(tool) ||
+      snapshot[0] !== tool ||
+      snapshot[1] !== tool.name ||
+      snapshot[2] !== tool.description ||
+      snapshot[3] !== tool.parameters ||
+      snapshot[4] !== tool.endpointUrl ||
+      snapshot[5] !== tool.httpMethod ||
+      snapshot[6] === undefined
+    )
+      return false;
+    if (snapshot[6] !== null) {
+      let current;
+      try {
+        current = JSON.stringify(tool.parameters);
+      } catch (_) {
+        return false;
+      }
+      if (current !== snapshot[6]) return false;
+    }
+  }
+  return true;
+}
+
+function cloneToolValue(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(cloneToolValue);
+  const copy = {};
+  for (const key of Object.keys(value)) copy[key] = cloneToolValue(value[key]);
+  return copy;
+}
 export class ToolRuntimeMethods {
   async executeTool(runId, toolCall) {
     const executionKey = `${runId}:${toolCall.id}`;
@@ -400,20 +471,27 @@ export class ToolRuntimeMethods {
       ...act.getPageTabTools(),
     ];
   }
-  async _buildTools(run) {
-    this.capabilities?.resetAvailabilityFlags(run);
-    const reservedToolNames = new Set([
-      ...RESERVED_MODEL_TOOLS,
-      ...(this.capabilities?.reservedToolNames() || []),
-    ]);
-    const normalizedUserTools = Array.isArray(run.config.tools)
-      ? run.config.tools
+  _buildUserTools(run, reservedToolNames) {
+    const rawTools = run.config?.tools;
+    const evalTaskMode = run.config?.evalTaskMode;
+    const cache = this._userToolCache?.get(run);
+    if (
+      cache &&
+      cache.tools === rawTools &&
+      cache.evalTaskMode === evalTaskMode &&
+      sameNameSet(cache.reservedToolNames, reservedToolNames) &&
+      (!Array.isArray(rawTools) || rawToolsUnchanged(rawTools, cache.rawSnapshots))
+    )
+      // Return fresh objects each turn so a caller mutating a tool cannot poison later turns.
+      return cache.userTools.map(cloneToolValue);
+    const normalizedUserTools = Array.isArray(rawTools)
+      ? rawTools
           .map((tool) => normalizeToolDefinition(tool))
           .filter((entry) => entry.valid)
           .map((entry) => entry.value)
       : [];
     const userTools =
-      run.config?.evalTaskMode === 'mind2web'
+      evalTaskMode === 'mind2web'
         ? []
         : formatToolsForLlm(normalizedUserTools).filter((tool) => {
             const name = tool.function?.name;
@@ -424,6 +502,20 @@ export class ToolRuntimeMethods {
               !reservedToolNames.has(name)
             );
           });
+    (this._userToolCache ||= new WeakMap()).set(run, {
+      tools: rawTools,
+      evalTaskMode,
+      reservedToolNames,
+      rawSnapshots: Array.isArray(rawTools) ? rawTools.map(snapshotRawTool) : null,
+      userTools,
+    });
+    return userTools.map(cloneToolValue);
+  }
+  async _buildTools(run) {
+    this.capabilities?.resetAvailabilityFlags(run);
+    const reservedToolNames = new Set(RESERVED_MODEL_TOOLS);
+    for (const name of this.capabilities?.reservedToolNames() || []) reservedToolNames.add(name);
+    const userTools = this._buildUserTools(run, reservedToolNames);
     if (run.pageActions?.siteBlocked) return [];
     const pageTools = this._buildActPageTools(run);
     if (run.pageActions?.evalDryRunMutationIntercepted)
