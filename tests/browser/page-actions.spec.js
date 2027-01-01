@@ -411,6 +411,9 @@ test('settles input and scroll in a hidden tab without quarantining its bridge',
       expect(hiddenInput.result?.settle?.reason).toBe('hidden_fast');
       expect(hiddenInput.result?.settle?.skipped).toBe(true);
       expect(hiddenInput.result?.settle?.waitedMs).toBeLessThan(250);
+      const afterHiddenInput = await runTool('hidden-after-input', 'page_get_state');
+      expect(afterHiddenInput.success, JSON.stringify(afterHiddenInput)).toBe(true);
+      expect(afterHiddenInput.result?.snapshot, JSON.stringify(afterHiddenInput)).toBeTruthy();
       const scroll = await runTool('hidden-scroll', 'page_scroll', {
         direction: 'down',
         pages: 0.5,
