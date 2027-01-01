@@ -9,6 +9,7 @@ import {
 import { getRetryDelay } from '../src/utils/retryBackoff.js';
 import { estimateTextTokens, fitTextToTokenBudget } from '../src/utils/contextBudget.js';
 import RunOrchestrator from '../src/orchestrator/RunOrchestrator.js';
+import { RunMetricsMethods } from '../src/orchestrator/RunMetrics.js';
 import {
   createStubSkillManager,
   makePageSnapshot,
@@ -135,6 +136,25 @@ const referenceCompactConversationHistory = (messages, maxTokens, options = {}) 
     compacted: true,
     droppedMessages: Math.max(0, source.length - bounded.length),
   };
+};
+const streamOutput = (host, run, text, chunkSize = 512) => {
+  for (let index = 0; index < text.length; index += chunkSize)
+    host._emitReadableAnswer(run, text.slice(index, index + chunkSize));
+};
+const makeSafetyHost = () => {
+  const host = new RunMetricsMethods();
+  host._emitEvent = () => {};
+  return host;
+};
+const variedOutput = (length) => {
+  const lines = [];
+  let total = 0;
+  for (let index = 0; total < length; index += 1) {
+    const line = `Record ${index}: metric ${index * 7919} value ${index ** 3} status ok.`;
+    lines.push(line);
+    total += line.length + 1;
+  }
+  return lines.join('\n').slice(0, length);
 };
 it('keeps reasoning models above the normal request timeout floor', () => {
   expect(getProviderTimeoutMs('o3-mini', 120_000)).toBe(300_000);
@@ -338,6 +358,40 @@ it('returns exact repetition counts for repeats and rejects near-repeats', () =>
   expect(detectRepeatedOutput(offset + fragment.repeat(5))).toMatchObject({
     repetitions: 5,
   });
+});
+it('rejects a long stream whose output repeats early', () => {
+  const fragment = 'This is a repeated provider fragment that is long enough to detect. ';
+  const host = makeSafetyHost();
+  const run = { id: 'early-repeat', accumulatedText: '', outputSafetyCheckLength: 0 };
+  expect(() => streamOutput(host, run, fragment.repeat(120))).toThrowError(
+    expect.objectContaining({ code: 'REPETITIVE_OUTPUT' })
+  );
+});
+it('accepts long varied output without triggering output safety', () => {
+  const host = makeSafetyHost();
+  const run = { id: 'varied-output', accumulatedText: '', outputSafetyCheckLength: 0 };
+  const text = variedOutput(60_000);
+  expect(() => streamOutput(host, run, text)).not.toThrow();
+  expect(run.accumulatedText).toBe(text);
+  expect(run.outputSafetyCheckLength).toBeGreaterThanOrEqual(32_768);
+});
+it('runs a forced full output safety check when incremental checks are throttled', () => {
+  const fragment = 'This is a repeated provider fragment that is long enough to detect. ';
+  const host = makeSafetyHost();
+  const run = {
+    id: 'forced-check',
+    accumulatedText: fragment.repeat(8),
+    outputSafetyCheckLength: fragment.repeat(8).length,
+  };
+  expect(() => host._checkOutputSafety(run)).not.toThrow();
+  let error;
+  try {
+    host._checkOutputSafety(run, true);
+  } catch (caught) {
+    error = caught;
+  }
+  expect(error).toMatchObject({ code: 'REPETITIVE_OUTPUT', message: expect.any(String) });
+  expect(error?.repetition).toMatchObject({ repetitions: 8 });
 });
 it('redacts credential-shaped provider details', () => {
   eq(redactProviderErrorMessage('Invalid api_key=secret-value'), 'Invalid api_key=[redacted]');

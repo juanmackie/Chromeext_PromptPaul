@@ -16,6 +16,8 @@ import { RUN_STATES } from '../utils/runState.js';
 const toCount = (v) => Math.max(0, Math.floor(Number(v) || 0));
 const toMs = (v) => Math.max(0, Math.round(Number(v) || 0));
 const asList = (v) => (Array.isArray(v) ? v : []);
+const OUTPUT_SAFETY_FIRST_CHECK_CHARS = 512;
+const OUTPUT_SAFETY_CHECK_INTERVAL_CHARS = 4_096;
 export class RunMetricsMethods {
   _getWebSearchMetadata(run) {
     if (!run?.webSearch?.enabled) return null;
@@ -209,8 +211,10 @@ export class RunMetricsMethods {
   }
   _checkOutputSafety(run, force = false) {
     const outputLength = run.accumulatedText.length;
-    if (!force && (outputLength < 120 || outputLength - (run.outputSafetyCheckLength || 0) < 512))
-      return;
+    const checkedLength = run.outputSafetyCheckLength || 0;
+    const minGrowth =
+      checkedLength === 0 ? OUTPUT_SAFETY_FIRST_CHECK_CHARS : OUTPUT_SAFETY_CHECK_INTERVAL_CHARS;
+    if (!force && (outputLength < 120 || outputLength - checkedLength < minGrowth)) return;
     run.outputSafetyCheckLength = outputLength;
     const repetition = rr.detectRepeatedOutput(run.accumulatedText);
     if (!repetition) return;
