@@ -597,8 +597,8 @@
   }
   async function renderPinnedActions() {
     const section = shadow?.querySelector('.notch-pinned-section');
-    const container = shadow?.querySelector('.notch-pinned-actions');
-    const count = shadow?.querySelector('.notch-section-count');
+    const container = section?.querySelector('.notch-pinned-actions');
+    const count = section?.querySelector('.notch-section-count');
     const more = shadow?.querySelector('.notch-pinned-more');
     if (!section || !container) return;
     const { items, total } = await readPinnedActions();
@@ -631,8 +631,8 @@
   }
   async function renderOriginProcedures() {
     const section = shadow?.querySelector('.notch-procedures-section');
-    const container = shadow?.querySelector('.notch-procedures-actions');
-    const count = shadow?.querySelector('.notch-procedures-count');
+    const container = section?.querySelector('.notch-procedures-actions');
+    const count = section?.querySelector('.notch-procedures-count');
     if (!section || !container) return;
     let procedures = [];
     try {
