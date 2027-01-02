@@ -105,8 +105,10 @@ high-volume records are bounded so diagnostics cannot stop the extension.
 Diagnostics are local to the browser session and are not sent to analytics or
 an external service. Credential-shaped fields and values are redacted. API
 keys, OAuth tokens, cookies, passwords, OTPs, payment data, and credential
-control values must not be logged. Page snapshots remain bounded; raw DOM data
-is not added to the normal run journal.
+control values must not be logged. Encrypted sync passphrases, data keys, and
+plaintext sync payloads are never recorded in diagnostics; sync errors are
+bounded status messages. Page snapshots remain bounded; raw DOM data is not
+added to the normal run journal.
 
 The diagnostic store is intended for local development only. Clear it after a
 troubleshooting session and do not attach traces to public bug reports without

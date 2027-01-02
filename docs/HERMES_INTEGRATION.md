@@ -26,13 +26,13 @@ Hermes API access can run high-risk tools on the computer. Keep the gateway on l
 private overlay or HTTPS network is required. HTTP is unencrypted and should only be used through
 a trusted overlay such as Tailscale. Do not put an API key in the URL.
 
-The Hermes key is stored by the background service worker. It is not sent through chat messages, run events, analytics, or backups. Prompt Paul does not execute Hermes terminal or filesystem tool payloads.
+The Hermes key is stored by the background service worker. It is not sent through chat messages, run events, analytics, or backups; when opt-in encrypted Sync Across Browsers is enabled, it travels only inside the passphrase-encrypted sync payload. Prompt Paul does not execute Hermes terminal or filesystem tool payloads.
 
 This needs security review before production, especially for remote gateways, shared computers, and persistent Hermes approvals.
 
 ## Sessions and approvals
 
-Prompt Paul keeps one local conversation identity for the visible side-panel transcript. A Hermes session pointer is stored per profile with that local conversation identity, so switching providers or models between turns keeps the visible transcript and prevents an unrelated old Hermes session from being reused. The `session_id` is a gateway correlation and lifecycle pointer; Prompt Paul also sends a bounded explicit transcript because `/v1/runs` does not reliably restore persisted history from `session_id`. A separate stable `X-Hermes-Session-Key` scopes longer-term gateway memory and is generated and retained by the background worker. Neither value is included in chat messages, analytics, or backups.
+Prompt Paul keeps one local conversation identity for the visible side-panel transcript. A Hermes session pointer is stored per profile with that local conversation identity, so switching providers or models between turns keeps the visible transcript and prevents an unrelated old Hermes session from being reused. The `session_id` is a gateway correlation and lifecycle pointer; Prompt Paul also sends a bounded explicit transcript because `/v1/runs` does not reliably restore persisted history from `session_id`. A separate stable `X-Hermes-Session-Key` scopes longer-term gateway memory and is generated and retained by the background worker. Neither value is included in chat messages, analytics, backups, or encrypted sync.
 
 In Hermes mode, the idle **New chat** button starts a new conversation. Prompt Paul first verifies that no Hermes run is active, then marks the current session ended with `PATCH /api/sessions/{id}` and `end_reason: "new_conversation"`. It clears the local chat and session pointer only after that request succeeds. The next Hermes prompt creates a new session. The stable `X-Hermes-Session-Key` remains unchanged, so longer-term gateway memory remains available. API and Codex profiles keep their existing local **Clear** behavior.
 

@@ -28,7 +28,7 @@ This checklist links the release gates. The root [AGENTS.md](../AGENTS.md) owns 
 ## Sync release gates
 
 - Keep sync opt-in and client-side encrypted: only `ppSync.v1.*` ciphertext in `chrome.storage.sync`; never log or return passphrases, DEKs, or plaintext values; no new permission, OAuth, or backend transport.
-- `src/sync/SyncPolicy.js` owns `SYNCABLE_KEYS` and `EXCLUDED_LOCAL_KEYS`; device-bound state (browser permissions, notch geometry, analytics device id, `recentWorkEntries`, Codex OAuth tokens, Hermes session pointers) stays local, and backups remain credential-free.
+- `src/sync/SyncPolicy.js` owns `SYNCABLE_KEYS` and `EXCLUDED_LOCAL_KEYS`; device-bound state (browser permissions, notch geometry, analytics device id and consent choices, `recentWorkEntries`, Codex OAuth tokens, Hermes session pointers) stays local, and backups remain credential-free.
 - Before release, manually verify in Chrome/Edge with signed-in browser sync: enable on one browser profile, enable with the same passphrase on a second signed-in profile, confirm profiles/API keys/skills/instructions/memory travel, edits and deletions propagate, wrong passphrase fails without mutation, disable and reset behave, and Options status shows last sync, KB used, and bounded errors.
 
 ## Current file ownership

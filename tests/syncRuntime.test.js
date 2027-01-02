@@ -190,8 +190,8 @@ describe('createSyncRuntime', () => {
     const { runtime, chrome } = createRuntime({ local: SEED });
     await runtime.start();
     await runtime.enable(PASSPHRASE);
-    const syncNow = vi.spyOn(runtime.engine, 'syncNow');
-    syncNow.mockClear();
+    const syncNow = vi.fn(async () => ({ ok: true }));
+    runtime.engine.syncNow = syncNow;
 
     chrome.emit({ notchPosition: { newValue: { x: 1 } } }, 'local');
     chrome.emit({ [SYNC_DEVICE_KEY]: { newValue: {} } }, 'local');
@@ -223,8 +223,8 @@ describe('createSyncRuntime', () => {
     const { runtime, chrome } = createRuntime({ local: SEED });
     await runtime.start();
     await runtime.enable(PASSPHRASE);
-    const syncNow = vi.spyOn(runtime.engine, 'syncNow');
-    syncNow.mockClear();
+    const syncNow = vi.fn(async () => ({ ok: true }));
+    runtime.engine.syncNow = syncNow;
 
     chrome.emit({ [SYNC_MANIFEST_KEY]: { newValue: {} } }, 'sync');
     await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
@@ -413,6 +413,78 @@ describe('sync message handlers', () => {
       expect(d.sendResponse).toHaveBeenCalledWith(expected);
     }
     expect(runtime.enable).toHaveBeenCalledWith('valid-passphrase');
+  });
+
+  it('records one coarse sync feature event only after a successful enable', async () => {
+    const runtime = stubRuntime();
+    const trackFeatureUsed = vi.fn(async () => {});
+    const d = { ...deps(runtime), trackFeatureUsed };
+    syncActionHandlers.syncEnable({ action: 'syncEnable', passphrase: 'valid-passphrase' }, {}, d);
+    await settleHandler();
+    expect(d.sendResponse).toHaveBeenCalledWith({
+      success: true,
+      result: runtime.result,
+      status: runtime.status,
+    });
+    expect(trackFeatureUsed).toHaveBeenCalledExactlyOnceWith('sync');
+
+    const disabledRuntime = stubRuntime();
+    disabledRuntime.enable.mockResolvedValueOnce({
+      result: { ok: false, error: 'Sync storage request failed.' },
+      status: { ...runtime.status, enabled: false },
+    });
+    const disabledTracking = vi.fn(async () => {});
+    const disabled = { ...deps(disabledRuntime), trackFeatureUsed: disabledTracking };
+    syncActionHandlers.syncEnable(
+      { action: 'syncEnable', passphrase: 'valid-passphrase' },
+      {},
+      disabled
+    );
+    await settleHandler();
+    expect(disabledTracking).not.toHaveBeenCalled();
+
+    const errorRuntime = stubRuntime();
+    errorRuntime.enable.mockRejectedValueOnce(new Error('Incorrect sync passphrase.'));
+    const errorTracking = vi.fn(async () => {});
+    const errored = { ...deps(errorRuntime), trackFeatureUsed: errorTracking };
+    syncActionHandlers.syncEnable(
+      { action: 'syncEnable', passphrase: 'wrong-passphrase-123' },
+      {},
+      errored
+    );
+    await settleHandler();
+    expect(errorTracking).not.toHaveBeenCalled();
+    expect(errored.sendResponse).toHaveBeenCalledWith({
+      success: false,
+      error: 'Incorrect sync passphrase.',
+    });
+  });
+
+  it('never records sync telemetry for unauthorized senders and survives tracking failures', async () => {
+    const runtime = stubRuntime();
+    const trackFeatureUsed = vi.fn(async () => {});
+    const unauthorized = { ...deps(runtime, false), trackFeatureUsed };
+    syncActionHandlers.syncEnable(
+      { action: 'syncEnable', passphrase: 'valid-passphrase' },
+      {},
+      unauthorized
+    );
+    await settleHandler();
+    expect(trackFeatureUsed).not.toHaveBeenCalled();
+    expect(runtime.enable).not.toHaveBeenCalled();
+
+    const rejecting = vi.fn(async () => {
+      throw new Error('analytics unavailable');
+    });
+    const d = { ...deps(runtime), trackFeatureUsed: rejecting };
+    syncActionHandlers.syncEnable({ action: 'syncEnable', passphrase: 'valid-passphrase' }, {}, d);
+    await settleHandler();
+    expect(rejecting).toHaveBeenCalledWith('sync');
+    expect(d.sendResponse).toHaveBeenCalledWith({
+      success: true,
+      result: runtime.result,
+      status: runtime.status,
+    });
   });
 
   it('validates the passphrase type and never echoes passphrases in errors', async () => {

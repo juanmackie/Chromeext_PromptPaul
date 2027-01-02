@@ -16,8 +16,6 @@ export const SYNCABLE_KEYS = Object.freeze([
   'exaSearchApiKey',
   'braveSearchApiKey',
   'hermesApiKeys',
-  'analyticsConsent',
-  'analyticsActConsent',
   'voiceInputEnabled',
   'handsFreeVoiceEnabled',
   'webSearchEnabled',
@@ -45,6 +43,9 @@ export const RECORD_LIST_KEYS = Object.freeze([
 export const SET_MERGE_KEYS = Object.freeze(['pinnedQuickActions']);
 
 export const EXCLUDED_LOCAL_KEYS = Object.freeze({
+  analyticsConsent: 'Usage analytics consent is per browser profile and must be given locally.',
+  analyticsActConsent:
+    'Act outcome telemetry consent is per browser profile and must be given locally.',
   analyticsInstance: 'Device analytics identifier must stay on this device.',
   analyticsRotateAt: 'Device analytics rotation time follows the local analytics identifier.',
   voiceInputPermissionState: 'Browser microphone permission state is device-specific.',

@@ -7,6 +7,15 @@ const PASSPHRASE_LENGTH_ERROR = 'Passphrase must be 8 to 256 characters.';
 const statusHandler = (request, sender, d) =>
   respondAsync(d.sendResponse, d.syncRuntime.getStatus(), (status) => ({ success: true, status }));
 
+const trackSyncEnabled = (d, status) => {
+  if (status?.enabled !== true) return;
+  try {
+    Promise.resolve(d.trackFeatureUsed?.('sync')).catch(() => {});
+  } catch (_) {
+    /* best effort */
+  }
+};
+
 const enableHandler = (request, sender, d) =>
   respondAsync(
     d.sendResponse,
@@ -14,7 +23,10 @@ const enableHandler = (request, sender, d) =>
       if (typeof request?.passphrase !== 'string') throw new Error(PASSPHRASE_LENGTH_ERROR);
       return d.syncRuntime.enable(request.passphrase);
     }),
-    ({ result, status }) => ({ success: true, result, status })
+    ({ result, status }) => {
+      trackSyncEnabled(d, status);
+      return { success: true, result, status };
+    }
   );
 
 const disableHandler = (request, sender, d) =>

@@ -82,10 +82,10 @@ async function resolveSourceTab(d, sender, request, checkpoint, checkpointRunId)
     throw await askDestination('changed', describeTab(savedTab));
   return savedTabId;
 }
-async function notifyHermesStart(provider, trackFeatureUsed) {
+function notifyHermesStart(provider, trackFeatureUsed) {
   if (provider !== 'hermes') return;
   try {
-    await trackFeatureUsed?.('hermes');
+    Promise.resolve(trackFeatureUsed?.('hermes')).catch(() => {});
   } catch (_) {
     /* best effort */
   }
@@ -107,7 +107,7 @@ async function startResumedRun(d, opts) {
   });
   const ownerToken = d.randomId();
   const runId = await d.runOrchestrator.startRun(effectiveConfig, ownerToken);
-  await notifyHermesStart(effectiveConfig.provider, d.trackFeatureUsed);
+  notifyHermesStart(effectiveConfig.provider, d.trackFeatureUsed);
   try {
     await d.clearPageActionCheckpoint(opts.checkpointRunId);
   } catch (error) {
@@ -170,7 +170,7 @@ async function prepareStartRun(d, sender, config, ownerToken) {
   }
   if (effectiveConfig.provider === 'hermes') effectiveConfig.webSearch = false;
   const runId = await d.runOrchestrator.startRun(effectiveConfig, ownerToken);
-  await notifyHermesStart(effectiveConfig.provider, d.trackFeatureUsed);
+  notifyHermesStart(effectiveConfig.provider, d.trackFeatureUsed);
   return runId;
 }
 async function resumeMission(d, sender, request, checkpointRunId) {

@@ -6,6 +6,25 @@ import {
   VOICE_INPUT_PERMISSION_STATE_KEY,
   VOICE_INPUT_PERMISSION_LAST_CHECKED_KEY,
 } from '../utils/validation.js';
+export async function persistPrivacySettings({
+  analyticsConsent,
+  analyticsActConsent,
+  voiceInputEnabled,
+  setLocal = dom.setLocal,
+  removeLocal = dom.removeLocal,
+  setVoiceInputSettings,
+}) {
+  const consent = analyticsConsent === true;
+  await setLocal({
+    analyticsConsent: consent,
+    analyticsActConsent: analyticsActConsent === true,
+  });
+  if (!consent) {
+    await removeLocal('analyticsInstance');
+    await removeLocal('analyticsRotateAt');
+  }
+  await setVoiceInputSettings({ [VOICE_INPUT_ENABLED_KEY]: voiceInputEnabled === true });
+}
 const MIC_STATUS = {
   unsupported: ['Not supported in this browser', 'var(--ext-destructive)'],
   denied: ['Permission denied', 'var(--ext-destructive)'],
@@ -136,11 +155,12 @@ export function setupPrivacyHandlers({
       },
       markClean: markPrivacyTrackerClean,
       write: async () => {
-        await dom.setLocal({
-          analyticsConsent: !!analyticsToggle.checked,
-          analyticsActConsent: !!actToggle.checked,
+        await persistPrivacySettings({
+          analyticsConsent: analyticsToggle.checked,
+          analyticsActConsent: actToggle.checked,
+          voiceInputEnabled: voiceToggle.checked,
+          setVoiceInputSettings,
         });
-        await setVoiceInputSettings({ [VOICE_INPUT_ENABLED_KEY]: !!voiceToggle.checked });
       },
     })
   );

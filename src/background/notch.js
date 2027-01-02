@@ -403,17 +403,18 @@ export const notchActionHandlers = {
   notchAction(request, sender, dependencies) {
     dependencies
       .handleNotchAction(request, sender)
-      .then(async (result) => {
+      .then((result) => {
         if (
           result?.success &&
           request?.notchAction !== 'listOriginProcedures' &&
           dependencies.trackFeatureUsed
-        )
+        ) {
           try {
-            await dependencies.trackFeatureUsed('notch');
+            Promise.resolve(dependencies.trackFeatureUsed('notch')).catch(() => {});
           } catch (_) {
             /* best effort */
           }
+        }
         return dependencies.sendResponse(result);
       })
       .catch((error) => dependencies.sendResponse({ success: false, error: error.message }));

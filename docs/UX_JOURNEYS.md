@@ -265,8 +265,8 @@ card themes), 4 (receipts, bailout handoff, no blind replay, abort cleanup).
   status shows last sync time, KB used, and any bounded error. Disable keeps remote data;
   Reset removes synced ciphertext and resets this device; another still-enabled device can
   upload again until it is disabled or reset. The passphrase is never stored, so forgetting
-  it requires Reset and re-entering keys. Sync does not bridge browser vendors (Chrome to
-  Firefox).
+  it requires Reset and re-entering keys. Analytics consent choices stay per browser and are
+  not synced. Sync does not bridge browser vendors (Chrome to Firefox).
 
 ## Six Day-1 acceptance journeys
 

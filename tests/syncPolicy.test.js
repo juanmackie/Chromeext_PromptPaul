@@ -31,8 +31,6 @@ const EXPECTED_SYNCABLE_KEYS = [
   'exaSearchApiKey',
   'braveSearchApiKey',
   'hermesApiKeys',
-  'analyticsConsent',
-  'analyticsActConsent',
   'voiceInputEnabled',
   'handsFreeVoiceEnabled',
   'webSearchEnabled',
@@ -91,6 +89,8 @@ describe('SyncPolicy', () => {
 
   it('documents excluded device-bound keys with non-empty reasons', () => {
     const required = [
+      'analyticsConsent',
+      'analyticsActConsent',
       'analyticsInstance',
       'analyticsRotateAt',
       'voiceInputPermissionState',
@@ -110,6 +110,8 @@ describe('SyncPolicy', () => {
       expect(isSyncableKey(key)).toBe(false);
     }
     for (const key of SYNCABLE_KEYS) expect(EXCLUDED_LOCAL_KEYS[key]).toBeUndefined();
+    expect(isSyncableKey('analyticsConsent')).toBe(false);
+    expect(isSyncableKey('analyticsActConsent')).toBe(false);
   });
 
   it('recognizes syncable keys and sync item keys only', () => {

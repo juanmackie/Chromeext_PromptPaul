@@ -182,6 +182,21 @@ describe('SyncEngine', () => {
     expect(statusDump).not.toContain(deviceState.dek);
   });
 
+  it('keeps analytics consent choices per device and out of sync', async () => {
+    const syncFake = createFakeArea();
+    const device = createDevice(syncFake, {
+      profiles: BASE_SEED.profiles,
+      analyticsConsent: true,
+      analyticsActConsent: true,
+      searchProvider: 'exa',
+    });
+    await device.engine.enable(PASSPHRASE);
+    const manifest = parseManifest(syncFake.data.get(SYNC_MANIFEST_KEY));
+    expect(manifest.keys.searchProvider).toBeDefined();
+    expect(manifest.keys.analyticsConsent).toBeUndefined();
+    expect(manifest.keys.analyticsActConsent).toBeUndefined();
+  });
+
   it('lets a second device adopt remote state and keeps local-only keys on first connect', async () => {
     const syncFake = createFakeArea();
     const first = createDevice(syncFake, BASE_SEED);

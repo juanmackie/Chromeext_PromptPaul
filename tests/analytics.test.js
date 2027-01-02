@@ -336,6 +336,56 @@ it('does not fetch or read identity storage without consent', async () => {
   expect(env.stats.sets).toEqual([]);
   expect(env.stats.gets).toEqual([['analyticsActConsent'], ['analyticsConsent']]);
 });
+it('records only a coarse sync feature label when trackFeatureUsed runs', async () => {
+  const env = createAnalyticsEnv();
+  const analytics = await freshAnalytics();
+  await analytics.trackFeatureUsed('sync');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(env.fetchMock).toHaveBeenCalledOnce();
+  const [{ url, body }] = env.sentEvents();
+  expect(url).toBe('https://cloud.umami.is/api/send');
+  expect(body.payload).toMatchObject({
+    name: 'feature_used',
+    url: '/ext/usage/feature_used',
+    id: 'instance-seed',
+    data: {
+      feature: 'sync',
+      count: 1,
+      extVersion: '6.4.0',
+      platform: 'linux',
+      chromeMajor: '131',
+      instance: 'instance-seed',
+    },
+  });
+  expect(Object.keys(body.payload.data).sort()).toEqual(
+    [
+      'extVersion',
+      'platform',
+      'chromeMajor',
+      'instance',
+      'feature',
+      'count',
+      'instruction',
+      'model',
+      'tools',
+    ].sort()
+  );
+  const dataSerialized = JSON.stringify(body.payload.data).toLowerCase();
+  for (const forbidden of ['passphrase', 'secret', 'ppsync', 'api key', 'payload', 'item'])
+    expect(dataSerialized).not.toContain(forbidden);
+});
+it('emits no sync feature event when analyticsConsent is false', async () => {
+  const env = createAnalyticsEnv({
+    store: { analyticsConsent: false, analyticsActConsent: false },
+  });
+  const analytics = await freshAnalytics();
+  await analytics.trackFeatureUsed('sync');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(env.fetchMock).not.toHaveBeenCalled();
+  expect(env.stats.platformCalls).toBe(0);
+  expect(env.stats.sets).toEqual([]);
+  expect(env.stats.gets).toEqual([['analyticsConsent']]);
+});
 it('requires both Act and general analytics consent before Act telemetry', async () => {
   const env = createAnalyticsEnv({ store: { analyticsConsent: false } });
   const analytics = await freshAnalytics();
