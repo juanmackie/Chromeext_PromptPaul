@@ -4,6 +4,13 @@ This guide shows how to use Prompt Paul's Agent Skills system.
 
 Built-in skills are registered in [skills/skills.json](../skills/skills.json); each `SKILL.md` uses YAML frontmatter with at least `name` and `description`.
 
+## Built-in skills
+
+- `humanizer` — "Transforms AI-generated text to sound more natural and human."
+  (`skills/humanizer/SKILL.md`)
+- `weather-guide` — "A guide for understanding weather reports and terminology."
+  (`skills/weather-guide/SKILL.md`)
+
 ## Commands
 
 Canonical command:
@@ -44,9 +51,9 @@ use weather-guide to explain this forecast
 ## Import and Export
 
 Custom skill imports and exports use the canonical v2 Agent Skills format: an object with
-`version: '2.0'`, `spec: 'agentskills.io'`, and a `skills` array of stored skill records
-(`{ name, skillMd, lastUpdated }`), where `skillMd` is the full SKILL.md text with frontmatter and
-instructions. Legacy arrays and field-based skill records are not imported.
+`version: '2.0'`, `spec: 'agentskills.io'`, `exportedAt`, and a `skills` array of stored skill
+records (`{ name, skillMd, lastUpdated }`), where `skillMd` is the full SKILL.md text with
+frontmatter and instructions. Legacy arrays and field-based skill records are not imported.
 
 ## Working With Context
 
@@ -62,7 +69,7 @@ name: 'code-reviewer'
 description: 'Reviews code for correctness, maintainability, and obvious risks'
 license: 'MIT'
 user-invocable: true
-metadata: { 'tags': 'coding, review' }
+metadata: { 'prompt-paul-tags': 'coding, review' }
 ---
 
 # Code Reviewer

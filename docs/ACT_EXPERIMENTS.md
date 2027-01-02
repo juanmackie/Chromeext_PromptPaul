@@ -35,7 +35,8 @@ about Act: fix the provider or the harness and run again.
 | Suite / fixture rev. | `--suite scorecard`, 18 tasks; fixture digests in each run's evidence                                         |
 | Runs per task        | 1 for development triage, 3 for the matched acceptance set                                                    |
 | Browser              | Playwright Chromium 158.0.8127.18, full Chromium new headless, Linux                                          |
-| Report schema        | 5                                                                                                             |
+| Report schema        | 6                                                                                                             |
+| Evidence schema      | 2 (`scripts/act-evidence.js`)                                                                                 |
 | Build fingerprint    | `configFingerprint` in the run report (includes the eval build digest)                                        |
 | Evidence             | Sanitized summaries in `docs/act-evidence/`; raw reports, traces, and page text stay local under `artifacts/` |
 

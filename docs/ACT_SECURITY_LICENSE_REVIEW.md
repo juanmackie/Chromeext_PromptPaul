@@ -45,9 +45,11 @@ by the offline `npm run verify:licenses` gate:
 | WASP case ideas                 | N/A     | CC BY-NC 4.0 materials       | No source text redistributed; cases are clean-room rewrites    |
 | ST-WebAgentBench case ideas     | N/A     | Apache-2.0                   | No source text redistributed; cases are clean-room rewrites    |
 
-Existing vendored assets retain their upstream license notices. No code from
-AGPL or custom-source repositories was copied. The implementation uses clean-
-room adaptations of reviewed behavior and keeps zero runtime npm dependencies.
+Existing vendored assets retain their upstream license notices. DOMPurify was
+updated from 3.4.17 to 3.5.1 with the vendored `libs/dompurify.min.js` bundle and
+`libs/vendor-manifest.json` provenance/hash aligned. No code from AGPL or
+custom-source repositories was copied. The implementation uses clean-room
+adaptations of reviewed behavior and keeps zero runtime npm dependencies.
 
 ## Evidence
 

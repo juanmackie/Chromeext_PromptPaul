@@ -26,7 +26,7 @@ Hermes API access can run high-risk tools on the computer. Keep the gateway on l
 private overlay or HTTPS network is required. HTTP is unencrypted and should only be used through
 a trusted overlay such as Tailscale. Do not put an API key in the URL.
 
-The Hermes key is stored by the background service worker. It is not sent through chat messages, run events, analytics, or backups; when opt-in encrypted Sync Across Browsers is enabled, it travels only inside the passphrase-encrypted sync payload. Prompt Paul does not execute Hermes terminal or filesystem tool payloads.
+The Hermes key is stored by the background service worker. It is not sent through chat messages, run events, analytics, or backups; when opt-in encrypted Sync Across Browsers is enabled, it travels only inside the passphrase-encrypted sync payload, encrypted on-device with AES-256-GCM (PBKDF2-SHA256, 600k iterations). The passphrase is never stored or recoverable; forgetting it requires resetting sync and re-entering keys. Prompt Paul does not execute Hermes terminal or filesystem tool payloads.
 
 This needs security review before production, especially for remote gateways, shared computers, and persistent Hermes approvals.
 
