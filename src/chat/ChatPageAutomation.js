@@ -49,10 +49,7 @@ const STEP_MARKERS = { completed: '✓', blocked: '✗', current: '●', pending
 const APPROVAL_STATES = {
   approved: ['approved', 'Page action approved'],
   denied: ['denied', 'Page action denied'],
-  session: [
-    'approved-session',
-    'Page action approved; similar low and medium-risk actions allowed for this run',
-  ],
+  session: ['approved-session', 'Page action approved; similar actions allowed for this run'],
   site: ['approved-site', 'Page action approved; low-risk site trust saved'],
   expired: ['expired', 'This page-action approval expired'],
   noAnswer: ['no-answer', 'No answer; page action was not performed'],
@@ -859,7 +856,8 @@ export function renderPageActionConfirmation(area, event, onDecision, onStop) {
     'bs-outline-primary',
     () => decide(true, true),
     {
-      title: 'Approve allowed low/medium-risk actions for this run. High-risk actions always ask.',
+      title:
+        'Approve allowed low/medium-risk actions and repeats of this same high-risk action for this run. Sensitive sites and credential controls still ask.',
     }
   );
   const deny = actionBtn('Deny', 'bs-outline-secondary', () => decide(false));
@@ -875,7 +873,8 @@ export function renderPageActionConfirmation(area, event, onDecision, onStop) {
     'bs-outline-primary',
     () => decide(true, false, true),
     {
-      title: 'Approve this action once and save low-risk site trust. High-risk actions always ask.',
+      title:
+        'Approve this action once and save low-risk site trust. High-risk actions on other controls still ask.',
     }
   );
   allowSite.hidden = !event.siteOrigin || event.siteTrustAllowed === false;

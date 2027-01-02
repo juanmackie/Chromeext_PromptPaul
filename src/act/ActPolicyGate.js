@@ -11,6 +11,7 @@ import {
   getPageActionSiteOrigin as siteOriginOf,
   isPageActionSensitiveOrigin as isSensitiveOrigin,
 } from '../utils/pageActionSitePolicies.js';
+import { ACT_RUN_APPROVAL_CAPS } from './ActLimits.js';
 import {
   actBlocked as blocked,
   actOk as ok,
@@ -236,6 +237,13 @@ export class ActPolicyGateMethods {
       !isSensitiveOrigin(pending.siteOrigin) &&
       !isSensitiveOrigin(pending.documentOrigin);
     if (sessionApproved) run.pageActions.sessionApproval = true;
+    const grantKey = sessionApproved ? pending.highRiskApprovalKey || '' : '';
+    if (grantKey) {
+      const grants = (run.pageActions.highRiskApprovals ||= new Set());
+      grants.add(grantKey);
+      while (grants.size > ACT_RUN_APPROVAL_CAPS.maxHighRiskGrants)
+        grants.delete(grants.values().next().value);
+    }
     pending.resolve(isApproved);
     this._emitEvent(runId, {
       type: 'page_action_decision',

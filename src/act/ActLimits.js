@@ -6,6 +6,7 @@ import { PAGE_DOM_CAPS } from '../utils/pageDom.js';
 const freeze = Object.freeze;
 export const ACT_ACTION_BUDGETS = freeze({ observation: 256, navigation: 96, mutation: 64 });
 export const ACT_FRAME_CAPS = freeze({ maxFrames: 16 });
+export const ACT_RUN_APPROVAL_CAPS = freeze({ maxHighRiskGrants: 16 });
 export const ACT_TAB_CAPS = freeze({ maxOwnedTabs: 12 });
 export const ACT_TAB_SETTLE = freeze({ timeoutMs: 3_000, quietMs: 500, pollMs: 150 });
 export const ACT_PROGRESS_CAPS = freeze({
