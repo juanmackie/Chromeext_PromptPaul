@@ -886,6 +886,78 @@ describe('RunOrchestrator page actions', () => {
     eq((await call('high', 'page_click', target(1))).result.success, true);
     eqAll(confirmation.mock.calls.length, 1, confirmation.mock.calls[0][4].risk, 'high');
   });
+  it('runs repeats of an approved high-risk control for the run but still confirms a different one', async () => {
+    const elements = [
+      el(0, 'input', 'Search', { type: 'text' }),
+      el(1, 'button', 'Delete', { text: 'Delete' }),
+    ];
+    const { orch, events, runId, call } = await start({
+      executor: async (_t, actionName) => stateOr(actionName, snap({ elements })),
+    });
+    await state(call, 'before');
+    const first = call('delete-1', 'page_click', target(1));
+    const firstConfirmation = await waitForEvent(events, CONFIRM);
+    eq(firstConfirmation.risk, 'high');
+    eq(orch.resolvePageActionDecision(runId, firstConfirmation.confirmationId, true, true), true);
+    eq((await first).result.success, true);
+    eq(pa(orch, runId).highRiskApprovals.size, 1);
+    await state(call, 'between');
+    eq((await call('delete-2', 'page_click', target(1))).result.success, true);
+    eq(events.filter((item) => item.type === CONFIRM).length, 1);
+    elements[1] = el(1, 'button', 'Purchase order', { text: 'Purchase order' });
+    await state(call, 'other');
+    const other = call('buy', 'page_click', target(1));
+    await tick();
+    const confirmations = events.filter((item) => item.type === CONFIRM);
+    eq(confirmations.length, 2);
+    eq(confirmations[1].risk, 'high');
+    eq(orch.resolvePageActionDecision(runId, confirmations[1].confirmationId, false), true);
+    checkError(await other, DENIED);
+  });
+  it('does not grant high-risk repeats from a one-time approval', async () => {
+    const elements = [
+      el(0, 'input', 'Search', { type: 'text' }),
+      el(1, 'button', 'Delete', { text: 'Delete' }),
+    ];
+    const { orch, events, runId, call } = await start({
+      executor: async (_t, actionName) => stateOr(actionName, snap({ elements })),
+    });
+    await state(call, 'before');
+    const first = call('delete-1', 'page_click', target(1));
+    const firstConfirmation = await waitForEvent(events, CONFIRM);
+    eq(orch.resolvePageActionDecision(runId, firstConfirmation.confirmationId, true), true);
+    eq((await first).result.success, true);
+    eq(pa(orch, runId).highRiskApprovals.size, 0);
+    await state(call, 'between');
+    const second = call('delete-2', 'page_click', target(1));
+    await tick();
+    eq(events.filter((item) => item.type === CONFIRM).length, 2);
+    const secondConfirmation = events.filter((item) => item.type === CONFIRM)[1];
+    eq(orch.resolvePageActionDecision(runId, secondConfirmation.confirmationId, true), true);
+    eq((await second).result.success, true);
+  });
+  it('keeps high-risk repeats confirmation-gated in strict mode after run-wide approval', async () => {
+    const elements = [
+      el(0, 'input', 'Search', { type: 'text' }),
+      el(1, 'button', 'Delete', { text: 'Delete' }),
+    ];
+    const { orch, events, runId, call } = await start(
+      { executor: async (_t, actionName) => stateOr(actionName, snap({ elements })) },
+      strict
+    );
+    await state(call, 'before');
+    const first = call('delete-1', 'page_click', target(1));
+    const firstConfirmation = await waitForEvent(events, CONFIRM);
+    eq(orch.resolvePageActionDecision(runId, firstConfirmation.confirmationId, true, true), true);
+    eq((await first).result.success, true);
+    await state(call, 'between');
+    const second = call('delete-2', 'page_click', target(1));
+    await tick();
+    eq(events.filter((item) => item.type === CONFIRM).length, 2);
+    const secondConfirmation = events.filter((item) => item.type === CONFIRM)[1];
+    eq(orch.resolvePageActionDecision(runId, secondConfirmation.confirmationId, true), true);
+    eq((await second).result.success, true);
+  });
   it('treats approval timeout as no answer rather than a user denial', async () => {
     vi.useFakeTimers();
     try {

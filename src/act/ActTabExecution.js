@@ -24,6 +24,7 @@ import {
   consumePageActionBudget as consumeBudget,
   emitActState as emitState,
   notDeliveredReceipt as notDelivered,
+  pageActionHighRiskApprovalKey as highRiskApprovalKey,
 } from './ActActionSupport.js';
 const NEW_DOC_ACTIONS = new Set(['page_open_tab', 'page_switch_tab', 'page_go_back']);
 const TAB_EVIDENCE = {
@@ -258,11 +259,17 @@ export class ActTabExecutionMethods {
     } catch (_) {
       /* invalid link origin */
     }
-    const requiresConfirmation =
-      policy.risk === RISKS.HIGH ||
-      isSensitiveOrigin(origin) ||
-      isSensitiveOrigin(linkOrigin) ||
-      (policy.requiresConfirmation && !pa.sessionApproval);
+    const sensitiveContext = isSensitiveOrigin(origin) || isSensitiveOrigin(linkOrigin);
+    const approvalKey =
+      policy.risk === RISKS.HIGH && !sensitiveContext && pa.strictMode !== true
+        ? highRiskApprovalKey(actionName, target, origin)
+        : '';
+    const highRiskGranted = Boolean(approvalKey) && pa.highRiskApprovals?.has(approvalKey) === true;
+    const requiresConfirmation = highRiskGranted
+      ? false
+      : policy.risk === RISKS.HIGH ||
+        sensitiveContext ||
+        (policy.requiresConfirmation && !pa.sessionApproval);
     if (requiresConfirmation) {
       if (!(await this._requestPageActionConfirmation(run, actionName, args, target, policy)))
         return blocked('PAGE_ACTION_DENIED', 'The user denied this page action.', {

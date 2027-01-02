@@ -35,6 +35,17 @@ export const actOk = (result) => ({ success: true, result }),
     emit(run.id, { type: 'page_action_warning', code, action, message, ...extra }),
   emitActState = (run, emit, state, action, extra = {}) =>
     emit(run.id, { type: 'page_action_state', state, action, ...extra });
+const approvalLabel = (value) =>
+  String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/gu, ' ')
+    .slice(0, 120);
+export const pageActionHighRiskApprovalKey = (actionName, target, origin) => {
+  const label = approvalLabel(target?.label || target?.name || target?.text || target?.tag || '');
+  if (!actionName || !origin || !label) return '';
+  return `${origin}|${actionName}|${label}`.slice(0, 320);
+};
 export function trimMap(map, max) {
   while (map.size > max) map.delete(map.keys().next().value);
 }
@@ -183,6 +194,8 @@ export function requestPageActionConfirmation(deps, run, actionName, args, targe
   }
   const siteOrigin = getPageActionSiteOrigin(target?.frameOrigin || snapshot?.url);
   const documentOrigin = getPageActionSiteOrigin(snapshot?.url || pa.documentUrl);
+  const highRiskApprovalKey =
+    policy.risk === 'high' ? pageActionHighRiskApprovalKey(actionName, target, siteOrigin) : '';
   const { destination, destinationOrigin, destinationHasQueryOrFragment } = destinationOf(target);
   return new Promise((resolve, reject) => {
     const timeoutMs = Math.min(
@@ -214,6 +227,7 @@ export function requestPageActionConfirmation(deps, run, actionName, args, targe
       action: actionName,
       siteOrigin,
       documentOrigin,
+      highRiskApprovalKey,
       resolve: (approved, timedOut = false) => {
         clearTimeout(timer);
         signal.removeEventListener('abort', onAbort);

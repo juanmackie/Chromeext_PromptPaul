@@ -43,6 +43,7 @@ import {
   actTargetSummary as targetSummary,
   buildPageActionReceipt as buildReceipt,
   consumePageActionBudget as consumeBudget,
+  pageActionHighRiskApprovalKey as highRiskApprovalKey,
   emitActState as emitState,
   emitActWarning as emitWarning,
   isAlreadySatisfiedPageAction as alreadySatisfied,
@@ -290,9 +291,15 @@ export class ActPageExecutionMethods {
       }
       if (probe) return this._staleSnapshotRecovery(run, toolCall);
     }
-    const requiresConfirmation =
-      policy.risk === RISKS.HIGH ||
-      (policy.requiresConfirmation && (sensitiveOrigin || !sessionApproval));
+    const approvalKey =
+      policy.risk === RISKS.HIGH && !sensitiveOrigin && pa.strictMode !== true
+        ? highRiskApprovalKey(actionName, target, actionOrigin)
+        : '';
+    const highRiskGranted = Boolean(approvalKey) && pa.highRiskApprovals?.has(approvalKey) === true;
+    const requiresConfirmation = highRiskGranted
+      ? false
+      : policy.risk === RISKS.HIGH ||
+        (policy.requiresConfirmation && (sensitiveOrigin || !sessionApproval));
     if (requiresConfirmation) {
       const approved = await this._requestPageActionConfirmation(
         run,

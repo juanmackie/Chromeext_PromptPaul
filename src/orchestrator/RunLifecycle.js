@@ -218,6 +218,7 @@ export class RunLifecycleMethods {
     pa.actions = Object.values(pa.budgets).reduce((total, count) => total + count, 0);
     Object.assign(pa, {
       sessionApproval: false,
+      highRiskApprovals: new Set(),
       siteBlocked: false,
       privateDestinationBlocked: false,
       snapshot: null,
@@ -342,6 +343,7 @@ export class RunLifecycleMethods {
         actions: 0,
         budgets: { observation: 0, navigation: 0, mutation: 0 },
         budgetWarnings: new Set(),
+        highRiskApprovals: new Set(),
         notes: [],
         lastActionHash: '',
         noProgressScrollKeys: new Map(),

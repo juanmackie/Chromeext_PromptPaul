@@ -130,10 +130,13 @@ Steps:
    path, turn on **Strict mode** under Options -> Act & Safety -> Current-Page
    Actions, save, and repeat: an approval card appears, Deny causes no DOM event,
    while Approve executes once and refreshes the snapshot. **Approve similar
-   actions this run** covers permitted low/medium-risk actions only; high-risk
-   Send still asks. **Always allow low-risk actions on this site** saves an
-   origin-scoped Allow low-risk actions policy under Act site policies; high-risk
-   actions still ask. Hard-blocked controls remain unavailable.
+   actions this run** covers permitted low/medium-risk actions plus repeats of
+   that same high-risk control (same non-sensitive site, action, and label) for
+   the rest of the run; a different high-risk control such as Send still asks,
+   and strict mode or a sensitive origin keeps asking every time. **Always allow
+   low-risk actions on this site** saves an origin-scoped Allow low-risk actions
+   policy under Act site policies; high-risk actions still ask. Hard-blocked
+   controls remain unavailable.
 4. Change the SPA DOM or navigate the active tab before the next action. Prompt
    Paul discards the stale snapshot, inspects the current page, and continues the
    request rather than guessing an index or requiring a new user message. If a
@@ -143,8 +146,10 @@ Steps:
    for the fixture origin in Options -> Act & Safety -> Current-Page Actions ->
    Site policies and repeat a harmless non-navigation mutation; permitted
    low/medium-risk controls covered by site trust may proceed without a card.
-   High risk always asks; password, OTP, payment, security, destructive and
-   unsupported controls stay blocked or gated. Set the fixture origin policy to
+   High risk asks, and repeats of an approved high-risk control run without a
+   card only after **Approve similar actions this run** on that non-sensitive
+   origin; password, OTP, payment, security, destructive and unsupported
+   controls stay blocked or gated. Set the fixture origin policy to
    **Block Act**; a new run must stop before inspection. Remove the policy and
    start a new run to restore access; an already blocked run stays stopped.
 6. Press Stop during approval or execution; the card disables, the run ends, the
@@ -209,7 +214,8 @@ Steps:
    starts.
 3. Invoke it again, fill the slots, and choose **Run fast path**. Confirm Act is
    enabled for this run, the progress card shows each step, high-risk steps
-   still ask, and the final answer says the fast path completed with no model
+   still ask unless already covered by that run's approval for the same
+   control, and the final answer says the fast path completed with no model
    calls.
 4. Change the page (rename the button label, or open a different origin) and run
    the fast path again. Confirm it stops at the exact step, states whether the
