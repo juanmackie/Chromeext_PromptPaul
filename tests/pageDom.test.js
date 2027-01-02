@@ -236,6 +236,30 @@ it('masks sensitive fields and never includes their values', () => {
   expect([element.placeholder, element.title]).toEqual([undefined, undefined]);
   expect(formatPageElement(element)).not.toContain('super-secret');
 });
+it('keeps truncated payloads within the byte cap for unicode and lone surrogates', () => {
+  const unicode = 'h\u00e9llo \ud83d\ude00 \u65e5\u672c\u8a9e \ud800 ';
+  const snapshot = normalizePageSnapshot({
+    snapshotId: 'unicode-cap',
+    elements: Array.from({ length: 200 }, (_, index) => ({
+      index,
+      tag: 'button',
+      label: `L${index} ${unicode}${'x'.repeat(120)}`,
+      text: `${'T'.repeat(200)}${unicode}${'y'.repeat(120)}`,
+    })),
+  });
+  expect(snapshot.elements.length).toBeGreaterThan(0);
+  expect(snapshot.elements.length).toBeLessThanOrEqual(PAGE_DOM_CAPS.maxElements);
+  expect(snapshot.content.length).toBeLessThanOrEqual(PAGE_DOM_CAPS.maxSnapshotChars);
+  const bytes = new TextEncoder().encode(JSON.stringify(snapshot)).length;
+  expect(bytes).toBeLessThanOrEqual(PAGE_DOM_CAPS.maxPayloadBytes);
+});
+it('keeps multi-word sensitive patterns masked across adjacent fields', () => {
+  expect(isSensitivePageElement({ tag: 'button', label: 'Credit card payments' })).toBe(true);
+  expect(isSensitivePageElement({ tag: 'button', label: 'credit', title: 'card' })).toBe(true);
+  expect(isSensitivePageElement({ tag: 'button', label: 'One', title: 'time code' })).toBe(true);
+  expect(isSensitivePageElement({ tag: 'input', label: 'Social security number' })).toBe(true);
+  expect(isSensitivePageElement({ tag: 'button', label: 'Save draft' })).toBe(false);
+});
 it('caps element count and serialized snapshot content', () => {
   const elements = Array.from({ length: PAGE_DOM_CAPS.maxElements + 20 }, (_, index) => ({
     tag: 'button',

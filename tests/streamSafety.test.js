@@ -57,6 +57,24 @@ it('cancels an oversized response body before retaining it', async () => {
   await expect(readBoundedResponseText(response, 4)).resolves.toBe(' [truncated]');
   expect(cancelled).toBe(true);
 });
+it('counts surrogate pairs and lone surrogates like TextEncoder', () => {
+  expect(drainSse(createBoundedSseBuffer(4), '😀')).toEqual([]); // 4 bytes
+  expect(() => drainSse(createBoundedSseBuffer(4), '😀a')).toThrow(
+    'Provider response event is too large.'
+  );
+  expect(drainSse(createBoundedSseBuffer(3), '\ud800')).toEqual([]); // lone surrogate: 3 bytes
+  expect(() => drainSse(createBoundedSseBuffer(2), '\ud800')).toThrow(
+    'Provider response event is too large.'
+  );
+});
+it('truncates on UTF-8 code point boundaries and normalizes lone surrogates', () => {
+  expect(truncateUtf8('é😀x', 2)).toBe('é [truncated]');
+  expect(truncateUtf8('é😀x', 5)).toBe('é [truncated]');
+  expect(truncateUtf8('😀', 3)).toBe('[truncated]');
+  expect(truncateUtf8('😀', 4)).toBe('😀');
+  expect(truncateUtf8('a\ud800b', 4)).toBe('a\ufffd [truncated]');
+  expect(truncateUtf8('a\ud800b', 3)).toBe('a [truncated]');
+});
 it('bounds text-only response doubles for test and fallback implementations', async () => {
   const text = 'x'.repeat(MAX_PROVIDER_ERROR_BYTES + 10);
   await expect(readBoundedResponseText({ text: async () => text })).resolves.toContain(

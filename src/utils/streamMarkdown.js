@@ -1,24 +1,207 @@
 /** @fileoverview Track safe block boundaries while streaming Markdown.
  * @module streamMarkdown */
 export const STREAM_MARKDOWN_MAX_TAIL_CHARS = 2_000;
-const LIST_ITEM_LINE_PATTERN = /^[ \t]{0,3}(?:[-*+]|\d+[.)])(?:[ \t]|$)/u;
-const INDENTED_LINE_PATTERN = /^[ \t]+\S/u;
-const FENCE_LINE_PATTERN = /^( {0,3})(`{3,}|~{3,})(.*)$/u;
-const HTML_TAG_START_PATTERN = /<[A-Za-z/!?]/u;
-const REFERENCE_DEF_MARKER_PATTERN = /\]:/u;
-const BLANK_BLOCK_LINE_PATTERN = /^ *$/u;
 const LONE_CR_PATTERN = /\r(?!\n)/u;
-function isValidOpeningFence(fence) {
-  return !(fence[2][0] === '`' && fence[3].includes('`'));
+function isJsWhitespaceCode(code) {
+  if (code <= 0x20) return code === 0x20 || (code >= 0x09 && code <= 0x0d);
+  if (code < 0x80) return false;
+  return (
+    code === 0xa0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff
+  );
 }
-function stripContainerPrefixes(line) {
-  let text = line;
-  for (let pass = 0; pass < 32; pass += 1) {
-    const next = text.replace(/^[ \t]{0,3}(?:>[ \t]?|(?:[-*+]|\d+[.)])(?:[ \t]+|$))/u, '');
-    if (next === text) return text.replace(/^[ \t]{0,3}/u, '');
-    text = next;
+function lineEndExcludingCr(source, start, end) {
+  return end > start && source.charCodeAt(end - 1) === 13 ? end - 1 : end;
+}
+function isBlankSpaceRange(source, start, end) {
+  for (let index = start; index < end; index += 1) {
+    if (source.charCodeAt(index) !== 32) return false;
   }
-  return null;
+  return true;
+}
+function isWhitespaceRange(source, start, end) {
+  for (let index = start; index < end; index += 1) {
+    if (!isJsWhitespaceCode(source.charCodeAt(index))) return false;
+  }
+  return true;
+}
+function matchFenceLine(source, start, end) {
+  let position = start;
+  let indent = 0;
+  while (position < end && source.charCodeAt(position) === 32) {
+    indent += 1;
+    if (indent > 3) return null;
+    position += 1;
+  }
+  if (position >= end) return null;
+  const code = source.charCodeAt(position);
+  if (code !== 96 && code !== 126) return null;
+  let fenceEnd = position + 1;
+  while (fenceEnd < end && source.charCodeAt(fenceEnd) === code) fenceEnd += 1;
+  const length = fenceEnd - position;
+  if (length < 3) return null;
+  for (let index = fenceEnd; index < end; index += 1) {
+    const restCode = source.charCodeAt(index);
+    if (restCode === 13 || restCode === 0x2028 || restCode === 0x2029) return null;
+  }
+  return {
+    indent,
+    char: code === 96 ? '`' : '~',
+    length,
+    restStart: fenceEnd,
+    restEnd: end,
+  };
+}
+function isValidOpeningFenceLine(source, fence) {
+  if (fence.char !== '`') return true;
+  const backtick = source.indexOf('`', fence.restStart);
+  return backtick === -1 || backtick >= fence.restEnd;
+}
+function isListItemLineRange(source, start, end) {
+  let position = start;
+  let leading = 0;
+  while (position < end && leading < 3) {
+    const code = source.charCodeAt(position);
+    if (code !== 32 && code !== 9) break;
+    position += 1;
+    leading += 1;
+  }
+  if (position >= end) return false;
+  const code = source.charCodeAt(position);
+  if (code === 45 || code === 42 || code === 43) {
+    position += 1;
+  } else if (code >= 48 && code <= 57) {
+    position += 1;
+    while (position < end) {
+      const digit = source.charCodeAt(position);
+      if (digit < 48 || digit > 57) break;
+      position += 1;
+    }
+    if (position >= end) return false;
+    const punctuation = source.charCodeAt(position);
+    if (punctuation !== 46 && punctuation !== 41) return false;
+    position += 1;
+  } else {
+    return false;
+  }
+  if (position >= end) return true;
+  const next = source.charCodeAt(position);
+  return next === 32 || next === 9;
+}
+function isIndentedLineRange(source, start, end) {
+  if (start >= end) return false;
+  const first = source.charCodeAt(start);
+  if (first !== 32 && first !== 9) return false;
+  let position = start + 1;
+  while (position < end) {
+    const code = source.charCodeAt(position);
+    if (code !== 32 && code !== 9) break;
+    position += 1;
+  }
+  return position < end && !isJsWhitespaceCode(source.charCodeAt(position));
+}
+function stripContainerPrefixEnd(source, start, end) {
+  let position = start;
+  for (let pass = 0; pass < 32; pass += 1) {
+    let probe = position;
+    let leading = 0;
+    while (probe < end && leading < 3) {
+      const code = source.charCodeAt(probe);
+      if (code !== 32 && code !== 9) break;
+      probe += 1;
+      leading += 1;
+    }
+    let matchedEnd = -1;
+    if (probe < end) {
+      const code = source.charCodeAt(probe);
+      if (code === 62) {
+        matchedEnd = probe + 1;
+        if (matchedEnd < end) {
+          const next = source.charCodeAt(matchedEnd);
+          if (next === 32 || next === 9) matchedEnd += 1;
+        }
+      } else {
+        let after = -1;
+        if (code === 45 || code === 42 || code === 43) {
+          after = probe + 1;
+        } else if (code >= 48 && code <= 57) {
+          let digit = probe + 1;
+          while (digit < end) {
+            const value = source.charCodeAt(digit);
+            if (value < 48 || value > 57) break;
+            digit += 1;
+          }
+          if (digit < end) {
+            const punctuation = source.charCodeAt(digit);
+            if (punctuation === 46 || punctuation === 41) after = digit + 1;
+          }
+        }
+        if (after >= 0) {
+          if (after === end) {
+            matchedEnd = after;
+          } else {
+            const next = source.charCodeAt(after);
+            if (next === 32 || next === 9) {
+              while (after < end) {
+                const value = source.charCodeAt(after);
+                if (value !== 32 && value !== 9) break;
+                after += 1;
+              }
+              matchedEnd = after;
+            }
+          }
+        }
+      }
+    }
+    if (matchedEnd < 0) {
+      let stripped = position;
+      let count = 0;
+      while (stripped < end && count < 3) {
+        const code = source.charCodeAt(stripped);
+        if (code !== 32 && code !== 9) break;
+        stripped += 1;
+        count += 1;
+      }
+      return stripped;
+    }
+    position = matchedEnd;
+  }
+  return -1;
+}
+function hasReferenceOrHtmlStart(source, start, end) {
+  for (let index = start; index < end; index += 1) {
+    const code = source.charCodeAt(index);
+    if (code === 93) {
+      if (index + 1 < end && source.charCodeAt(index + 1) === 58) return true;
+    } else if (code === 60 && index + 1 < end) {
+      const next = source.charCodeAt(index + 1);
+      if (
+        (next >= 65 && next <= 90) ||
+        (next >= 97 && next <= 122) ||
+        next === 47 ||
+        next === 33 ||
+        next === 63
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+function hasFenceStartRange(source, start, end) {
+  if (start >= end) return false;
+  const code = source.charCodeAt(start);
+  if (code !== 96 && code !== 126) return false;
+  let count = 0;
+  while (start + count < end && source.charCodeAt(start + count) === code) count += 1;
+  return count >= 3;
 }
 // Oversized non-fence tails (for example a single long line without blank-line
 // or fence commit boundaries) switch to incremental plain-text rendering so
@@ -44,6 +227,8 @@ export function createStreamingMarkdownState() {
     tailPlain: false,
     tailPlainLineStart: 0,
     tailPlainNewlines: [],
+    tailScanOffset: 0,
+    lineScanRescan: false,
     renderedPlainTailLength: 0,
   };
 }
@@ -58,79 +243,124 @@ function clearPlainTailState(state) {
   state.tailPlain = false;
   state.tailPlainLineStart = 0;
   state.tailPlainNewlines = [];
+  state.tailScanOffset = 0;
+  state.lineScanRescan = true;
 }
 export function advanceStreamingMarkdown(state, text) {
   const delta = String(text ?? '');
   if (state.tailPlain) return advancePlainStreamingMarkdown(state, delta);
-  const input = `${state.tail || ''}${delta}`;
-  let inFence = Boolean(state.tailInFence);
-  let fenceChar = state.tailFenceChar || '';
-  let fenceLength = Math.max(0, Number(state.tailFenceLength) || 0);
+  clearPlainTailState(state);
+  const tail = state.tail || '';
+  const tailLength = tail.length;
+  const input = `${tail}${delta}`;
+  const inputLength = input.length;
+  const scanWholeInput = Boolean(state.lineScanRescan) && tailLength > 0;
+  let inFence = scanWholeInput ? Boolean(state.tailInFence) : Boolean(state.inFence);
+  let fenceChar = scanWholeInput ? state.tailFenceChar || '' : state.fenceChar || '';
+  let fenceLength = scanWholeInput
+    ? Math.max(0, Number(state.tailFenceLength) || 0)
+    : Math.max(0, Number(state.fenceLength) || 0);
+  let committedInFence = Boolean(state.tailInFence);
+  let committedFenceChar = state.tailFenceChar || '';
+  let committedFenceLength = Math.max(0, Number(state.tailFenceLength) || 0);
   let committedIndex = 0;
-  let committedState = { inFence, fenceChar, fenceLength };
-  const trimBoundaryPosition =
-    input.lastIndexOf('\n', input.length - STREAM_MARKDOWN_MAX_TAIL_CHARS) + 1;
-  let trimBoundaryState = null;
   let fenceClosed = false;
-  let lineStart = 0;
-  const trackPlainNewlines = input.length > STREAM_MARKDOWN_PLAIN_TAIL_THRESHOLD;
-  const plainNewlineLimit = input.length - STREAM_MARKDOWN_MAX_TAIL_CHARS;
-  let plainNewlineEntries = null;
-  for (let newline = input.indexOf('\n'); newline >= 0; newline = input.indexOf('\n', lineStart)) {
-    const line = input.slice(lineStart, newline).replace(/\r$/u, '');
-    let closedFenceThisLine = false;
-    const fence = FENCE_LINE_PATTERN.exec(line);
-    if (!inFence) {
-      if (fence && isValidOpeningFence(fence)) {
-        if (fence[1]) state.unsafeBlockSplit = true;
-        inFence = true;
-        fenceChar = fence[2][0];
-        fenceLength = fence[2].length;
+  const lineScanOffset = scanWholeInput ? 0 : Math.max(0, Number(state.tailScanOffset) || 0);
+  let lineStart = lineScanOffset;
+  let deltaSearchFrom = 0;
+  let newline;
+  if (scanWholeInput) {
+    newline = input.indexOf('\n', lineStart);
+  } else {
+    const position = delta.indexOf('\n', deltaSearchFrom);
+    if (position >= 0) {
+      deltaSearchFrom = position + 1;
+      newline = tailLength + position;
+    } else {
+      newline = -1;
+    }
+  }
+  const hasAnyNewline = lineScanOffset > 0 || newline >= 0;
+  const trimBoundaryPosition = hasAnyNewline
+    ? input.lastIndexOf('\n', inputLength - STREAM_MARKDOWN_MAX_TAIL_CHARS) + 1
+    : 0;
+  let trimBoundaryState = null;
+  while (newline >= 0) {
+    const lineEnd = lineEndExcludingCr(input, lineStart, newline);
+    const firstCode = lineStart < lineEnd ? input.charCodeAt(lineStart) : -1;
+    if (firstCode !== -1 && firstCode !== 32 && firstCode !== 96 && firstCode !== 126) {
+      if (newline + 1 === trimBoundaryPosition) {
+        trimBoundaryState = { inFence, fenceChar, fenceLength };
       }
-    } else if (
-      fence &&
-      fence[2][0] === fenceChar &&
-      fence[2].length >= fenceLength &&
-      /^\s*$/u.test(fence[3])
-    ) {
-      inFence = false;
-      fenceChar = '';
-      fenceLength = 0;
-      fenceClosed = true;
-      closedFenceThisLine = true;
-    }
-    const boundaryState = { inFence, fenceChar, fenceLength };
-    if (newline + 1 === trimBoundaryPosition) trimBoundaryState = boundaryState;
-    if (trackPlainNewlines && !inFence && newline > plainNewlineLimit) {
-      (plainNewlineEntries ||= []).push({
-        position: newline,
-        inFence,
-        fenceChar,
-        fenceLength,
-      });
-    }
-    const blankLine = BLANK_BLOCK_LINE_PATTERN.test(line) && lineStart > 0;
-    if ((!inFence && blankLine) || closedFenceThisLine) {
-      committedIndex = newline + 1;
-      committedState = boundaryState;
+    } else {
+      const currentLineStart = lineStart;
+      let closedFenceThisLine = false;
+      const fence = matchFenceLine(input, lineStart, lineEnd);
+      if (!inFence) {
+        if (fence && isValidOpeningFenceLine(input, fence)) {
+          if (fence.indent > 0) state.unsafeBlockSplit = true;
+          inFence = true;
+          fenceChar = fence.char;
+          fenceLength = fence.length;
+        }
+      } else if (
+        fence &&
+        fence.char === fenceChar &&
+        fence.length >= fenceLength &&
+        isWhitespaceRange(input, fence.restStart, fence.restEnd)
+      ) {
+        inFence = false;
+        fenceChar = '';
+        fenceLength = 0;
+        fenceClosed = true;
+        closedFenceThisLine = true;
+      }
+      if (newline + 1 === trimBoundaryPosition) {
+        trimBoundaryState = { inFence, fenceChar, fenceLength };
+      }
+      const blankLine = isBlankSpaceRange(input, lineStart, lineEnd) && currentLineStart > 0;
+      if ((!inFence && blankLine) || closedFenceThisLine) {
+        committedIndex = newline + 1;
+        committedInFence = inFence;
+        committedFenceChar = fenceChar;
+        committedFenceLength = fenceLength;
+      }
     }
     lineStart = newline + 1;
+    if (scanWholeInput) {
+      newline = input.indexOf('\n', lineStart);
+    } else {
+      const position = delta.indexOf('\n', deltaSearchFrom);
+      if (position >= 0) {
+        deltaSearchFrom = position + 1;
+        newline = tailLength + position;
+      } else {
+        newline = -1;
+      }
+    }
   }
-  if (input.length - committedIndex > STREAM_MARKDOWN_MAX_TAIL_CHARS && !inFence) {
-    const boundary = input.lastIndexOf('\n', input.length - STREAM_MARKDOWN_MAX_TAIL_CHARS);
+  state.lineScanRescan = false;
+  if (hasAnyNewline && inputLength - committedIndex > STREAM_MARKDOWN_MAX_TAIL_CHARS && !inFence) {
+    const boundary = input.lastIndexOf('\n', inputLength - STREAM_MARKDOWN_MAX_TAIL_CHARS);
     const boundaryPosition = boundary + 1;
     if (boundary >= committedIndex && boundaryPosition > committedIndex) {
       committedIndex = boundaryPosition;
-      committedState =
-        boundaryPosition === trimBoundaryPosition ? trimBoundaryState : committedState;
+      if (boundaryPosition === trimBoundaryPosition) {
+        if (!trimBoundaryState) {
+          trimBoundaryState = { inFence: false, fenceChar: '', fenceLength: 0 };
+        }
+        committedInFence = trimBoundaryState.inFence;
+        committedFenceChar = trimBoundaryState.fenceChar;
+        committedFenceLength = trimBoundaryState.fenceLength;
+      }
       state.unsafeBlockSplit = true;
     }
   }
-  const remainder = input.slice(committedIndex);
+  const remainder = committedIndex === 0 ? input : input.slice(committedIndex);
   state.tail = remainder;
-  state.tailInFence = committedState.inFence;
-  state.tailFenceChar = committedState.fenceChar;
-  state.tailFenceLength = committedState.fenceLength;
+  state.tailInFence = committedInFence;
+  state.tailFenceChar = committedFenceChar;
+  state.tailFenceLength = committedFenceLength;
   state.inFence = inFence;
   state.fenceChar = fenceChar;
   state.fenceLength = fenceLength;
@@ -140,19 +370,21 @@ export function advanceStreamingMarkdown(state, text) {
   if (!inFence && remainder.length > STREAM_MARKDOWN_PLAIN_TAIL_THRESHOLD) {
     state.tailPlain = true;
     state.tailPlainLineStart = Math.max(0, lineStart - committedIndex);
-    if (plainNewlineEntries) {
-      state.tailPlainNewlines = plainNewlineEntries
-        .filter((entry) => entry.position >= committedIndex)
-        .map((entry) => ({
-          position: entry.position - committedIndex,
-          inFence: entry.inFence,
-          fenceChar: entry.fenceChar,
-          fenceLength: entry.fenceLength,
-        }));
+    const plainNewlines = [];
+    const firstRelative = Math.max(0, remainder.length - STREAM_MARKDOWN_MAX_TAIL_CHARS + 1);
+    for (
+      let position = remainder.indexOf('\n', firstRelative);
+      position >= 0;
+      position = remainder.indexOf('\n', position + 1)
+    ) {
+      plainNewlines.push({ position, inFence: false, fenceChar: '', fenceLength: 0 });
     }
+    state.tailPlainNewlines = plainNewlines;
+  } else {
+    state.tailScanOffset = Math.max(0, lineStart - committedIndex);
   }
   return {
-    committed: input.slice(0, committedIndex),
+    committed: committedIndex === 0 ? '' : input.slice(0, committedIndex),
     tail: remainder,
     inFence,
     fenceClosed,
@@ -174,21 +406,36 @@ function scanOpenFenceDelta(state, text) {
   let linePrefix = pending;
   let searchFrom = 0;
   let lastNewline = -1;
-  for (let newline = text.indexOf('\n'); newline >= 0; newline = text.indexOf('\n', searchFrom)) {
-    const segment = text.slice(searchFrom, newline);
-    const line = (linePrefix ? `${linePrefix}${segment}` : segment).replace(/\r$/u, '');
-    const fence = FENCE_LINE_PATTERN.exec(line);
-    if (
-      fence &&
-      fence[2][0] === state.fenceChar &&
-      fence[2].length >= state.fenceLength &&
-      /^\s*$/u.test(fence[3])
-    ) {
-      return { closesFence: true };
+  let newline = text.indexOf('\n');
+  while (newline >= 0) {
+    if (linePrefix) {
+      const combined = `${linePrefix}${text.slice(searchFrom, newline)}`;
+      const lineEnd = lineEndExcludingCr(combined, 0, combined.length);
+      const fence = matchFenceLine(combined, 0, lineEnd);
+      if (
+        fence &&
+        fence.char === state.fenceChar &&
+        fence.length >= state.fenceLength &&
+        isWhitespaceRange(combined, fence.restStart, fence.restEnd)
+      ) {
+        return { closesFence: true };
+      }
+    } else {
+      const lineEnd = lineEndExcludingCr(text, searchFrom, newline);
+      const fence = matchFenceLine(text, searchFrom, lineEnd);
+      if (
+        fence &&
+        fence.char === state.fenceChar &&
+        fence.length >= state.fenceLength &&
+        isWhitespaceRange(text, fence.restStart, fence.restEnd)
+      ) {
+        return { closesFence: true };
+      }
     }
     searchFrom = newline + 1;
     linePrefix = '';
     lastNewline = newline;
+    newline = text.indexOf('\n', searchFrom);
   }
   return {
     closesFence: false,
@@ -219,21 +466,21 @@ function advancePlainStreamingMarkdown(state, delta) {
   let deltaNewline = delta.indexOf('\n');
   while (deltaNewline >= 0) {
     const newline = previousLength + deltaNewline;
-    const line = tail.slice(lineStart, newline).replace(/\r$/u, '');
+    const lineEnd = lineEndExcludingCr(tail, lineStart, newline);
     let closedFenceThisLine = false;
-    const fence = FENCE_LINE_PATTERN.exec(line);
+    const fence = matchFenceLine(tail, lineStart, lineEnd);
     if (!inFence) {
-      if (fence && isValidOpeningFence(fence)) {
-        if (fence[1]) state.unsafeBlockSplit = true;
+      if (fence && isValidOpeningFenceLine(tail, fence)) {
+        if (fence.indent > 0) state.unsafeBlockSplit = true;
         inFence = true;
-        fenceChar = fence[2][0];
-        fenceLength = fence[2].length;
+        fenceChar = fence.char;
+        fenceLength = fence.length;
       }
     } else if (
       fence &&
-      fence[2][0] === fenceChar &&
-      fence[2].length >= fenceLength &&
-      /^\s*$/u.test(fence[3])
+      fence.char === fenceChar &&
+      fence.length >= fenceLength &&
+      isWhitespaceRange(tail, fence.restStart, fence.restEnd)
     ) {
       inFence = false;
       fenceChar = '';
@@ -248,7 +495,7 @@ function advancePlainStreamingMarkdown(state, delta) {
       fenceChar,
       fenceLength,
     });
-    const blankLine = BLANK_BLOCK_LINE_PATTERN.test(line) && lineStart > 0;
+    const blankLine = isBlankSpaceRange(tail, lineStart, lineEnd) && lineStart > 0;
     if ((!inFence && blankLine) || closedFenceThisLine) {
       committedIndex = newline + 1;
       committedState = boundaryState;
@@ -335,12 +582,25 @@ function rescanAccumulatedText(state, accumulatedText) {
   state.unsafeBlockSplit = false;
   state.fencePendingLine = '';
   state.fenceScanTracked = false;
+  state.tailScanOffset = 0;
+  state.lineScanRescan = false;
   clearPlainTailState(state);
+  state.tailScanOffset = 0;
+  state.lineScanRescan = false;
   state.renderedPlainTailLength = 0;
   return advanceStreamingMarkdown(state, accumulatedText);
 }
+const domParsersByConstructor = new WeakMap();
+function getDomParser(DOMParserCtor) {
+  let parser = domParsersByConstructor.get(DOMParserCtor);
+  if (!parser) {
+    parser = new DOMParserCtor();
+    domParsersByConstructor.set(DOMParserCtor, parser);
+  }
+  return parser;
+}
 function parseMarkdownFragment({ markdown, renderMarkdown, documentRef, DOMParserCtor }) {
-  const parsed = new DOMParserCtor().parseFromString(renderMarkdown(markdown), 'text/html');
+  const parsed = getDomParser(DOMParserCtor).parseFromString(renderMarkdown(markdown), 'text/html');
   const fragment = documentRef.createDocumentFragment();
   for (const node of parsed.body.childNodes) {
     fragment.appendChild(documentRef.importNode(node, true));
@@ -359,59 +619,103 @@ function parseMarkdownFragment({ markdown, renderMarkdown, documentRef, DOMParse
 // streaming boundaries and this scan track them as ordinary lines.
 function hasCrossBlockMarkdownHazard(markdown) {
   const source = String(markdown || '');
-  if (LONE_CR_PATTERN.test(source)) return true;
-  const lines = source.split('\n').map((line) => line.replace(/\r$/u, ''));
+  const length = source.length;
+  if (length === 0) return false;
+  if (source.indexOf('\r') !== -1 && LONE_CR_PATTERN.test(source)) return true;
   let fenceChar = '';
   let fenceLength = 0;
   let blockHasList = false;
   let blockEndsIndented = false;
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index];
-    const fence = FENCE_LINE_PATTERN.exec(line);
+  const hasReferenceOrHtmlMarker = source.indexOf(']') !== -1 || source.indexOf('<') !== -1;
+  let position = 0;
+  while (position < length) {
+    const newline = source.indexOf('\n', position);
+    const rawEnd = newline === -1 ? length : newline;
+    const lineEnd = lineEndExcludingCr(source, position, rawEnd);
+    const nextStart = newline === -1 ? length : newline + 1;
+    const fence = matchFenceLine(source, position, lineEnd);
     if (fenceChar) {
       if (
         fence &&
-        fence[2][0] === fenceChar &&
-        fence[2].length >= fenceLength &&
-        /^\s*$/u.test(fence[3])
+        fence.char === fenceChar &&
+        fence.length >= fenceLength &&
+        isWhitespaceRange(source, fence.restStart, fence.restEnd)
       ) {
         fenceChar = '';
         fenceLength = 0;
       }
       blockHasList = false;
       blockEndsIndented = false;
+      position = nextStart;
       continue;
     }
-    if (fence && isValidOpeningFence(fence)) {
-      fenceChar = fence[2][0];
-      fenceLength = fence[2].length;
+    if (fence && isValidOpeningFenceLine(source, fence)) {
+      fenceChar = fence.char;
+      fenceLength = fence.length;
       blockHasList = false;
       blockEndsIndented = false;
+      position = nextStart;
       continue;
     }
-    const candidate = stripContainerPrefixes(line);
-    if (REFERENCE_DEF_MARKER_PATTERN.test(line) || HTML_TAG_START_PATTERN.test(line)) {
+    if (hasReferenceOrHtmlMarker && hasReferenceOrHtmlStart(source, position, lineEnd)) {
       return true;
     }
-    if (candidate === null) return true;
-    if (line.trim() === '' && !BLANK_BLOCK_LINE_PATTERN.test(line)) return true;
-    if (!fence && /^(?:`{3,}|~{3,})/u.test(candidate)) return true;
-    if (!BLANK_BLOCK_LINE_PATTERN.test(line)) {
-      if (LIST_ITEM_LINE_PATTERN.test(line)) blockHasList = true;
-      blockEndsIndented = INDENTED_LINE_PATTERN.test(line);
+    const firstCode = position < lineEnd ? source.charCodeAt(position) : -1;
+    const structuredStart =
+      firstCode === 32 ||
+      firstCode === 9 ||
+      firstCode === 62 ||
+      firstCode === 45 ||
+      firstCode === 42 ||
+      firstCode === 43 ||
+      (firstCode >= 48 && firstCode <= 57);
+    if (
+      !structuredStart &&
+      firstCode > 32 &&
+      firstCode < 127 &&
+      firstCode !== 96 &&
+      firstCode !== 126
+    ) {
+      blockEndsIndented = false;
+      position = nextStart;
       continue;
     }
-    let nextIndex = index + 1;
-    while (nextIndex < lines.length && BLANK_BLOCK_LINE_PATTERN.test(lines[nextIndex])) nextIndex++;
-    if (nextIndex < lines.length) {
-      const nextLine = lines[nextIndex];
+    const candidateEnd = stripContainerPrefixEnd(source, position, lineEnd);
+    if (candidateEnd === -1) return true;
+    const blankSpace = isBlankSpaceRange(source, position, lineEnd);
+    if (!blankSpace && isWhitespaceRange(source, position, lineEnd)) return true;
+    if (!fence && hasFenceStartRange(source, candidateEnd, lineEnd)) return true;
+    if (!blankSpace) {
+      if (isListItemLineRange(source, position, lineEnd)) blockHasList = true;
+      blockEndsIndented = isIndentedLineRange(source, position, lineEnd);
+      position = nextStart;
+      continue;
+    }
+    let nextPosition = nextStart;
+    let nextLineStart = -1;
+    let nextLineEnd = -1;
+    while (nextPosition < length) {
+      const nextNewline = source.indexOf('\n', nextPosition);
+      const nextRawEnd = nextNewline === -1 ? length : nextNewline;
+      const nextEffectiveEnd = lineEndExcludingCr(source, nextPosition, nextRawEnd);
+      if (!isBlankSpaceRange(source, nextPosition, nextEffectiveEnd)) {
+        nextLineStart = nextPosition;
+        nextLineEnd = nextEffectiveEnd;
+        break;
+      }
+      nextPosition = nextNewline === -1 ? length : nextNewline + 1;
+    }
+    if (nextLineStart !== -1) {
       const nextContinues =
-        LIST_ITEM_LINE_PATTERN.test(nextLine) || INDENTED_LINE_PATTERN.test(nextLine);
+        isListItemLineRange(source, nextLineStart, nextLineEnd) ||
+        isIndentedLineRange(source, nextLineStart, nextLineEnd);
       if (nextContinues && (blockHasList || blockEndsIndented)) return true;
+      position = nextLineStart;
+    } else {
+      position = length;
     }
     blockHasList = false;
     blockEndsIndented = false;
-    index = nextIndex - 1;
   }
   return false;
 }
@@ -557,6 +861,7 @@ export function renderStreamingMarkdownDelta(input) {
     if (!scan.closesFence) {
       state.tail = `${state.tail}${nextText}`;
       state.fencePendingLine = scan.nextPending;
+      state.tailScanOffset = state.tail.length - scan.nextPending.length;
       state.renderedTailText = state.tail;
       state.tailElement.appendChild(documentRef.createTextNode(nextText));
       return;

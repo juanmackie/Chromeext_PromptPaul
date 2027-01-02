@@ -19,17 +19,19 @@ const textDecoder = new TextDecoder();
 
 export function bytesToBase64(bytes) {
   const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (typeof data.toBase64 === 'function') return data.toBase64();
   let binary = '';
-  const chunkSize = 0x8000;
+  const chunkSize = 0x1000;
   for (let offset = 0; offset < data.length; offset += chunkSize) {
     const chunk = data.subarray(offset, offset + chunkSize);
-    binary += String.fromCharCode(...chunk);
+    binary += String.fromCharCode.apply(null, chunk);
   }
   return btoa(binary);
 }
 
 export function base64ToBytes(text) {
   if (typeof text !== 'string') throw new Error('Invalid base64 value.');
+  if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(text);
   const binary = atob(text);
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) {
@@ -78,7 +80,7 @@ async function deriveKek(passphrase, salt, iterations, subtle) {
   );
 }
 
-export async function createKeyEnvelope(
+export async function createKeyEnvelopeWithDek(
   passphrase,
   { iterations = KDF_ITERATIONS, subtle = globalThis.crypto?.subtle } = {}
 ) {
@@ -107,12 +109,20 @@ export async function createKeyEnvelope(
     )
   );
   return {
-    version: 1,
-    salt: bytesToBase64(salt),
-    iterations,
-    iv: bytesToBase64(iv),
-    wrappedDek: bytesToBase64(wrappedDek),
+    keyEnvelope: {
+      version: 1,
+      salt: bytesToBase64(salt),
+      iterations,
+      iv: bytesToBase64(iv),
+      wrappedDek: bytesToBase64(wrappedDek),
+    },
+    dek: bytesToBase64(dek),
   };
+}
+
+export async function createKeyEnvelope(passphrase, options = {}) {
+  const { keyEnvelope } = await createKeyEnvelopeWithDek(passphrase, options);
+  return keyEnvelope;
 }
 
 export async function unwrapDek(
@@ -209,6 +219,57 @@ export async function decryptJson(
   } catch (error) {
     throw new Error(DECRYPT_ERROR, { cause: error });
   }
+}
+
+export function createDekCipher(dekBase64, { subtle = globalThis.crypto?.subtle } = {}) {
+  let keyPromise = null;
+
+  function loadKey() {
+    if (!keyPromise) {
+      keyPromise = (async () => {
+        const cryptoSubtle = resolveSubtle(subtle);
+        const key = await cryptoSubtle.importKey(
+          'raw',
+          base64ToBytes(dekBase64),
+          { name: 'AES-GCM' },
+          false,
+          ['encrypt', 'decrypt']
+        );
+        return { cryptoSubtle, key };
+      })();
+    }
+    return keyPromise;
+  }
+
+  return {
+    async encryptJson(keyName, rev, value) {
+      const { cryptoSubtle, key } = await loadKey();
+      const iv = randomBytes(IV_BYTES);
+      const additionalData = textEncoder.encode(`ppSync.v1|${keyName}|${rev}`);
+      const plaintext = textEncoder.encode(JSON.stringify(value));
+      const ciphertext = new Uint8Array(
+        await cryptoSubtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key, plaintext)
+      );
+      return { iv: bytesToBase64(iv), ct: bytesToBase64(ciphertext) };
+    },
+    async decryptJson(keyName, rev, encrypted) {
+      try {
+        if (!encrypted || typeof encrypted !== 'object') throw new Error('Invalid ciphertext.');
+        const { cryptoSubtle, key } = await loadKey();
+        const iv = base64ToBytes(encrypted.iv);
+        const ciphertext = base64ToBytes(encrypted.ct);
+        const additionalData = textEncoder.encode(`ppSync.v1|${keyName}|${rev}`);
+        const plaintext = await cryptoSubtle.decrypt(
+          { name: 'AES-GCM', iv, additionalData },
+          key,
+          ciphertext
+        );
+        return JSON.parse(textDecoder.decode(plaintext));
+      } catch (error) {
+        throw new Error(DECRYPT_ERROR, { cause: error });
+      }
+    },
+  };
 }
 
 export const defaultSyncCrypto = Object.freeze({

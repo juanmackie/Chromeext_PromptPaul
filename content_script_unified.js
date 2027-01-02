@@ -389,30 +389,15 @@
     return null;
   }
   // --- 4a. STRATEGY: FALLBACK (web2md-style) ---
+  const FALLBACK_NOISE_SELECTOR =
+    'script, style, noscript, nav, header, footer, aside, .sidebar, .side, .ads, ' +
+    '.advertisement, .social, .share, #header, #footer, #sidebar';
   function extractFallback() {
     const converter = getTurndownService();
     if (!converter) return null;
     try {
       const clone = document.body.cloneNode(true);
-      const noiseSelectors = [
-        'script',
-        'style',
-        'noscript',
-        'nav',
-        'header',
-        'footer',
-        'aside',
-        '.sidebar',
-        '.side',
-        '.ads',
-        '.advertisement',
-        '.social',
-        '.share',
-        '#header',
-        '#footer',
-        '#sidebar',
-      ];
-      clone.querySelectorAll(noiseSelectors.join(', ')).forEach((element) => element.remove());
+      clone.querySelectorAll(FALLBACK_NOISE_SELECTOR).forEach((element) => element.remove());
       const markdown = converter.turndown(clone.innerHTML);
       if (markdown.length > 100) {
         return {
@@ -525,6 +510,7 @@
     if (input.textLength < 500 && input.imageCount > 0) return 'vision';
     return 'dom';
   }
+  const PAGE_SIGNAL_SELECTOR = 'pre, code, table, li, p, a, canvas, video, h1, h2, h3, h4, h5, h6';
   function countPageSignals() {
     const counts = {
       codeBlockCount: 0,
@@ -537,6 +523,27 @@
       videoCount: 0,
       contentEditableCount: 0,
     };
+    if (typeof document.querySelectorAll === 'function') {
+      const matched = document.querySelectorAll(PAGE_SIGNAL_SELECTOR);
+      const editable = document.querySelectorAll('[contenteditable]');
+      if (matched.length > 0 || editable.length > 0 || !document.getElementsByTagName) {
+        for (let index = 0; index < matched.length; index += 1) {
+          const tag =
+            matched[index].localName || String(matched[index].tagName || '').toLowerCase();
+          if (tag === 'pre' || tag === 'code') counts.codeBlockCount += 1;
+          else if (tag === 'table') counts.tableCount += 1;
+          else if (tag === 'li') counts.listItemCount += 1;
+          else if (tag === 'p') counts.paragraphCount += 1;
+          else if (tag === 'a') counts.linkCount += 1;
+          else if (tag === 'canvas') counts.canvasCount += 1;
+          else if (tag === 'video') counts.videoCount += 1;
+          else if (tag.length === 2 && tag[0] === 'h' && tag[1] >= '1' && tag[1] <= '6')
+            counts.headingCount += 1;
+        }
+        counts.contentEditableCount = editable.length;
+        return counts;
+      }
+    }
     const elements = document.getElementsByTagName('*');
     for (let index = 0; index < elements.length; index += 1) {
       const element = elements[index];
@@ -608,14 +615,170 @@
     };
   }
   function normalizeExtractionText(text) {
-    return String(text || '')
-      .replace(/\u0000/gu, '') // eslint-disable-line no-control-regex
-      .replace(/\r\n/gu, '\n')
-      .replace(/\n{4,}/gu, '\n\n\n')
+    const source = String(text || '');
+    if (
+      source.indexOf('\r') === -1 &&
+      source.indexOf('\u0000') === -1 &&
+      source.indexOf('\n\n\n\n') === -1
+    )
+      return source.trim();
+    return source
+      .split('\u0000')
+      .join('')
+      .replace(/\r\n/g, '\n')
+      .replace(/\n{4,}/g, '\n\n\n')
       .trim();
   }
-  function countPatternMatches(text, pattern) {
-    return (String(text || '').match(pattern) || []).length;
+  const MD_WS = (code) =>
+    code === 32 ||
+    (code >= 0x09 && code <= 0x0d) ||
+    code === 0xa0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff;
+  function countMarkdownStructure(text) {
+    const length = text.length;
+    let headingCount = 0;
+    let fenceCount = 0;
+    let tableCount = 0;
+    let listItemCount = 0;
+    let quoteCount = 0;
+    let lineFeedCount = 0;
+    let listAllowedFrom = 0;
+    let quoteAllowedFrom = 0;
+    let nextNonWhitespace = -1;
+    let lineStart = 0;
+    while (lineStart <= length) {
+      let lineEnd = lineStart;
+      while (lineEnd < length) {
+        const code = text.charCodeAt(lineEnd);
+        if (code === 0x0a) {
+          lineFeedCount += 1;
+          break;
+        }
+        if (code === 0x0d || code === 0x2028 || code === 0x2029) break;
+        lineEnd += 1;
+      }
+      const first = lineStart < length ? text.charCodeAt(lineStart) : -1;
+      if (first === 0x23) {
+        let hashes = 0;
+        while (
+          lineStart + hashes < length &&
+          text.charCodeAt(lineStart + hashes) === 0x23 &&
+          hashes <= 6
+        )
+          hashes += 1;
+        if (
+          hashes >= 1 &&
+          hashes <= 6 &&
+          lineStart + hashes < length &&
+          MD_WS(text.charCodeAt(lineStart + hashes))
+        )
+          headingCount += 1;
+      } else if (
+        first === 0x60 &&
+        text.charCodeAt(lineStart + 1) === 0x60 &&
+        text.charCodeAt(lineStart + 2) === 0x60
+      ) {
+        fenceCount += 1;
+      }
+      if (lineEnd - lineStart >= 2 && first === 0x7c && text.charCodeAt(lineEnd - 1) === 0x7c)
+        tableCount += 1;
+      const firstIsWhitespace = first !== -1 && MD_WS(first);
+      const firstCouldBeList =
+        first === 0x2d || first === 0x2a || first === 0x2b || (first >= 0x30 && first <= 0x39);
+      const firstCouldBeQuote = first === 0x3e;
+      const mayStartMarker = firstIsWhitespace || firstCouldBeList || firstCouldBeQuote;
+      if (mayStartMarker && (lineStart >= listAllowedFrom || lineStart >= quoteAllowedFrom)) {
+        let cursor;
+        if (nextNonWhitespace >= lineStart) cursor = nextNonWhitespace;
+        else {
+          cursor = lineStart;
+          while (cursor < length && MD_WS(text.charCodeAt(cursor))) cursor += 1;
+          nextNonWhitespace = cursor;
+        }
+        const cursorCode = cursor < length ? text.charCodeAt(cursor) : -1;
+        if (
+          lineStart >= listAllowedFrom &&
+          cursor < length &&
+          (cursorCode === 0x2d ||
+            cursorCode === 0x2a ||
+            cursorCode === 0x2b ||
+            (cursorCode >= 0x30 && cursorCode <= 0x39))
+        ) {
+          const marker = text.charCodeAt(cursor);
+          let markerEnd = -1;
+          if (marker === 0x2d || marker === 0x2a || marker === 0x2b) markerEnd = cursor + 1;
+          else if (marker >= 0x30 && marker <= 0x39) {
+            let digitsEnd = cursor + 1;
+            while (digitsEnd < length) {
+              const code = text.charCodeAt(digitsEnd);
+              if (code < 0x30 || code > 0x39) break;
+              digitsEnd += 1;
+            }
+            if (digitsEnd < length && text.charCodeAt(digitsEnd) === 0x2e)
+              markerEnd = digitsEnd + 1;
+          }
+          if (markerEnd !== -1 && markerEnd < length && MD_WS(text.charCodeAt(markerEnd))) {
+            listItemCount += 1;
+            let end = markerEnd + 1;
+            while (end < length && MD_WS(text.charCodeAt(end))) end += 1;
+            listAllowedFrom = end;
+          }
+        }
+        if (lineStart >= quoteAllowedFrom && cursorCode === 0x3e) {
+          const markerEnd = cursor + 1;
+          if (markerEnd < length && MD_WS(text.charCodeAt(markerEnd))) {
+            quoteCount += 1;
+            let end = markerEnd + 1;
+            while (end < length && MD_WS(text.charCodeAt(end))) end += 1;
+            quoteAllowedFrom = end;
+          }
+        }
+      }
+      if (lineEnd >= length) break;
+      if (
+        text.charCodeAt(lineEnd) === 0x0d &&
+        lineEnd + 1 < length &&
+        text.charCodeAt(lineEnd + 1) === 0x0a
+      ) {
+        lineFeedCount += 1;
+        lineStart = lineEnd + 2;
+      } else lineStart = lineEnd + 1;
+    }
+    let inlineCodeCount = 0;
+    let backtick = text.indexOf('`');
+    while (backtick !== -1) {
+      let cursor = backtick + 1;
+      while (cursor < length) {
+        const code = text.charCodeAt(cursor);
+        if (code === 0x60 || code === 0x0a) break;
+        cursor += 1;
+      }
+      if (cursor >= length) break;
+      if (text.charCodeAt(cursor) === 0x60 && cursor > backtick + 1) {
+        inlineCodeCount += 1;
+        backtick = text.indexOf('`', cursor + 1);
+      } else if (text.charCodeAt(cursor) === 0x0a) {
+        backtick = text.indexOf('`', cursor + 1);
+      } else {
+        backtick = text.indexOf('`', backtick + 1);
+      }
+    }
+    return {
+      headingCount,
+      fenceCount,
+      tableCount,
+      listItemCount,
+      quoteCount,
+      inlineCodeCount,
+      lineFeedCount,
+    };
   }
   function getCanonicalUrl() {
     return document.querySelector('link[rel="canonical"]')?.href || '';
@@ -655,17 +818,15 @@
         candidate,
       };
     }
-    const weightedPatterns = [
-      [/^#{1,6}\s+/gm, 180],
-      [/^```/gm, 260],
-      [/^\|.*\|$/gm, 45],
-      [/^\s*(?:[-*+]|\d+\.)\s+/gm, 30],
-      [/^\s*>\s+/gm, 25],
-      [/`[^`\n]+`/g, 8],
-    ];
-    let score = content.length + Math.min(content.split('\n').length, 200) * 2;
-    for (const [pattern, weight] of weightedPatterns)
-      score += countPatternMatches(content, pattern) * weight;
+    const structure = countMarkdownStructure(content);
+    let score = content.length + Math.min(structure.lineFeedCount + 1, 200) * 2;
+    score +=
+      structure.headingCount * 180 +
+      structure.fenceCount * 260 +
+      structure.tableCount * 45 +
+      structure.listItemCount * 30 +
+      structure.quoteCount * 25 +
+      structure.inlineCodeCount * 8;
     if (source === 'readability') {
       score += signals.isArticleLike ? 320 : 80;
       score += signals.textLength > 2000 ? 120 : 0;
@@ -721,34 +882,107 @@
   function isFeedRootName(name) {
     return /^(rss|feed)$/i.test(String(name || ''));
   }
+  function isXmlNameStart(code) {
+    return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || code === 0x5f;
+  }
+  function isXmlNamePart(code) {
+    return (
+      (code >= 0x41 && code <= 0x5a) ||
+      (code >= 0x61 && code <= 0x7a) ||
+      (code >= 0x30 && code <= 0x39) ||
+      code === 0x5f ||
+      code === 0x3a ||
+      code === 0x2e ||
+      code === 0x2d
+    );
+  }
   function hasBalancedFeedRoot(source, rootName) {
-    const tagPattern =
-      /<\/?([A-Za-z_][\w:.-]*)(?:"[^"]*"|'[^']*'|[^<>"'])*>|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<!DOCTYPE[^>]*>/g;
+    const length = source.length;
     const stack = [];
     let rootClosed = false;
-    let match;
-    while ((match = tagPattern.exec(source))) {
-      const raw = match[0];
-      if (
-        raw.startsWith('<?') ||
-        raw.startsWith('<!--') ||
-        raw.startsWith('<![CDATA[') ||
-        raw.startsWith('<!DOCTYPE')
-      )
-        continue;
-      const name = (match[1] || '').toLowerCase();
-      if (!name) continue;
-      if (raw.startsWith('</')) {
-        if (!stack.length || stack.pop() !== name) return false;
-        if (!stack.length) {
-          if (rootClosed || name !== rootName) return false;
-          rootClosed = true;
+    let searchFrom = 0;
+    while (searchFrom < length) {
+      const tagStart = source.indexOf('<', searchFrom);
+      if (tagStart === -1) break;
+      let cursor = tagStart + 1;
+      let closing = false;
+      if (source.charCodeAt(cursor) === 0x2f) {
+        closing = true;
+        cursor += 1;
+      }
+      const first = source.charCodeAt(cursor);
+      if (isXmlNameStart(first)) {
+        const nameStart = cursor;
+        cursor += 1;
+        while (cursor < length && isXmlNamePart(source.charCodeAt(cursor))) cursor += 1;
+        const name = source.slice(nameStart, cursor).toLowerCase();
+        let closed = false;
+        while (cursor < length) {
+          const code = source.charCodeAt(cursor);
+          if (code === 0x3e) {
+            closed = true;
+            break;
+          }
+          if (code === 0x22 || code === 0x27) {
+            const quote = code;
+            cursor += 1;
+            while (cursor < length && source.charCodeAt(cursor) !== quote) cursor += 1;
+            if (cursor >= length) break;
+            cursor += 1;
+            continue;
+          }
+          if (code === 0x3c) break;
+          cursor += 1;
         }
+        if (!closed) {
+          searchFrom = tagStart + 1;
+          continue;
+        }
+        const tagEnd = cursor;
+        if (closing) {
+          if (!stack.length || stack.pop() !== name) return false;
+          if (!stack.length) {
+            if (rootClosed || name !== rootName) return false;
+            rootClosed = true;
+          }
+        } else {
+          if (rootClosed || (!stack.length && name !== rootName)) return false;
+          let selfClosingEnd = tagEnd - 1;
+          while (selfClosingEnd > tagStart) {
+            const code = source.charCodeAt(selfClosingEnd);
+            if (code === 0x20 || (code >= 0x09 && code <= 0x0d)) selfClosingEnd -= 1;
+            else break;
+          }
+          if (source.charCodeAt(selfClosingEnd) === 0x2f) {
+            if (!stack.length) rootClosed = true;
+          } else stack.push(name);
+        }
+        searchFrom = tagEnd + 1;
         continue;
       }
-      if (rootClosed || (!stack.length && name !== rootName)) return false;
-      if (!/\/\s*>$/.test(raw)) stack.push(name);
-      else if (!stack.length) rootClosed = true;
+      if (first === 0x3f) {
+        const end = source.indexOf('?>', cursor + 1);
+        searchFrom = end === -1 ? tagStart + 1 : end + 2;
+        continue;
+      }
+      if (first === 0x21) {
+        if (source.startsWith('<!--', tagStart)) {
+          const end = source.indexOf('-->', tagStart + 4);
+          searchFrom = end === -1 ? tagStart + 1 : end + 3;
+          continue;
+        }
+        if (source.startsWith('<![CDATA[', tagStart)) {
+          const end = source.indexOf(']]>', tagStart + 9);
+          searchFrom = end === -1 ? tagStart + 1 : end + 3;
+          continue;
+        }
+        if (source.startsWith('<!DOCTYPE', tagStart)) {
+          const end = source.indexOf('>', tagStart + 9);
+          searchFrom = end === -1 ? tagStart + 1 : end + 1;
+          continue;
+        }
+      }
+      searchFrom = tagStart + 1;
     }
     return rootClosed && stack.length === 0;
   }

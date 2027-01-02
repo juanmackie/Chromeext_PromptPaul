@@ -10,6 +10,25 @@ import {
   renderStreamingMarkdownDelta,
 } from '../utils/streamMarkdown.js';
 const MAX_HISTORY_MESSAGES = 150;
+function expandOrchestratorEvents(ordered) {
+  const expanded = [];
+  for (const entry of ordered) {
+    if (entry?.type === 'stream_batch' && Array.isArray(entry.events)) {
+      for (const segment of entry.events) {
+        if (segment?.type !== 'content' && segment?.type !== 'reasoning') continue;
+        expanded.push({
+          type: segment.type,
+          data: String(segment.data || ''),
+          sequence: entry.sequence,
+          timestamp: entry.timestamp,
+        });
+      }
+    } else {
+      expanded.push(entry);
+    }
+  }
+  return expanded;
+}
 export class StreamStateManager {
   constructor() {
     this.currentStreamingMessageDiv = null;
@@ -236,21 +255,8 @@ export class StreamStateManager {
     }
   }
   queueOrchestratorEvent(event) {
-    const expand = (ordered) =>
-      ordered.flatMap((entry) =>
-        entry?.type === 'stream_batch' && Array.isArray(entry.events)
-          ? entry.events
-              .filter((segment) => ['content', 'reasoning'].includes(segment?.type))
-              .map((segment) => ({
-                type: segment.type,
-                data: String(segment.data || ''),
-                sequence: entry.sequence,
-                timestamp: entry.timestamp,
-              }))
-          : [entry]
-      );
     const sequence = Number(event?.sequence);
-    if (!Number.isInteger(sequence) || sequence <= 0) return expand([event]);
+    if (!Number.isInteger(sequence) || sequence <= 0) return expandOrchestratorEvents([event]);
     if (
       sequence < this.nextOrchestratorEventSequence ||
       this.pendingOrchestratorEvents.has(sequence)
@@ -274,7 +280,7 @@ export class StreamStateManager {
         this.nextOrchestratorEventSequence = remainingSequence + 1;
       }
     }
-    return expand(ordered);
+    return expandOrchestratorEvents(ordered);
   }
   getCurrentStreamingMessageDiv = () => this.currentStreamingMessageDiv;
   getCurrentStreamingContentElement = () => this.currentStreamingContentElement;

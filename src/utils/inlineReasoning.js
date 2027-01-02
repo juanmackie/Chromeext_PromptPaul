@@ -2,60 +2,121 @@
  * @module inlineReasoning */
 const OPEN_TAGS = ['<thinking>', '<think>'];
 const CLOSE_TAGS = ['</thinking>', '</think>'];
-const MAX_TAG_LENGTH = Math.max(
-  ...OPEN_TAGS.map((tag) => tag.length),
-  ...CLOSE_TAGS.map((tag) => tag.length)
-);
+const PARTIAL_TAG = Symbol('partialTag');
+const NON_WHITESPACE_GLOBAL = /\S/g;
+const NON_WHITESPACE = /\S/;
+const OPEN_TAG_START_PATTERN = /<[tT]/;
+const CLOSE_TAG_START_PATTERN = /<\//;
+function lowerAsciiCode(code) {
+  if (code >= 65 && code <= 90) return code + 32;
+  return code === 0x212a ? 107 : code;
+}
+function matchTagOrPartial(buffer, start, tags) {
+  const remaining = buffer.length - start;
+  let partial = false;
+  for (let index = 0; index < tags.length; index += 1) {
+    const tag = tags[index];
+    if (remaining >= tag.length) {
+      let matched = true;
+      for (let cursor = 0; cursor < tag.length; cursor += 1) {
+        if (lowerAsciiCode(buffer.charCodeAt(start + cursor)) !== tag.charCodeAt(cursor)) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) return tag;
+    } else if (!partial) {
+      let prefix = true;
+      for (let cursor = 0; cursor < remaining; cursor += 1) {
+        if (lowerAsciiCode(buffer.charCodeAt(start + cursor)) !== tag.charCodeAt(cursor)) {
+          prefix = false;
+          break;
+        }
+      }
+      if (prefix) partial = true;
+    }
+  }
+  return partial ? PARTIAL_TAG : null;
+}
+function rangeHasNonWhitespace(text, start, end) {
+  if (start >= end) return false;
+  NON_WHITESPACE_GLOBAL.lastIndex = start;
+  const match = NON_WHITESPACE_GLOBAL.exec(text);
+  return match !== null && match.index < end;
+}
 export function createThinkParser() {
   let inThink = false;
   let sawThink = false;
   let started = false;
   let pending = '';
   function push(text) {
+    if (!text) return { content: '', reasoning: '' };
+    const value = typeof text === 'string' ? text : String(text);
+    if (!pending) {
+      if (!inThink && started && !sawThink) return { content: value, reasoning: '' };
+      const firstLt = value.indexOf('<');
+      if (firstLt === -1) {
+        if (inThink) return { content: '', reasoning: value };
+        if (!started && NON_WHITESPACE.test(value)) started = true;
+        return { content: value, reasoning: '' };
+      }
+      const lastCode = value.charCodeAt(value.length - 1);
+      if (inThink) {
+        if (!CLOSE_TAG_START_PATTERN.test(value) && lastCode !== 60) {
+          return { content: '', reasoning: value };
+        }
+      } else if ((sawThink || !started) && lastCode !== 60) {
+        if (!OPEN_TAG_START_PATTERN.test(value)) {
+          if (!started) started = true;
+          return { content: value, reasoning: '' };
+        }
+      }
+    }
+    const buf = pending ? pending + value : value;
+    pending = '';
     let content = '';
     let reasoning = '';
-    if (!text) return { content, reasoning };
-    const buf = pending + text;
-    pending = '';
-    const emit = (part) => {
-      if (inThink) {
-        reasoning += part;
-      } else {
-        content += part;
-        if (!started && /\S/.test(part)) started = true;
-      }
-    };
+    let runStart = 0;
     let index = 0;
-    while (index < buf.length) {
+    const length = buf.length;
+    while (index < length) {
       const lt = buf.indexOf('<', index);
       if (lt === -1) {
-        emit(buf.slice(index));
+        if (inThink) {
+          reasoning += buf.slice(runStart, length);
+        } else {
+          if (!started && rangeHasNonWhitespace(buf, runStart, length)) started = true;
+          content += buf.slice(runStart, length);
+        }
         break;
       }
-      if (lt > index) emit(buf.slice(index, lt));
+      if (!inThink && !started && rangeHasNonWhitespace(buf, runStart, lt)) started = true;
       if (!inThink && started && !sawThink) {
-        emit(buf.slice(lt));
+        content += buf.slice(runStart);
         break;
       }
       const tags = inThink ? CLOSE_TAGS : OPEN_TAGS;
-      const remainder = buf.slice(lt);
-      const probe = remainder.slice(0, MAX_TAG_LENGTH).toLowerCase();
-      const matched = tags.find((tag) => probe.startsWith(tag));
-      if (matched) {
-        if (inThink) inThink = false;
-        else {
+      const tagMatch = matchTagOrPartial(buf, lt, tags);
+      if (tagMatch === PARTIAL_TAG) {
+        if (inThink) reasoning += buf.slice(runStart, lt);
+        else content += buf.slice(runStart, lt);
+        pending = buf.slice(lt);
+        break;
+      }
+      if (tagMatch !== null) {
+        if (inThink) {
+          reasoning += buf.slice(runStart, lt);
+          inThink = false;
+        } else {
+          content += buf.slice(runStart, lt);
           inThink = true;
           sawThink = true;
         }
-        index = lt + matched.length;
+        runStart = lt + tagMatch.length;
+        index = runStart;
         continue;
       }
-      const isPartial = tags.some((tag) => remainder.length < tag.length && tag.startsWith(probe));
-      if (isPartial) {
-        pending = remainder;
-        break;
-      }
-      emit('<');
+      if (!inThink && !started) started = true;
       index = lt + 1;
     }
     return { content, reasoning };

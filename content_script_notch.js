@@ -36,6 +36,11 @@
   let dragClickSuppressed = false;
   let dragClickResetTimer = null;
   let notchResizeObserver = null;
+  let hostWidth = 0;
+  let hostHeight = 0;
+  let notchSizeObserved = false;
+  let appliedNotchSides = { left: undefined, top: undefined, right: undefined, bottom: undefined };
+  let appliedNotchTransform = undefined;
   const systemThemeMediaQuery = window.matchMedia(SYSTEM_THEME_QUERY);
   const styleText = `
     :host { all: initial; position: fixed; top: max(0px, env(safe-area-inset-top)); left: 50%;
@@ -363,13 +368,19 @@
     if (shell) shell.dataset.placement = notchPlacement;
     applyNotchPosition();
   }
+  function measureNotchHost() {
+    if (!host) return;
+    const box = host.getBoundingClientRect();
+    hostWidth = box.width;
+    hostHeight = box.height;
+  }
   function applyNotchPosition(position = notchPosition) {
     notchPosition = normalizeNotchPosition(position);
     if (!host) return;
+    if (!notchSizeObserved) measureNotchHost();
     const vertical = isVerticalPlacement();
     const mainSize = vertical ? window.innerHeight || 1 : window.innerWidth || 1;
-    const box = host.getBoundingClientRect();
-    const mainDimension = vertical ? box.height || 172 : box.width || 172;
+    const mainDimension = (vertical ? hostHeight : hostWidth) || 172;
     const edgePadding = Math.min(12, Math.max(0, (mainSize - mainDimension) / 2));
     const minimumCenter = mainDimension / 2 + edgePadding;
     const maximumCenter = mainSize - minimumCenter;
@@ -379,11 +390,29 @@
         ? mainSize / 2
         : Math.min(maximumCenter, Math.max(minimumCenter, requestedCenter));
     const cross = vertical ? notchPlacement : notchPlacement === 'bottom' ? 'bottom' : 'top';
-    for (const side of ['left', 'top', 'right', 'bottom']) host.style[side] = '';
-    host.style.transform = vertical ? 'translateY(-50%)' : 'translateX(-50%)';
-    host.style[cross] =
+    const mainSide = vertical ? 'top' : 'left';
+    const crossValue =
       !vertical && notchPlacement === 'top' ? 'max(0px, env(safe-area-inset-top))' : '0px';
-    host.style[vertical ? 'top' : 'left'] = `${center}px`;
+    const desired = {
+      left: '',
+      top: '',
+      right: '',
+      bottom: '',
+      [cross]: crossValue,
+      [mainSide]: `${center}px`,
+    };
+    for (const side of ['left', 'top', 'right', 'bottom']) {
+      const value = desired[side];
+      if (appliedNotchSides[side] !== value) {
+        host.style[side] = value;
+        appliedNotchSides[side] = value;
+      }
+    }
+    const transform = vertical ? 'translateY(-50%)' : 'translateX(-50%)';
+    if (appliedNotchTransform !== transform) {
+      host.style.transform = transform;
+      appliedNotchTransform = transform;
+    }
   }
   function normalizeThemePreference(preference, legacyDarkTheme = false) {
     if (['light', 'dark', 'system'].includes(preference)) return preference;
@@ -474,12 +503,12 @@
   }
   function handleNotchDragMove(event) {
     if (!dragState || event.pointerId !== dragState.pointerId) return;
-    const coordinate = isVerticalPlacement() ? event.clientY : event.clientX;
+    const vertical = isVerticalPlacement();
+    const coordinate = vertical ? event.clientY : event.clientX;
     const delta = coordinate - dragState.startCoordinate;
     if (!dragState.moved && Math.abs(delta) < DRAG_THRESHOLD_PX) return;
     dragState.moved = true;
     event.preventDefault();
-    const vertical = isVerticalPlacement();
     const mainSize = vertical ? window.innerHeight || 1 : window.innerWidth || 1;
     notchPositionDirty = true;
     applyNotchPosition(((dragState.startCenter + delta) / mainSize) * 100);
@@ -783,13 +812,24 @@
     sendAction('sendInstruction', { textPrompt, act: true });
   }
   function updateSelectionState() {
-    const button = shadow?.querySelector('[data-notch-action="explainSelection"]');
+    if (!shadow) return;
+    const button =
+      shadow._notchSelectionButton ??
+      (shadow._notchSelectionButton = shadow.querySelector(
+        '[data-notch-action="explainSelection"]'
+      ));
     if (!button) return;
     const selectionAvailable = hasPageSelection();
+    if (button._notchSelectionAvailable === selectionAvailable) return;
+    button._notchSelectionAvailable = selectionAvailable;
     button.disabled = !selectionAvailable;
-    button.querySelector('.notch-action-hint').textContent = selectionAvailable
-      ? 'Use the text currently selected on this page'
-      : 'Select text to enable';
+    const hint =
+      button._notchSelectionHint ??
+      (button._notchSelectionHint = button.querySelector('.notch-action-hint'));
+    if (hint)
+      hint.textContent = selectionAvailable
+        ? 'Use the text currently selected on this page'
+        : 'Select text to enable';
   }
   function setExpanded(next) {
     expanded = Boolean(next);
@@ -887,6 +927,11 @@
     host = null;
     shadow = null;
     expanded = false;
+    hostWidth = 0;
+    hostHeight = 0;
+    notchSizeObserved = false;
+    appliedNotchSides = { left: undefined, top: undefined, right: undefined, bottom: undefined };
+    appliedNotchTransform = undefined;
   }
   function actionButton(action, icon, label, hint, disabled = false) {
     return `<button class="notch-action" type="button" data-notch-action="${action}"${
@@ -992,7 +1037,20 @@
       });
     } catch (_) {} // eslint-disable-line no-empty
     notchResizeObserver = window.ResizeObserver
-      ? new window.ResizeObserver(() => applyNotchPosition(notchPosition))
+      ? new window.ResizeObserver((entries) => {
+          const entry = entries?.[entries.length - 1];
+          const box = entry?.borderBoxSize?.[0] ?? entry?.contentRect;
+          if (box) {
+            hostWidth = box.inlineSize ?? box.width ?? hostWidth;
+            hostHeight = box.blockSize ?? box.height ?? hostHeight;
+          } else if (host) {
+            const rect = host.getBoundingClientRect();
+            hostWidth = rect.width;
+            hostHeight = rect.height;
+          } else return;
+          notchSizeObserved = true;
+          applyNotchPosition(notchPosition);
+        })
       : null;
     notchResizeObserver?.observe(host);
     window.addEventListener('resize', handleViewportResize);

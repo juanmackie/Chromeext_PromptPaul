@@ -92,7 +92,8 @@ export function parseManifest(raw) {
   if (!isPlainObject(candidate.keys)) return null;
   const keys = {};
   let totalChunks = 0;
-  for (const [keyName, entry] of Object.entries(candidate.keys)) {
+  for (const keyName of Object.keys(candidate.keys)) {
+    const entry = candidate.keys[keyName];
     if (!isSyncableKey(keyName)) return null;
     if (!isPlainObject(entry)) return null;
     if (!Number.isInteger(entry.rev) || entry.rev < 1) return null;
@@ -112,7 +113,9 @@ export function parseManifest(raw) {
 export function serializeManifest(manifest) {
   const keyEnvelope = manifest.keyEnvelope;
   const keys = {};
-  for (const [keyName, entry] of Object.entries(manifest.keys || {})) {
+  const manifestKeys = manifest.keys || {};
+  for (const keyName of Object.keys(manifestKeys)) {
+    const entry = manifestKeys[keyName];
     keys[keyName] = { rev: entry.rev, chunks: entry.chunks };
   }
   return {
@@ -130,5 +133,6 @@ export function serializeManifest(manifest) {
 }
 
 export function isManifestWithinItemLimit(manifest) {
-  return JSON.stringify(manifest).length <= MAX_MANIFEST_ITEM_CHARS;
+  const json = typeof manifest === 'string' ? manifest : JSON.stringify(manifest);
+  return json.length <= MAX_MANIFEST_ITEM_CHARS;
 }

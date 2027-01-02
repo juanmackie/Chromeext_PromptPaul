@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createSyncEngine } from '../src/sync/SyncEngine.js';
+import { defaultSyncCrypto } from '../src/sync/SyncCrypto.js';
 import { CHUNK_CHARS, chunkKeyName, parseManifest } from '../src/sync/SyncEnvelope.js';
 import { SYNC_BASELINE_KEY, SYNC_DEVICE_KEY, SYNC_MANIFEST_KEY } from '../src/sync/SyncPolicy.js';
 
@@ -592,6 +593,52 @@ describe('SyncEngine', () => {
     expect(syncFake.data.has('ppSync.v1.c.instructions.1')).toBe(false);
   });
 
+  it('falls back for injected crypto objects without the reusable helpers', async () => {
+    const syncFake = createFakeArea();
+    const local = createFakeArea(BASE_SEED);
+    const calls = { created: 0, unwrapped: 0, encrypted: 0, decrypted: 0 };
+    const legacyCrypto = {
+      async createKeyEnvelope(passphrase, options) {
+        calls.created += 1;
+        return defaultSyncCrypto.createKeyEnvelope(passphrase, options);
+      },
+      async unwrapDek(passphrase, keyEnvelope) {
+        calls.unwrapped += 1;
+        return defaultSyncCrypto.unwrapDek(passphrase, keyEnvelope);
+      },
+      async encryptJson(dek, keyName, rev, value) {
+        calls.encrypted += 1;
+        return defaultSyncCrypto.encryptJson(dek, keyName, rev, value);
+      },
+      async decryptJson(dek, keyName, rev, encrypted) {
+        calls.decrypted += 1;
+        return defaultSyncCrypto.decryptJson(dek, keyName, rev, encrypted);
+      },
+    };
+    const engine = createSyncEngine({
+      localArea: local.area,
+      syncArea: syncFake.area,
+      crypto: legacyCrypto,
+      kdfIterations: KDF_ITERATIONS,
+      now: () => NOW,
+    });
+    const enabled = await engine.enable(PASSPHRASE);
+    expect(enabled).toEqual({
+      ok: true,
+      uploaded: Object.keys(BASE_SEED).length,
+      downloaded: 0,
+      conflicts: 0,
+    });
+    expect(calls.created).toBe(1);
+    expect(calls.unwrapped).toBe(1);
+    expect(calls.encrypted).toBe(Object.keys(BASE_SEED).length);
+    local.data.set('searchProvider', 'brave');
+    const synced = await engine.syncNow();
+    expect(synced).toMatchObject({ ok: true, uploaded: 1, downloaded: 0 });
+    expect(calls.decrypted).toBe(Object.keys(BASE_SEED).length);
+    expect(calls.encrypted).toBe(Object.keys(BASE_SEED).length + 1);
+  });
+
   it('removes only its own stale chunks and leaves another device fresh chunks alone', async () => {
     const syncFake = createFakeArea();
     const bigInstructions = [{ id: 'i1', name: 'Long', content: 'Z'.repeat(14000), tags: [] }];
@@ -608,5 +655,19 @@ describe('SyncEngine', () => {
     expect(manifestAfter.keys.instructions.chunks).toBe(1);
     expect(syncFake.data.has('ppSync.v1.c.instructions.1')).toBe(false);
     expect(syncFake.data.has(freshPeerChunk)).toBe(true);
+  });
+
+  it('does not read sync storage when sync is disabled', async () => {
+    const syncFake = createFakeArea();
+    const device = createDevice(syncFake, BASE_SEED);
+    const result = await device.engine.syncNow();
+    expect(result).toEqual({
+      ok: false,
+      skipped: true,
+      uploaded: 0,
+      downloaded: 0,
+      conflicts: 0,
+    });
+    expect(syncFake.calls.get).toEqual([]);
   });
 });

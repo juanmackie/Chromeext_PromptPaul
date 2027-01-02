@@ -24,6 +24,23 @@ describe('SyncMerge canonical comparison', () => {
     expect(valuesEqual('a', 'a')).toBe(true);
     expect(valuesEqual({ a: 1 }, { a: '1' })).toBe(false);
   });
+
+  it('keeps structural equality identical to canonical JSON edge semantics', () => {
+    expect(canonicalJson({ a: 1, b: undefined })).toBe('{"a":1}');
+    expect(canonicalJson([undefined, 1])).toBe('[null,1]');
+    expect(valuesEqual({ a: 1, b: undefined }, { a: 1 })).toBe(true);
+    expect(valuesEqual({ a: undefined }, {})).toBe(true);
+    expect(valuesEqual([undefined, 1], [null, 1])).toBe(true);
+    expect(valuesEqual([undefined], [])).toBe(false);
+    expect(valuesEqual(-0, 0)).toBe(true);
+    expect(valuesEqual(NaN, NaN)).toBe(true);
+    expect(valuesEqual(NaN, null)).toBe(true);
+    expect(valuesEqual(Infinity, -Infinity)).toBe(true);
+    expect(valuesEqual(0, NaN)).toBe(false);
+    expect(valuesEqual({ a: [{ b: 1, c: undefined }] }, { a: [{ b: 1 }] })).toBe(true);
+    expect(valuesEqual({ a: [{ b: 1 }] }, { a: [{ b: 2 }] })).toBe(false);
+    expect(valuesEqual({ a: [1, 2] }, { a: [1, 2, 3] })).toBe(false);
+  });
 });
 
 describe('SyncMerge three-way merge', () => {

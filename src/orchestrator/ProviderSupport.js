@@ -54,6 +54,21 @@ export function startProviderTiming(run, provider = null) {
   });
   return handle;
 }
+const isSseTrimWhitespace = (code) => {
+  if (code <= 0x20) return code === 0x20 || (code >= 0x09 && code <= 0x0d);
+  if (code < 0x80) return false;
+  return (
+    code === 0xa0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff
+  );
+};
 export async function* streamSseData(response, opts = {}) {
   const { maxBufferBytes, trimLine = false, onFirstChunk } = opts;
   const missingStreamMessage =
@@ -64,8 +79,69 @@ export async function* streamSseData(response, opts = {}) {
   const buffer = createBoundedSseBuffer(maxBufferBytes);
   let first = true;
   const dataPayload = (raw) => {
-    const line = trimLine ? raw.trim() : raw;
-    return line.startsWith('data:') ? line.slice(5).trim() : null;
+    const rawLength = raw.length;
+    if (rawLength === 0) return null;
+    let lineStart = 0;
+    let lineEnd = rawLength;
+    if (trimLine) {
+      let code = raw.charCodeAt(0);
+      while (
+        lineStart < lineEnd &&
+        (code === 0x20 ||
+          (code >= 0x09 && code <= 0x0d) ||
+          (code >= 0x80 && isSseTrimWhitespace(code)))
+      ) {
+        lineStart += 1;
+        code = raw.charCodeAt(lineStart);
+      }
+      if (lineEnd > lineStart) {
+        code = raw.charCodeAt(lineEnd - 1);
+        while (
+          lineEnd > lineStart &&
+          (code === 0x20 ||
+            (code >= 0x09 && code <= 0x0d) ||
+            (code >= 0x80 && isSseTrimWhitespace(code)))
+        ) {
+          lineEnd -= 1;
+          code = raw.charCodeAt(lineEnd - 1);
+        }
+      }
+    }
+    if (lineEnd - lineStart < 5) return null;
+    if (
+      raw.charCodeAt(lineStart) !== 0x64 ||
+      raw.charCodeAt(lineStart + 1) !== 0x61 ||
+      raw.charCodeAt(lineStart + 2) !== 0x74 ||
+      raw.charCodeAt(lineStart + 3) !== 0x61 ||
+      raw.charCodeAt(lineStart + 4) !== 0x3a
+    )
+      return null;
+    let payloadStart = lineStart + 5;
+    if (payloadStart < lineEnd) {
+      let code = raw.charCodeAt(payloadStart);
+      while (
+        payloadStart < lineEnd &&
+        (code === 0x20 ||
+          (code >= 0x09 && code <= 0x0d) ||
+          (code >= 0x80 && isSseTrimWhitespace(code)))
+      ) {
+        payloadStart += 1;
+        code = raw.charCodeAt(payloadStart);
+      }
+      if (lineEnd > payloadStart) {
+        code = raw.charCodeAt(lineEnd - 1);
+        while (
+          lineEnd > payloadStart &&
+          (code === 0x20 ||
+            (code >= 0x09 && code <= 0x0d) ||
+            (code >= 0x80 && isSseTrimWhitespace(code)))
+        ) {
+          lineEnd -= 1;
+          code = raw.charCodeAt(lineEnd - 1);
+        }
+      }
+    }
+    return payloadStart >= lineEnd ? '' : raw.slice(payloadStart, lineEnd);
   };
   for (;;) {
     const { done, value } = await reader.read();

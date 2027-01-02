@@ -32,15 +32,28 @@ const CONTROL_TAGS = new Set(
 );
 const ARIA_POPUP_VALUES = 'menu listbox tree grid dialog'.split(' ');
 const ARIA_CURRENT_VALUES = 'page step location date time'.split(' ');
-const textEncoder = new TextEncoder();
-// Matches text already in capPageText shape: no NUL, non-empty whitespace runs collapsed to a
-// single ASCII space between visible characters. Lets the common already-normalized case skip
-// two regex passes and trim.
-const PAGE_TEXT_ALREADY_NORMALIZED = /^[^\s\u0000]+(?: [^\s\u0000]+)*$/u; // eslint-disable-line no-control-regex
+function isCollapsibleWhitespace(code) {
+  if (code <= 0x20) return code === 0x20 || (code >= 0x09 && code <= 0x0d);
+  if (code < 0xa0) return false;
+  return (
+    code === 0xa0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff
+  );
+}
 // Matches control/lone-CR input that capSnapshotText must rewrite; absent means only trim/slice.
 const SNAPSHOT_TEXT_NEEDS_CLEANUP = /[\u0000\r]/u; // eslint-disable-line no-control-regex
 // Matches input that may need value redaction; absent means no NUL, digit, or bearer/basic token.
 const VALUE_NEEDS_REDACTION = /\u0000|\d|bearer|basic/iu; // eslint-disable-line no-control-regex
+const JSON_TEXT_NEEDS_ESCAPE = /["\\\x00-\x1f\x80-\uffff]/; // eslint-disable-line no-control-regex
+const quoteJsonText = (text) =>
+  JSON_TEXT_NEEDS_ESCAPE.test(text) ? JSON.stringify(text) : `"${text}"`;
 const PAGE_ACTION_ORIGIN_CACHE_MAX = 256;
 const pageActionOriginCache = new Map();
 const SANITIZED_URL_CACHE_MAX = 256;
@@ -55,8 +68,28 @@ export function capPageText(value, maxLength = CAPS.maxElementTextChars) {
   if (text === '') return '';
   const limit = Math.max(0, maxLength);
   if (!(limit > 0)) return '';
-  if (PAGE_TEXT_ALREADY_NORMALIZED.test(text))
-    return text.length > limit ? text.slice(0, limit) : text;
+  const length = text.length;
+  let previousWhitespace = true;
+  let index = 0;
+  for (; index < length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code === 0x20) {
+      if (previousWhitespace) break;
+      previousWhitespace = true;
+      continue;
+    }
+    if (code >= 0x21 && code <= 0x7f) {
+      previousWhitespace = false;
+      continue;
+    }
+    if (code <= 0x20) break;
+    if (!isCollapsibleWhitespace(code)) {
+      previousWhitespace = false;
+      continue;
+    }
+    break;
+  }
+  if (index === length && !previousWhitespace) return length > limit ? text.slice(0, limit) : text;
   return text
     .replace(/\u0000/gu, '') // eslint-disable-line no-control-regex
     .replace(/\s+/gu, ' ')
@@ -113,10 +146,18 @@ function normalizeAriaValue(value, allowed, trueValue) {
   const normalized = String(value || '').toLowerCase();
   return allowed.includes(normalized) ? normalized : undefined;
 }
+const asTextField = (value) => (typeof value === 'string' ? value : value ? String(value) : '');
 export function isSensitivePageElement(element = {}) {
-  const type = String(element.type || '').toLowerCase();
-  const autocomplete = String(element.autocomplete || '').toLowerCase();
-  const tag = String(element.tag || '').toLowerCase();
+  const type = asTextField(element.type).toLowerCase();
+  if (type === 'password' || type === 'hidden' || type === 'file') return true;
+  const autocomplete = asTextField(element.autocomplete).toLowerCase();
+  if (
+    autocomplete.includes('current-password') ||
+    autocomplete.includes('new-password') ||
+    autocomplete.includes('one-time-code')
+  )
+    return true;
+  const tag = asTextField(element.tag).toLowerCase();
   const valueBearing =
     element.editable === true ||
     tag === 'input' ||
@@ -124,37 +165,29 @@ export function isSensitivePageElement(element = {}) {
     tag === 'select' ||
     tag === 'option';
   const descriptor =
-    String(element.tag || '') +
+    asTextField(element.tag) +
     ' ' +
-    String(element.name || '') +
+    asTextField(element.name) +
     ' ' +
-    String(element.role || '') +
+    asTextField(element.role) +
     ' ' +
-    String(element.label || '') +
+    asTextField(element.label) +
     ' ' +
-    String(element.title || '') +
+    asTextField(element.title) +
     ' ' +
-    String(element.placeholder || '') +
+    asTextField(element.placeholder) +
     ' ' +
-    String(element.text || '') +
+    asTextField(element.text) +
     ' ' +
     type +
     ' ' +
     autocomplete;
-  return (
-    type === 'password' ||
-    type === 'hidden' ||
-    type === 'file' ||
-    autocomplete.includes('current-password') ||
-    autocomplete.includes('new-password') ||
-    autocomplete.includes('one-time-code') ||
-    (valueBearing ? SENSITIVE_INPUT_PATTERN : SENSITIVE_CONTROL_PATTERN).test(descriptor)
-  );
+  return (valueBearing ? SENSITIVE_INPUT_PATTERN : SENSITIVE_CONTROL_PATTERN).test(descriptor);
 }
 export function normalizePageElement(raw = {}, index = 0) {
   const sensitive = Boolean(raw.sensitive) || isSensitivePageElement(raw);
   const tag = capPageText(raw.tag || 'element', 32).toLowerCase();
-  const frameOrigin = parsePageActionOrigin(raw.frameOrigin);
+  const frameOrigin = raw.frameOrigin ? parsePageActionOrigin(raw.frameOrigin) : '';
   const normalized = {
     index: Math.max(0, Math.floor(Number(index) || 0)),
   };
@@ -177,17 +210,23 @@ export function normalizePageElement(raw = {}, index = 0) {
   const type = lowercaseText(raw.type, 32);
   if (type) normalized.type = type;
   const formMethodValue = raw.formMethod;
-  const formMethod = String(formMethodValue || '').toLowerCase();
-  if (formMethod === 'get' || formMethod === 'post' || formMethod === 'dialog')
-    normalized.formMethod = String(formMethodValue).toLowerCase();
+  if (formMethodValue) {
+    const formMethod = String(formMethodValue).toLowerCase();
+    if (formMethod === 'get' || formMethod === 'post' || formMethod === 'dialog')
+      normalized.formMethod = formMethod;
+  }
   const text = sensitive ? '' : capPageText(raw.text);
   if (text) normalized.text = text;
   normalized.disabled = Boolean(raw.disabled);
   if (typeof raw.checked === 'boolean' || raw.checked === 'mixed') normalized.checked = raw.checked;
-  const haspopup = normalizeAriaValue(raw.haspopup, ARIA_POPUP_VALUES, 'menu');
-  if (haspopup !== undefined) normalized.haspopup = haspopup;
-  const current = normalizeAriaValue(raw.current, ARIA_CURRENT_VALUES);
-  if (current !== undefined) normalized.current = current;
+  if (raw.haspopup) {
+    const haspopup = normalizeAriaValue(raw.haspopup, ARIA_POPUP_VALUES, 'menu');
+    if (haspopup !== undefined) normalized.haspopup = haspopup;
+  }
+  if (raw.current) {
+    const current = normalizeAriaValue(raw.current, ARIA_CURRENT_VALUES);
+    if (current !== undefined) normalized.current = current;
+  }
   const error =
     !sensitive && typeof raw.error === 'string' && raw.error.trim()
       ? capPageValue(raw.error, CAPS.maxErrorChars)
@@ -203,7 +242,7 @@ export function normalizePageElement(raw = {}, index = 0) {
   if (raw.focused === true) normalized.focused = true;
   if (raw.inForm === true) normalized.inForm = true;
   if (raw.invalid === true) normalized.invalid = true;
-  const formOrigin = parsePageActionOrigin(raw.formActionOrigin);
+  const formOrigin = raw.formActionOrigin ? parsePageActionOrigin(raw.formActionOrigin) : '';
   if (formOrigin) normalized.formActionOrigin = formOrigin;
   if (raw.submitControl && typeof raw.submitControl === 'object') {
     normalized.submitControl = normalizePageElement(
@@ -223,17 +262,21 @@ export function normalizePageElement(raw = {}, index = 0) {
 }
 function capPageValue(value, maxLength = CAPS.maxValueChars) {
   if (value == null || value === '') return '';
-  const text = typeof value === 'string' ? value : String(value);
+  let text = typeof value === 'string' ? value : String(value);
   if (text === '') return '';
   const limit = Math.max(0, maxLength);
   if (!(limit > 0)) return '';
   if (!VALUE_NEEDS_REDACTION.test(text)) return text.length > limit ? text.slice(0, limit) : text;
-  return text
-    .replace(/\u0000/gu, '') // eslint-disable-line no-control-regex
-    .replace(/\b(?:\d[ -]*?){13,19}\b/gu, '[REDACTED_NUMBER]')
-    .replace(/\b\d{3}[- ]?\d{2}[- ]?\d{4}\b/gu, '[REDACTED_ID]')
-    .replace(/\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}\b/giu, '[REDACTED_TOKEN]')
-    .slice(0, limit);
+  if (text.indexOf('\u0000') !== -1) text = text.replace(/\u0000/gu, ''); // eslint-disable-line no-control-regex
+  if (/[0-9]/.test(text)) {
+    text = text
+      .replace(/\b(?:\d[ -]*?){13,19}\b/gu, '[REDACTED_NUMBER]')
+      .replace(/\b\d{3}[- ]?\d{2}[- ]?\d{4}\b/gu, '[REDACTED_ID]');
+  }
+  if (/bearer|basic/i.test(text)) {
+    text = text.replace(/\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}\b/giu, '[REDACTED_TOKEN]');
+  }
+  return text.slice(0, limit);
 }
 function isSupportedPageControl(value) {
   return (
@@ -278,6 +321,359 @@ export function formatPageElement(element = {}) {
     attrs.length ? ` ${attrs.join(' ')}` : ''
   }>${text}`;
 }
+function formatNormalizedPageElement(
+  element = {},
+  bytesOut = null,
+  outIndex = 0,
+  encodedOut = null
+) {
+  const tagText = element.tag || 'element';
+  let out = `[${element.index}] <${tagText}`;
+  let lineBytes =
+    (Number.isFinite(element.index) && element.index !== 0
+      ? String(element.index).length
+      : element.index === 0
+        ? 1
+        : 4) +
+    4 +
+    (JSON_TEXT_NEEDS_ESCAPE.test(tagText) ? jsonStringByteLengthSlow(tagText) - 2 : tagText.length);
+  let fieldBytes =
+    5 +
+    3 +
+    (Number.isFinite(element.index) && element.index !== 0
+      ? String(element.index).length
+      : element.index === 0
+        ? 1
+        : 4);
+  let fieldCount = 1;
+  if (element.frameOrigin !== undefined) {
+    fieldBytes += 11 + 3 + jsonStringByteLength(element.frameOrigin);
+    fieldCount += 1;
+  }
+  if (element.elementKey !== undefined) {
+    fieldBytes += 10 + 3 + jsonStringByteLength(element.elementKey);
+    fieldCount += 1;
+  }
+  if (element.tag) {
+    fieldBytes += 3 + 3 + jsonStringByteLength(element.tag);
+    fieldCount += 1;
+  }
+  if (element.domId !== undefined) {
+    fieldBytes += 5 + 3 + jsonStringByteLength(element.domId);
+    fieldCount += 1;
+  }
+  if (element.focused !== undefined) {
+    fieldBytes += 7 + 3 + (element.focused ? 4 : 5);
+    fieldCount += 1;
+  }
+  if (element.inForm !== undefined) {
+    fieldBytes += 6 + 3 + (element.inForm ? 4 : 5);
+    fieldCount += 1;
+  }
+  if (element.formActionOrigin !== undefined) {
+    fieldBytes += 16 + 3 + jsonStringByteLength(element.formActionOrigin);
+    fieldCount += 1;
+  }
+  if (element.submitControl && typeof element.submitControl === 'object') {
+    fieldBytes += 13 + 3 + jsonNormalizedElementByteLength(element.submitControl);
+    fieldCount += 1;
+  }
+  if (element.linkHasQueryOrFragment !== undefined) {
+    fieldBytes += 22 + 3 + (element.linkHasQueryOrFragment ? 4 : 5);
+    fieldCount += 1;
+  }
+  let raw = element.role;
+  if (raw) {
+    const display = raw.length > 80 ? raw.slice(0, 80) : raw;
+    if (JSON_TEXT_NEEDS_ESCAPE.test(raw)) {
+      const quoted = JSON.stringify(display);
+      out += ` role=${quoted}`;
+      lineBytes += 4 + jsonStringByteLength(quoted);
+      fieldBytes += 4 + 3 + jsonStringByteLengthSlow(raw);
+    } else {
+      const piece = ` role="${display}"`;
+      out += piece;
+      lineBytes += piece.length + 2;
+      fieldBytes += 4 + 3 + raw.length + 2;
+    }
+    fieldCount += 1;
+  }
+  raw = element.name;
+  if (raw) {
+    const display = raw.length > 80 ? raw.slice(0, 80) : raw;
+    if (JSON_TEXT_NEEDS_ESCAPE.test(raw)) {
+      const quoted = JSON.stringify(display);
+      out += ` name=${quoted}`;
+      lineBytes += 4 + jsonStringByteLength(quoted);
+      fieldBytes += 4 + 3 + jsonStringByteLengthSlow(raw);
+    } else {
+      const piece = ` name="${display}"`;
+      out += piece;
+      lineBytes += piece.length + 2;
+      fieldBytes += 4 + 3 + raw.length + 2;
+    }
+    fieldCount += 1;
+  }
+  raw = element.label;
+  if (raw) {
+    const display = raw.length > 80 ? raw.slice(0, 80) : raw;
+    if (JSON_TEXT_NEEDS_ESCAPE.test(raw)) {
+      const quoted = JSON.stringify(display);
+      out += ` label=${quoted}`;
+      lineBytes += 5 + jsonStringByteLength(quoted);
+      fieldBytes += 5 + 3 + jsonStringByteLengthSlow(raw);
+    } else {
+      const piece = ` label="${display}"`;
+      out += piece;
+      lineBytes += piece.length + 2;
+      fieldBytes += 5 + 3 + raw.length + 2;
+    }
+    fieldCount += 1;
+  }
+  raw = element.title;
+  if (raw) {
+    const display = raw.length > 80 ? raw.slice(0, 80) : raw;
+    if (JSON_TEXT_NEEDS_ESCAPE.test(raw)) {
+      const quoted = JSON.stringify(display);
+      out += ` title=${quoted}`;
+      lineBytes += 5 + jsonStringByteLength(quoted);
+      fieldBytes += 5 + 3 + jsonStringByteLengthSlow(raw);
+    } else {
+      const piece = ` title="${display}"`;
+      out += piece;
+      lineBytes += piece.length + 2;
+      fieldBytes += 5 + 3 + raw.length + 2;
+    }
+    fieldCount += 1;
+  }
+  raw = element.placeholder;
+  if (raw) {
+    const display = raw.length > 80 ? raw.slice(0, 80) : raw;
+    if (JSON_TEXT_NEEDS_ESCAPE.test(raw)) {
+      const quoted = JSON.stringify(display);
+      out += ` placeholder=${quoted}`;
+      lineBytes += 11 + jsonStringByteLength(quoted);
+      fieldBytes += 11 + 3 + jsonStringByteLengthSlow(raw);
+    } else {
+      const piece = ` placeholder="${display}"`;
+      out += piece;
+      lineBytes += piece.length + 2;
+      fieldBytes += 11 + 3 + raw.length + 2;
+    }
+    fieldCount += 1;
+  }
+  raw = element.type;
+  if (raw) {
+    const display = raw.length > 80 ? raw.slice(0, 80) : raw;
+    if (JSON_TEXT_NEEDS_ESCAPE.test(raw)) {
+      const quoted = JSON.stringify(display);
+      out += ` type=${quoted}`;
+      lineBytes += 4 + jsonStringByteLength(quoted);
+      fieldBytes += 4 + 3 + jsonStringByteLengthSlow(raw);
+    } else {
+      const piece = ` type="${display}"`;
+      out += piece;
+      lineBytes += piece.length + 2;
+      fieldBytes += 4 + 3 + raw.length + 2;
+    }
+    fieldCount += 1;
+  }
+  raw = element.formMethod;
+  if (raw) {
+    const display = raw.length > 80 ? raw.slice(0, 80) : raw;
+    if (JSON_TEXT_NEEDS_ESCAPE.test(raw)) {
+      const quoted = JSON.stringify(display);
+      out += ` formMethod=${quoted}`;
+      lineBytes += 10 + jsonStringByteLength(quoted);
+      fieldBytes += 10 + 3 + jsonStringByteLengthSlow(raw);
+    } else {
+      const piece = ` formMethod="${display}"`;
+      out += piece;
+      lineBytes += piece.length + 2;
+      fieldBytes += 10 + 3 + raw.length + 2;
+    }
+    fieldCount += 1;
+  }
+  raw = element.href;
+  if (raw) {
+    const display = raw.length > 80 ? raw.slice(0, 80) : raw;
+    if (JSON_TEXT_NEEDS_ESCAPE.test(raw)) {
+      const quoted = JSON.stringify(display);
+      out += ` href=${quoted}`;
+      lineBytes += 4 + jsonStringByteLength(quoted);
+      fieldBytes += 4 + 3 + jsonStringByteLengthSlow(raw);
+    } else {
+      const piece = ` href="${display}"`;
+      out += piece;
+      lineBytes += piece.length + 2;
+      fieldBytes += 4 + 3 + raw.length + 2;
+    }
+    fieldCount += 1;
+  }
+  raw = element.target;
+  if (raw) {
+    const display = raw.length > 80 ? raw.slice(0, 80) : raw;
+    if (JSON_TEXT_NEEDS_ESCAPE.test(raw)) {
+      const quoted = JSON.stringify(display);
+      out += ` target=${quoted}`;
+      lineBytes += 6 + jsonStringByteLength(quoted);
+      fieldBytes += 6 + 3 + jsonStringByteLengthSlow(raw);
+    } else {
+      const piece = ` target="${display}"`;
+      out += piece;
+      lineBytes += piece.length + 2;
+      fieldBytes += 6 + 3 + raw.length + 2;
+    }
+    fieldCount += 1;
+  }
+  if (element.checked !== undefined) {
+    const piece = ` checked=${element.checked}`;
+    out += piece;
+    lineBytes += piece.length;
+    fieldBytes +=
+      7 +
+      3 +
+      (typeof element.checked === 'boolean'
+        ? element.checked
+          ? 4
+          : 5
+        : jsonStringByteLength(element.checked));
+    fieldCount += 1;
+  }
+  if (element.expanded !== undefined) {
+    const piece = ` expanded=${element.expanded}`;
+    out += piece;
+    lineBytes += piece.length;
+    fieldBytes += 8 + 3 + (element.expanded ? 4 : 5);
+    fieldCount += 1;
+  }
+  if (element.haspopup !== undefined) {
+    const piece = ` haspopup=${element.haspopup}`;
+    out += piece;
+    lineBytes += piece.length;
+    fieldBytes += 8 + 3 + jsonStringByteLength(element.haspopup);
+    fieldCount += 1;
+  }
+  if (element.selected !== undefined) {
+    const piece = ` selected=${element.selected}`;
+    out += piece;
+    lineBytes += piece.length;
+    fieldBytes += 8 + 3 + (element.selected ? 4 : 5);
+    fieldCount += 1;
+  }
+  if (element.pressed !== undefined) {
+    const piece = ` pressed=${element.pressed}`;
+    out += piece;
+    lineBytes += piece.length;
+    fieldBytes += 7 + 3 + (element.pressed ? 4 : 5);
+    fieldCount += 1;
+  }
+  if (element.current !== undefined) {
+    const piece = ` current=${element.current}`;
+    out += piece;
+    lineBytes += piece.length;
+    fieldBytes += 7 + 3 + jsonStringByteLength(element.current);
+    fieldCount += 1;
+  }
+  if (element.disabled) {
+    out += ' disabled=true';
+    lineBytes += 14;
+  }
+  fieldBytes += 8 + 3 + (element.disabled ? 4 : 5);
+  fieldCount += 1;
+  if (element.editable !== undefined) {
+    fieldBytes += 8 + 3 + (element.editable ? 4 : 5);
+    fieldCount += 1;
+    if (element.editable) {
+      out += ' editable=true';
+      lineBytes += 14;
+    }
+  }
+  if (element.newlyVisible !== undefined) {
+    fieldBytes += 12 + 3 + (element.newlyVisible ? 4 : 5);
+    fieldCount += 1;
+    if (element.newlyVisible) {
+      out += ' new=true';
+      lineBytes += 9;
+    }
+  }
+  if (element.invalid !== undefined) {
+    fieldBytes += 7 + 3 + (element.invalid ? 4 : 5);
+    fieldCount += 1;
+    if (element.invalid) {
+      out += ' invalid=true';
+      lineBytes += 13;
+    }
+  }
+  if (element.error !== undefined) {
+    fieldBytes += 5 + 3 + jsonStringByteLength(element.error);
+    fieldCount += 1;
+    if (element.error && !element.sensitive) {
+      const quoted = quoteJsonText(capPageText(element.error, CAPS.maxErrorChars));
+      out += ` error=${quoted}`;
+      lineBytes += 7 + jsonStringByteLength(quoted) - 2;
+    }
+  }
+  if (element.sensitive) {
+    out += ' sensitive=true';
+    lineBytes += 15;
+  }
+  fieldBytes += 9 + 3 + (element.sensitive ? 4 : 5);
+  fieldCount += 1;
+  if (element.value !== undefined) {
+    if (typeof element.value === 'string') {
+      if (!element.sensitive) {
+        if (JSON_TEXT_NEEDS_ESCAPE.test(element.value)) {
+          const quoted = JSON.stringify(element.value);
+          out += ` value=${quoted}`;
+          lineBytes += 7 + jsonStringByteLength(quoted) - 2;
+          fieldBytes += 5 + 3 + jsonStringByteLengthSlow(element.value);
+        } else {
+          const piece = ` value="${element.value}"`;
+          out += piece;
+          lineBytes += piece.length + 2;
+          fieldBytes += 5 + 3 + element.value.length + 2;
+        }
+      } else {
+        fieldBytes += 5 + 3 + jsonStringByteLength(element.value);
+      }
+    } else {
+      fieldBytes += 5 + 3 + utf8ByteLength(JSON.stringify(element.value));
+    }
+    fieldCount += 1;
+  }
+  if (element.download !== undefined) {
+    fieldBytes += 8 + 3 + (element.download ? 4 : 5);
+    fieldCount += 1;
+    if (element.download) {
+      out += ' download=true';
+      lineBytes += 14;
+    }
+  }
+  out += '>';
+  lineBytes += 1;
+  if (element.text) {
+    let text = element.text;
+    if (text.indexOf('<') !== -1 || text.indexOf('>') !== -1)
+      text = text.replace(/[<>]/gu, (character) => (character === '<' ? '&lt;' : '&gt;'));
+    if (JSON_TEXT_NEEDS_ESCAPE.test(text)) {
+      const quoted = JSON.stringify(text);
+      out += ` ${quoted}`;
+      lineBytes += 1 + jsonStringByteLength(quoted) - 2;
+    } else {
+      const piece = ` "${text}"`;
+      out += piece;
+      lineBytes += piece.length + 2;
+    }
+  }
+  if (element.text !== undefined) {
+    fieldBytes += 4 + 3 + jsonStringByteLength(element.text);
+    fieldCount += 1;
+  }
+  if (bytesOut) bytesOut[outIndex] = 2 + fieldBytes + Math.max(0, fieldCount - 1);
+  if (encodedOut) encodedOut[outIndex] = lineBytes;
+  return out;
+}
 export function sanitizePageActionUrl(rawUrl) {
   if (rawUrl == null || rawUrl === '') return '';
   const value = typeof rawUrl === 'string' ? rawUrl : String(rawUrl);
@@ -308,7 +704,78 @@ export function normalizePageActionHttpUrl(rawUrl) {
   const parsed = parsePageActionUrl(rawUrl);
   return parsed ? sanitizeParsedPageActionUrl(parsed) : '';
 }
-const utf8ByteLength = (text) => textEncoder.encode(String(text ?? '')).length;
+const NON_ASCII_TEXT = /[^\x00-\x7f]/; // eslint-disable-line no-control-regex
+function utf8ByteLength(text) {
+  const value = typeof text === 'string' ? text : String(text ?? '');
+  const length = value.length;
+  if (!NON_ASCII_TEXT.test(value)) return length;
+  let extra = 0;
+  for (let index = 0; index < length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x80) continue;
+    if (code < 0x800) {
+      extra += 1;
+      continue;
+    }
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        extra += 2;
+        index += 1;
+        continue;
+      }
+    }
+    extra += 2;
+  }
+  return length + extra;
+}
+function jsonStringByteLengthSlow(value) {
+  const length = value.length;
+  let bytes = 2;
+  for (let index = 0; index < length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0x20 && code < 0x80) {
+      bytes += code === 0x22 || code === 0x5c ? 2 : 1;
+    } else if (code < 0x20) {
+      bytes += code === 8 || code === 9 || code === 10 || code === 12 || code === 13 ? 2 : 6;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        index += 1;
+      } else bytes += 6;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      bytes += 6;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+function jsonStringByteLength(text) {
+  const value = typeof text === 'string' ? text : String(text ?? '');
+  if (!JSON_TEXT_NEEDS_ESCAPE.test(value)) return value.length + 2;
+  return jsonStringByteLengthSlow(value);
+}
+function jsonNormalizedElementByteLength(element) {
+  let bytes = 2;
+  let first = true;
+  for (const key in element) {
+    const value = element[key];
+    if (value === undefined) continue;
+    if (!first) bytes += 1;
+    first = false;
+    bytes += key.length + 3;
+    if (typeof value === 'string') bytes += jsonStringByteLength(value);
+    else if (typeof value === 'boolean') bytes += value ? 4 : 5;
+    else if (typeof value === 'number')
+      bytes += Number.isFinite(value) && value !== 0 ? String(value).length : value === 0 ? 1 : 4;
+    else if (value === null) bytes += 4;
+    else if (typeof value === 'object') bytes += jsonNormalizedElementByteLength(value);
+    else bytes += utf8ByteLength(JSON.stringify(value));
+  }
+  return bytes;
+}
 export function pageStateHash(value) {
   const text = String(value ?? '');
   let hash = 2166136261;
@@ -350,15 +817,62 @@ export function normalizePageSnapshot(input = {}) {
     element.value = element.value.slice(0, valueCharsRemaining);
     valueCharsRemaining -= element.value.length;
   }
-  const buildContent = (list) => {
-    if (input.observationFormat === 'outline')
-      return capSnapshotText(input.content, Math.min(maxChars, CAPS.maxOutlineChars));
-    let content = '';
-    for (let index = 0; index < list.length; index += 1)
-      content += `${index ? '\n' : ''}${formatPageElement(list[index])}`;
-    return capSnapshotText(content, maxChars);
+  const outlineFormat = input.observationFormat === 'outline';
+  const outlineContent = outlineFormat
+    ? capSnapshotText(input.content, Math.min(maxChars, CAPS.maxOutlineChars))
+    : '';
+  const outlineContentBytes = outlineFormat ? jsonStringByteLength(outlineContent) : 0;
+  let formattedElements = null;
+  let formattedByteLengths = null;
+  let formattedLineBytes = null;
+  if (!outlineFormat) {
+    formattedElements = new Array(elements.length);
+    formattedByteLengths = new Array(elements.length);
+    formattedLineBytes = new Array(elements.length);
+    for (let index = 0; index < elements.length; index += 1)
+      formattedElements[index] = formatNormalizedPageElement(
+        elements[index],
+        formattedByteLengths,
+        index,
+        formattedLineBytes
+      );
+  }
+  const contentForCount = (count) => {
+    if (outlineFormat) return { content: outlineContent, bytes: outlineContentBytes };
+    if (count <= 0 || !(maxChars > 0)) return { content: '', bytes: 2 };
+    let content = formattedElements[0];
+    let encoded = formattedLineBytes[0];
+    if (content.length >= maxChars) {
+      const sliced = content.slice(0, maxChars);
+      return {
+        content: sliced,
+        bytes: 2 + (sliced.length === content.length ? encoded : jsonStringByteLength(sliced) - 2),
+      };
+    }
+    for (let index = 1; index < count; index += 1) {
+      const remaining = maxChars - content.length;
+      if (remaining <= 0) break;
+      if (remaining === 1) {
+        content += '\n';
+        encoded += 2;
+        break;
+      }
+      const line = formattedElements[index];
+      const available = remaining - 1;
+      if (line.length <= available) {
+        content += `\n${line}`;
+        encoded += 2 + formattedLineBytes[index];
+      } else {
+        const partial = line.slice(0, available);
+        content += `\n${partial}`;
+        encoded += 2 + jsonStringByteLength(partial) - 2;
+        break;
+      }
+    }
+    return { content, bytes: 2 + encoded };
   };
-  let content = buildContent(elements);
+  const initialContent = contentForCount(elements.length);
+  let content = initialContent.content;
   const payloadBase = {
     snapshotId: capPageText(input.snapshotId || '', 128),
     url: sanitizePageActionUrl(input.url),
@@ -423,23 +937,47 @@ export function normalizePageSnapshot(input = {}) {
     if (formNotices.length) payloadBase.formNotices = formNotices;
   }
   if (input.metrics && typeof input.metrics === 'object') payloadBase.metrics = input.metrics;
+  let elementTotalBytes = 0;
+  if (formattedByteLengths) {
+    for (let index = 0; index < elements.length; index += 1)
+      elementTotalBytes += formattedByteLengths[index];
+  } else {
+    for (let index = 0; index < elements.length; index += 1)
+      elementTotalBytes += jsonNormalizedElementByteLength(elements[index]);
+  }
+  const baseJsonBytes = utf8ByteLength(JSON.stringify(payloadBase)) - 1;
+  const payloadByteLength = (count, elementBytes, contentBytes) =>
+    baseJsonBytes + 11 + contentBytes + 13 + elementBytes + Math.max(0, count - 1) + 2;
   if (
-    utf8ByteLength(JSON.stringify({ ...payloadBase, content, elements })) > CAPS.maxPayloadBytes
+    payloadByteLength(elements.length, elementTotalBytes, initialContent.bytes) >
+    CAPS.maxPayloadBytes
   ) {
+    const elementPrefixBytes = new Array(elements.length + 1);
+    elementPrefixBytes[0] = 0;
+    if (formattedByteLengths) {
+      for (let index = 0; index < elements.length; index += 1) {
+        elementPrefixBytes[index + 1] = elementPrefixBytes[index] + formattedByteLengths[index];
+      }
+    } else {
+      for (let index = 0; index < elements.length; index += 1) {
+        elementPrefixBytes[index + 1] =
+          elementPrefixBytes[index] + jsonNormalizedElementByteLength(elements[index]);
+      }
+    }
     let low = 0;
     let high = elements.length;
     while (low < high) {
       const middle = Math.ceil((low + high) / 2);
-      const candidateElements = elements.slice(0, middle);
-      const candidateContent = buildContent(candidateElements);
-      const bytes = utf8ByteLength(
-        JSON.stringify({ ...payloadBase, content: candidateContent, elements: candidateElements })
-      );
-      if (bytes <= CAPS.maxPayloadBytes) low = middle;
+      const candidateContent = contentForCount(middle);
+      if (
+        payloadByteLength(middle, elementPrefixBytes[middle], candidateContent.bytes) <=
+        CAPS.maxPayloadBytes
+      )
+        low = middle;
       else high = middle - 1;
     }
     elements = elements.slice(0, low);
-    content = buildContent(elements);
+    content = contentForCount(low).content;
   }
   return { ...payloadBase, content, elements };
 }

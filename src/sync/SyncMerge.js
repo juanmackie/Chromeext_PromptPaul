@@ -14,17 +14,92 @@ export function canonicalJson(value) {
     return json === undefined ? String(value) : json;
   }
   if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalJson(item === undefined ? null : item)).join(',')}]`;
+    let out = '[';
+    for (let index = 0; index < value.length; index += 1) {
+      if (index > 0) out += ',';
+      if (index in value) {
+        const item = value[index];
+        out += canonicalJson(item === undefined ? null : item);
+      }
+    }
+    return `${out}]`;
   }
-  const keys = Object.keys(value)
-    .filter((key) => value[key] !== undefined)
-    .sort();
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+  const keys = [];
+  for (const key of Object.keys(value)) {
+    if (value[key] !== undefined) keys.push(key);
+  }
+  keys.sort();
+  let out = '{';
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    if (index > 0) out += ',';
+    out += `${JSON.stringify(key)}:${canonicalJson(value[key])}`;
+  }
+  return `${out}}`;
+}
+
+function isNullToken(value) {
+  return value === null || (typeof value === 'number' && !Number.isFinite(value));
+}
+
+function deepValuesEqual(a, b) {
+  if (a === b) return true;
+  if (isNullToken(a) || isNullToken(b)) return isNullToken(a) && isNullToken(b);
+  const aIsObject = typeof a === 'object' && a !== null;
+  const bIsObject = typeof b === 'object' && b !== null;
+  if (!aIsObject || !bIsObject) {
+    if (aIsObject !== bIsObject) return false;
+    if (typeof a === 'number' || typeof b === 'number') return false;
+    if (
+      typeof a === 'string' ||
+      typeof b === 'string' ||
+      typeof a === 'boolean' ||
+      typeof b === 'boolean'
+    ) {
+      return false;
+    }
+    return canonicalJson(a) === canonicalJson(b);
+  }
+  const aIsArray = Array.isArray(a);
+  if (aIsArray !== Array.isArray(b)) return false;
+  if (aIsArray) {
+    const length = a.length;
+    if (length !== b.length) return false;
+    for (let index = 0; index < length; index += 1) {
+      const aHas = index in a;
+      const bHas = index in b;
+      if (!aHas || !bHas) {
+        if (aHas !== bHas) return false;
+        continue;
+      }
+      const aValue = a[index] === undefined ? null : a[index];
+      const bValue = b[index] === undefined ? null : b[index];
+      if (!deepValuesEqual(aValue, bValue)) return false;
+    }
+    return true;
+  }
+  const aKeys = Object.keys(a);
+  let aCount = 0;
+  for (let index = 0; index < aKeys.length; index += 1) {
+    if (a[aKeys[index]] !== undefined) aCount += 1;
+  }
+  const bKeys = Object.keys(b);
+  let bCount = 0;
+  for (let index = 0; index < bKeys.length; index += 1) {
+    const key = bKeys[index];
+    const bValue = b[key];
+    if (bValue === undefined) continue;
+    bCount += 1;
+    if (!Object.hasOwn(a, key)) return false;
+    const aValue = a[key];
+    if (aValue === undefined || !deepValuesEqual(aValue, bValue)) return false;
+  }
+  return aCount === bCount;
 }
 
 export function valuesEqual(a, b) {
   if (a === undefined || b === undefined) return a === b;
-  return canonicalJson(a) === canonicalJson(b);
+  return deepValuesEqual(a, b);
 }
 
 function recordIdentity(record) {
@@ -51,7 +126,9 @@ function mergeRecordLists(base, local, remote) {
   const baseMap = toRecordMap(base);
   const localMap = toRecordMap(local);
   const remoteMap = toRecordMap(remote);
-  const ids = new Set([...baseMap.keys(), ...localMap.keys(), ...remoteMap.keys()]);
+  const ids = new Set(baseMap.keys());
+  for (const id of localMap.keys()) ids.add(id);
+  for (const id of remoteMap.keys()) ids.add(id);
   const mergedById = new Map();
   for (const id of ids) {
     const b = baseMap.get(id);
@@ -66,20 +143,26 @@ function mergeRecordLists(base, local, remote) {
     else merged = canonicalJson(l) > canonicalJson(r) ? l : r;
     if (merged !== undefined) mergedById.set(id, merged);
   }
-  const orderedIds = [];
+  const result = [];
   for (const id of baseMap.keys()) {
-    if (mergedById.has(id)) orderedIds.push(id);
+    if (mergedById.has(id)) result.push(mergedById.get(id));
   }
-  const newIds = [...mergedById.keys()].filter((id) => !baseMap.has(id)).sort();
-  orderedIds.push(...newIds);
-  return orderedIds.map((id) => mergedById.get(id));
+  const newIds = [];
+  for (const id of mergedById.keys()) {
+    if (!baseMap.has(id)) newIds.push(id);
+  }
+  newIds.sort();
+  for (const id of newIds) result.push(mergedById.get(id));
+  return result;
 }
 
 function mergeStringSets(base, local, remote) {
-  const baseSet = new Set(Array.isArray(base) ? base : []);
-  const localSet = new Set(Array.isArray(local) ? local : []);
-  const remoteSet = new Set(Array.isArray(remote) ? remote : []);
-  const allValues = new Set([...baseSet, ...localSet, ...remoteSet]);
+  const baseSet = new Set(Array.isArray(base) ? base : undefined);
+  const localSet = new Set(Array.isArray(local) ? local : undefined);
+  const remoteSet = new Set(Array.isArray(remote) ? remote : undefined);
+  const allValues = new Set(baseSet);
+  for (const value of localSet) allValues.add(value);
+  for (const value of remoteSet) allValues.add(value);
   const included = new Set();
   for (const value of allValues) {
     const b = baseSet.has(value);
@@ -96,8 +179,12 @@ function mergeStringSets(base, local, remote) {
   for (const value of baseSet) {
     if (included.has(value)) result.push(value);
   }
-  const newValues = [...included].filter((value) => !baseSet.has(value)).sort();
-  result.push(...newValues);
+  const newValues = [];
+  for (const value of included) {
+    if (!baseSet.has(value)) newValues.push(value);
+  }
+  newValues.sort();
+  for (const value of newValues) result.push(value);
   return result;
 }
 

@@ -271,6 +271,7 @@ it.each([
   ['First\n\u00a0\nSecond\n'],
   ['Para\r\rPara\n\nTail\n'],
   ['text\r```js\ncode\n\nmore\n'],
+  ['~~~x&```\u2029```\u2028\ufeff~~~\t\t-'],
 ])('does not reuse incrementally rendered DOM for cross-block hazard %#', (markdown) => {
   const state = createStreamingMarkdownState();
   state.renderedElement = new FakeElement();

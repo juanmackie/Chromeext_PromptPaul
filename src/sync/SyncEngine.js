@@ -3,7 +3,17 @@
 
 import { storageGet, storageRemove, storageSet } from '../utils/chromeStorageAccess.js';
 import { randomId as defaultRandomId } from '../utils/ids.js';
-import { defaultSyncCrypto, PASSPHRASE_MAX, PASSPHRASE_MIN } from './SyncCrypto.js';
+import {
+  createDekCipher,
+  createKeyEnvelope,
+  createKeyEnvelopeWithDek,
+  decryptJson,
+  defaultSyncCrypto,
+  encryptJson,
+  PASSPHRASE_MAX,
+  PASSPHRASE_MIN,
+  unwrapDek,
+} from './SyncCrypto.js';
 import {
   chunkItemsFor,
   chunkKeyName,
@@ -64,10 +74,39 @@ function itemByteSize(key, value) {
   return key.length + JSON.stringify(value).length;
 }
 
-function estimateWriteBytes(writes) {
+function estimateWriteBytes(writes, manifestJson) {
   let bytes = 0;
-  for (const [key, value] of Object.entries(writes)) bytes += itemByteSize(key, value);
+  for (const key of Object.keys(writes)) {
+    if (key === SYNC_MANIFEST_KEY && manifestJson !== null) {
+      bytes += key.length + manifestJson.length;
+    } else {
+      bytes += itemByteSize(key, writes[key]);
+    }
+  }
   return bytes;
+}
+
+async function createEnvelopeAndDek(crypto, passphrase, options) {
+  if (typeof crypto.createKeyEnvelopeWithDek === 'function') {
+    return crypto.createKeyEnvelopeWithDek(passphrase, options);
+  }
+  if (crypto.createKeyEnvelope === createKeyEnvelope && crypto.unwrapDek === unwrapDek) {
+    return createKeyEnvelopeWithDek(passphrase, options);
+  }
+  const keyEnvelope = await crypto.createKeyEnvelope(passphrase, options);
+  const dek = await crypto.unwrapDek(passphrase, keyEnvelope);
+  return { keyEnvelope, dek };
+}
+
+function createValueCipher(crypto, dek) {
+  if (typeof crypto.createDekCipher === 'function') return crypto.createDekCipher(dek);
+  if (crypto.encryptJson === encryptJson && crypto.decryptJson === decryptJson) {
+    return createDekCipher(dek);
+  }
+  return {
+    encryptJson: (keyName, rev, value) => crypto.encryptJson(dek, keyName, rev, value),
+    decryptJson: (keyName, rev, encrypted) => crypto.decryptJson(dek, keyName, rev, encrypted),
+  };
 }
 
 function readBaseline(raw) {
@@ -196,9 +235,11 @@ export function createSyncEngine({
     let existing;
     let rawManifest;
     try {
-      const localData = await storageGet(localArea, SYNC_DEVICE_KEY);
+      const [localData, syncData] = await Promise.all([
+        storageGet(localArea, SYNC_DEVICE_KEY),
+        storageGet(syncArea, SYNC_MANIFEST_KEY),
+      ]);
       existing = localData[SYNC_DEVICE_KEY];
-      const syncData = await storageGet(syncArea, SYNC_MANIFEST_KEY);
       rawManifest = syncData[SYNC_MANIFEST_KEY];
     } catch (_) {
       return { ok: false, uploaded: 0, downloaded: 0, conflicts: 0, error: ERROR_STORAGE };
@@ -211,8 +252,7 @@ export function createSyncEngine({
       dek = await crypto.unwrapDek(passphrase, keyEnvelope);
     } else {
       const options = kdfIterations === undefined ? {} : { iterations: kdfIterations };
-      keyEnvelope = await crypto.createKeyEnvelope(passphrase, options);
-      dek = await crypto.unwrapDek(passphrase, keyEnvelope);
+      ({ keyEnvelope, dek } = await createEnvelopeAndDek(crypto, passphrase, options));
     }
     const previousDevice = isPlainObject(existing) ? existing : null;
     const envelopeChanged =
@@ -240,7 +280,7 @@ export function createSyncEngine({
     } catch (_) {
       return { ok: false, uploaded: 0, downloaded: 0, conflicts: 0, error: ERROR_STORAGE };
     }
-    return runSync();
+    return runSync({ deviceState, rawManifest, manifest: parsedManifest });
   }
 
   function disable() {
@@ -309,22 +349,34 @@ export function createSyncEngine({
     });
   }
 
-  async function runSync() {
+  async function runSync(prefetched = null) {
     let downloaded = 0;
     let uploaded = 0;
     let conflicts = 0;
     let deviceState = null;
     try {
-      const deviceResult = await storageGet(localArea, SYNC_DEVICE_KEY);
-      const rawDevice = deviceResult[SYNC_DEVICE_KEY];
+      let rawDevice;
+      let rawManifest;
+      let manifest = prefetched?.manifest ?? null;
+      if (prefetched) {
+        rawDevice = prefetched.deviceState;
+        rawManifest = prefetched.rawManifest;
+      } else {
+        const deviceResult = await storageGet(localArea, SYNC_DEVICE_KEY);
+        rawDevice = deviceResult[SYNC_DEVICE_KEY];
+      }
       if (!isPlainObject(rawDevice) || rawDevice.enabled !== true || !rawDevice.dek) {
         return { ok: false, skipped: true, uploaded: 0, downloaded: 0, conflicts: 0 };
       }
       deviceState = rawDevice;
       const timestamp = now();
-      const manifestResult = await storageGet(syncArea, SYNC_MANIFEST_KEY);
-      const rawManifest = manifestResult[SYNC_MANIFEST_KEY];
-      let manifest = parseManifest(rawManifest);
+      const localPromise = storageGet(localArea, [...SYNCABLE_KEYS, SYNC_BASELINE_KEY]);
+      localPromise.catch(() => {});
+      if (!prefetched) {
+        const manifestResult = await storageGet(syncArea, SYNC_MANIFEST_KEY);
+        rawManifest = manifestResult[SYNC_MANIFEST_KEY];
+      }
+      if (!manifest) manifest = parseManifest(rawManifest);
       let manifestRecreated = false;
       if (!manifest) {
         const candidate = {
@@ -346,43 +398,44 @@ export function createSyncEngine({
         manifestRecreated = true;
       }
 
+      const manifestKeyNames = Object.keys(manifest.keys);
       const chunkKeysToRead = [];
-      for (const [keyName, entry] of Object.entries(manifest.keys)) {
+      for (const keyName of manifestKeyNames) {
+        const entry = manifest.keys[keyName];
         for (let index = 0; index < entry.chunks; index += 1) {
           chunkKeysToRead.push(chunkKeyName(keyName, index));
         }
       }
-      const remoteStorage =
-        chunkKeysToRead.length > 0 ? await storageGet(syncArea, chunkKeysToRead) : {};
+      const [remoteStorage, localResult] = await Promise.all([
+        chunkKeysToRead.length > 0 ? storageGet(syncArea, chunkKeysToRead) : {},
+        localPromise,
+      ]);
       const remote = {};
       const skippedKeys = new Set();
-      for (const [keyName, entry] of Object.entries(manifest.keys)) {
-        const chunks = [];
-        for (let index = 0; index < entry.chunks; index += 1) {
-          chunks.push(remoteStorage[chunkKeyName(keyName, index)]);
-        }
-        const joined = joinChunks(chunks);
-        try {
-          if (joined === null) throw new Error('Missing sync chunk.');
-          const encrypted = JSON.parse(joined);
-          remote[keyName] = await crypto.decryptJson(
-            deviceState.dek,
-            keyName,
-            entry.rev,
-            encrypted
-          );
-        } catch (_) {
-          skippedKeys.add(keyName);
-        }
-      }
+      const cipher = createValueCipher(crypto, deviceState.dek);
+      await Promise.all(
+        manifestKeyNames.map(async (keyName) => {
+          const entry = manifest.keys[keyName];
+          const chunks = [];
+          for (let index = 0; index < entry.chunks; index += 1) {
+            chunks.push(remoteStorage[chunkKeyName(keyName, index)]);
+          }
+          try {
+            const joined = joinChunks(chunks);
+            if (joined === null) throw new Error('Missing sync chunk.');
+            const encrypted = JSON.parse(joined);
+            remote[keyName] = await cipher.decryptJson(keyName, entry.rev, encrypted);
+          } catch (_) {
+            skippedKeys.add(keyName);
+          }
+        })
+      );
 
-      const localResult = await storageGet(localArea, SYNCABLE_KEYS);
       const local = {};
       for (const keyName of SYNCABLE_KEYS) {
         if (hasValue(localResult, keyName)) local[keyName] = localResult[keyName];
       }
-      const baselineResult = await storageGet(localArea, SYNC_BASELINE_KEY);
-      const storedBaseline = readBaseline(baselineResult[SYNC_BASELINE_KEY]);
+      const storedBaseline = readBaseline(localResult[SYNC_BASELINE_KEY]);
       const storedBaseValues = storedBaseline.values;
       const baseForMerge = manifestRecreated ? {} : storedBaseValues;
       const hasBaseline = !manifestRecreated && storedBaseline.valid;
@@ -412,20 +465,22 @@ export function createSyncEngine({
         if (mergedValue === undefined) localRemove.push(keyName);
         else localSet[keyName] = mergedValue;
       }
-      if (Object.keys(localSet).length > 0) {
-        await storageSet(localArea, localSet);
-        downloaded += Object.keys(localSet).length;
-      }
-      if (localRemove.length > 0) {
-        await storageRemove(localArea, localRemove);
-        downloaded += localRemove.length;
+      const localSetKeys = Object.keys(localSet);
+      if (localSetKeys.length > 0 || localRemove.length > 0) {
+        const localWrites = [];
+        if (localSetKeys.length > 0) localWrites.push(storageSet(localArea, localSet));
+        if (localRemove.length > 0) localWrites.push(storageRemove(localArea, localRemove));
+        await Promise.all(localWrites);
+        downloaded += localSetKeys.length + localRemove.length;
       }
 
       let manifestChanged = manifestRecreated;
       const nextKeys = { ...manifest.keys };
       const chunkWrites = {};
+      let chunkWriteCount = 0;
       const staleKeys = new Set();
       const pendingRemoteKeys = new Set();
+      const pendingUploads = [];
       for (const keyName of SYNCABLE_KEYS) {
         if (skippedKeys.has(keyName)) continue;
         const hasMerged = hasValue(merged, keyName);
@@ -450,16 +505,29 @@ export function createSyncEngine({
         if (hasRemote && valuesEqual(remote[keyName], mergedValue)) continue;
         const previousRev =
           Number.isInteger(previousEntry?.rev) && previousEntry.rev >= 1 ? previousEntry.rev : 0;
-        const rev = previousRev + 1;
-        let encrypted;
-        try {
-          encrypted = await crypto.encryptJson(deviceState.dek, keyName, rev, mergedValue);
-        } catch (error) {
-          throw new Error(ERROR_ENCRYPT, { cause: error });
-        }
+        pendingUploads.push({
+          keyName,
+          rev: previousRev + 1,
+          value: mergedValue,
+          previousEntry,
+        });
+      }
+      const encryptedUploads = await Promise.all(
+        pendingUploads.map(async ({ keyName, rev, value, previousEntry }) => {
+          let encrypted;
+          try {
+            encrypted = await cipher.encryptJson(keyName, rev, value);
+          } catch (error) {
+            throw new Error(ERROR_ENCRYPT, { cause: error });
+          }
+          return { keyName, rev, previousEntry, encrypted };
+        })
+      );
+      for (const { keyName, rev, previousEntry, encrypted } of encryptedUploads) {
         const { items, count } = chunkItemsFor(keyName, encrypted);
-        for (const [itemKey, chunkText] of Object.entries(items)) {
-          chunkWrites[itemKey] = chunkText;
+        for (const itemKey of Object.keys(items)) {
+          chunkWrites[itemKey] = items[itemKey];
+          chunkWriteCount += 1;
         }
         const previousChunks =
           Number.isInteger(previousEntry?.chunks) && previousEntry.chunks >= 0
@@ -474,6 +542,7 @@ export function createSyncEngine({
       }
 
       let manifestForWrite = null;
+      let manifestJson = null;
       if (manifestChanged) {
         manifestForWrite = serializeManifest({
           version: SYNC_FORMAT_VERSION,
@@ -481,17 +550,18 @@ export function createSyncEngine({
           keyEnvelope: manifest.keyEnvelope,
           keys: nextKeys,
         });
+        manifestJson = JSON.stringify(manifestForWrite);
       }
-      const hasChunkWrites = Object.keys(chunkWrites).length > 0;
+      const hasChunkWrites = chunkWriteCount > 0;
       let tooLarge = false;
       if (manifestChanged || hasChunkWrites) {
-        if (manifestForWrite && !isManifestWithinItemLimit(manifestForWrite)) {
+        if (manifestJson !== null && !isManifestWithinItemLimit(manifestJson)) {
           tooLarge = true;
         } else {
           const writes = { ...chunkWrites };
           if (manifestChanged) writes[SYNC_MANIFEST_KEY] = manifestForWrite;
           const usage = await readSyncBytesInUse();
-          let projected = estimateWriteBytes(writes);
+          let projected = estimateWriteBytes(writes, manifestJson);
           if (usage !== null) {
             const existing = new Map();
             for (const [key, value] of Object.entries(remoteStorage || {})) {
@@ -534,15 +604,12 @@ export function createSyncEngine({
         }
         if (hasValue(merged, keyName)) nextBaselineValues[keyName] = merged[keyName];
       }
+      const bytesUsed = await readSyncBytesInUse();
       await storageSet(localArea, {
         [SYNC_BASELINE_KEY]: {
           version: SYNC_FORMAT_VERSION,
           values: nextBaselineValues,
         },
-      });
-
-      const bytesUsed = await readSyncBytesInUse();
-      await storageSet(localArea, {
         [SYNC_DEVICE_KEY]: {
           ...deviceState,
           version: SYNC_FORMAT_VERSION,

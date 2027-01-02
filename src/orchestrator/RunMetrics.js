@@ -18,6 +18,43 @@ const toMs = (v) => Math.max(0, Math.round(Number(v) || 0));
 const asList = (v) => (Array.isArray(v) ? v : []);
 const OUTPUT_SAFETY_FIRST_CHECK_CHARS = 512;
 const OUTPUT_SAFETY_CHECK_INTERVAL_CHARS = 4_096;
+const TOOL_CALL_OPEN_TAG = '<tool_call>';
+const TOOL_CALL_CLOSE_TAG = '</tool_call>';
+const TOOL_CALL_PAYLOAD_MAX_CHARS = 4_000;
+const isToolMarkupWhitespace = (code) => {
+  if (code <= 0x20) return code === 0x20 || (code >= 0x09 && code <= 0x0d);
+  if (code < 0x80) return false;
+  return (
+    code === 0xa0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff
+  );
+};
+// 1 = match, 0 = no match, -1 = non-ASCII input needs the RegExp fallback.
+function matchToolTagAt(text, position, tag) {
+  const end = position + tag.length;
+  if (end > text.length) return 0;
+  for (let index = 0; index < tag.length; index += 1) {
+    let code = text.charCodeAt(position + index);
+    if (code >= 0x80) return -1;
+    if (code >= 65 && code <= 90) code += 32;
+    if (code !== tag.charCodeAt(index)) return 0;
+  }
+  return 1;
+}
+function hasNonWhitespaceAfter(text, position) {
+  const length = text.length;
+  for (let index = position; index < length; index += 1) {
+    if (!isToolMarkupWhitespace(text.charCodeAt(index))) return true;
+  }
+  return false;
+}
 export class RunMetricsMethods {
   _getWebSearchMetadata(run) {
     if (!run?.webSearch?.enabled) return null;
@@ -104,6 +141,47 @@ export class RunMetricsMethods {
     );
   }
   _hasRecoverableToolMarkup(text) {
+    if (!/<tool_call>/i.test(text)) return false;
+    let fenceStarts;
+    let searchFrom = 0;
+    const length = text.length;
+    while (searchFrom < length) {
+      let openPosition = text.indexOf('<', searchFrom);
+      let openMatch = 0;
+      while (openPosition !== -1) {
+        openMatch = matchToolTagAt(text, openPosition, TOOL_CALL_OPEN_TAG);
+        if (openMatch !== 0) break;
+        openPosition = text.indexOf('<', openPosition + 1);
+      }
+      if (openPosition === -1) return false;
+      if (openMatch === -1) return this._hasRecoverableToolMarkupRegex(text);
+      const payloadStart = openPosition + TOOL_CALL_OPEN_TAG.length;
+      const maxCloseStart = Math.min(length, payloadStart + TOOL_CALL_PAYLOAD_MAX_CHARS);
+      let closePosition = text.indexOf('<', payloadStart);
+      let closeMatch = 0;
+      while (closePosition !== -1 && closePosition <= maxCloseStart) {
+        closeMatch = matchToolTagAt(text, closePosition, TOOL_CALL_CLOSE_TAG);
+        if (closeMatch !== 0) break;
+        closePosition = text.indexOf('<', closePosition + 1);
+      }
+      if (closePosition === -1 || closePosition > maxCloseStart) {
+        searchFrom = openPosition + 1;
+        continue;
+      }
+      if (closeMatch === -1) return this._hasRecoverableToolMarkupRegex(text);
+      const matchEnd = closePosition + TOOL_CALL_CLOSE_TAG.length;
+      fenceStarts ??= this._fenceTokenStarts(text);
+      if (fenceStarts.length && this._isInsideFencedCode(text, openPosition, fenceStarts)) {
+        searchFrom = matchEnd;
+        continue;
+      }
+      if (!hasNonWhitespaceAfter(text, matchEnd)) return true;
+      if (this._toolMarkupPayloadIsCallRange(text, payloadStart, closePosition)) return true;
+      searchFrom = matchEnd;
+    }
+    return false;
+  }
+  _hasRecoverableToolMarkupRegex(text) {
     let fenceStarts;
     const nonWhitespace = /\S/g;
     for (const match of text.matchAll(/<tool_call>([\s\S]{0,4000}?)<\/tool_call>/gi)) {
@@ -116,6 +194,7 @@ export class RunMetricsMethods {
     return false;
   }
   _fenceTokenStarts(text) {
+    if (text.indexOf('`') === -1 && text.indexOf('~') === -1) return [];
     const fenceRe = /^[ \t]*(`{3,}|~{3,})/gm;
     const starts = [];
     let match;
@@ -137,10 +216,26 @@ export class RunMetricsMethods {
     return (lo & 1) === 1;
   }
   _toolMarkupPayloadIsCall(payload) {
-    const text = String(payload || '').trim();
-    if (!text) return false;
-    if (/<function\s*=\s*[A-Za-z_][\w.-]*/i.test(text)) return true;
-    const parsed = this._tryParseJson(text);
+    const text = String(payload || '');
+    return this._toolMarkupPayloadIsCallRange(text, 0, text.length);
+  }
+  _toolMarkupPayloadIsCallRange(text, start, end) {
+    let rangeStart = start;
+    let rangeEnd = end;
+    while (rangeStart < rangeEnd && isToolMarkupWhitespace(text.charCodeAt(rangeStart)))
+      rangeStart += 1;
+    while (rangeEnd > rangeStart && isToolMarkupWhitespace(text.charCodeAt(rangeEnd - 1)))
+      rangeEnd -= 1;
+    if (rangeStart >= rangeEnd) return false;
+    const ltIndex = text.indexOf('<', rangeStart);
+    const hasMarkupChar = ltIndex !== -1 && ltIndex < rangeEnd;
+    const trimmed =
+      hasMarkupChar || text.charCodeAt(rangeStart) === 0x7b
+        ? text.slice(rangeStart, rangeEnd)
+        : null;
+    if (trimmed !== null && /<function\s*=\s*[A-Za-z_][\w.-]*/i.test(trimmed)) return true;
+    if (text.charCodeAt(rangeStart) !== 0x7b) return false;
+    const parsed = this._tryParseJson(trimmed);
     if (!parsed.ok || !parsed.value || typeof parsed.value !== 'object') return false;
     const call = parsed.value.function ?? parsed.value;
     const name = call.name ?? parsed.value.tool;

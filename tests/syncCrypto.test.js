@@ -8,7 +8,9 @@ import {
   SALT_BYTES,
   base64ToBytes,
   bytesToBase64,
+  createDekCipher,
   createKeyEnvelope,
+  createKeyEnvelopeWithDek,
   decryptJson,
   defaultSyncCrypto,
   encryptJson,
@@ -118,6 +120,38 @@ describe('SyncCrypto', () => {
       'Incorrect sync passphrase.'
     );
     await expect(decryptJson(dek, 'instructions', 2, { iv: 'bad', ct: 'bad' })).rejects.toThrow(
+      'Incorrect sync passphrase.'
+    );
+  });
+
+  it('creates an envelope and DEK in one derivation matching unwrapDek', async () => {
+    const { keyEnvelope, dek } = await createKeyEnvelopeWithDek(PASSPHRASE, {
+      iterations: ITERATIONS,
+    });
+    expect(keyEnvelope).toMatchObject({ version: 1, iterations: ITERATIONS });
+    expect(base64ToBytes(dek).length).toBe(DEK_BYTES);
+    expect(await unwrapDek(PASSPHRASE, keyEnvelope)).toBe(dek);
+    await expect(createKeyEnvelopeWithDek('short', { iterations: ITERATIONS })).rejects.toThrow(
+      'Passphrase must be 8 to 256 characters.'
+    );
+    await expect(createKeyEnvelopeWithDek(PASSPHRASE, { iterations: 1 })).rejects.toThrow(
+      'KDF iterations are out of range.'
+    );
+  });
+
+  it('reuses a dek cipher with wire-compatible encrypt and decrypt', async () => {
+    const { dek } = await createKeyEnvelopeWithDek(PASSPHRASE, { iterations: ITERATIONS });
+    const cipher = createDekCipher(dek);
+    const value = { z: 1, a: [true, null, 'x'] };
+    const encrypted = await cipher.encryptJson('profiles', 4, value);
+    await expect(decryptJson(dek, 'profiles', 4, encrypted)).resolves.toEqual(value);
+    await expect(cipher.decryptJson('profiles', 4, encrypted)).resolves.toEqual(value);
+    const external = await encryptJson(dek, 'instructions', 2, { ok: true });
+    await expect(cipher.decryptJson('instructions', 2, external)).resolves.toEqual({ ok: true });
+    await expect(cipher.decryptJson('instructions', 4, encrypted)).rejects.toThrow(
+      'Incorrect sync passphrase.'
+    );
+    await expect(cipher.decryptJson('profiles', 6, encrypted)).rejects.toThrow(
       'Incorrect sync passphrase.'
     );
   });
