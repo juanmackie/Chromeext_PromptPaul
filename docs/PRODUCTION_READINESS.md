@@ -25,6 +25,12 @@ This checklist links the release gates. The root [AGENTS.md](../AGENTS.md) owns 
 - Run the opt-in Act benchmark by hand (`npm run benchmark:act -- --run`) before changing Act behavior. Restore CI scoring only after repeated manual runs give a stable score.
 - Review persistent site-trust behavior before publishing. The release workflow publishes only when a `v*` tag is pushed.
 
+## Sync release gates
+
+- Keep sync opt-in and client-side encrypted: only `ppSync.v1.*` ciphertext in `chrome.storage.sync`; never log or return passphrases, DEKs, or plaintext values; no new permission, OAuth, or backend transport.
+- `src/sync/SyncPolicy.js` owns `SYNCABLE_KEYS` and `EXCLUDED_LOCAL_KEYS`; device-bound state (browser permissions, notch geometry, analytics device id, `recentWorkEntries`, Codex OAuth tokens, Hermes session pointers) stays local, and backups remain credential-free.
+- Before release, manually verify in Chrome/Edge with signed-in browser sync: enable on one browser profile, enable with the same passphrase on a second signed-in profile, confirm profiles/API keys/skills/instructions/memory travel, edits and deletions propagate, wrong passphrase fails without mutation, disable and reset behave, and Options status shows last sync, KB used, and bounded errors.
+
 ## Current file ownership
 
 `src/orchestrator/RunOrchestrator.js` composes the shared run lifecycle, turn execution, tool runtime, prompt assembly, metrics, and provider adapters. `src/act/ActExecution.js` composes page-action execution, policy, checkpoint, and recovery mixins on that host. `background.js`, `options.js`, and `chat.js` remain entry points that compose capability modules; continue extracting when a responsibility has a clear interface and tests.

@@ -52,6 +52,7 @@ import {
 import { notchActionHandlers } from './notch.js';
 import { improveInstructionForProfile, providerActionHandlers } from './providerMessages.js';
 import { pageActionActionHandlers, runActionHandlers } from './runMessages.js';
+import { syncActionHandlers } from './syncMessages.js';
 export function createMessageRouter({
   runOrchestrator,
   skillManager,
@@ -61,6 +62,7 @@ export function createMessageRouter({
   getRunJournalStorageKey,
   supportsHermesClientTools,
   providerRuntime,
+  syncRuntime,
 }) {
   const extensionOrigin = getExtensionOrigin();
   const handlers = {
@@ -75,6 +77,7 @@ export function createMessageRouter({
     ...providerActionHandlers,
     ...runActionHandlers,
     ...pageActionActionHandlers,
+    ...syncActionHandlers,
   };
   const earlyActions = new Set([
     ...Object.keys(devDiagnosticsActionHandlers),
@@ -110,6 +113,7 @@ export function createMessageRouter({
     removeProfileHermesState,
     setHermesCredential,
     supportsHermesClientTools,
+    syncRuntime,
     validateHermesKey,
     clearPageActionCheckpoint,
     getPageActionCheckpoint,

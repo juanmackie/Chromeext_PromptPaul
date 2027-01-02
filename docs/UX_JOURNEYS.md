@@ -259,6 +259,14 @@ card themes), 4 (receipts, bailout handoff, no blind replay, abort cleanup).
   and bounded site policies, and restores profiles **without** credentials. The Act
   permission (`pageActionsEnabled`), provider/Codex/Hermes API keys, Hermes keys, and
   session pointers are never included in a backup or the restore file.
+- **Sync**: under Data & Privacy, enabling sync requires a passphrase (8–256 characters).
+  The same passphrase on another browser signed into the same browser vendor account brings
+  over profiles, API keys, instructions, skills, tools, memory, pins, and preferences;
+  status shows last sync time, KB used, and any bounded error. Disable keeps remote data;
+  Reset removes synced ciphertext and resets this device; another still-enabled device can
+  upload again until it is disabled or reset. The passphrase is never stored, so forgetting
+  it requires Reset and re-entering keys. Sync does not bridge browser vendors (Chrome to
+  Firefox).
 
 ## Six Day-1 acceptance journeys
 

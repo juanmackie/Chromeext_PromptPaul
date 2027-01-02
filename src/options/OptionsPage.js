@@ -10,6 +10,7 @@ import { setupPrivacyHandlers } from './OptionsPrivacy.js';
 import { setupGroundingHandlers } from './OptionsGrounding.js';
 import { setupNotchHandlers, setupPageActionHandlers } from './OptionsPreferences.js';
 import { setupBackupHandlers } from './OptionsBackup.js';
+import { setupSyncHandlers } from './OptionsSync.js';
 import { setupInstructionHandlers } from './OptionsInstructions.js';
 import { setupToolHandlers } from './OptionsTools.js';
 import { setupSkillHandlers } from './OptionsSkills.js';
@@ -77,6 +78,7 @@ export function initializeOptionsPage({
     setupToolHandlers({ setButtonLoading: loadingManager.setButtonLoading });
     setupSkillHandlers();
     setupBackupHandlers();
+    setupSyncHandlers();
     setupGroundingHandlers({ markGroundingTrackerClean: dirty.markGroundingTrackerClean });
     setupPageActionHandlers({ markPageActionsTrackerClean: dirty.markPageActionsTrackerClean });
     setupNotchHandlers({ markNotchTrackerClean: dirty.markNotchTrackerClean });

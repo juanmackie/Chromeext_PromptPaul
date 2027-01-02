@@ -1396,6 +1396,59 @@ What this skill does and when to use it.
           <hr class="my-3" />
           <div id="recentWorkManager"></div>
         </section>
+        <section class="card mb-4 p-4" id="syncSection">
+          <div class="d-flex align-items-center gap-2 mb-0">
+            <span class="material-symbols-outlined text-primary">sync</span>
+            <h2 class="fs-5 fw-semibold mb-0">Sync Across Browsers</h2>
+          </div>
+          <hr class="my-3" />
+          <p class="text-secondary-emphasis small">
+            Move your Prompt Paul data (profiles, API keys, instructions, skills, tools, memory, and
+            preferences) encrypted through browser sync to other browsers signed into the same
+            browser vendor account. Your passphrase never leaves this device and is never stored; it
+            is only used locally to unwrap the encryption key. Other machines need the same
+            passphrase to read synced data, and a forgotten passphrase requires resetting sync and
+            re-entering keys. Sync does not bridge between different browser vendors (for example
+            Chrome to Firefox). Browser sync is tied to the account signed into this browser
+            profile.
+          </p>
+          <div class="mb-3">
+            <label for="syncPassphrase" class="form-label">Sync Passphrase</label>
+            <input
+              type="password"
+              id="syncPassphrase"
+              class="form-control"
+              autocomplete="new-password"
+              maxlength="256"
+              placeholder="At least 8 characters"
+            />
+            <div class="form-text">
+              Use 8 to 256 characters. Other browsers need the same passphrase to decrypt synced
+              data.
+            </div>
+          </div>
+          <div id="syncStatusText" class="text-secondary small mb-3" aria-live="polite">
+            Loading sync status...
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            <button type="button" id="syncEnableBtn" class="btn btn-primary">
+              <span class="material-symbols-outlined">lock</span>
+              Enable Sync
+            </button>
+            <button type="button" id="syncNowBtn" class="btn btn-outline-primary">
+              <span class="material-symbols-outlined">sync</span>
+              Sync Now
+            </button>
+            <button type="button" id="syncDisableBtn" class="btn btn-outline-secondary">
+              <span class="material-symbols-outlined">pause</span>
+              Disable on This Device
+            </button>
+            <button type="button" id="syncResetBtn" class="btn btn-outline-danger">
+              <span class="material-symbols-outlined">delete</span>
+              Reset Sync Data
+            </button>
+          </div>
+        </section>
         <section class="card mb-4 p-4">
           <div class="d-flex align-items-center gap-2 mb-0">
             <span class="material-symbols-outlined text-primary">settings_backup_restore</span>

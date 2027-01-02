@@ -49,6 +49,7 @@ import { createSkillManager } from './src/background/skillManager.js';
 import { callUserDefinedEndpoint } from './src/background/tools.js';
 import { trackActRunOutcome } from './src/background/analytics.js';
 import { createMessageRouter } from './src/background/messageRouter.js';
+import { createSyncRuntime } from './src/background/syncRuntime.js';
 
 void initializeDevDiagnostics('background');
 installDevErrorHandlers('background');
@@ -146,7 +147,9 @@ registerEvalRunHook({
   runOrchestrator,
   createOwnerToken: randomId,
 });
+const syncRuntime = createSyncRuntime({ chromeApi: chrome });
 const routeRuntimeMessage = createMessageRouter({
+  syncRuntime,
   runOrchestrator,
   skillManager,
   executeTabContentExtraction,
@@ -159,6 +162,7 @@ const routeRuntimeMessage = createMessageRouter({
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) =>
   routeRuntimeMessage(request, sender, sendResponse)
 );
+void syncRuntime.start();
 
 const { queueMenuRebuild, handleContextMenuClick } = menuController;
 const { syncDynamicNotchScript, handleNotchTabRemoved, invalidateNotchTabInjection } = notchService;
